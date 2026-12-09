@@ -338,7 +338,7 @@ pub enum EditError {
     Changed { what: String },
     /// The change can't be made to this item (not a task, a recurring task, an unknown status...).
     Refused { why: String },
-    /// Read back after writing, the file didn't hold what was meant. The file is as written.
+    /// Read back before writing, the new text didn't hold what was meant. Nothing was written.
     ReadBack { why: String },
     Io { why: String },
 }
