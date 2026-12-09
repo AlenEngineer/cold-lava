@@ -22,7 +22,7 @@ reference; nothing from it comes back without a reason a user would notice.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo run -p tally -- query --json example-workspace
+cargo run -p tally -- query example-workspace --tasks --open --text-output
 ```
 
 ## Rules
