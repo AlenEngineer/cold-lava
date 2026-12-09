@@ -1,3 +1,0 @@
-env COLD_LAVA_EDITOR=none
-wait-for example-workspace
-expect Atlantis

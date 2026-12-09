@@ -1,0 +1,65 @@
+# Lessons from cold-lava
+
+What 108k lines and ~480 PRs taught, kept so the rebuild doesn't relearn them. The old code is
+on `main` (`git show main:crates/engine/src/<file>`); read it for the rule, port only the rule.
+
+## Files other programs share
+
+- Other programs (Obsidian, Vim, git, sync) write the same files at the same time. Never
+  replace bytes you didn't read. A write is "replace if still X": compare, then swap.
+- A compare followed by a rename still loses a write that lands in between. The old engine
+  swapped atomically (`renameat2(RENAME_EXCHANGE)` on Linux, `renameatx_np(RENAME_SWAP)` on
+  macOS), compared what came out, and swapped back if it wasn't what it read
+  (`main:crates/engine/src/write/replace.rs`, `write/os_rename.rs`). Staged files are
+  `.Name.tally-PID-N.tmp` beside the target, so the rename stays on one file system.
+- Never `std::fs::write` a workspace file. Never follow a symlink when writing: a link at
+  the path is refused. The scan skips symlinks too, so nothing read came through one.
+- Read back after every write: parse the file again and check the item holds what was
+  meant and every other item's id is unchanged.
+- Edit lines, never re-serialize a file. Keep every byte you don't mean to change: other
+  fields, trailing spaces, line endings (`\r\n` stays `\r\n`).
+
+## Ids
+
+- An item's id is FNV-1a of `path \0 kind \0 key`. Key: its `^block-id` when it has one; for
+  a heading, the path of headings above it plus its own text; otherwise its text (without
+  status, fields and block id) under its parent's key. The nth repeat of a key gets `.n`
+  (n from 1) appended.
+- Twins (items with the same key) can swap addresses when one above is removed: an edit held
+  by id can land on the wrong twin. The rev (hash of the item's lines) catches it only when
+  the lines differ. Refuse an edit whose rev doesn't match.
+- Ticking a task changes its text (`✅ date`): the key must not include fields, or the id
+  moves on every tick.
+- An edit never removes or moves a `^block-id`.
+
+## Markdown, the way Obsidian reads it
+
+- Code blocks, inline code, math and HTML comments hold no links, tags or tasks.
+- A tag is `#` then letters, digits, `_`, `-`, `/`; not all digits (`#42` is not a tag);
+  not after a word character (`a#b`). Unicode letters count.
+- Wikilinks: `[[target#sub|display]]`, `![[...]]` embeds. `|` inside a table cell is
+  written `\|`. Markdown links are percent-encoded and may be relative (`./`, `../`).
+- Link resolution: an exact path (with or without `.md`) wins; otherwise the file name,
+  shallowest path first, then alphabetical. Relative targets resolve from the linking note's
+  folder. Case-insensitive.
+- A checkbox list item is a task only when the Tasks plugin's global filter (if set) is in
+  its text. Statuses and what toggling does come from the Tasks plugin's `data.json`.
+- Tasks emoji: 📅 due, ⏳ scheduled, 🛫 start, ➕ created, ✅ done, ❌ cancelled, 🔁 recurrence,
+  ⏫🔼🔽🔺⏬ priority. Dataview fields: `[key:: value]`, `(key:: value)`.
+- Recurring tasks: toggling one in Obsidian writes a new line for the next occurrence. Until
+  that is implemented, refuse to toggle them rather than silently do half of it.
+
+## Text from outside
+
+- File contents and names are shown to a person: strip control characters (keep tab) and
+  U+2028/2029 before printing to a terminal.
+- Search folds both sides (lowercase, accents, ʻokina): `model::search_key`.
+
+## How the old project went wrong
+
+- Seven refactor tracks gated every feature; every review spawned a "what X left" issue. The
+  product never got used. Here: ship what you'd use this week, fix design in the PR or drop it.
+- An extension host with permissions, owners, views and a closed alphabet made the simplest
+  extension hard to write. Here: a client is any program that calls the CLI or the library.
+- Tests are tools, not monuments. Keep the ones that pin behaviour a user would notice;
+  delete the rest when they get in the way.
