@@ -1,54 +1,342 @@
 //! A workspace in memory: every note parsed, links resolved, backlinks known.
 
 use crate::model::{Event, Link, Note, RelPath, Settings};
+use crate::resolve::Resolver;
 use crate::watch::News;
+use crate::{parse, settings};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use walkdir::WalkDir;
 
-pub struct Workspace {}
+pub struct Workspace {
+    root: PathBuf,
+    settings: Settings,
+    notes: BTreeMap<RelPath, Note>,
+    /// Every file a link can lead to: the notes, attachments, and `.md` files that aren't text.
+    files: BTreeSet<RelPath>,
+    /// Over `files`, made again whenever they change.
+    resolver: Resolver,
+}
 
 impl Workspace {
     /// Scans `root`: every `.md` file is a note, every other file can be linked to. Hidden
     /// folders, `node_modules` and symlinks are skipped.
-    pub fn open(_root: &Path) -> io::Result<Self> {
-        todo!("Workspace::open")
+    pub fn open(root: &Path) -> io::Result<Self> {
+        let root = root.canonicalize()?;
+        // A file, or a folder that can't be listed, is an error rather than an empty workspace.
+        fs::read_dir(&root)?;
+        let settings = settings::load(&root);
+        let mut workspace = Workspace {
+            root,
+            settings,
+            notes: BTreeMap::new(),
+            files: BTreeSet::new(),
+            resolver: Resolver::new([]),
+        };
+        for path in walk(&workspace.root, &workspace.root) {
+            workspace.take(&path);
+        }
+        workspace.relink();
+        Ok(workspace)
     }
 
     pub fn root(&self) -> &Path {
-        todo!()
+        &self.root
     }
 
     pub fn settings(&self) -> &Settings {
-        todo!()
+        &self.settings
     }
 
     /// Sorted by path.
     pub fn notes(&self) -> Box<dyn Iterator<Item = &Note> + '_> {
-        todo!()
+        Box::new(self.notes.values())
     }
 
-    pub fn note(&self, _path: &RelPath) -> Option<&Note> {
-        todo!()
+    pub fn note(&self, path: &RelPath) -> Option<&Note> {
+        self.notes.get(path)
+    }
+
+    /// Every file a link can lead to, notes included, sorted by path.
+    pub fn files(&self) -> impl Iterator<Item = &RelPath> {
+        self.files.iter()
     }
 
     /// Every link in another note (or this one) that resolves to `path`, with the note it is in.
-    pub fn backlinks(&self, _path: &RelPath) -> Vec<(RelPath, Link)> {
-        todo!()
+    pub fn backlinks(&self, path: &RelPath) -> Vec<(RelPath, Link)> {
+        let to = Some(path);
+        let links = self.notes.values().flat_map(|note| {
+            let here = note
+                .links
+                .iter()
+                .filter(|link| link.resolved.as_ref() == to);
+            here.map(|link| (note.path.clone(), link.clone()))
+        });
+        links.collect()
     }
 
     /// Reads one file again from disk (added, changed or gone) and says what happened, or
-    /// `None` when nothing changed for a client.
-    pub fn reload(&mut self, _path: &RelPath) -> Option<Event> {
-        todo!()
+    /// `None` when nothing changed for a client. Links in other notes follow a file that came
+    /// or went, unnamed; `heard` names those notes.
+    pub fn reload(&mut self, path: &RelPath) -> Option<Event> {
+        let (event, listed) = self.take(path);
+        if listed {
+            self.relink();
+        }
+        event
     }
 
     /// Reads settings and every file again.
     pub fn rescan(&mut self) -> io::Result<()> {
-        todo!()
+        *self = Workspace::open(&self.root)?;
+        Ok(())
     }
 
-    /// Applies what the watcher heard.
-    pub fn heard(&mut self, _news: News) -> Vec<Event> {
-        todo!()
+    /// Applies what the watcher heard. A path is read again with everything under it, since a
+    /// folder moves in or out whole, and a note whose links lead elsewhere afterwards is
+    /// `NoteChanged`. A rescan that fails (the root is gone) changes nothing and says nothing.
+    pub fn heard(&mut self, news: News) -> Vec<Event> {
+        let path = match news {
+            News::Path(path) => path,
+            News::Rescan => {
+                return self
+                    .rescan()
+                    .map_or(Vec::new(), |()| vec![Event::Rescanned]);
+            }
+        };
+        let under = |file: &&RelPath| {
+            let rest = file.as_str().strip_prefix(path.as_str());
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        let known = self.files.iter().filter(under).cloned();
+        let paths: BTreeSet<RelPath> = known
+            .chain(walk(&self.root, &path.to_fs(&self.root)))
+            .collect();
+        let mut listed = false;
+        let mut told = BTreeSet::new();
+        let mut events = Vec::new();
+        for path in paths {
+            let (event, changed) = self.take(&path);
+            listed |= changed;
+            if let Some(event) = event {
+                told.insert(path);
+                events.push(event);
+            }
+        }
+        if listed {
+            let relinked = self.relink();
+            let relinked = relinked.difference(&told).cloned();
+            events.extend(relinked.map(|path| Event::NoteChanged { path }));
+        }
+        events
+    }
+
+    /// Reads the file at `path` again into the files and the notes: what happened to the note
+    /// there, and whether the set of files changed. A note read again has its links led by the
+    /// resolver as it is, so a change to the set of files needs `relink` after.
+    fn take(&mut self, path: &RelPath) -> (Option<Event>, bool) {
+        let (listed, new) = match found(&self.root, path) {
+            Found::Nothing => (self.files.remove(path), None),
+            Found::File => (self.files.insert(path.clone()), None),
+            Found::Note(text) => {
+                let note = parse::note(path, &text, &self.settings);
+                (self.files.insert(path.clone()), Some(note))
+            }
+        };
+        let old = self.notes.get(path).map(|note| note.rev.clone());
+        let path = path.clone();
+        let event = match (old, new) {
+            (Some(old), Some(new)) if old == new.rev => None,
+            (old, Some(mut new)) => {
+                for link in &mut new.links {
+                    link.resolved = self.resolver.resolve(&path, &link.target);
+                }
+                self.notes.insert(path.clone(), new);
+                Some(match old {
+                    Some(_) => Event::NoteChanged { path },
+                    None => Event::NoteAdded { path },
+                })
+            }
+            (Some(_), None) => {
+                self.notes.remove(&path);
+                Some(Event::NoteRemoved { path })
+            }
+            (None, None) => None,
+        };
+        (event, listed)
+    }
+
+    /// Makes the resolver again over the files as they are now and leads every link with it:
+    /// the notes whose links lead elsewhere than before.
+    fn relink(&mut self) -> BTreeSet<RelPath> {
+        self.resolver = Resolver::new(&self.files);
+        let mut relinked = BTreeSet::new();
+        for (path, note) in &mut self.notes {
+            for link in &mut note.links {
+                let to = self.resolver.resolve(path, &link.target);
+                if link.resolved != to {
+                    link.resolved = to;
+                    relinked.insert(path.clone());
+                }
+            }
+        }
+        relinked
+    }
+}
+
+/// What the scan finds at a workspace path.
+enum Found {
+    /// Nothing, a folder, a symlink or something reached through one, or something skipped.
+    Nothing,
+    /// A file a link can lead to that isn't a note: an attachment, or a `.md` file that isn't
+    /// UTF-8.
+    File,
+    /// A note's text.
+    Note(String),
+}
+
+fn found(root: &Path, path: &RelPath) -> Found {
+    let abs = path.to_fs(root);
+    let is_file = fs::symlink_metadata(&abs).is_ok_and(|meta| meta.is_file());
+    let is_link = |at: &Path| fs::symlink_metadata(at).is_ok_and(|meta| meta.is_symlink());
+    let mut folders = abs.ancestors().skip(1).take_while(|at| *at != root);
+    if !is_file || path.as_str().split('/').any(skipped) || folders.any(is_link) {
+        return Found::Nothing;
+    }
+    if path.extension() != Some("md") {
+        return Found::File;
+    }
+    match fs::read(&abs).map(String::from_utf8) {
+        Ok(Ok(text)) => Found::Note(text),
+        _ => Found::File,
+    }
+}
+
+/// Hidden files and folders (`.obsidian`, `.git`, `.trash`) and `node_modules` are not in the
+/// workspace.
+fn skipped(name: &str) -> bool {
+    name.starts_with('.') || name == "node_modules"
+}
+
+/// The files at or under `start`, by their workspace paths. Goes into no symlink and no
+/// skipped folder.
+fn walk(root: &Path, start: &Path) -> Vec<RelPath> {
+    let walk = WalkDir::new(start)
+        .follow_links(false)
+        .follow_root_links(false);
+    let walk = walk.into_iter().filter_entry(|entry| {
+        entry.path() == root
+            || entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| !skipped(name))
+    });
+    let files = walk
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file());
+    files
+        .filter_map(|entry| RelPath::from_fs(root, entry.path()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rel(path: &str) -> RelPath {
+        RelPath::new(path).unwrap()
+    }
+
+    /// Each link in the note at `path`, by target, with the file it leads to.
+    fn leads(workspace: &Workspace, path: &str) -> Vec<(String, Option<String>)> {
+        let note = workspace.note(&rel(path)).unwrap();
+        let links = note
+            .links
+            .iter()
+            .map(|l| (l.target.clone(), l.resolved.as_ref().map(|r| r.to_string())));
+        let mut links: Vec<_> = links.collect();
+        links.sort();
+        links
+    }
+
+    fn linking(workspace: &Workspace, to: &str) -> Vec<String> {
+        workspace
+            .backlinks(&rel(to))
+            .into_iter()
+            .map(|(from, _)| from.to_string())
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "needs parse"]
+    fn reads_the_files_resolves_links_and_follows_changes() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../target/tmp-tests/workspace-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let write = |path: &str, bytes: &[u8]| {
+            let at = dir.join(path);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, bytes).unwrap();
+        };
+        write("a.md", b"See [[b]], ![[pic.png]] and [[c]].\n");
+        write("sub/b.md", b"# B\n");
+        write("pic.png", b"");
+        write("bad.md", &[0xff, 0xfe]);
+        write(".trash/old.md", b"[[b]]\n");
+        write("node_modules/pkg/readme.md", b"[[b]]\n");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.join("a.md"), dir.join("link.md")).unwrap();
+
+        let mut ws = Workspace::open(&dir).unwrap();
+        let notes: Vec<String> = ws.notes().map(|note| note.path.to_string()).collect();
+        assert_eq!(notes, ["a.md", "sub/b.md"]);
+        let files: Vec<&str> = ws.files().map(RelPath::as_str).collect();
+        assert_eq!(files, ["a.md", "bad.md", "pic.png", "sub/b.md"]);
+        let to = |path: &str| Some(path.to_string());
+        let links = |b: &str, c: Option<String>| {
+            vec![
+                ("b".into(), to(b)),
+                ("c".into(), c),
+                ("pic.png".into(), to("pic.png")),
+            ]
+        };
+        assert_eq!(leads(&ws, "a.md"), links("sub/b.md", None));
+        assert_eq!(linking(&ws, "sub/b.md"), ["a.md"]);
+
+        let added = |path: &str| Event::NoteAdded { path: rel(path) };
+        let changed = |path: &str| Event::NoteChanged { path: rel(path) };
+        let removed = |path: &str| Event::NoteRemoved { path: rel(path) };
+        let news = |path: &str| News::Path(rel(path));
+
+        write("c.md", b"# C\n");
+        assert_eq!(ws.heard(news("c.md")), [added("c.md"), changed("a.md")]);
+        assert_eq!(leads(&ws, "a.md"), links("sub/b.md", to("c.md")));
+
+        write("sub/b.md", b"# B\n");
+        assert_eq!(
+            ws.heard(news("sub/b.md")),
+            Vec::<Event>::new(),
+            "the same bytes"
+        );
+
+        fs::rename(dir.join("sub"), dir.join("moved")).unwrap();
+        assert_eq!(
+            ws.heard(news("sub")),
+            [removed("sub/b.md"), changed("a.md")]
+        );
+        assert_eq!(
+            ws.heard(news("moved")),
+            [added("moved/b.md"), changed("a.md")]
+        );
+        assert_eq!(linking(&ws, "moved/b.md"), ["a.md"]);
+
+        fs::remove_file(dir.join("c.md")).unwrap();
+        assert_eq!(ws.heard(news("c.md")), [removed("c.md"), changed("a.md")]);
+        assert_eq!(leads(&ws, "a.md"), links("moved/b.md", None));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
