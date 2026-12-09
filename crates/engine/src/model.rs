@@ -41,7 +41,9 @@ impl RelPath {
     }
 
     pub fn to_fs(&self, root: &Path) -> PathBuf {
-        self.0.split('/').fold(root.to_path_buf(), |p, part| p.join(part))
+        self.0
+            .split('/')
+            .fold(root.to_path_buf(), |p, part| p.join(part))
     }
 
     pub fn as_str(&self) -> &str {
@@ -257,7 +259,12 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        let s = |symbol, name: &str, next, done| Status { symbol, name: name.into(), next, done };
+        let s = |symbol, name: &str, next, done| Status {
+            symbol,
+            name: name.into(),
+            next,
+            done,
+        };
         Settings {
             statuses: vec![
                 s(' ', "Todo", 'x', false),
@@ -307,10 +314,15 @@ pub struct Query {
 pub enum Change {
     /// Move a task's status to its `next`.
     Toggle,
-    SetStatus { symbol: char },
+    SetStatus {
+        symbol: char,
+    },
     /// `None` removes the field. A Tasks emoji field is written as its emoji, any other as
     /// `[name:: value]`.
-    SetField { name: String, value: Option<String> },
+    SetField {
+        name: String,
+        value: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -333,14 +345,24 @@ pub struct EditResult {
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum EditError {
     /// No such note, or no such item in it.
-    NotFound { what: String },
+    NotFound {
+        what: String,
+    },
     /// The item or the file changed since it was read. Nothing was written.
-    Changed { what: String },
+    Changed {
+        what: String,
+    },
     /// The change can't be made to this item (not a task, a recurring task, an unknown status...).
-    Refused { why: String },
+    Refused {
+        why: String,
+    },
     /// Read back after writing, the file didn't hold what was meant. The file is as written.
-    ReadBack { why: String },
-    Io { why: String },
+    ReadBack {
+        why: String,
+    },
+    Io {
+        why: String,
+    },
 }
 
 impl fmt::Display for EditError {
@@ -361,9 +383,15 @@ impl std::error::Error for EditError {}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "kebab-case")]
 pub enum Event {
-    NoteAdded { path: RelPath },
-    NoteChanged { path: RelPath },
-    NoteRemoved { path: RelPath },
+    NoteAdded {
+        path: RelPath,
+    },
+    NoteChanged {
+        path: RelPath,
+    },
+    NoteRemoved {
+        path: RelPath,
+    },
     /// Settings or many files changed: read everything again.
     Rescanned,
 }
