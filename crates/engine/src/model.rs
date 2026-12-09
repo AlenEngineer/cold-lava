@@ -253,7 +253,8 @@ pub struct Settings {
     pub statuses: Vec<Status>,
     /// The Tasks plugin's global filter: a checkbox item is a task only when its text holds it.
     pub global_filter: Option<String>,
-    /// Write `✅ YYYY-MM-DD` when a toggle completes a task, and take it out when it reopens.
+    /// Write `✅ YYYY-MM-DD` when a toggle completes a task. Reopening always takes it out, as
+    /// the Tasks plugin does.
     pub done_date: bool,
 }
 
@@ -356,7 +357,7 @@ pub enum EditError {
     Refused {
         why: String,
     },
-    /// Read back after writing, the file didn't hold what was meant. The file is as written.
+    /// Read back before writing, the new text didn't hold what was meant. Nothing was written.
     ReadBack {
         why: String,
     },
