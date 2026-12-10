@@ -1,6 +1,7 @@
 // Notes: every note, found by its title, path, aliases, tags and words, and the note picked,
 // shown as a page to read.
 
+import { menu, rewriting } from "../actions.js";
 import * as api from "../api.js";
 import { S, back, emptyWorkspace, external, keep, openNote, openPath, paintSel, queryTag, refresh, select } from "../app.js";
 import { emptyState, fold, h, hints, icon, kbd, mono, plural, viewHead } from "../dom.js";
@@ -209,8 +210,9 @@ function page({ note, backlinks, rendered }) {
 const BLOCK = /^(BLOCKQUOTE|DETAILS|DIV|DL|FIGURE|H[1-6]|HR|OL|P|PRE|TABLE|UL)$/;
 
 /**
- * The note as the engine wrote it for reading (render.rs), made live: a task's checkbox ticks it
- * as a row's does, and its links, tags and images work as they do everywhere else.
+ * The note as the engine wrote it for reading (render.rs), made live: a task's checkbox ticks it,
+ * its words are edited in its line and its menu opens on it as a row's are, and its links, tags
+ * and images work as they do everywhere else.
  */
 function article(items, rendered) {
   if (!rendered?.html.trim()) return quiet("Nothing is written in this note.");
@@ -219,17 +221,20 @@ function article(items, rendered) {
   parsed.innerHTML = rendered.html;
   const page = h("article", { class: "page" }, parsed.content);
   const byId = new Map(items.map((item) => [item.id, item]));
+  for (const box of page.querySelectorAll("input")) box.disabled = true;
   for (const box of page.querySelectorAll("input[data-item]")) {
     const task = byId.get(box.dataset.item);
     const li = box.closest("li");
     if (task?.kind !== "task" || li?.dataset.item !== task.id) continue;
     ownLine(li);
-    box.replaceWith(checkbox(task));
+    const check = checkbox(task);
+    box.replaceWith(check);
+    const editing = rewriting(task);
+    if (editing) li.querySelector(":scope > .own").replaceChildren(check, ...editing);
     li.classList.add("task");
     li.classList.toggle("done", Boolean(task.done));
     Object.assign(li.dataset, { key: task.id, path: task.path });
   }
-  for (const box of page.querySelectorAll("input")) box.disabled = true;
   for (const a of page.querySelectorAll("a")) linked(a);
   for (const img of page.querySelectorAll("img[data-path]")) show(img);
   for (const img of page.querySelectorAll("img:not([data-path])")) img.replaceWith(img.alt);
@@ -239,6 +244,10 @@ function article(items, rendered) {
     wide.append(table);
   }
   page.addEventListener("click", clicked);
+  page.addEventListener("contextmenu", (e) => {
+    const line = e.target.closest("li[data-key] > .own");
+    if (line) menu(e, byId.get(line.parentElement.dataset.key));
+  });
   page.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || !e.target.closest("a")) return;
     e.stopPropagation();

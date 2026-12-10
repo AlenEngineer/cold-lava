@@ -389,6 +389,7 @@ button.chip:hover { background: var(--sel); color: var(--text); }
 .page .task.done > .own a { color: inherit; }
 .page .task.flash > .own { animation: flash 1.2s ease; animation-delay: inherit; }
 .page .task.shake > .own { animation: shake 320ms ease; }
+.page .task > .own > .input.rewrite { margin-left: 0; width: 100%; }
 
 /* ---------- query ---------- */
 .query { padding: 14px 28px 80px; }
