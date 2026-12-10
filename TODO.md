@@ -1,0 +1,90 @@
+# Later
+
+Ideas worth doing, not now. Nothing here is a go: the operator picks what gets built (see the
+working agreement in CLAUDE.md). Taste goes in `.lode.toml` with a sensible default; judgments
+live in the engine so every client agrees.
+
+## First: use what's built
+
+Rounds 3 and 4 are on `dev` and unused. Use them for a while, merge to `main`, then pick the
+next thing from what got in the way.
+
+## The weekly review (the next client)
+
+One screen, weekly or on demand, each item with its action inline (plan it, re-date it, break
+it down, cancel it), one key each, undoable.
+
+- **Drift.** Tasks whose dates keep moving, inbox tasks older than a week, projects with
+  nothing ticked in two weeks.
+- **Effort by area.** Completed tasks grouped by area: the folder by default, a frontmatter
+  `type:` or tag when set.
+- **Quiet notes, told apart.** Cemented (quiet, still linked from active notes), dormant (quiet,
+  nothing links to it), maybe outdated (what it depends on changed since).
+- **Outdated propagates.** If A links to B and B changed after A did, A may be outdated, and
+  doubt keeps spreading, weaker at each step. Age alone means nothing.
+
+## The four judgments it needs
+
+Each is checked against the vault's own history before it ships: replay the log and measure
+whether it predicted what the person did next. That replay also sets the defaults.
+
+1. **Survival analysis (Kaplan–Meier) on task lifetimes, for drift.** "A task open after 3
+   weeks has an 8% chance of being done here." Reschedules feed the hazard rate.
+2. **Community detection (Louvain/Leiden) on links and shared tags, for areas.** The areas
+   notes actually form, offered beside folders.
+3. **PageRank and HITS on the link graph, for cemented vs dormant.** Authorities that are rarely
+   edited but well referenced are cemented. Combine with each note's edit rate under a
+   Gamma-Poisson prior, so thin evidence stays quiet.
+4. **Doubt propagation, for outdated.** `d = (I − αW)⁻¹ s`: `s` is how much each note changed
+   since its dependents last did, `W` how much each note depends on each other one (embeds over
+   links, the linked section over the whole note, divided by how many notes it links to), `α`
+   how far doubt travels. Fit `α` from the history: when B changed, which notes got edited next.
+   Default 0.5 until there's history. How many flags a review shows is taste: config, default 5.
+
+Small data needs priors: a personal vault has few events per note, and a judgment speaks only
+when the evidence is there.
+
+## Groundwork those need
+
+- **Richer history, soon.** History not recorded is lost. Each change should carry how big it
+  was and which sections it touched, and links added or removed should be moments of their own.
+  Git-tracked vaults can rebuild some of it from diffs; nothing else can.
+- **The link graph as engine data,** whole, in one call. The Map reads it note by note today.
+- **Judgments out of the app.** The recency bands and the three-month quiet line live in
+  `crates/app/ui/activity.js`; they belong in the engine.
+- **One module per judgment,** reading the same facts, instead of growing `history.rs`.
+
+## The rest of the menu
+
+For when a client asks for them.
+
+- Betweenness centrality: notes that bridge two areas.
+- Link prediction (Adamic–Adar) plus TF-IDF/BM25 similarity: related but unlinked notes.
+- MinHash: near-duplicate notes.
+- Beta-Binomial completion rate by weekday: "you planned 12, you usually finish 4 to 7".
+- Change-point detection: a note or area that was active and stopped.
+- EWMA per area: where attention shifted over months.
+
+## Rules
+
+Automations kept as a note (`Rules.md`), plain lines, every write through the engine with a
+first-run preview and undo. After the review works: a wrong rule writes for the person.
+
+- When every subtask is done, tick the parent.
+- Inbox tasks older than 7 days go to the review.
+- Ticking a task in a #project note logs it in the project's log.
+- Every Monday, add the weekly checklist.
+
+## Open decisions from earlier rounds
+
+- **amane bar.** Open the exact note a task is in (lode-app needs a note argument and to reuse
+  its window). A `lode` command that names the last workspace, instead of the bar reading the
+  app's own file. Whether quick add dates new tasks today, so they show under Today. Clear the
+  bar's Undo line when its tab closes.
+- **History.** Edits made while lode was closed count as changes but log no tasks; the scan
+  could log done tasks from their ✅ dates. A rename seen in two watcher bursts logs a remove
+  and a create, and the next restart doesn't repair it.
+- **Tasks compatibility.** lode refuses to tick a task with an unknown status like `[?]`, which
+  Tasks ticks to `x`. Several fields written in one edit land in the order sent, not Tasks' order.
+- **Picker.** `[next::]` stays on the line when the times change.
+- **Map.** One call per note on first load; at 10k notes it needs the scale test's answer.
