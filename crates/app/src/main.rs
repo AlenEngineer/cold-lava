@@ -6,8 +6,8 @@ mod live;
 
 use live::{Live, Opened, folder_name};
 use lode_engine::{
-    EditError, EditRequest, EditResult, Hit, Item, Link, Note, Query, RelPath, Summary, Workspace,
-    search_key,
+    CreateRequest, EditError, EditRequest, EditResult, Hit, Item, Link, Note, Query, RelPath,
+    Summary, Undo, Workspace, search_key,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
@@ -29,6 +29,8 @@ fn main() {
             note,
             query,
             edit,
+            create,
+            undo,
             open_in_obsidian,
             open_in_editor,
         ])
@@ -111,6 +113,19 @@ async fn query(live: State<'_, Live>, q: Query) -> Result<Vec<Item>, String> {
 #[tauri::command]
 async fn edit(live: State<'_, Live>, req: EditRequest) -> Result<EditResult, EditError> {
     live.with(|ws| lode_engine::edit::apply(ws, &req))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+#[tauri::command]
+async fn create(live: State<'_, Live>, req: CreateRequest) -> Result<EditResult, EditError> {
+    live.with(|ws| lode_engine::edit::create(ws, &req))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+/// Puts back what an earlier `edit` or `create` wrote, from its `EditResult::undo`.
+#[tauri::command]
+async fn undo(live: State<'_, Live>, undo: Undo) -> Result<(), EditError> {
+    live.with(|ws| lode_engine::edit::undo(ws, &undo))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
