@@ -57,7 +57,8 @@ when the evidence is there.
 - **Richer history, soon.** History not recorded is lost. Each change should carry how big it
   was and which sections it touched, and links added or removed should be moments of their own.
   Git-tracked vaults can rebuild some of it from diffs; nothing else can.
-- **The link graph as engine data,** whole, in one call. The Map reads it note by note today.
+- **The link graph as engine data.** `Workspace::links` and `lode links` give every note's
+  links in one call (from the scale test); the judgments should read the graph from there.
 - **Judgments out of the app.** The recency bands and the three-month quiet line live in
   `crates/app/ui/activity.js`; they belong in the engine.
 - **One module per judgment,** reading the same facts, instead of growing `history.rs`.
@@ -95,4 +96,14 @@ first-run preview and undo. After the review works: a wrong rule writes for the 
 - **Tasks compatibility.** lode refuses to tick a task with an unknown status like `[?]`, which
   Tasks ticks to `x`. Several fields written in one edit land in the order sent, not Tasks' order.
 - **Picker.** `[next::]` stays on the line when the times change.
-- **Map.** One call per note on first load; at 10k notes it needs the scale test's answer.
+- **Scale (10k notes).** Open, queries, search, edits and the watcher meet their budgets. Still
+  over: the History view's engine time (0.5 to 0.7 s; keep the replayed history and update it,
+  instead of replaying each call), the Notes list (0.59 s; a cap or a virtual list, a product
+  call), and each refresh reloading all open tasks, started tasks and headings (14 MB). Are the
+  Map's 2,000 latest-touched notes and the 200-row group cap the right numbers? The app, the CLI
+  and the harness each build the notes list their own way; that belongs in the engine.
+- **Outside references (asked 2026-12-10, not decided).** A link that resolves to something
+  outside the vault: a path, a file and line in a repo that follows the code, a commit, branch,
+  issue or PR with its state. From that: tick-on-merge suggestions, effort per project from
+  commits, notes linked to changed code as maybe outdated, code `TODO:` comments as items.
+  Waiting on a week of keeping project tasks in the vault.

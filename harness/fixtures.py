@@ -358,7 +358,8 @@ def main():
     for made in ("example-workspace", "empty"):
         shutil.rmtree(WS / made, ignore_errors=True)
     ex = WS / "example-workspace"
-    shutil.copytree(REPO / "example-workspace", ex)
+    # Only the tracked notes: lode run on the repo's copy leaves this machine's .lode/ there.
+    shutil.copytree(REPO / "example-workspace", ex, ignore=shutil.ignore_patterns(".lode"))
     (ex / ".lode.toml").write_text('inbox = "Inbox.md"\n')
     (WS / "empty").mkdir()
     (ex / "Inbox/Field Season.md").write_text(FIELD_SEASON)
