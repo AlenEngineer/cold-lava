@@ -3,11 +3,11 @@
 
 use crate::fields;
 use crate::model::{
-    At, Change, CreateRequest, EditError, EditRequest, EditResult, FileBefore, Item, ItemId,
+    self, At, Change, CreateRequest, EditError, EditRequest, EditResult, FileBefore, Item, ItemId,
     ItemKind, Note, Place, RelPath, Rev, Settings, Status, StatusKind, Undo,
 };
 use crate::parse::{self, Layout};
-use crate::recur::Recurrence;
+use crate::recur::{Occurrence, Recurrence};
 use crate::workspace::Workspace;
 use crate::write::{self, WriteError};
 use chrono::NaiveDate;
@@ -486,11 +486,14 @@ enum Mark {
     Field(String, Option<String>),
 }
 
-/// What a mark does to an item: the status it moves to, then the fields it writes (`Some`) or
-/// takes out (`None`), in order, and the next occurrence of a recurring task it completes.
+/// Fields to write (`Some`) or take out (`None`), in order.
+type Fields = Vec<(String, Option<String>)>;
+
+/// What a mark does to an item: the status it moves to, then the fields it changes, and the next
+/// occurrence of a recurring task it completes.
 struct Plan {
     status: Option<char>,
-    fields: Vec<(String, Option<String>)>,
+    fields: Fields,
     next: Option<Next>,
 }
 
@@ -498,12 +501,18 @@ struct Plan {
 /// the task's.
 struct Next {
     status: char,
-    fields: Vec<(String, Option<String>)>,
+    fields: Fields,
 }
 
 /// The fields a recurring task writes its rule in. `repeat` is how the Tasks plugin's Dataview
 /// format writes it.
 const RECURRING: [&str; 2] = ["recurrence", "repeat"];
+
+/// The rule a recurring task's field holds, refused when lode can't follow it.
+fn recurrence(rule: &str) -> Result<Recurrence, EditError> {
+    Recurrence::parse(rule)
+        .map_err(|why| refused(format!("lode can't follow the recurrence {rule:?}: {why}")))
+}
 
 fn plan(item: &Item, mark: &Mark, settings: &Settings, today: &str) -> Result<Plan, EditError> {
     let symbol = match mark {
@@ -533,10 +542,12 @@ fn plan(item: &Item, mark: &Mark, settings: &Settings, today: &str) -> Result<Pl
     }
     // Only becoming done writes the next occurrence, as in the Tasks plugin: not a cancel.
     let completes = to.kind == StatusKind::Done && from.is_none_or(|s| s.kind != StatusKind::Done);
-    let next = match RECURRING.iter().find_map(|k| item.fields.get(*k)) {
-        Some(rule) if completes => Some(next(item, rule, to, settings, today)?),
-        _ => None,
-    };
+    let mut next = None;
+    if completes && let Some(rule) = RECURRING.iter().find_map(|k| item.fields.get(*k)) {
+        let (done, upcoming) = recurs(item, rule, to, settings, today)?;
+        fields.extend(done);
+        next = upcoming;
+    }
     Ok(Plan {
         status: Some(symbol),
         fields,
@@ -544,30 +555,47 @@ fn plan(item: &Item, mark: &Mark, settings: &Settings, today: &str) -> Result<Pl
     })
 }
 
-/// The next occurrence of `item`, which becomes `done` on `today`: its dates moved as its rule
-/// says, in a status of kind todo, without the day it was done, cancelled or made (the Tasks
-/// plugin writes that day only when set to).
-fn next(
+/// What completing recurring `item` on `today` writes besides its status and done date: the
+/// fields its line changes, and its next occurrence, none after its last. With several times a
+/// day, the done line keeps the time it was done at, and the next occurrence is the next time,
+/// which `[next:: …]` names unless it is the first. The next occurrence's dates move as its rule
+/// says, its status is of kind todo, and it has none of the days it was done, cancelled or made
+/// (the Tasks plugin writes that day only when set to).
+fn recurs(
     item: &Item,
     rule: &str,
     done: &Status,
     settings: &Settings,
     today: &str,
-) -> Result<Next, EditError> {
-    let recurrence = Recurrence::parse(rule).ok_or_else(|| {
-        refused(format!(
-            "lode can't follow the recurrence {rule:?} yet: it follows every N days, weeks, months or years and every weekday, each with or without \"when done\""
-        ))
-    })?;
-    let day = NaiveDate::parse_from_str(today, "%Y-%m-%d")
-        .map_err(|_| refused(format!("today, {today:?}, isn't a day")))?;
-    let dates = recurrence
-        .next(&item.fields, day)
-        .map_err(|why| refused(format!("the task recurs, but {why}")))?;
-    let dates = dates.into_iter().map(|(name, day)| {
+) -> Result<(Fields, Option<Next>), EditError> {
+    let rule = recurrence(rule)?;
+    let day = |what: &str, value: &str| {
+        NaiveDate::parse_from_str(value, "%Y-%m-%d")
+            .map_err(|_| refused(format!("{what}, {value:?}, isn't a day")))
+    };
+    let until = item.fields.get(fields::UNTIL);
+    let until = until.map(|u| day("its until", u)).transpose()?;
+    let times = &item.times;
+    let slot = (item.slot.as_ref()).and_then(|s| times.iter().position(|t| t == s));
+    let recurring = |why| refused(format!("the task recurs, but {why}"));
+    let now = Occurrence::of(&item.fields, slot.unwrap_or(0)).map_err(recurring)?;
+    let next = now.next(&rule, times.len(), until, day("today", today)?);
+    let next = next.map_err(recurring)?;
+    let several = times.len() > 1;
+    let mut line = Vec::new();
+    if several {
+        line.push((fields::TIME.into(), Some(times[now.slot].to_string())));
+        line.push((fields::NEXT.into(), None));
+    }
+    let Some(next) = next else {
+        return Ok((line, None));
+    };
+    let dates = next.dates.iter().map(|(name, day)| {
         let day = day.format("%Y-%m-%d").to_string();
         (name.to_string(), Some(day))
     });
+    let at = (next.slot > 0).then(|| times[next.slot].to_string());
+    let at = several.then(|| (fields::NEXT.to_string(), at));
     let undated = ["done", "cancelled", "created"].map(|name| (name.to_string(), None));
     let todo = settings
         .status(done.next)
@@ -578,10 +606,11 @@ fn next(
             .iter()
             .find(|s| s.kind == StatusKind::Todo)
     });
-    Ok(Next {
+    let next = Next {
         status: todo.map_or(' ', |s| s.symbol),
-        fields: dates.chain(undated).collect(),
-    })
+        fields: dates.chain(at).chain(undated).collect(),
+    };
+    Ok((line, Some(next)))
 }
 
 /// A mark on item `i`: its lines rewritten in place, and a recurring task's next occurrence
@@ -1014,18 +1043,28 @@ fn first_line(text: &str) -> &str {
 }
 
 /// Set where the item already writes the field, else added at the end of its first line,
-/// before a block id that ends it. `None` takes it out.
+/// before a block id that ends it. A Dataview field is added before the Tasks emoji there,
+/// which the Tasks plugin reads only at the end of a line. `None` takes it out.
 fn with_field(text: &str, name: &str, value: Option<&str>) -> Result<String, EditError> {
     let form = Form::of(name);
     if let Some(v) = value {
         form.check(name, v)?;
+        if RECURRING.contains(&name) {
+            recurrence(v)?;
+        }
     }
     let (range, with) = match (form.find(text, name).as_slice(), value) {
         ([], None) => return Ok(text.to_string()),
         ([], Some(v)) => {
             let line = first_line(text).trim_end_matches([' ', '\t']);
             let at = BLOCK_ID.find(line).map_or(line.len(), |m| m.start());
-            (at..at, format!(" {}", form.written(name, v)))
+            let field = form.written(name, v);
+            match parse::EMOJI.find(&line[..at]) {
+                Some(emoji) if matches!(form, Form::Inline) => {
+                    (emoji.start()..emoji.start(), format!("{field} "))
+                }
+                _ => (at..at, format!(" {field}")),
+            }
         }
         ([found], Some(v)) => (found.value.clone(), form.in_place(found, v)),
         ([found], None) => (cut(text, found.whole.clone()), String::new()),
@@ -1095,6 +1134,17 @@ impl Form {
             {
                 format!(
                     "{name:?} can't name a field, which holds no brackets, colons or line breaks"
+                )
+            }
+            Form::Inline if name == fields::UNTIL && !DATE.is_match(value) => {
+                "until is a date, YYYY-MM-DD".into()
+            }
+            Form::Inline
+                if [fields::TIME, fields::NEXT].contains(&name)
+                    && model::Slot::list(value).is_none() =>
+            {
+                format!(
+                    "{name} is a time of day like 09:00, a span like 09:00-10:15, or several between commas"
                 )
             }
             _ => return Ok(()),
@@ -1251,7 +1301,7 @@ fn refused(why: impl Into<String>) -> EditError {
 
 /// The local date, as the person ticking the task sees it.
 /// `LODE_TODAY` (YYYY-MM-DD) stands in for the clock, so a script or a test sees one day.
-pub(crate) fn today() -> String {
+pub fn today() -> String {
     let set = std::env::var("LODE_TODAY").ok();
     if let Some(day) = set.filter(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()) {
         return day;
@@ -1279,6 +1329,7 @@ mod tests {
             state: None,
             day: None,
             times: vec![],
+            slot: None,
             blocked: false,
             fields: fields
                 .iter()
@@ -1380,17 +1431,29 @@ mod tests {
             edited(&high, &any, set("priority", Some("low"))).unwrap(),
             "- [ ] Call Ana #home 🔽 ^call\n"
         );
+
+        let dated = "- [ ] Call Ana 🔁 every week 📅 2026-12-10 ^call\n";
+        let at = edited(dated, &any, set("time", Some("09:00-09:30"))).unwrap();
+        assert_eq!(
+            at, "- [ ] Call Ana [time:: 09:00-09:30] 🔁 every week 📅 2026-12-10 ^call\n",
+            "before the Tasks emoji, which the Tasks plugin reads only at the end of a line"
+        );
     }
 
     #[test]
     fn what_lode_cant_do_right_is_refused() {
-        let recurring = task(' ', &[("recurrence", "every week on Monday")]);
+        let recurring = task(' ', &[("recurrence", "every 6 hours")]);
         let water = edited(
-            "- [ ] Water 🔁 every week on Monday\n",
+            "- [ ] Water 🔁 every 6 hours\n",
             &recurring,
             Mark::Status('x'),
         );
         assert!(matches!(water, Err(EditError::Refused { .. })), "{water:?}");
+        let at = edited("- [ ] a\n", &task(' ', &[]), set("time", Some("9am")));
+        assert!(matches!(at, Err(EditError::Refused { .. })), "{at:?}");
+        let till = set("recurrence", Some("every day until 2027-01-01"));
+        let till = edited("- [ ] a\n", &task(' ', &[]), till);
+        assert!(matches!(till, Err(EditError::Refused { .. })), "{till:?}");
         let unknown = edited("- [ ] Odd\n", &task(' ', &[]), Mark::Status('?'));
         assert!(
             matches!(unknown, Err(EditError::Refused { .. })),
@@ -1605,5 +1668,53 @@ mod tests {
             (next.status, next.fields["due"].as_str()),
             (Some(' '), "2026-12-17")
         );
+    }
+
+    #[test]
+    fn a_task_twice_a_day_is_done_at_each_time_until_its_last_day() {
+        let fields = "[until:: 2026-12-10] 🔁 every day ⏳";
+        let pills = format!("- [ ] Take the pills [time:: 09:00, 21:00] {fields} 2026-12-09\n");
+        let mut ws = workspace("edit-twice", &[("n.md", pills.as_str())]);
+        let tick = |ws: &mut Workspace| {
+            let open = item(ws, "n.md", "Take the pills");
+            apply(ws, &change(&open, Change::Toggle)).unwrap()
+        };
+        let at = |r: &EditResult| r.created.as_ref().and_then(|c| c.slot.clone());
+        let done = |time: &str| {
+            let today = today();
+            format!("- [x] Take the pills [time:: {time}] {fields} 2026-12-09 ✅ {today}\n")
+        };
+
+        let morning = tick(&mut ws);
+        assert_eq!(
+            text(&ws, "n.md"),
+            format!(
+                "- [ ] Take the pills [time:: 09:00, 21:00] [until:: 2026-12-10] [next:: 21:00] 🔁 every day ⏳ 2026-12-09\n{}",
+                done("09:00")
+            )
+        );
+        let evening = tick(&mut ws);
+        assert_eq!(
+            text(&ws, "n.md"),
+            format!(
+                "- [ ] Take the pills [time:: 09:00, 21:00] {fields} 2026-12-10\n{}{}",
+                done("21:00"),
+                done("09:00")
+            )
+        );
+        let slots = model::Slot::list("21:00, 09:00").unwrap();
+        assert_eq!(
+            (at(&morning), at(&evening)),
+            (Some(slots[0].clone()), Some(slots[1].clone()))
+        );
+
+        tick(&mut ws);
+        let before = text(&ws, "n.md");
+        let last = tick(&mut ws);
+        assert_eq!(last.created, None, "the 11th is past its last day");
+        let note = ws.note(&rel("n.md")).unwrap();
+        assert!(note.items.iter().all(|i| i.done == Some(true)));
+        undo(&mut ws, &last.undo).unwrap();
+        assert_eq!(text(&ws, "n.md"), before);
     }
 }

@@ -5,7 +5,7 @@
 //! and the item is keyed.
 
 use crate::fields;
-use crate::model::{Item, ItemId, ItemKind, Link, LinkForm, Note, RelPath, Rev, Settings};
+use crate::model::{Item, ItemId, ItemKind, Link, LinkForm, Note, RelPath, Rev, Settings, Slot};
 use crate::render::image_type;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use regex::{Captures, Regex};
@@ -713,6 +713,10 @@ fn items(
         });
         let parent = f.parent.map(|p| items[p].id.clone());
         let section = f.section.map(|s| items[s].id.clone());
+        let (times, slot) = times(
+            parts.fields.get(fields::TIME),
+            parts.fields.get(fields::NEXT),
+        );
         items.push(Item {
             id,
             rev: Rev::of(lines.text(f.line..end_line).as_bytes()),
@@ -732,7 +736,8 @@ fn items(
                     .or(parts.fields.get("due"))
                     .cloned(),
             ),
-            times: Vec::new(),
+            times,
+            slot,
             blocked: false,
             fields: parts.fields,
             tags: f.tags,
@@ -744,6 +749,17 @@ fn items(
         paths.push(heading_path);
     }
     (items, layout)
+}
+
+/// The times a `[time:: …]` value writes, none when it doesn't hold times of day, and the one
+/// the item is at: the one its `[next:: …]` names, else the first.
+fn times(time: Option<&String>, next: Option<&String>) -> (Vec<Slot>, Option<Slot>) {
+    let times = time.and_then(|v| Slot::list(v)).unwrap_or_default();
+    let slot = match next.and_then(|v| Slot::list(v)).as_deref() {
+        Some([next]) if times.contains(next) => Some(next.clone()),
+        _ => times.first().cloned(),
+    };
+    (times, slot)
 }
 
 /// What an item's words hold: the checkbox, the block id and the fields taken out, the rest
@@ -833,7 +849,8 @@ static CHECKBOX: LazyLock<Regex> =
 static BLOCK_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|\s)\^([A-Za-z0-9-]+)\s*$").expect("the block id pattern"));
 
-static EMOJI: LazyLock<Regex> = LazyLock::new(|| {
+/// A Tasks emoji field: a date, a rule or a priority.
+pub(crate) static EMOJI: LazyLock<Regex> = LazyLock::new(|| {
     let dated = fields::DATES
         .iter()
         .flat_map(|(_, emoji)| emoji.iter().copied());
@@ -1054,6 +1071,36 @@ mod tests {
                 (ItemKind::ListItem, None, "Doesn't")
             ]
         );
+    }
+
+    #[test]
+    fn times_of_day_are_read_from_the_time_field() {
+        let note = read(concat!(
+            "- [ ] Pills [time:: 9:00, 21:00] [next:: 21:00] 🔁 every day\n",
+            "- [ ] Meeting 📅 2026-12-10 [time:: 14:00 - 15:30]\n",
+            "- [ ] Typo [time:: 25:00]\n",
+            "- [ ] Moved [time:: 09:00] [next:: 21:00]\n",
+        ));
+        let read: Vec<_> = (note.items.iter())
+            .map(|i| {
+                let times: Vec<String> = i.times.iter().map(Slot::to_string).collect();
+                (times, i.slot.as_ref().map(Slot::to_string))
+            })
+            .collect();
+        let slots = |times: &[&str], slot: Option<&str>| {
+            let times = times.iter().map(|t| t.to_string()).collect();
+            (times, slot.map(String::from))
+        };
+        assert_eq!(
+            read,
+            [
+                slots(&["09:00", "21:00"], Some("21:00")),
+                slots(&["14:00-15:30"], Some("14:00-15:30")),
+                slots(&[], None),
+                slots(&["09:00"], Some("09:00")),
+            ]
+        );
+        assert_eq!(note.items[2].fields["time"], "25:00", "kept as written");
     }
 
     #[test]
