@@ -566,8 +566,9 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>, settings: &Settings) 
             (None, None, Some(parent)) => format!("{}\n{}", keys[parent], parts.text),
             (None, None, None) => parts.text.clone(),
         };
-        // The nth repeat of a key is `key.n`, unless another item's own key is that: then the
-        // next free one, so no two items of a note share an id.
+        // Items with one key are numbered in file order: the first gets `key`, the next ones
+        // `key.1`, `key.2` and so on. A number whose id an item above already has is skipped,
+        // so no two items of a note share an id.
         let n = repeats.entry((kind, base.clone())).or_insert(0);
         let (key, id) = loop {
             let key = if *n == 0 {
@@ -943,9 +944,10 @@ mod tests {
             "- [ ] Water the plants\n",
             "- [ ] Water the plants\n  - [ ] Fern\n",
             "- [ ] Water the plants\n  - [ ] Fern\n",
+            "- [ ] Water the plants.1\n",
         ));
         let ids: HashSet<&ItemId> = note.items.iter().map(|i| &i.id).collect();
-        assert_eq!((note.items.len(), ids.len()), (5, 5));
+        assert_eq!((note.items.len(), ids.len()), (6, 6));
     }
 
     #[test]
