@@ -1,353 +1,460 @@
-// The query: filters over every item, counts by a grouping, and the items themselves.
+// Query: items found by the conditions of the engine's `Query`, counted, and listed.
 
 import * as api from "../api.js";
-import { fill, h } from "../dom.js";
-import { PRIORITIES, count, dateWords, isoDate, monthEnd, monthName } from "../format.js";
-import { failed, itemText, noteLink, taskBox } from "../items.js";
-import { stale, titleOf, ws } from "../workspace.js";
+import { FIRST_QUERY, S, emptyWorkspace, openNote, refresh, render, select } from "../app.js";
+import { emptyState, h, hints, icon, mono, plural, toast, viewHead } from "../dom.js";
+import {
+  BUCKETS,
+  UNDATED,
+  addDays,
+  bucketOf,
+  checkbox,
+  dateCell,
+  dateOf,
+  itemText,
+  priorityIcon,
+  priorityRank,
+  statusOf,
+  titleOf,
+  today,
+  weekStart,
+} from "../items.js";
 
-const KINDS = { task: ["task", "tasks"], heading: ["heading", "headings"], listitem: ["list item", "list items"] };
-const capital = (words) => words.charAt(0).toUpperCase() + words.slice(1);
+/** The engine's `Query` from the builder's values, blank ones left out. */
+const wire = (q) =>
+  Object.fromEntries(
+    Object.entries(q)
+      .map(([k, v]) => [k, typeof v === "string" ? v.trim() : v])
+      .filter(([, v]) => v !== undefined && v !== ""),
+  );
 
-// Each filter: its name in the address, its control, and what it sets in the engine's Query.
-const FILTERS = [
-  {
-    name: "kind",
-    label: "Kind",
-    options: [["", "Any kind"], ...Object.entries(KINDS).map(([kind, [, many]]) => [kind, capital(many)])],
-    apply: (q, v) => (q.kind = v),
-  },
-  {
-    name: "done",
-    label: "Status",
-    options: [["", "Open or done"], ["false", "Open"], ["true", "Done"]],
-    apply: (q, v) => (q.done = v === "true"),
-  },
-  {
-    name: "priority",
-    label: "Priority",
-    options: [["", "Any priority"], ...Object.entries(PRIORITIES).map(([name, p]) => [name, p.label])],
-    apply: (q, v) => (q.fields = { priority: v }),
-  },
-  { name: "tag", label: "Tag", list: "query-tags", apply: (q, v) => (q.tag = v.replace(/^#/, "")) },
-  {
-    name: "in",
-    label: "In folder or note",
-    list: "query-places",
-    wide: true,
-    apply: (q, v) => (q.path = v.replace(/^\/+|\/+$/g, "")),
-  },
-  { name: "text", label: "Words", wide: true, search: true, apply: (q, v) => (q.text = v) },
-  { name: "from", label: "Due from", type: "date", apply: (q, v) => (q.due_after = v) },
-  { name: "to", label: "Due until", type: "date", apply: (q, v) => (q.due_before = v) },
-];
-
-function toQuery(params) {
-  const q = {};
-  for (const filter of FILTERS) {
-    const value = params.get(filter.name)?.trim();
-    if (value) filter.apply(q, value);
-  }
-  return q;
+export async function load() {
+  S.found = await api.query(wire(S.q));
 }
 
-const NONE = "";
+function replace(q) {
+  S.q = { ...q };
+  S.allRows = false;
+  S.sel.query = undefined;
+  refresh();
+}
 
-// Each grouping: an item's keys (an item may count in several groups), a key's name, the filters
-// that narrow the query to that group (none when the query can't say it), and the order of groups
-// when they have one of their own.
-const GROUPINGS = {
-  note: { label: "Note", keys: (item) => [item.path], name: titleOf, narrow: (key) => ({ in: key }) },
-  folder: {
-    label: "Folder",
-    keys: (item, params) => [subfolder(item.path, params.get("in")?.trim())],
-    name: (key, params) => key || (params.get("in") ? `Directly in ${params.get("in")}` : "Top level"),
-    narrow: (key) => key && { in: key },
-  },
-  tag: { label: "Tag", keys: tagKeys, name: (key) => (key ? `#${key}` : "No tag"), narrow: (key) => key && { tag: key } },
-  done: {
-    label: "Open or done",
-    keys: (item) => [item.done == null ? NONE : String(item.done)],
-    name: (key) => ({ false: "Open", true: "Done" })[key] ?? "Not a task",
-    narrow: (key) => key && { done: key },
-    order: ["false", "true", NONE],
-  },
-  kind: { label: "Kind", keys: (item) => [item.kind], name: (key) => capital(KINDS[key]?.[1] ?? key), narrow: (key) => ({ kind: key }) },
-  priority: {
-    label: "Priority",
-    keys: (item) => [item.fields?.priority ?? NONE],
-    name: (key) => PRIORITIES[key]?.label ?? (key || "No priority"),
-    narrow: (key) => key && { priority: key },
-    order: [...Object.keys(PRIORITIES), NONE],
-  },
-  month: {
-    label: "Due month",
-    keys: (item) => [isoDate(item.fields?.due)?.slice(0, 7) ?? NONE],
-    name: (key) => (key ? monthName(key) : "No due date"),
-    narrow: (key) => key && { from: `${key}-01`, to: monthEnd(key) },
-    byKey: true,
-  },
+/** Sets conditions; `undefined` or "" takes one off. */
+const set = (conditions) => replace({ ...S.q, ...conditions });
+
+const KINDS = {
+  task: { one: "task", label: "Tasks", look: "s-done" },
+  heading: { one: "heading", label: "Headings", look: "s-open" },
+  listitem: { one: "list item", label: "List items", look: "s-prog" },
 };
 
-/** The folder right under `under` (the whole workspace without it) that holds `path`. */
-function subfolder(path, under) {
-  const base = under ? `${under}/` : "";
-  if (!path.startsWith(base)) return NONE;
-  const rest = path.slice(base.length);
-  const cut = rest.indexOf("/");
-  return cut < 0 ? NONE : base + rest.slice(0, cut);
-}
+/** The split bar's look for each kind of status, in the order the bar shows them. */
+const LOOK = { todo: "s-open", "in-progress": "s-prog", done: "s-done", cancelled: "s-canc", "non-task": "s-canc" };
 
-/** The item's tags and its note's, as the tag filter matches them: `a/b` counts for `a` too. */
-function tagKeys(item) {
-  const keys = new Set();
-  for (const tag of [...(item.tags ?? []), ...(ws.notes.get(item.path)?.tags ?? [])]) {
-    const parts = tag.split("/");
-    parts.forEach((_, i) => keys.add(parts.slice(0, i + 1).join("/")));
-  }
-  return keys.size ? [...keys] : [NONE];
-}
+const SORTS = {
+  text: { word: "text", cmp: (a, b) => a.text.localeCompare(b.text, undefined, { sensitivity: "base" }) },
+  note: { word: "note", cmp: (a, b) => a.path.localeCompare(b.path) || a.line - b.line },
+  due: {
+    word: "date",
+    cmp: (a, b) => (dateOf(a)?.iso ?? "9999").localeCompare(dateOf(b)?.iso ?? "9999") || priorityRank(a) - priorityRank(b),
+  },
+  prio: { word: "priority", cmp: (a, b) => priorityRank(a) - priorityRank(b) },
+};
 
-function groupOrder(grouping, params) {
-  if (grouping.order) return ([a], [b]) => grouping.order.indexOf(a) - grouping.order.indexOf(b);
-  if (grouping.byKey) return ([a], [b]) => (a === NONE) - (b === NONE) || (a < b ? -1 : a > b ? 1 : 0);
-  return ([a, n], [b, m]) => m - n || grouping.name(a, params).localeCompare(grouping.name(b, params));
-}
-
-const SOME_GROUPS = 12;
 const SOME_ROWS = 200;
+const NO_TAG = "(no tag)";
+let typing = 0;
 
-export function query(main, route) {
-  const params = route.params;
-  if (![...params.keys()].length) params.set("kind", "task");
-  const controls = new Map(FILTERS.map((filter) => [filter.name, control(filter)]));
-  const by = h(
-    "select",
-    { "aria-label": "Count by" },
-    Object.entries(GROUPINGS).map(([key, grouping]) => h("option", { value: key }, grouping.label)),
+export function draw(main) {
+  main.append(
+    viewHead(
+      "Query",
+      "Find items across the workspace and count them. Every condition must hold.",
+      hints([["/"], "text"], [["j", "k"], "move"], [["x"], "tick"], [["Enter"], "open note"]),
+    ),
   );
-  const lists = h("div");
-  const statsBox = h("div");
-  const barsBox = h("div", { class: "counts" });
-  const itemsBox = h("div");
+  if (!S.summary.notes) return main.append(h("div", { class: "scroll" }, emptyWorkspace()));
   main.append(
     h(
       "div",
-      { class: "page wide" },
-      h("header", { class: "view-head" }, h("h1", {}, "Query"), h("p", { class: "lede" }, "Count and find the items in your notes.")),
-      h("div", { class: "filters" }, [...controls.values()].map((c) => c.label)),
-      lists,
-      statsBox,
-      h("h2", { class: "counted" }, "Counted by", by),
-      barsBox,
-      itemsBox,
+      { class: "scroll" },
+      h("div", { class: "query" }, presets(), builder(), S.found.length ? [metrics(S.found), table(S.found)] : noneFound()),
     ),
   );
-
-  let items = [];
-  let asked = 0;
-  let allGroups = false;
-  let allRows = false;
-
-  function showParams() {
-    for (const [name, { input }] of controls) setValue(input, params.get(name) ?? "");
-    setValue(by, GROUPINGS[params.get("by")] ? params.get("by") : "note");
-  }
-
-  function readControls() {
-    for (const [name, { input }] of controls) {
-      if (input.value.trim()) params.set(name, input.value.trim());
-      else params.delete(name);
-    }
-    params.set("by", by.value);
-  }
-
-  const address = () => `#/query?${params}`;
-
-  async function refresh() {
-    const mine = ++asked;
-    const found = await api.query(toQuery(params));
-    if (mine !== asked) return;
-    items = found;
-    fill(lists, datalists());
-    draw();
-  }
-
-  function changed() {
-    readControls();
-    history.replaceState(null, "", address());
-    allGroups = allRows = false;
-    refresh().catch(failed);
-  }
-
-  /** Narrows the query to one group, as a step Back undoes. */
-  function narrow(filters) {
-    for (const [name, value] of Object.entries(filters)) params.set(name, value);
-    showParams();
-    history.pushState(null, "", address());
-    allGroups = allRows = false;
-    refresh().catch(failed);
-  }
-
-  function draw() {
-    const grouping = GROUPINGS[by.value];
-    fill(statsBox, stats(items, params.get("kind")));
-    fill(barsBox, bars(grouping));
-    fill(itemsBox, table());
-  }
-
-  function bars(grouping) {
-    const counts = new Map();
-    for (const item of items) {
-      for (const key of grouping.keys(item, params)) counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    const groups = [...counts].sort(groupOrder(grouping, params));
-    if (!groups.length) return [];
-    const most = Math.max(...groups.map(([, n]) => n));
-    const shown = allGroups ? groups : groups.slice(0, SOME_GROUPS);
-    const showAll = () => {
-      allGroups = true;
-      draw();
-    };
-    return [
-      h("ol", { class: "bars" }, shown.map(([key, n]) => bar(grouping, key, n, most))),
-      groups.length > shown.length
-        ? h("button", { class: "more", type: "button", onclick: showAll }, `Show all ${groups.length} groups`)
-        : null,
-    ];
-  }
-
-  function bar(grouping, key, n, most) {
-    const filters = grouping.narrow(key);
-    const filled = h("span", { class: "bar-fill" });
-    filled.style.setProperty("--share", n / most);
-    const share = Math.round((100 * n) / items.length);
-    const row = h(
-      filters ? "button" : "div",
-      {
-        class: "bar-row",
-        type: filters ? "button" : null,
-        title: `${count(n, "item")}, ${share}% of ${items.length.toLocaleString()}`,
-        onclick: filters ? () => narrow(filters) : null,
-      },
-      h("span", { class: "bar-name" }, grouping.name(key, params)),
-      h("span", { class: "bar-track" }, filled, h("span", { class: "bar-n" }, n.toLocaleString())),
-    );
-    return h("li", {}, row);
-  }
-
-  function table() {
-    if (!items.length) {
-      return [h("div", { class: "empty" }, h("h2", {}, "No items match"), h("p", {}, "Loosen a filter to see more."))];
-    }
-    const shown = allRows ? items : items.slice(0, SOME_ROWS);
-    const showAll = () => {
-      allRows = true;
-      draw();
-    };
-    const head = ["Item", "Note", "Due", "Priority"].map((name) => h("th", {}, name));
-    return [
-      h(
-        "table",
-        { class: "items" },
-        h("thead", {}, h("tr", {}, h("th", { class: "c-box" }), head)),
-        h("tbody", {}, shown.map(itemRow)),
-      ),
-      items.length > shown.length
-        ? h("button", { class: "more", type: "button", onclick: showAll }, `Show all ${count(items.length, "item")}`)
-        : null,
-    ];
-  }
-
-  let wait = 0;
-  for (const { input } of controls.values()) {
-    const typed = input.tagName === "INPUT" && input.type !== "date";
-    input.addEventListener(typed ? "input" : "change", () => {
-      clearTimeout(wait);
-      wait = setTimeout(changed, typed ? 160 : 0);
-    });
-  }
-  by.addEventListener("change", changed);
-  showParams();
-  history.replaceState(null, "", address());
-  return { refresh };
 }
 
-function control(filter) {
-  const input = filter.options
-    ? h("select", {}, filter.options.map(([value, text]) => h("option", { value }, text)))
-    : h("input", {
-        type: filter.type ?? "text",
-        list: filter.list,
-        spellcheck: "false",
-        placeholder: filter.type === "date" ? "YYYY-MM-DD" : null,
-        "data-search": filter.search,
-      });
-  return { input, label: h("label", { class: filter.wide ? "field wide" : "field" }, filter.label, input) };
-}
-
-/** Sets a control's value; a select gets the value as an option when it hasn't one for it. */
-function setValue(input, value) {
-  if (input.tagName === "SELECT" && ![...input.options].some((o) => o.value === value)) {
-    input.append(h("option", { value }, value));
-  }
-  input.value = value;
-}
-
-/** The workspace's tags and folders, offered as the tag and place filters are typed. */
-function datalists() {
-  const tags = new Set();
-  const places = new Set();
-  for (const row of ws.notes.values()) {
-    row.tags.forEach((tag) => tags.add(tag));
-    const parts = (row.folder ?? "").split("/").filter(Boolean);
-    parts.forEach((_, i) => places.add(parts.slice(0, i + 1).join("/")));
-  }
-  const list = (id, values) => h("datalist", { id }, [...values].sort().map((value) => h("option", { value })));
-  return [list("query-tags", tags), list("query-places", places)];
-}
-
-function stats(items, kind) {
-  const tasks = items.filter((item) => item.kind === "task");
-  const done = tasks.filter((item) => item.done).length;
-  const [one, many] = KINDS[kind] ?? ["item", "items"];
-  const onlyTasks = kind === "task";
-  const share = tasks.length ? done / tasks.length : 0;
-  const meter = h("div", { class: "meter", role: "img", "aria-label": `${Math.round(share * 100)}% done` }, h("i"));
-  meter.style.setProperty("--share", share);
+function presets() {
+  const now = today();
+  const tagged = new Map();
+  for (const task of S.open) for (const tag of task.tags ?? []) tagged.set(tag, (tagged.get(tag) ?? 0) + 1);
+  const [tag] = [...tagged].sort(([a, n], [b, m]) => m - n || a.localeCompare(b))[0] ?? [];
+  const all = [
+    ["Open tasks", FIRST_QUERY],
+    ["Overdue", { kind: "task", done: false, due_before: addDays(now, -1) }],
+    ["Due this week", { kind: "task", done: false, due_after: now, due_before: addDays(now, 7) }],
+    ["Done this week", { kind: "task", done: true, done_after: weekStart(now), done_before: now }],
+    tag && [`#${tag}`, { kind: "task", tag }],
+  ];
   return h(
     "div",
-    { class: "stats" },
-    stat(items.length, items.length === 1 ? one : many),
-    tasks.length > 0
-      ? [
-          stat(tasks.length - done, onlyTasks ? "open" : "open tasks"),
-          stat(done, onlyTasks ? "done" : "done tasks"),
-          h("div", { class: "stat" }, h("b", {}, `${Math.round(share * 100)}%`), meter, h("span", {}, "done")),
-        ]
-      : null,
+    { class: "presets" },
+    "Start from:",
+    all.filter(Boolean).map(([label, q]) => h("button", { type: "button", text: label, onclick: () => replace({ ...q }) })),
   );
 }
 
-const stat = (n, label) => h("div", { class: "stat" }, h("b", {}, n.toLocaleString()), h("span", {}, label));
-
-function itemRow(item) {
-  const fields = item.fields ?? {};
-  const tr = h("tr", { class: item.done ? "done" : null, "data-path": item.path });
-  const ticked = (after) => {
-    tr.classList.toggle("done", Boolean(after.done));
-    setTimeout(stale, 450);
+function builder() {
+  const seg = (field, options) =>
+    h(
+      "div",
+      { class: "seg", role: "group" },
+      options.map(([value, label]) =>
+        h("button", { type: "button", "aria-pressed": String(S.q[field] === value), text: label, onclick: () => set({ [field]: value }) }),
+      ),
+    );
+  const choose = (field, label, all, options) => {
+    if (S.q[field] && !options.some(([value]) => value === S.q[field])) options.push([S.q[field], S.q[field]]);
+    const select = h(
+      "select",
+      { id: `q-${field}`, "aria-label": label },
+      [["", all], ...options].map(([value, text]) => h("option", { value, text })),
+    );
+    select.value = S.q[field] ?? "";
+    select.addEventListener("change", () => set({ [field]: select.value }));
+    return h("label", { class: "cell" }, label, select);
   };
-  const mark = item.kind === "task" ? taskBox(item, ticked) : kindMark(item);
-  tr.append(
-    h("td", { class: "c-box" }, mark),
-    h("td", {}, itemText(item)),
-    h("td", {}, noteLink(item.path)),
-    h("td", { class: "num" }, fields.due ? dateWords(fields.due) : ""),
-    h("td", {}, PRIORITIES[fields.priority]?.label ?? fields.priority ?? ""),
+  const text = h("input", {
+    id: "q-text",
+    type: "search",
+    placeholder: "Words in the item, accents ignored",
+    value: S.q.text ?? "",
+    spellcheck: "false",
+  });
+  text.addEventListener("input", () => {
+    S.q.text = text.value;
+    clearTimeout(typing);
+    typing = setTimeout(() => set({}), 160);
+  });
+  const day = (field, label) => {
+    const input = h("input", {
+      id: `q-${field}`,
+      class: "mono",
+      type: "text",
+      value: S.q[field] ?? "",
+      "aria-label": label,
+      title: label,
+      placeholder: "YYYY-MM-DD",
+      maxlength: "10",
+      spellcheck: "false",
+    });
+    input.addEventListener("change", () => {
+      const v = input.value.trim();
+      const ok = !v || /^\d{4}-\d{2}-\d{2}$/.test(v);
+      input.setAttribute("aria-invalid", String(!ok));
+      if (ok) set({ [field]: v });
+    });
+    return input;
+  };
+  const q = wire(S.q);
+  const json = JSON.stringify(q);
+  const copied = () => toast({ glyph: "copy", title: "Copied the query as JSON", detail: mono(json), timeout: 3000 });
+  const notCopied = () => toast({ kind: "warn", glyph: "alert", title: "Couldn't copy the query", detail: mono(json) });
+  const copy = () =>
+    Promise.resolve()
+      .then(() => navigator.clipboard.writeText(json))
+      .then(copied, notCopied);
+  const shown = Object.entries(q).flatMap(([k, v], i) => [i ? ", " : "", h("span", { class: "k", text: `${k}: ` }), JSON.stringify(v)]);
+  return h(
+    "div",
+    { class: "builder" },
+    h("div", { class: "cell" }, "Kind", seg("kind", [[undefined, "Any"], ...Object.entries(KINDS).map(([kind, k]) => [kind, k.label])])),
+    h(
+      "div",
+      { class: "cell" },
+      "Status",
+      seg("done", [
+        [undefined, "Any"],
+        [false, "Open"],
+        [true, "Done"],
+      ]),
+    ),
+    choose(
+      "tag",
+      "Tag",
+      "Any tag",
+      S.summary.tags.map(({ tag, notes }) => [tag, `#${tag} · ${plural(notes, "note")}`]),
+    ),
+    choose(
+      "path",
+      "Folder",
+      "Whole workspace",
+      S.summary.folders.map((folder) => [folder, folder]),
+    ),
+    h("label", { class: "cell wide" }, "Text", text),
+    h(
+      "div",
+      { class: "cell" },
+      "Due between",
+      h("span", { class: "pair" }, day("due_after", "Due on or after"), day("due_before", "Due on or before")),
+    ),
+    h(
+      "div",
+      { class: "cell" },
+      "Done between",
+      h("span", { class: "pair" }, day("done_after", "Done on or after"), day("done_before", "Done on or before")),
+    ),
+    h(
+      "div",
+      { class: "qfoot" },
+      h("span", { class: "qjson mono", title: json }, shown.length ? shown : "{} every item"),
+      h(
+        "button",
+        { class: "btn ghost", type: "button", title: "Copy this query as JSON, for the CLI or a script", onclick: copy },
+        icon("copy", "sm"),
+        "Copy JSON",
+      ),
+      h("button", { class: "btn ghost", type: "button", onclick: () => replace(FIRST_QUERY) }, "Reset"),
+    ),
   );
+}
+
+/** How many items have each key (an item may have several), most first. */
+function counts(found, keysOf) {
+  const n = new Map();
+  for (const item of found) for (const key of keysOf(item)) n.set(key, (n.get(key) ?? 0) + 1);
+  return [...n].sort(([a, i], [b, j]) => j - i || a.localeCompare(b));
+}
+
+/** Tasks by status name, in the order of the kinds in `LOOK`; other items by kind. */
+function parts(found) {
+  if (!found.every((item) => item.kind === "task")) {
+    return Object.entries(KINDS).map(([kind, k]) => ({
+      label: k.label,
+      look: k.look,
+      n: found.filter((item) => item.kind === kind).length,
+    }));
+  }
+  const byName = new Map();
+  for (const kind of Object.keys(LOOK)) {
+    for (const s of S.summary.statuses)
+      if (s.kind === kind && !byName.has(s.name)) byName.set(s.name, { label: s.name, look: LOOK[kind], n: 0 });
+  }
+  for (const item of found) {
+    const name = statusOf(item.status)?.name ?? `[${item.status}]`;
+    if (!byName.has(name)) byName.set(name, { label: name, look: "s-open", n: 0 });
+    byName.get(name).n += 1;
+  }
+  return [...byName.values()];
+}
+
+function metrics(found) {
+  const shares = parts(found).filter((part) => part.n);
+  const split = h("div", { class: "split", role: "img", "aria-label": shares.map((p) => `${p.n} ${p.label}`).join(", ") });
+  for (const part of shares) {
+    const bar = h("span", { class: part.look });
+    bar.style.setProperty("width", `${(100 * part.n) / found.length}%`);
+    split.append(bar);
+  }
+  const legend = h(
+    "div",
+    { class: "legend" },
+    shares.map((p) => h("span", {}, h("i", { class: p.look }), h("b", { text: p.n }), p.label)),
+  );
+  const byNote = counts(found, (item) => [item.path]);
+  const one = KINDS[S.q.kind]?.one ?? "item";
+  return h(
+    "div",
+    { class: "metrics" },
+    h(
+      "div",
+      { class: "card" },
+      h("h3", { text: "Matching" }),
+      h(
+        "div",
+        { class: "big" },
+        found.length.toLocaleString(),
+        h("small", { text: `${found.length === 1 ? one : `${one}s`} in ${plural(byNote.length, "note")}` }),
+      ),
+      split,
+      legend,
+      dueLine(found),
+    ),
+    h(
+      "div",
+      { class: "card" },
+      h("h3", { text: "By tag" }),
+      bars(
+        counts(found, (item) => (item.tags?.length ? item.tags : [NO_TAG])),
+        (tag) => tag !== NO_TAG && set({ tag }),
+        (tag) => (tag === NO_TAG ? tag : `#${tag}`),
+      ),
+    ),
+    h(
+      "div",
+      { class: "card" },
+      h("h3", { text: "By note" }),
+      bars(byNote, (path) => set({ path }), titleOf),
+    ),
+  );
+}
+
+/** Open tasks among the items, by the agenda's groups. */
+function dueLine(found) {
+  const open = found.filter((item) => item.kind === "task" && !item.done);
+  if (!open.length) return null;
+  const now = today();
+  const n = counts(open, (item) => [bucketOf(item, now).key]);
+  const many = (key) => n.find(([k]) => k === key)?.[1] ?? 0;
+  const span = (b) =>
+    h("span", { class: b.key === "overdue" && many(b.key) ? "late" : null }, h("b", { text: many(b.key) }), b.name.toLowerCase());
+  return h("div", { class: "dueline" }, [...BUCKETS, UNDATED].map(span));
+}
+
+function bars(rows, pick, label) {
+  if (!rows.length) return h("p", { class: "muted", text: "None" });
+  const most = rows[0][1];
+  const bar = ([key, n]) => {
+    const fill = h("span", { class: "fill" });
+    fill.style.setProperty("width", `${Math.max(4, (100 * n) / most)}%`);
+    return h(
+      "li",
+      {},
+      h(
+        "button",
+        { type: "button", title: `Only ${label(key)}`, onclick: () => pick(key) },
+        h("span", { class: `lab${key === NO_TAG ? " none" : ""}`, text: label(key) }),
+        h("span", { class: "track" }, fill),
+        h("span", { class: "v", text: n }),
+      ),
+    );
+  };
+  return h(
+    "div",
+    {},
+    h("ul", { class: "bars" }, rows.slice(0, 6).map(bar)),
+    rows.length > 6 ? h("p", { class: "more", text: `and ${rows.length - 6} more` }) : null,
+  );
+}
+
+function table(found) {
+  const sort = SORTS[S.sort.key];
+  const sorted = [...found].sort((a, b) => S.sort.dir * sort.cmp(a, b));
+  const shown = S.allRows ? sorted : sorted.slice(0, SOME_ROWS);
+  const mixed = !S.q.kind;
+  const th = (key, label) => {
+    const on = S.sort.key === key;
+    const flip = () => {
+      S.sort = { key, dir: on ? -S.sort.dir : 1 };
+      render();
+    };
+    return h(
+      "th",
+      { "aria-sort": on ? (S.sort.dir > 0 ? "ascending" : "descending") : null },
+      h("button", { type: "button", onclick: flip }, label, on ? icon("sort", "sm") : null),
+    );
+  };
+  const showAll = () => {
+    S.allRows = true;
+    render();
+  };
+  return [
+    h(
+      "div",
+      { class: "results-head" },
+      h("h2", { text: "Items" }),
+      h("span", { class: "muted", text: `${found.length.toLocaleString()}, sorted by ${sort.word}` }),
+    ),
+    h(
+      "div",
+      { class: "table-wrap" },
+      h(
+        "table",
+        { class: "results" },
+        h(
+          "colgroup",
+          {},
+          h("col", { class: "col-c" }),
+          h("col", {}),
+          h("col", { class: "col-note" }),
+          h("col", { class: "col-due" }),
+          h("col", { class: "col-p" }),
+          mixed ? h("col", { class: "col-kind" }) : null,
+        ),
+        h(
+          "thead",
+          {},
+          h(
+            "tr",
+            {},
+            h("th", { class: "c", "aria-label": "Status" }),
+            th("text", "Text"),
+            th("note", "Note"),
+            th("due", "Date"),
+            th("prio", "Priority"),
+            mixed ? h("th", { class: "k", text: "Kind" }) : null,
+          ),
+        ),
+        h(
+          "tbody",
+          {},
+          shown.map((item) => row(item, mixed)),
+        ),
+      ),
+    ),
+    found.length > shown.length
+      ? h("button", { class: "btn more-rows", type: "button", onclick: showAll }, `Show all ${plural(found.length, "item")}`)
+      : null,
+  ];
+}
+
+function row(item, mixed) {
+  const goNote = (e) => {
+    e.stopPropagation();
+    openNote(item.path);
+  };
+  const tr = h(
+    "tr",
+    { data: { key: item.id, path: item.path } },
+    h(
+      "td",
+      { class: "c" },
+      item.kind === "task" ? checkbox(item) : h("span", { class: "kindtag", text: item.kind === "heading" ? `H${item.level}` : "•" }),
+    ),
+    h("td", { class: `t-text${item.done ? " done-text" : ""}` }, itemText(item)),
+    h(
+      "td",
+      { class: "t-note" },
+      h("button", { class: "notelink", type: "button", title: item.path, onclick: goNote }, h("span", { text: titleOf(item.path) })),
+    ),
+    h("td", {}, dateCell(item)),
+    h("td", {}, item.fields?.priority ? h("span", { class: "field" }, priorityIcon(item), item.fields.priority) : null),
+    mixed ? h("td", { class: "k" }, h("span", { class: "kindtag", text: item.kind })) : null,
+  );
+  tr.addEventListener("click", () => select(tr));
+  tr.addEventListener("dblclick", () => openNote(item.path));
   return tr;
 }
 
-const kindMark = (item) =>
-  h("span", { class: "kind-mark", title: capital(KINDS[item.kind]?.[0] ?? item.kind) }, item.kind === "heading" ? `H${item.level}` : "•");
+function noneFound() {
+  const conditions = Object.entries(wire(S.q)).filter(([k]) => k !== "kind");
+  const drop = ([k, v]) =>
+    h(
+      "button",
+      { class: "chip", type: "button", title: "Take this condition off", onclick: () => set({ [k]: undefined }) },
+      `${k}: ${v} ×`,
+    );
+  return [
+    h("div", { class: "results-head" }, h("h2", { text: "Items" })),
+    h(
+      "div",
+      { class: "table-wrap" },
+      emptyState(
+        "search",
+        "No items match",
+        conditions.length ? "Every condition must hold. Take one off:" : "This workspace has no items of this kind.",
+        h("div", { class: "conds" }, conditions.map(drop)),
+        h("button", { class: "btn", type: "button", onclick: () => replace({ kind: S.q.kind ?? "task" }) }, "Clear every condition"),
+      ),
+    ),
+  ];
+}

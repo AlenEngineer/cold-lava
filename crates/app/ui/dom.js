@@ -1,106 +1,99 @@
-// Building the page. Text from notes only ever goes in as text nodes: nothing here parses HTML.
+// Building the page. Text from notes only ever goes in as text: nothing here parses HTML.
+
+const SVG = "http://www.w3.org/2000/svg";
 
 /**
- * An element. `attrs`: `class`, `on<event>` handlers, booleans as properties (`checked`) or
- * empty attributes (`data-nav`), anything else as an attribute. Children: nodes, strings and
- * numbers (as text), arrays of them; null and false are skipped.
+ * An element. `props`: `class`, `text`, `on<event>` handlers, `data` for the dataset, anything
+ * else as an attribute (`true` as an empty one); null and false are left out. Children: nodes,
+ * or anything else as text; arrays are flattened.
  */
-export function h(tag, attrs, ...children) {
+export function h(tag, props, ...kids) {
   const el = document.createElement(tag);
-  for (const [name, value] of Object.entries(attrs ?? {})) {
-    if (value == null || value === false) continue;
-    if (name.startsWith("on")) el.addEventListener(name.slice(2), value);
-    else if (name === "class") el.className = value;
-    else if (value === true) name in el ? (el[name] = true) : el.setAttribute(name, "");
-    else el.setAttribute(name, value);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "text") el.textContent = v;
+    else if (k === "data") Object.assign(el.dataset, v);
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
   }
-  el.append(...kept(children));
+  for (const kid of kids.flat(Infinity)) {
+    if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
+  }
   return el;
 }
 
-/** Replaces what `el` holds, with children as `h` takes them. */
-export function fill(el, ...children) {
-  el.replaceChildren(...kept(children));
+export function icon(name, cls = "") {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("class", `icon ${cls}`);
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(SVG, "use");
+  use.setAttribute("href", `#i-${name}`);
+  svg.append(use);
+  return svg;
 }
 
-const kept = (children) => children.flat(Infinity).filter((child) => child != null && child !== false);
+export const kbd = (...keys) => keys.map((key) => h("kbd", { text: key }));
+export const mono = (text) => h("span", { class: "mono", text });
+export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-// Code spans, wikilinks, Markdown links and tags in an item's text, so they can be shown as such.
-const SPANS = /(`+)(.+?)\1|!?\[\[(.+?)\]\]|!?\[([^\]]*)\]\(([^)\s]*)\)|#([\p{L}\p{N}_/-]+)/gu;
+export const viewHead = (title, sub, ...right) =>
+  h("header", { class: "view-head" }, h("div", { class: "grow" }, h("h1", { text: title }), h("div", { class: "sub", text: sub })), right);
+
+export const hints = (...pairs) =>
+  h(
+    "div",
+    { class: "hints" },
+    pairs.map(([keys, what]) => h("span", {}, kbd(...keys), what)),
+  );
+
+export const emptyState = (glyph, title, text, ...actions) =>
+  h(
+    "div",
+    { class: "empty" },
+    icon(glyph, "glyph"),
+    h("h2", { text: title }),
+    h("p", { text }),
+    actions.length ? h("div", {}, actions) : null,
+  );
 
 /**
- * An item's text as nodes: code as code, links as links that call `follow(target)`, and the
- * item's own `tags` as links to their query. A `#word` the engine didn't read as a tag stays text.
+ * A notice at the foot of the window, with actions `{ label, run, key, glyph }`. A new `ok` one
+ * replaces the last; a `warn` one stays until it is dismissed, unless given a `timeout`.
  */
-export function rich(text, { tags = [], follow }) {
-  const out = [];
-  let at = 0;
-  for (const m of text.matchAll(SPANS)) {
-    const [whole, , code, wiki, label, href, tag] = m;
-    if (tag !== undefined && !tags.includes(tag)) continue;
-    out.push(text.slice(at, m.index));
-    at = m.index + whole.length;
-    if (code !== undefined) out.push(h("code", {}, code));
-    else if (wiki !== undefined) out.push(wikilink(wiki, follow));
-    else if (href !== undefined) out.push(link(label || href, decode(href.split("#")[0]), follow));
-    else out.push(h("a", { class: "tag", href: `#/query?tag=${encodeURIComponent(tag)}` }, `#${tag}`));
-  }
-  out.push(text.slice(at));
-  return out;
-}
-
-/** An item's text as it reads: what `rich` shows, as words only. */
-export const plain = (text) =>
-  rich(text, { follow() {} })
-    .map((part) => (typeof part === "string" ? part : part.textContent))
-    .join("");
-
-function wikilink(inside, follow) {
-  const [ref, display] = inside.split(/\\?\|/);
-  const [target, sub] = ref.split("#");
-  return link(display ?? (sub ? `${target} › ${sub}` : target), target, follow);
-}
-
-function link(label, target, follow) {
-  const go = (e) => {
-    e.preventDefault();
-    follow(target);
+export function toast({ kind = "ok", glyph = "check", title, detail, actions = [], timeout = kind === "warn" ? 0 : 6000 }) {
+  const box = document.getElementById("toasts");
+  const t = h("div", { class: `toast ${kind}`, role: kind === "warn" ? "alert" : "status" });
+  const close = () => {
+    t.classList.add("out");
+    setTimeout(() => t.remove(), 200);
   };
-  return h("a", { class: "wikilink", href: "#", onclick: go }, label);
+  const act = (a) => {
+    const run = () => {
+      close();
+      a.run();
+    };
+    return h(
+      "button",
+      { class: "btn ghost", type: "button", onclick: run },
+      a.glyph ? icon(a.glyph, "sm") : null,
+      a.label,
+      a.key ? kbd(a.key) : null,
+    );
+  };
+  t.append(
+    icon(glyph),
+    h("div", {}, h("div", { class: "t", text: title }), detail ? h("div", { class: "d" }, detail) : null),
+    h(
+      "div",
+      { class: "acts" },
+      actions.map(act),
+      h("button", { class: "x", type: "button", "aria-label": "Dismiss", onclick: close }, icon("x", "sm")),
+    ),
+  );
+  if (kind === "ok") box.querySelectorAll(".toast.ok").forEach((old) => old.remove());
+  box.append(t);
+  if (timeout) setTimeout(close, timeout);
 }
 
-function decode(s) {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-}
-
-let timer = 0;
-let offered = null;
-
-/** A notice at the foot of the window, with at most one action: `{ label, run, key }`. */
-export function toast(message, action) {
-  const shelf = document.getElementById("toast");
-  offered = action ?? null;
-  const button = action && h("button", { type: "button", onclick: takeAction }, action.label);
-  fill(shelf, h("span", {}, message), button);
-  shelf.classList.add("shown");
-  clearTimeout(timer);
-  timer = setTimeout(dismiss, action ? 8000 : 5000);
-}
-
-export function dismiss() {
-  document.getElementById("toast").classList.remove("shown");
-  offered = null;
-}
-
-/** Runs the notice's action, when it has one bound to `key` (or any, without a key). */
-export function takeAction(key) {
-  const action = offered;
-  if (!action || (typeof key === "string" && action.key !== key)) return false;
-  dismiss();
-  action.run();
-  return true;
-}
+export const dismissWarnings = () => document.querySelectorAll(".toast.warn").forEach((t) => t.remove());
