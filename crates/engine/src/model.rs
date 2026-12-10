@@ -279,6 +279,9 @@ pub struct Settings {
     /// Write the day a change completes a task (`✅ YYYY-MM-DD`) or cancels it
     /// (`❌ YYYY-MM-DD`). Reopening always takes either out, as the Tasks plugin does.
     pub done_date: bool,
+    /// From `.lode.toml`'s `inbox` (`"Inbox.md"`, or `"Journal/{date}.md"` for a daily note),
+    /// else Obsidian's daily notes when they're set up, else `Inbox.md`.
+    pub inbox: Inbox,
 }
 
 impl Default for Settings {
@@ -300,6 +303,7 @@ impl Default for Settings {
             ],
             global_filter: None,
             done_date: true,
+            inbox: Inbox::default(),
         }
     }
 }
@@ -352,6 +356,8 @@ pub struct Summary {
     pub statuses: Vec<Status>,
     /// As in `Settings`.
     pub done_date: bool,
+    /// Where a task with no place goes today.
+    pub inbox: RelPath,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -375,7 +381,8 @@ pub struct Hit {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum Change {
-    /// Move a task's status to its `next`.
+    /// Move a task's status to its `next`. Completing a recurring task also writes its next
+    /// occurrence on a new line above it, as the Tasks plugin does (`EditResult::created`).
     Toggle,
     SetStatus {
         symbol: char,
@@ -386,6 +393,45 @@ pub enum Change {
         name: String,
         value: Option<String>,
     },
+    /// Replace the item's words (`Item::text`). The checkbox, fields and block id stay. The
+    /// item's id changes when its key does.
+    SetText {
+        text: String,
+    },
+    /// Move a task to the workspace's cancelled status, writing `❌ YYYY-MM-DD` when
+    /// `Settings::done_date`. Refused when no status is of kind `cancelled`.
+    Cancel,
+    /// Take out the item's lines and everything nested under it.
+    Delete,
+    /// Take the item and everything nested under it to `to`, indented for where it lands.
+    /// Into another note, the destination is written first, so a failure in between leaves a
+    /// copy, never a loss.
+    Move {
+        to: Place,
+    },
+}
+
+/// Where in a note an item goes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub path: RelPath,
+    pub at: At,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "at", rename_all = "kebab-case")]
+pub enum At {
+    /// After the note's last line.
+    End,
+    /// Last in the section under this heading, before the next heading of the same or a
+    /// higher level.
+    InSection { heading: ItemId },
+    /// Just before this item, at its depth.
+    Before { item: ItemId },
+    /// Just after this item and everything nested under it, at its depth.
+    After { item: ItemId },
+    /// Last among the items nested under this one, one level deeper.
+    Under { item: ItemId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,11 +443,89 @@ pub struct EditRequest {
     pub change: Change,
 }
 
+/// A new task. Its line is `- [ ] ` and `text` as written, so `text` may hold Tasks fields
+/// (`📅 2026-12-24`), tags and links.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateRequest {
+    /// `None`: at the end of today's inbox note (`Settings::inbox`), made when missing.
+    #[serde(default)]
+    pub place: Option<Place>,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EditResult {
-    /// The item as read back from the file after the write.
+    /// The item as read back from the file after the write; for `Delete`, as it was.
     pub item: Item,
+    /// Of the note `item` is in now.
     pub note_rev: Rev,
+    /// A task the change wrote besides `item`: the one `CreateRequest` asked for, or a
+    /// recurring task's next occurrence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created: Option<Item>,
+    /// What puts every file back as it was, in the order to apply it.
+    pub undo: Undo,
+}
+
+/// Every file a change wrote, as it was before. Applying it puts each back only when the
+/// file still holds exactly what the change wrote; otherwise nothing is written.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Undo {
+    pub files: Vec<FileBefore>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileBefore {
+    pub path: RelPath,
+    /// The file's whole text before the change. `None`: the change made the file, and undo
+    /// removes it.
+    pub before: Option<String>,
+    /// Rev of what the change wrote.
+    pub after: Rev,
+}
+
+/// Where a new task goes when no place is given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Inbox {
+    /// One note, always.
+    Note { path: RelPath },
+    /// One note per day: `pattern` with `{date}` standing for today as `YYYY-MM-DD`, like
+    /// `Journal/{date}.md`.
+    Daily { pattern: String },
+}
+
+impl Inbox {
+    /// The inbox note on `date` (`YYYY-MM-DD`). A daily pattern that doesn't make a workspace
+    /// path falls back to `Inbox.md`.
+    pub fn path_on(&self, date: &str) -> RelPath {
+        match self {
+            Inbox::Note { path } => path.clone(),
+            Inbox::Daily { pattern } => RelPath::new(pattern.replace("{date}", date))
+                .unwrap_or_else(|_| RelPath("Inbox.md".into())),
+        }
+    }
+}
+
+impl Default for Inbox {
+    fn default() -> Self {
+        Inbox::Note {
+            path: RelPath("Inbox.md".into()),
+        }
+    }
+}
+
+/// A note as HTML for reading. Every task's `<li>` and every heading carries
+/// `data-item="<ItemId>"`, a task's checkbox is `<input type="checkbox" data-item=...>`, a link
+/// to a note or file in the workspace is `<a data-path="<RelPath>">` (`data-subpath` when it
+/// has one; class `unresolved` and no `data-path` when it leads nowhere), an outside link is
+/// `<a href>` with class `external`, and an embedded image is `<img data-path>` for the client
+/// to load. Raw HTML in the note is cleaned to a safe subset. Frontmatter isn't rendered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rendered {
+    pub path: RelPath,
+    pub rev: Rev,
+    pub html: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

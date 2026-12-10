@@ -109,6 +109,7 @@ impl Workspace {
             folders: folders.into_iter().map(String::from).collect(),
             statuses: self.settings.statuses.clone(),
             done_date: self.settings.done_date,
+            inbox: self.settings.inbox.path_on(&crate::edit::today()),
         }
     }
 

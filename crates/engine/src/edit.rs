@@ -48,6 +48,8 @@ pub fn apply(ws: &mut Workspace, req: &EditRequest) -> Result<EditResult, EditEr
     Ok(EditResult {
         item,
         note_rev: after.rev,
+        created: None,
+        undo: Default::default(),
     })
 }
 
@@ -74,6 +76,9 @@ fn plan(item: &Item, change: &Change, settings: &Settings, today: &str) -> Resul
         }
         Change::Toggle => known(settings, status_of(item)?)?.next,
         Change::SetStatus { symbol } => status_of(item).map(|_| *symbol)?,
+        Change::SetText { .. } | Change::Cancel | Change::Delete | Change::Move { .. } => {
+            return Err(refused("not built yet"));
+        }
     };
     let to = known(settings, symbol)?;
     let from = item.status.and_then(|s| settings.status(s));
@@ -421,7 +426,7 @@ fn refused(why: impl Into<String>) -> EditError {
 }
 
 /// The local date, as the person ticking the task sees it.
-fn today() -> String {
+pub(crate) fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
