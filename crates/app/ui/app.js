@@ -361,7 +361,9 @@ export function openNote(path, item = null) {
 
 /** Opens a file a link leads to: a note in Notes, anything else with the system's app for it. */
 export async function openPath(path) {
-  if (await api.note(path).catch(() => null)) return openNote(path);
+  const page = await api.note(path).catch(failed);
+  if (page === undefined) return;
+  if (page) return openNote(path);
   api.openInEditor(path).catch(failed);
 }
 
@@ -420,6 +422,9 @@ async function openFolder(path) {
     closeFirstRun();
     dismissWarnings();
     $("app").hidden = false;
+    for (const why of ws.settings.unread ?? [])
+      toast({ kind: "warn", glyph: "alert", title: "Went by the default settings", detail: why });
+    if (ws.unremembered) toast({ kind: "warn", glyph: "alert", title: "Won't reopen this folder next time", detail: ws.unremembered });
     await refresh();
   } catch (error) {
     askForFolder(path, api.problem(error));

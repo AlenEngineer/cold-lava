@@ -21,6 +21,8 @@ pub struct Opened {
     pub settings: Settings,
     /// Why changes other programs make won't show until the workspace is opened again.
     pub unwatched: Option<String>,
+    /// Why the next start won't open this workspace by itself.
+    pub unremembered: Option<String>,
 }
 
 #[derive(Default)]
@@ -52,6 +54,7 @@ impl Live {
             name: folder_name(root),
             settings: ws.settings().clone(),
             unwatched: watching.as_ref().err().map(ToString::to_string),
+            unremembered: None,
         };
         let (watcher, news) = watching.ok().unzip();
         let id = {
@@ -107,8 +110,11 @@ fn follow(app: &AppHandle, news: &Receiver<News>, id: u64) {
         let Some(events) = live.heard(id, burst) else {
             return;
         };
-        if !events.is_empty() {
-            let _ = app.emit(CHANGED, events);
+        // The window then misses this change until the next one; it can't be told, so stderr is.
+        if !events.is_empty()
+            && let Err(e) = app.emit(CHANGED, events)
+        {
+            eprintln!("lode: couldn't tell the window what changed: {e}");
         }
     }
 }

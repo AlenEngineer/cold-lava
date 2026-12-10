@@ -229,7 +229,8 @@ const here = () => (S.view === "notes" ? S.page?.note.path : picked()?.dataset.p
 export async function newTask() {
   if (dialogOpen() || !S.summary) return;
   const inbox = S.summary.inbox;
-  const fresh = !(await api.note(inbox).catch(() => null));
+  // Only the engine saying there's no note there makes it new: a failed read is said, not guessed.
+  const fresh = (await api.note(inbox).catch(failed)) === null;
   if (dialogOpen()) return;
   let place = null;
   let when = NONE;

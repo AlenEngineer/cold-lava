@@ -20,7 +20,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 fn main() {
-    tauri::Builder::default()
+    let started = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(Live::default())
         .invoke_handler(tauri::generate_handler![
@@ -45,8 +45,11 @@ fn main() {
             open_in_editor,
             open_url,
         ])
-        .run(tauri::generate_context!())
-        .expect("lode couldn't start");
+        .run(tauri::generate_context!());
+    if let Err(e) = started {
+        eprintln!("lode couldn't start: {e}");
+        std::process::exit(1);
+    }
 }
 
 /// The folder to open first: the one named on the command line, else the last one opened.
@@ -65,9 +68,10 @@ async fn open_workspace(
     path: String,
 ) -> Result<Opened, String> {
     let root = folder(&app, &path)?;
-    let opened = live.open(&app, &root)?;
-    remember(&app, &root);
+    let mut opened = live.open(&app, &root)?;
+    opened.unremembered = remember(&app, &root).err();
     if let Some(window) = app.get_webview_window("main") {
+        // The title only repeats the folder name the sidebar shows; a window without one is fine.
         let _ = window.set_title(&format!("{} – lode", opened.name));
     }
     Ok(opened)
@@ -335,24 +339,36 @@ fn folder(app: &AppHandle, typed: &str) -> Result<PathBuf, String> {
     }
 }
 
-fn last_opened_file(app: &AppHandle) -> Option<PathBuf> {
-    Some(app.path().app_config_dir().ok()?.join("last-workspace"))
+fn last_opened_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("lode has no settings folder: {e}"))?;
+    Ok(dir.join("last-workspace"))
 }
 
+/// The folder opened last, when lode can tell. When it can't, the first-run screen asks for a
+/// folder, which is what the person sees either way, so the reason isn't kept.
 fn last_opened(app: &AppHandle) -> Option<String> {
-    let path = std::fs::read_to_string(last_opened_file(app)?).ok()?;
+    let path = std::fs::read_to_string(last_opened_file(app).ok()?).ok()?;
     (!path.is_empty()).then_some(path)
 }
 
-/// The app's own settings file, not a workspace file, so a plain write is right here.
-fn remember(app: &AppHandle, root: &Path) {
-    let Some(file) = last_opened_file(app) else {
-        return;
-    };
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(file, root.to_string_lossy().as_bytes());
+/// The app's own settings file, not a workspace file, so a plain write is right here. `Err` says
+/// why the next start (and the amane bar, which reads the file) won't know this folder.
+fn remember(app: &AppHandle, root: &Path) -> Result<(), String> {
+    let file = last_opened_file(app)?;
+    let wrote = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&file, root.to_string_lossy().as_bytes()));
+    wrote.map_err(|e| {
+        format!(
+            "Couldn't save {} as the folder to open next time ({}): {e}",
+            root.display(),
+            file.display()
+        )
+    })
 }
 
 #[cfg(test)]

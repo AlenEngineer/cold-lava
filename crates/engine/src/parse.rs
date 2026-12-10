@@ -900,6 +900,7 @@ static TRAILING: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         ),
         _ => match fields::IDS.iter().find(|(n, ..)| *n == name) {
             Some((_, emoji, value)) => format!(r"{}\x{{FE0F}}? *({value})$", regex::escape(emoji)),
+            // Every other name in `fields::TRAILING` is a date's.
             None => {
                 let (_, emoji) = fields::DATES
                     .iter()

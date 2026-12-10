@@ -306,6 +306,7 @@ impl Blobs {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| io::Error::other(format!("can't run git: {e}")))?;
+        // Both are piped just above, so both are there.
         let input = child.stdin.take().expect("piped");
         let output = BufReader::new(child.stdout.take().expect("piped"));
         Ok(Blobs {
@@ -334,6 +335,7 @@ impl Blobs {
 
 impl Drop for Blobs {
     fn drop(&mut self) {
+        // git may have ended already, and a drop has no one to tell: nothing is left to do.
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

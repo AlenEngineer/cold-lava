@@ -52,6 +52,7 @@ export function draw(main) {
       h(
         "div",
         { class: "history" },
+        unread(S.history.problems ?? []),
         stats(byDate, days, now),
         calendar(byDate, days, level, estimated),
         h("div", { class: "hcols" }, quiet(), busiest()),
@@ -59,6 +60,13 @@ export function draw(main) {
     ),
   );
   pickDay(picked());
+}
+
+/** What lode couldn't read of the logs or write to its own, above the counts it makes short. */
+function unread(problems) {
+  if (!problems.length) return null;
+  const text = h("div", { class: "grow" }, h("b", { text: "Some of the history is missing" }), problems.map((why) => h("p", { text: why })));
+  return h("div", { class: "early" }, icon("alert"), text);
 }
 
 const total = (byDate, days, what) => days.reduce((n, d) => n + (byDate.get(d)?.[what] ?? 0), 0);

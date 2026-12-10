@@ -178,7 +178,8 @@ function decode(s) {
 
 /** Goes where a link written in the item leads, as its note's links say. */
 async function follow(item, target) {
-  const page = await api.note(item.path).catch(() => null);
+  const page = await api.note(item.path).catch(failed);
+  if (page === undefined) return;
   const link = page?.note.links?.find((l) => l.target === target && l.line >= item.line && l.line < item.end_line);
   if (link?.resolved) return openPath(link.resolved);
   const title = link ? `There's no note called “${target}” yet` : "That link isn't in the note any more";

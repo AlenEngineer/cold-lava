@@ -26,16 +26,19 @@ const NEAR: usize = 6;
 pub(crate) struct History {
     log: String,
     state: State,
+    /// Why the last moment couldn't be written to the log, until one is.
+    unkept: Option<String>,
 }
 
 /// Replays the log, catches up on what changed while lode wasn't running, and logs every change
 /// the workspace reads from now on. Running it again adds nothing for what is already logged.
 pub fn start(ws: &mut Workspace) {
     let machine = machine();
-    let (state, _) = replay(ws.root(), &machine);
+    let (state, _, _) = replay(ws.root(), &machine);
     let mut history = History {
         log: format!("{FOLDER}/{machine}.jsonl"),
         state,
+        unkept: None,
     };
     history.catch_up(ws.root(), ws.notes().map(|note| &note.path));
     ws.history = Some(history);
@@ -58,7 +61,8 @@ pub fn opened(ws: &mut Workspace, path: &RelPath) {
 
 /// The workspace's history read back from every log in it, this machine's and others'.
 pub fn activity(ws: &Workspace) -> Activity {
-    let (state, moments) = replay(ws.root(), &machine());
+    let (state, moments, mut problems) = replay(ws.root(), &machine());
+    problems.extend(ws.history.as_ref().and_then(|h| h.unkept.clone()));
     let mut days: BTreeMap<String, Day> = BTreeMap::new();
     let mut lives: HashMap<NoteKey, Life> = HashMap::new();
     // A note met by two chains (a scan, then the commits) was made once: on the earliest day.
@@ -140,6 +144,7 @@ pub fn activity(ws: &Workspace) -> Activity {
         days: days.collect(),
         notes: notes.collect(),
         git: crate::backfill::in_repo(ws.root()),
+        problems,
     }
 }
 
@@ -350,11 +355,19 @@ impl History {
             what,
         };
         self.state.apply(&moment, at, true);
-        if let Ok(mut line) = serde_json::to_string(&moment) {
-            line.push('\n');
-            // A vault lode can't write to still reads; the moment is only not kept.
-            let _ = write::append(root, &self.log, line.as_bytes());
-        }
+        // A vault lode can't write to still reads: the moment is only not kept, and `activity`
+        // says so.
+        let line = serde_json::to_string(&moment).map_err(|e| e.to_string());
+        let kept = line.and_then(|line| {
+            write::append(root, &self.log, format!("{line}\n").as_bytes())
+                .map_err(|e| e.to_string())
+        });
+        self.unkept = kept.err().map(|e| {
+            format!(
+                "lode couldn't write to {}, so what happens isn't kept: {e}",
+                self.log
+            )
+        });
     }
 }
 
@@ -514,11 +527,20 @@ impl State {
 /// Every log in the workspace played in order, with its moments as played. A machine's log is
 /// played in the order it was written, since a scan logs a change at the file's time, which
 /// may be before moments already in it; `git.jsonl` by time. The logs go together by time.
-fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>) {
+fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>, Vec<String>) {
     let own = format!("{machine}.jsonl");
     let mut logs: Vec<(bool, Vec<(i64, Moment)>)> = Vec::new();
+    let mut problems = Vec::new();
     let folder = root.join(FOLDER);
-    let mut names: Vec<String> = fs::read_dir(&folder)
+    let entries = match fs::read_dir(&folder) {
+        Ok(entries) => Some(entries),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            problems.push(format!("lode couldn't read {FOLDER}: {e}"));
+            None
+        }
+    };
+    let mut names: Vec<String> = entries
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
@@ -528,7 +550,13 @@ fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>) {
         .collect();
     names.sort();
     for name in names {
-        let text = fs::read_to_string(folder.join(&name)).unwrap_or_default();
+        let text = match fs::read_to_string(folder.join(&name)) {
+            Ok(text) => text,
+            Err(e) => {
+                problems.push(format!("lode couldn't read {FOLDER}/{name}: {e}"));
+                continue;
+            }
+        };
         let lines: Vec<&str> = text.lines().collect();
         let some: Vec<&[&str]> = lines.chunks(256).collect();
         let read = par_map(&some, |lines| {
@@ -542,6 +570,13 @@ fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>) {
                 .collect::<Vec<_>>()
         });
         let mut moments: Vec<(i64, Moment)> = read.concat();
+        let passed = lines.len() - moments.len();
+        if passed > 0 {
+            problems.push(format!(
+                "{FOLDER}/{name}: {passed} of its {} lines couldn't be read and were passed over",
+                lines.len()
+            ));
+        }
         if name == "git.jsonl" {
             moments.sort_by_key(|(secs, _)| *secs);
         }
@@ -565,7 +600,7 @@ fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>) {
         state.apply(&moment, secs, *own);
         played.push((secs, moment));
     }
-    (state, played)
+    (state, played, problems)
 }
 
 struct Meta {
@@ -617,6 +652,7 @@ fn shape(text: &str) -> Option<String> {
     for slot in 0..SLOTS as u64 {
         let salt = slot.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let least = lines.iter().map(|line| mix(line ^ salt)).min()?;
+        // Writing to a String can't fail.
         let _ = write!(shape, "{:04x}", least >> 48);
     }
     Some(shape)
@@ -724,6 +760,22 @@ mod tests {
     fn touch(file: &Path, at: SystemTime) {
         let file = fs::File::options().write(true).open(file).unwrap();
         file.set_modified(at).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_log_lode_cant_write_is_said_and_the_notes_still_read() {
+        let dir = crate::write::tests::folder("history-unkept");
+        let elsewhere = crate::write::tests::folder("history-unkept-elsewhere");
+        std::os::unix::fs::symlink(&elsewhere, dir.join(".lode")).unwrap();
+        fs::write(dir.join("a.md"), "# A\n").unwrap();
+        let ws = recording(&dir);
+        assert_eq!(ws.notes().count(), 1);
+        let problems = activity(&ws).problems;
+        assert!(
+            matches!(&problems[..], [why] if why.contains("symlink")),
+            "{problems:?}"
+        );
     }
 
     #[test]

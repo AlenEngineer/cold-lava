@@ -27,6 +27,17 @@ pub enum WriteError {
     Io(std::io::Error),
 }
 
+impl std::fmt::Display for WriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WriteError::Changed => f.write_str("another program changed the file first"),
+            WriteError::Kept(at) => write!(f, "another program's text is kept in {}", at.display()),
+            WriteError::Link => f.write_str("the path is or goes through a symlink"),
+            WriteError::Io(e) => e.fmt(f),
+        }
+    }
+}
+
 /// Replaces the file's bytes with `new` when it still holds `expected`, atomically.
 pub fn replace(root: &Path, path: &RelPath, expected: &[u8], new: &[u8]) -> Result<(), WriteError> {
     replace_with(root, path.as_str(), expected, new, || {})
@@ -40,6 +51,17 @@ pub(crate) fn replace_own(
     new: &[u8],
 ) -> Result<(), WriteError> {
     replace_with(root, path, expected, new, || {})
+}
+
+/// Takes away a staged file that is no longer needed, after the write succeeded or failed: what
+/// that write returns is what the caller needs, and a staged file left behind is only a hidden
+/// `.Name.lode-PID-N.tmp` beside the note, so failing to remove it isn't worth replacing that.
+fn discard(staged: &Path) {
+    if let Err(e) = fs::remove_file(staged)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("lode: couldn't take away {}: {e}", staged.display());
+    }
 }
 
 /// Makes the file with `new` in it, and the folders it is in, when nothing is at its path:
@@ -59,7 +81,7 @@ pub(crate) fn create_own(root: &Path, path: &str, new: &[u8]) -> Result<(), Writ
         .write_all(new)
         .and_then(|()| f.sync_all())
         .and_then(|()| rename_new(&staged, &file));
-    let _ = fs::remove_file(&staged);
+    discard(&staged);
     let taken = |e: io::Error| match e.kind() {
         io::ErrorKind::AlreadyExists => WriteError::Changed,
         _ => WriteError::Io(e),
@@ -86,7 +108,7 @@ pub fn remove(root: &Path, path: &RelPath, expected: &[u8]) -> Result<(), WriteE
     }
     let (staged, _) = staged_file(&file).map_err(WriteError::Io)?;
     if let Err(e) = fs::rename(&file, &staged) {
-        let _ = fs::remove_file(&staged);
+        discard(&staged);
         return Err(gone(e));
     }
     if read_entry(&staged).is_ok_and(|out| out == expected) {
@@ -175,7 +197,7 @@ fn replace_with(
     let staged = stage(&file, new)?;
     let swapped = swap(&file, &staged, expected, new, compared);
     if !matches!(swapped, Err(WriteError::Kept(_))) {
-        let _ = fs::remove_file(&staged);
+        discard(&staged);
     }
     swapped
 }
@@ -205,7 +227,7 @@ fn stage(file: &Path, new: &[u8]) -> Result<PathBuf, WriteError> {
     match written {
         Ok(()) => Ok(staged),
         Err(e) => {
-            let _ = fs::remove_file(&staged);
+            discard(&staged);
             Err(WriteError::Io(e))
         }
     }

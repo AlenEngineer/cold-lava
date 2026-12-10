@@ -184,8 +184,15 @@ fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
     Ok((root, rest))
 }
 
+/// The workspace at `root`. A settings file lode couldn't read is said on stderr, since its part
+/// of the settings is the default.
 fn open(root: &Path) -> Result<Workspace> {
-    Workspace::open(root).with_context(|| format!("can't read the workspace {}", root.display()))
+    let ws = Workspace::open(root)
+        .with_context(|| format!("can't read the workspace {}", root.display()))?;
+    for why in &ws.settings().unread {
+        eprintln!("lode: went by the defaults for {why}");
+    }
+    Ok(ws)
 }
 
 /// The workspace, logging what happened to its notes: what changed since lode last saw it, and

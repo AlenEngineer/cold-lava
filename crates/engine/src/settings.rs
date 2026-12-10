@@ -7,23 +7,42 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
-/// Never fails: a missing or unreadable file gives the defaults.
+/// Never fails: a missing file gives the defaults, and one lode can't read or follow gives them
+/// too, with what went wrong in `Settings::unread` so a client can say so.
 pub fn load(root: &Path) -> Settings {
-    let file = root.join(".obsidian/plugins/obsidian-tasks-plugin/data.json");
-    let tasks: Option<Tasks> = fs::read(file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let mut unread = Vec::new();
+    let file = ".obsidian/plugins/obsidian-tasks-plugin/data.json";
+    let tasks: Option<Tasks> = read(root, file, &mut unread).and_then(|bytes| {
+        serde_json::from_slice(&bytes)
+            .map_err(|e| unread.push(format!("{file}: {e}")))
+            .ok()
+    });
+    let inbox = inbox(root, &mut unread);
     Settings {
-        inbox: inbox(root),
+        inbox,
+        unread,
         ..tasks.map_or_else(Settings::default, Tasks::settings)
+    }
+}
+
+/// The bytes of the settings file at `path`, `None` when there is none. One lode can't read is
+/// `None` too, and why goes in `unread`.
+fn read(root: &Path, path: &str, unread: &mut Vec<String>) -> Option<Vec<u8>> {
+    match fs::read(root.join(path)) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            unread.push(format!("{path}: {e}"));
+            None
+        }
     }
 }
 
 /// `.lode.toml`'s `inbox`, else Obsidian's daily notes when they're set up and on, else
 /// `Inbox.md`.
-fn inbox(root: &Path) -> Inbox {
-    lodes(root)
-        .or_else(|| daily_notes(root))
+fn inbox(root: &Path, unread: &mut Vec<String>) -> Inbox {
+    lodes(root, unread)
+        .or_else(|| daily_notes(root, unread))
         .unwrap_or_default()
 }
 
@@ -35,9 +54,18 @@ struct Lode {
 
 /// `inbox = "Inbox.md"` is one note, `inbox = "Journal/{date}.md"` one a day. `.md` is added to
 /// a path without it.
-fn lodes(root: &Path) -> Option<Inbox> {
-    let text = fs::read_to_string(root.join(".lode.toml")).ok()?;
-    let path = toml::from_str::<Lode>(&text).ok()?.inbox?;
+fn lodes(root: &Path, unread: &mut Vec<String>) -> Option<Inbox> {
+    let bytes = read(root, ".lode.toml", unread)?;
+    let lode = std::str::from_utf8(&bytes)
+        .map_err(|e| e.to_string())
+        .and_then(|text| toml::from_str::<Lode>(text).map_err(|e| e.to_string()));
+    let path = match lode {
+        Ok(lode) => lode.inbox?,
+        Err(e) => {
+            unread.push(format!(".lode.toml: {e}"));
+            return None;
+        }
+    };
     let path = if path.ends_with(".md") {
         path
     } else {
@@ -49,7 +77,13 @@ fn lodes(root: &Path) -> Option<Inbox> {
             format: None,
         });
     }
-    Some(RelPath::new(path).map_or_else(|_| Inbox::default(), |path| Inbox::Note { path }))
+    match RelPath::new(&path) {
+        Ok(path) => Some(Inbox::Note { path }),
+        Err(e) => {
+            unread.push(format!(".lode.toml: inbox {path:?}: {e}"));
+            None
+        }
+    }
 }
 
 /// Obsidian's daily notes settings, as far as lode reads them. Not the template: lode writes only
@@ -63,17 +97,29 @@ struct DailyNotes {
 
 /// A note a day in the folder Obsidian's settings name, called by the date in their format.
 /// `None` when the daily notes plugin is off, or its format has a token strftime can't write.
-fn daily_notes(root: &Path) -> Option<Inbox> {
-    let obsidian = root.join(".obsidian");
-    let bytes = fs::read(obsidian.join("daily-notes.json")).ok()?;
-    if core_plugin_off(&obsidian, "daily-notes") {
+fn daily_notes(root: &Path, unread: &mut Vec<String>) -> Option<Inbox> {
+    let file = ".obsidian/daily-notes.json";
+    let bytes = read(root, file, unread)?;
+    if core_plugin_off(&root.join(".obsidian"), "daily-notes") {
         return None;
     }
-    let daily: DailyNotes = serde_json::from_slice(&bytes).unwrap_or_default();
-    let format = strftime(match daily.format.trim() {
+    let daily: DailyNotes = match serde_json::from_slice(&bytes) {
+        Ok(daily) => daily,
+        Err(e) => {
+            unread.push(format!("{file}: {e}"));
+            return None;
+        }
+    };
+    let format = match daily.format.trim() {
         "" => "YYYY-MM-DD",
         format => format,
-    })?;
+    };
+    let Some(format) = strftime(format) else {
+        unread.push(format!(
+            "{file}: lode can't name daily notes by the format {format:?}, so the inbox is Inbox.md"
+        ));
+        return None;
+    };
     let pattern = match daily.folder.trim().trim_matches('/') {
         "" => "{date}.md".to_string(),
         folder => format!("{folder}/{{date}}.md"),
@@ -195,6 +241,7 @@ impl Tasks {
             done_date: self.set_done_date.unwrap_or(true),
             created_date: self.set_created_date.unwrap_or(false),
             inbox: Default::default(),
+            unread: Vec::new(),
         }
     }
 }
@@ -307,16 +354,25 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_or_broken_file_gives_the_defaults() {
+    fn a_missing_or_broken_file_gives_the_defaults_and_a_broken_one_says_so() {
         assert_eq!(
             load(&workspace_with("settings-missing", None)),
             Settings::default()
         );
+        let broken = load(&workspace_with(
+            "settings-broken",
+            Some("{ \"globalFilter\": "),
+        ));
+        assert!(
+            matches!(&broken.unread[..], [why] if why.contains("obsidian-tasks-plugin/data.json")),
+            "{:?}",
+            broken.unread
+        );
         assert_eq!(
-            load(&workspace_with(
-                "settings-broken",
-                Some("{ \"globalFilter\": ")
-            )),
+            Settings {
+                unread: Vec::new(),
+                ..broken
+            },
             Settings::default()
         );
         let empty_filter = load(&workspace_with(

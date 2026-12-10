@@ -356,6 +356,10 @@ pub struct Settings {
     /// From `.lode.toml`'s `inbox` (`"Inbox.md"`, or `"Journal/{date}.md"` for a daily note),
     /// else Obsidian's daily notes when they're set up, else `Inbox.md`.
     pub inbox: Inbox,
+    /// The settings files lode couldn't read or follow, each with why: their part of the
+    /// settings is the default.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub unread: Vec<String>,
 }
 
 impl Default for Settings {
@@ -379,6 +383,7 @@ impl Default for Settings {
             done_date: true,
             created_date: false,
             inbox: Inbox::default(),
+            unread: Vec::new(),
         }
     }
 }
@@ -866,6 +871,9 @@ pub struct Activity {
     pub notes: Vec<NoteActivity>,
     /// The workspace has git history, so `lode history --backfill` can read its past.
     pub git: bool,
+    /// What lode couldn't read of the logs or write to its own, so the counts may be short.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub problems: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

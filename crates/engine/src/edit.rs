@@ -1022,7 +1022,8 @@ struct Prefix {
 
 /// A list item's first line: quote markers, indentation, its marker and the space after it.
 static LIST_ITEM: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^((?:[ \t]*>[ \t]?)*)([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)").unwrap()
+    Regex::new(r"^((?:[ \t]*>[ \t]?)*)([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)")
+        .expect("the list item pattern")
 });
 
 impl Prefix {
@@ -1116,10 +1117,13 @@ fn changed_lines(lines: &str, plan: &Plan) -> Result<String, EditError> {
     Ok(out)
 }
 
-static CHECKBOX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:[ \t]*>)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[(.)\]").unwrap());
+static CHECKBOX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:[ \t]*>)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[(.)\]")
+        .expect("the checkbox pattern")
+});
 
-static BLOCK_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]\^[A-Za-z0-9-]+$").unwrap());
+static BLOCK_ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[ \t]\^[A-Za-z0-9-]+$").expect("the block id pattern"));
 
 fn first_line(text: &str) -> &str {
     let line = text.split('\n').next().unwrap_or_default();
@@ -1296,7 +1300,8 @@ impl Form {
     }
 }
 
-static DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}$").unwrap());
+static DATE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}$").expect("the date pattern"));
 
 fn priority(value: &str) -> Option<&'static str> {
     fields::PRIORITIES
