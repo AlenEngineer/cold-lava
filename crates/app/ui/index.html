@@ -35,6 +35,7 @@
   <symbol id="i-embed" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 15l5-4 4 3 3-2 5 4"/></symbol>
   <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3.5 13.5l2.5-8h12l2.5 8V19a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z"/><path d="M3.5 13.5H8l1.5 2.5h5l1.5-2.5h4.5"/></symbol>
   <symbol id="i-sort" viewBox="0 0 24 24"><path d="M8 10l4-4 4 4M8 14l4 4 4-4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="1.5"/><path d="M15.5 8.5V5a.5.5 0 0 0-.5-.5H5a.5.5 0 0 0-.5.5v10a.5.5 0 0 0 .5.5h3.5"/></symbol>
 </svg>
 
@@ -44,6 +45,9 @@
     <button class="workspace" id="ws" type="button" title="Open another folder">
       <span class="name"><svg class="icon sm"><use href="#i-folder"/></svg><span id="ws-name"></span></span>
       <span class="path mono" id="ws-path"></span>
+    </button>
+    <button class="new-task" id="new-task" type="button" title="New task (n)">
+      <svg class="icon"><use href="#i-plus"/></svg><span class="label">New task</span><kbd>n</kbd>
     </button>
     <nav class="nav" id="nav" aria-label="Views">
       <button type="button" data-view="agenda" title="Agenda (g a)">
@@ -86,7 +90,7 @@
     <div class="try">Or drop the folder onto this window. <button type="button" id="fr-cancel" hidden>Go back</button></div>
     <div class="promise">
       <div><svg class="icon sm"><use href="#i-check"/></svg><span>Your notes stay plain files. Keep writing them in Obsidian, Vim or anything else.</span></div>
-      <div><svg class="icon sm"><use href="#i-check"/></svg><span>lode changes only what you ask it to, one task at a time: ticking, editing, moving or removing it. The rest of your writing stays as you wrote it.</span></div>
+      <div><svg class="icon sm"><use href="#i-check"/></svg><span>lode changes only what you ask it to, one task at a time: adding, ticking, editing, moving or removing it. The rest of your writing stays as you wrote it.</span></div>
       <div><svg class="icon sm"><use href="#i-check"/></svg><span>If another program changed a note after lode read it, lode writes nothing and tells you.</span></div>
     </div>
   </div>
@@ -121,6 +125,7 @@
       <div>
         <h4>Tasks</h4>
         <dl id="task-keys"></dl>
+        <p class="keys-note">Right-click a task for the same, with the mouse.</p>
       </div>
     </div>
   </div>

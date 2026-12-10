@@ -1,9 +1,10 @@
-// What a person can do to a task, in one table: the keys that do it, what the keymap calls it,
-// what it asks for first, and the Change it sends (model.rs). Then running one: saying what it
-// wrote, offering to undo it, and saying why the engine refused it.
+// What a person can do to a task, in one table: the keys that do it, what the keymap and the row
+// menu call it, what it asks for first, and the Change it sends (model.rs). Then running one:
+// saying what it wrote, offering to undo it, and saying why the engine refused it.
 
 import * as api from "./api.js";
 import { S, flash, hold, openNote, picked, refresh, render, renamed, rowOf, select } from "./app.js";
+import { newTask, pickPlace, popup } from "./dialogs.js";
 import { h, kbd, mono, plural, toast } from "./dom.js";
 import { dateOf, failed, plain, shortDate, titleOf } from "./items.js";
 
@@ -24,14 +25,16 @@ const step = (by, word, side) => ({
 });
 
 /**
- * Every action, in the order the keymap lists them. One with `run` stands alone; the others act
- * on a task: `ask` (when there is one) gets what the change needs, or null to drop it; `change`
- * makes the `Change`; `said` is the toast and what Undo calls the change.
+ * Every action, in the order the keymap and the row menu list them. One with `run` stands alone;
+ * the others act on a task: `ask` (when there is one) gets what the change needs, or null to drop
+ * it; `change` makes the `Change`; `said` is the toast and what Undo calls the change.
  */
 export const ACTIONS = {
+  new: { keys: ["n"], label: "New task", run: () => newTask() },
   tick: {
     keys: ["x", " "],
     label: "Tick or untick",
+    menu: (item) => (item.done ? "Untick" : "Tick"),
     verb: "ticked",
     change: () => ({ op: "toggle" }),
     said: (before, { item, created }) => ({
@@ -52,6 +55,21 @@ export const ACTIONS = {
       undid: "editing",
     }),
   },
+  move: {
+    keys: ["m"],
+    label: "Move to a note or heading",
+    verb: "moved",
+    async ask(item) {
+      const [place, nested] = await Promise.all([pickPlace({ title: `Move ${quoted(item)} to`, near: item.path }), nestedIn(item)]);
+      return place && { ...place, nested };
+    },
+    change: ({ to }) => ({ op: "move", to }),
+    said: (before, { item }, { label, nested }) => ({
+      title: "Moved",
+      detail: [quoted(item), along(nested), " to ", label, " · ", mono(item.path)],
+      undid: "moving",
+    }),
+  },
   up: step(-1, "up", "above"),
   down: step(1, "down", "below"),
   cancel: {
@@ -68,6 +86,7 @@ export const ACTIONS = {
   delete: {
     keys: ["Shift+Delete", "Shift+Backspace"],
     label: "Delete, with its subtasks",
+    danger: true,
     verb: "deleted",
     ask: async (item) => ({ nested: await nestedIn(item) }),
     change: () => ({ op: "delete" }),
@@ -195,6 +214,35 @@ function done(said, before, { item: after, undo }, op) {
   refresh();
 }
 
+/**
+ * Writes a new task at `place` (today's inbox when null), says so and offers to undo it.
+ * Resolves null, or when it couldn't, what to tell the person.
+ */
+export async function add(text, place, label) {
+  if (busy) return { reason: "lode is still writing the last change", detail: "Try again in a moment." };
+  busy = true;
+  try {
+    const result = await api.create({ place, text });
+    const item = result.created ?? result.item;
+    S.undo = { undo: result.undo, undid: "adding", text: quoted(item), from: item.id, back: null, path: item.path };
+    toast({ title: "Added", detail: h("span", {}, quoted(item), " to ", label, " · ", mono(item.path)), actions: [UNDO] });
+    flash(item.id);
+    refresh().then(() => {
+      const row = rowOf(item.id);
+      if (!row) return;
+      select(row);
+      row.scrollIntoView({ block: "nearest" });
+    });
+    return null;
+  } catch (error) {
+    const said = told(error, { path: place?.path ?? S.summary.inbox });
+    if (said.reread) refresh();
+    return said;
+  } finally {
+    busy = false;
+  }
+}
+
 /** Puts back every file the last change wrote, as its `Undo` says. */
 async function undo() {
   const last = S.undo;
@@ -235,6 +283,23 @@ function nudge(id) {
   void row?.offsetWidth;
   row?.classList.add("shake");
   return null;
+}
+
+/** The row menu: every action on the task, with its key. */
+export function menu(e, item) {
+  if (item.kind !== "task") return;
+  e.preventDefault();
+  const row = rowOf(item.id);
+  if (row) select(row);
+  const entries = Object.entries(ACTIONS)
+    .filter(([, action]) => action.change)
+    .map(([name, action]) => ({
+      label: action.menu?.(item) ?? action.label,
+      key: action.keys[0],
+      danger: action.danger,
+      run: () => act(name, item.id),
+    }));
+  popup(e.clientX, e.clientY, entries);
 }
 
 /** Asks for the task's new words in its row. Resolves them, or null when the person lets it be. */
@@ -312,8 +377,8 @@ const REFUSALS = {
     actions: [{ label: "Show note", run: () => openNote(item.path) }],
     reread: true,
   }),
-  "not-found": () => ({
-    reason: "the task isn't in its note any more",
+  "not-found": (e, item) => ({
+    reason: item.id ? "the task isn't in its note any more" : "the place to put it isn't there any more",
     detail: "Another program changed or removed it, so lode wrote nothing.",
     reread: true,
   }),
@@ -322,7 +387,7 @@ const REFUSALS = {
   io: (e) => ({ reason: "lode couldn't read or write the note", detail: sentence(e.why) }),
 };
 
-/** What to tell the person about a rejected change to the task `item`. */
+/** What to tell the person about a rejected change to `item` (a task, or `{ path }` for a new one). */
 const told = (error, item) => REFUSALS[error?.error]?.(error, item) ?? { reason: api.problem(error) };
 
 function refused(error, item, verb) {

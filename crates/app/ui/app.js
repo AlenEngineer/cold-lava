@@ -3,6 +3,7 @@
 
 import { ACTIONS, act, settleRewrite } from "./actions.js";
 import * as api from "./api.js";
+import { dialogOpen } from "./dialogs.js";
 import { combo, dismissWarnings, emptyState, h, icon, mono, plural, toast } from "./dom.js";
 import { bucketOf, failed, titleOf, today } from "./items.js";
 import * as agenda from "./views/agenda.js";
@@ -340,7 +341,7 @@ const KEYS = {
 const keyName = (e) => `${e.altKey ? "Alt+" : ""}${e.shiftKey && e.key.length > 1 ? "Shift+" : ""}${e.key}`;
 
 function onKey(e) {
-  if (e.ctrlKey || e.metaKey) return;
+  if (e.ctrlKey || e.metaKey || dialogOpen()) return;
   if (!$("keys").hidden) {
     if (e.key === "Escape" || e.key === "?") {
       e.preventDefault();
@@ -409,6 +410,7 @@ async function start() {
   $("fr-cancel").addEventListener("click", closeFirstRun);
   $("ws").addEventListener("click", () => askForFolder(S.ws.root));
   for (const button of document.querySelectorAll("#nav button")) button.addEventListener("click", () => go(button.dataset.view));
+  $("new-task").addEventListener("click", () => act("new"));
   $("task-keys").replaceChildren(...Object.values(ACTIONS).flatMap((action) => [h("dt", {}, combo(action.keys[0])), h("dd", { text: action.label })]));
   $("keys-open").addEventListener("click", () => ($("keys").hidden = false));
   $("keys-close").addEventListener("click", () => ($("keys").hidden = true));

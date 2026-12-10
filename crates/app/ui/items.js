@@ -1,7 +1,7 @@
 // How an item shows, the same in the agenda, a note and the query: its day, status, text and row.
 // What a person can do to it is in actions.js.
 
-import { act, rewriting } from "./actions.js";
+import { act, menu, rewriting } from "./actions.js";
 import * as api from "./api.js";
 import { S, openNote, openPath, queryTag, select } from "./app.js";
 import { h, icon, mono, plural, toast } from "./dom.js";
@@ -213,6 +213,7 @@ export function taskRow(item, { where, group } = {}) {
   );
   row.addEventListener("click", () => select(row));
   row.addEventListener("dblclick", () => openNote(item.path));
+  row.addEventListener("contextmenu", (e) => menu(e, item));
   return row;
 }
 

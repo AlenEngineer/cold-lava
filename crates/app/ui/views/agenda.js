@@ -18,7 +18,7 @@ export function draw(main) {
   const head = viewHead(
     "Agenda",
     longDate(now),
-    hints([["j", "k"], "move"], [["x"], "tick"], [["Enter"], "open note"], [["?"], "all keys"]),
+    hints([["j", "k"], "move"], [["x"], "tick"], [["n"], "new"], [["Enter"], "open note"], [["?"], "all keys"]),
   );
   main.append(head);
   if (!S.summary.notes) return main.append(h("div", { class: "scroll" }, emptyWorkspace()));

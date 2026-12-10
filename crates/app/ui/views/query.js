@@ -1,6 +1,6 @@
 // Query: items found by the conditions of the engine's `Query`, counted, and listed.
 
-import { rewriting } from "../actions.js";
+import { menu, rewriting } from "../actions.js";
 import * as api from "../api.js";
 import { FIRST_QUERY, S, emptyWorkspace, openNote, refresh, render, select } from "../app.js";
 import { emptyState, h, hints, icon, mono, plural, toast, viewHead } from "../dom.js";
@@ -71,7 +71,7 @@ export function draw(main) {
     viewHead(
       "Query",
       "Find items across the workspace and count them. Every condition must hold.",
-      hints([["/"], "text"], [["j", "k"], "move"], [["x"], "tick"], [["Enter"], "open note"]),
+      hints([["/"], "text"], [["j", "k"], "move"], [["x"], "tick"], [["n"], "new"], [["Enter"], "open note"]),
     ),
   );
   if (!S.summary.notes) return main.append(h("div", { class: "scroll" }, emptyWorkspace()));
@@ -433,6 +433,7 @@ function row(item, mixed) {
   );
   tr.addEventListener("click", () => select(tr));
   tr.addEventListener("dblclick", () => openNote(item.path));
+  tr.addEventListener("contextmenu", (e) => menu(e, item));
   return tr;
 }
 
