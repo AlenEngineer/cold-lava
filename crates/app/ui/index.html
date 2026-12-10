@@ -37,6 +37,9 @@
   <symbol id="i-sort" viewBox="0 0 24 24"><path d="M8 10l4-4 4 4M8 14l4 4 4-4"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="1.5"/><path d="M15.5 8.5V5a.5.5 0 0 0-.5-.5H5a.5.5 0 0 0-.5.5v10a.5.5 0 0 0 .5.5h3.5"/></symbol>
+  <symbol id="i-day" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4M8 13h8M8 16.5h4.5"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></symbol>
   <symbol id="i-start" viewBox="0 0 24 24"><path d="M4 12h11M11 7.5l4.5 4.5-4.5 4.5M19.5 5v14"/></symbol>
 </svg>
@@ -55,6 +58,10 @@
       <button type="button" data-view="agenda" title="Agenda (g a)">
         <svg class="icon"><use href="#i-agenda"/></svg><span class="label">Agenda</span>
         <span class="count" data-count="agenda"></span><span class="keys"><kbd>g</kbd><kbd>a</kbd></span>
+      </button>
+      <button type="button" data-view="day" title="Day (g d)">
+        <svg class="icon"><use href="#i-day"/></svg><span class="label">Day</span>
+        <span class="count"></span><span class="keys"><kbd>g</kbd><kbd>d</kbd></span>
       </button>
       <button type="button" data-view="notes" title="Notes (g n)">
         <svg class="icon"><use href="#i-notes"/></svg><span class="label">Notes</span>
@@ -110,6 +117,7 @@
         <h4>Anywhere</h4>
         <dl>
           <dt><kbd>g</kbd><kbd>a</kbd></dt><dd>Agenda</dd>
+          <dt><kbd>g</kbd><kbd>d</kbd></dt><dd>Day</dd>
           <dt><kbd>g</kbd><kbd>n</kbd></dt><dd>Notes</dd>
           <dt><kbd>g</kbd><kbd>q</kbd></dt><dd>Query</dd>
           <dt><kbd>/</kbd></dt><dd>Search notes, or the query's text</dd>
@@ -123,6 +131,12 @@
           <dt><kbd>o</kbd></dt><dd>Open in Obsidian</dd>
           <dt><kbd>e</kbd></dt><dd>Open in your editor</dd>
         </dl>
+        <h4>Day</h4>
+        <dl>
+          <dt><kbd>[</kbd><kbd>]</kbd></dt><dd>Previous, next day</dd>
+          <dt><kbd>t</kbd></dt><dd>Back to today</dd>
+          <dt><kbd>Alt</kbd><kbd>↑</kbd><kbd>↓</kbd></dt><dd>A timed task 15 minutes earlier, later</dd>
+        </dl>
       </div>
       <div>
         <h4>Tasks</h4>
@@ -134,7 +148,7 @@
 </div>
 
 <div class="gpending" id="gpending" hidden>
-  <span><kbd>a</kbd> Agenda</span><span><kbd>n</kbd> Notes</span><span><kbd>q</kbd> Query</span>
+  <span><kbd>a</kbd> Agenda</span><span><kbd>d</kbd> Day</span><span><kbd>n</kbd> Notes</span><span><kbd>q</kbd> Query</span>
 </div>
 
 </body>

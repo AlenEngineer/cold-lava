@@ -1,5 +1,6 @@
 // The window: the state the views draw from, read again from the engine whenever it may have
-// changed; the view on screen and the row picked in it; opening a folder; the keys.
+// changed; the view on screen and the row picked in it; opening a folder; the keys, a view's own
+// (its `keys`) before the window's.
 
 import { ACTIONS, act, settleRewrite } from "./actions.js";
 import * as api from "./api.js";
@@ -7,10 +8,11 @@ import { dialogOpen } from "./dialogs.js";
 import { combo, dismissWarnings, emptyState, h, icon, mono, plural, toast } from "./dom.js";
 import { bucketOf, failed, titleOf, today } from "./items.js";
 import * as agenda from "./views/agenda.js";
+import * as day from "./views/day.js";
 import * as notes from "./views/notes.js";
 import * as query from "./views/query.js";
 
-const VIEWS = { agenda, notes, query };
+const VIEWS = { agenda, day, notes, query };
 const $ = (id) => document.getElementById(id);
 
 /** Every open task: what the agenda and the sidebar show, and where the Query view starts. */
@@ -22,6 +24,8 @@ const START = () => ({
   sections: new Map(),
   started: [],
   showUnstarted: false,
+  date: null,
+  day: null,
   search: "",
   list: [],
   matches: [],
@@ -40,7 +44,8 @@ const START = () => ({
 
 /**
  * What the views draw: the open workspace (`Opened`, live.rs), its `Summary` and open tasks, read
- * on every refresh, and the rest, each view's own: the agenda's tasks that have `started`.
+ * on every refresh, and the rest, each view's own: the agenda's tasks that have `started`, the
+ * Day view's `date` (null: today) and the `day` it read.
  */
 export const S = { ws: null, summary: null, open: [], ...START() };
 
@@ -143,9 +148,13 @@ function shell() {
       : "Watching · no notes";
 }
 
-/** The rows the keys move through in each part of the window, in order. */
+/**
+ * The rows the keys move through in each part of the window, in order. Each has its own `key`; a
+ * row of a task also names it as `item`, which several rows can share (a task's times in Day).
+ */
 const ZONES = {
   agenda: "#main .agenda .row",
+  day: "#main .dayview :is(.block, .row)",
   notes: "#nrows .nrow",
   task: "#note .page li[data-key]",
   query: "#main .results tbody tr",
@@ -154,7 +163,12 @@ const ZONES = {
 const zone = () => (S.view !== "notes" ? S.view : S.inNote ? "task" : "notes");
 const rowsIn = (name) => [...document.querySelectorAll(ZONES[name])];
 export const picked = () => document.querySelector(`${ZONES[zone()]}.selected`);
-export const rowOf = (key) => document.querySelector(`#main [data-key="${CSS.escape(key)}"]`);
+
+/** The row of the task `id`: the picked one when it is that task's, else the first. */
+export function rowOf(id) {
+  const mine = picked();
+  return mine?.dataset.item === id ? mine : document.querySelector(`#main [data-key][data-item="${CSS.escape(id)}"]`);
+}
 
 /** Keeps a zone's pick on its row among `keys`, or when that row is gone, on the row now in its place. */
 export function keep(name, keys) {
@@ -358,7 +372,7 @@ function onKey(e) {
   if (e.target.matches("input, select, textarea")) return inField(e);
   if (!$("gpending").hidden) {
     gPending(false);
-    const view = { a: "agenda", n: "notes", q: "query" }[e.key];
+    const view = { a: "agenda", d: "day", n: "notes", q: "query" }[e.key];
     if (view) {
       e.preventDefault();
       go(view);
@@ -366,7 +380,7 @@ function onKey(e) {
     return;
   }
   if ((e.key === " " || e.key === "Enter") && e.target.closest("button")) return;
-  const run = KEYS[keyName(e)];
+  const run = VIEWS[S.view].keys?.[keyName(e)] ?? KEYS[keyName(e)];
   if (run) {
     e.preventDefault();
     run();
