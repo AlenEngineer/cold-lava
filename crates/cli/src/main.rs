@@ -314,7 +314,7 @@ fn line(item: &Item) -> String {
 
 /// The change to the item with this id, as it is now.
 fn by_id(root: &Path, id: ItemId, change: Change) -> Result<ExitCode> {
-    let mut ws = recording(root)?;
+    let mut ws = open(root)?;
     let Some(item) = ws.notes().flat_map(|n| &n.items).find(|i| i.id == id) else {
         return edited(Err(EditError::NotFound {
             what: format!("item {}", id.0),
@@ -326,6 +326,7 @@ fn by_id(root: &Path, id: ItemId, change: Change) -> Result<ExitCode> {
         rev: item.rev.clone(),
         change,
     };
+    history::start(&mut ws);
     edited(edit::apply(&mut ws, &req))
 }
 
