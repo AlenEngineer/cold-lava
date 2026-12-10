@@ -2,7 +2,7 @@
 
 import * as api from "../api.js";
 import { S, back, emptyWorkspace, external, keep, openNote, openPath, paintSel, queryTag, refresh, select } from "../app.js";
-import { emptyState, h, hints, icon, kbd, mono, plural, viewHead } from "../dom.js";
+import { emptyState, fold, h, hints, icon, kbd, mono, plural, viewHead } from "../dom.js";
 import { failed, itemText, taskRow, titleOf } from "../items.js";
 
 const VIEW_NAMES = { agenda: "Agenda", query: "Query" };
@@ -146,12 +146,6 @@ const hitRow = (hit, words) =>
     h("span", { class: "open", text: `line ${hit.line + 1}` }),
     h("span", { class: "where" }, h("span", { class: "tags" }, highlight(hit.text, words))),
   );
-
-const fold = (s) =>
-  s
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f\u02bb]/g, "")
-    .toLowerCase();
 
 /** `text` with the first word searched for marked, both folded as the engine's search_key folds them. */
 function highlight(text, words) {

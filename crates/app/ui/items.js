@@ -1,8 +1,9 @@
-// How an item shows and changes, the same in the agenda, a note and the query: its day, status,
-// text, row, and ticking it.
+// How an item shows, the same in the agenda, a note and the query: its day, status, text and row.
+// What a person can do to it is in actions.js.
 
+import { act, menu, rewriting } from "./actions.js";
 import * as api from "./api.js";
-import { S, flash, hold, openNote, openPath, queryTag, refresh, render, rowOf, select } from "./app.js";
+import { S, openNote, openPath, queryTag, select } from "./app.js";
 import { h, icon, mono, plural, toast } from "./dom.js";
 
 // Dates are the YYYY-MM-DD strings notes hold, read in the computer's own time zone.
@@ -33,7 +34,7 @@ const daysFrom = (a, b) => Math.round((dayOf(b) - dayOf(a)) / 864e5);
 /** The day a field starts with, as the engine's date conditions read it. */
 const isoDate = (value) => (/^\d{4}-\d{2}-\d{2}/.test(value ?? "") ? value.slice(0, 10) : null);
 
-function shortDate(iso, now = today()) {
+export function shortDate(iso, now = today()) {
   const d = dayOf(iso);
   const day = `${WD[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()]}`;
   return iso.slice(0, 4) === now.slice(0, 4) ? day : `${day} ${d.getFullYear()}`;
@@ -88,15 +89,10 @@ export const statusOf = (symbol) => S.summary.statuses.find((s) => s.symbol === 
 /** How a checkbox looks for each kind of status. */
 const LOOK = { "in-progress": "progress", done: "on", cancelled: "cancelled", "non-task": "cancelled" };
 
-/** How often the task recurs: the engine refuses to tick it done (edit.rs's RECURRING). */
+/** How often the task recurs: the Tasks plugin's 🔁, or `repeat` as its Dataview format writes it. */
 const recurrence = (item) => item.fields?.recurrence ?? item.fields?.repeat;
 
 export const titleOf = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]*$/, "");
-
-const sentence = (words) => {
-  const s = words.charAt(0).toUpperCase() + words.slice(1);
-  return /[.!?]$/.test(s) ? s : `${s}.`;
-};
 
 // Code spans, wikilinks, Markdown links and tags in an item's text, so they can be shown as such.
 const SPANS = /(`+)(.+?)\1|!?\[\[(.+?)\]\]|!?\[([^\]]*)\]\(([^)\s]*)\)|#([\p{L}\p{N}_/-]+)/gu;
@@ -121,7 +117,7 @@ export function itemText(item) {
   return out;
 }
 
-const plain = (item) =>
+export const plain = (item) =>
   itemText(item)
     .map((part) => (typeof part === "string" ? part : part.textContent))
     .join("");
@@ -159,18 +155,15 @@ async function follow(item, target) {
 
 export function checkbox(item) {
   const status = statusOf(item.status);
-  const repeats = !item.done && recurrence(item);
-  const label = repeats
-    ? `Repeats ${repeats}: tick it in Obsidian (o)`
-    : `${status?.name ?? `Status [${item.status}]`}. ${item.done ? "Untick" : "Tick"} (x)`;
+  const label = `${status?.name ?? `Status [${item.status}]`}. ${item.done ? "Untick" : "Tick"} (x)`;
   const look = LOOK[status?.kind] ?? (item.done ? "on" : "");
   const go = (e) => {
     e.stopPropagation();
-    tick(item.id);
+    act("tick", item.id);
   };
   return h(
     "button",
-    { class: `check ${look}${repeats ? " repeat" : ""}`, type: "button", title: label, "aria-label": label, onclick: go },
+    { class: `check ${look}`, type: "button", title: label, "aria-label": label, onclick: go },
     icon(status?.kind === "cancelled" ? "x" : "check"),
   );
 }
@@ -214,12 +207,13 @@ export function taskRow(item, { where, group } = {}) {
     "li",
     { class: kinds.filter(Boolean).join(" "), data: { key: item.id, path: item.path } },
     checkbox(item),
-    h("div", { class: "body" }, h("div", { class: "text" }, itemText(item)), sub.length ? h("div", { class: "sub" }, sub) : null),
+    h("div", { class: "body" }, h("div", { class: "text" }, rewriting(item) ?? itemText(item)), sub.length ? h("div", { class: "sub" }, sub) : null),
     where ? noteLink(item) : null,
     h("div", { class: "meta" }, priorityIcon(item), dateCell(item, group)),
   );
   row.addEventListener("click", () => select(row));
   row.addEventListener("dblclick", () => openNote(item.path));
+  row.addEventListener("contextmenu", (e) => menu(e, item));
   return row;
 }
 
@@ -236,154 +230,6 @@ function noteLink(item) {
     h("span", { text: title }),
     section && section !== title ? h("span", { class: "sec", text: section }) : null,
   );
-}
-
-/** Every loaded list that holds items. */
-const lists = () => [S.open, S.page?.note.items, S.found].filter(Boolean);
-const findItem = (id) =>
-  lists()
-    .flat()
-    .find((item) => item.id === id);
-
-/** Puts the item as the engine read it back in place of the one each loaded list holds. */
-function patch(item) {
-  for (const list of lists()) {
-    const at = list.findIndex((i) => i.id === item.id);
-    if (at >= 0) list[at] = item;
-  }
-}
-
-let editing = false;
-
-/** Ticks or unticks the task as it was last read, says what that wrote, and offers to undo it. */
-export async function tick(id) {
-  const before = findItem(id);
-  if (!before || before.kind !== "task" || editing) return;
-  const row = rowOf(id);
-  if (row) select(row);
-  editing = true;
-  try {
-    const { item: after } = await api.edit({ path: before.path, item: id, rev: before.rev, change: { op: "toggle" } });
-    S.undo = { before, after };
-    toast({
-      title: after.done ? "Ticked" : "Unticked",
-      detail: written(before, after),
-      actions: [{ label: "Undo", key: "u", glyph: "undo", run: undo }],
-    });
-    patch(after);
-    if (S.view === "agenda" && after.done && row) leave(row);
-    else render();
-    refresh();
-  } catch (error) {
-    refused(error, before, "ticked");
-  } finally {
-    editing = false;
-  }
-}
-
-/** A ticked row in the agenda strikes through, then slides out before the agenda is drawn again. */
-function leave(row) {
-  row.classList.add("ticking");
-  hold(700);
-  setTimeout(() => {
-    const out = { height: "0px", opacity: 0, paddingTop: "0px", paddingBottom: "0px", marginTop: "0px" };
-    row.animate([{ height: `${row.offsetHeight}px`, opacity: 1 }, out], { duration: 240, easing: "ease", fill: "forwards" });
-  }, 420);
-}
-
-/** What a change wrote into the file, and where. */
-function written(before, after) {
-  const marks = [];
-  for (const [field, emoji] of [
-    ["done", "✅"],
-    ["cancelled", "❌"],
-  ]) {
-    const [was, now] = [before.fields?.[field], after.fields?.[field]];
-    if (now && now !== was) marks.push([" · wrote ", mono(`${emoji} ${now}`)]);
-    else if (was && !now) marks.push([" · took out ", mono(`${emoji} ${was}`)]);
-  }
-  return h("span", {}, `“${plain(after)}”`, marks, " in ", mono(after.path));
-}
-
-/**
- * Puts the last tick back: toggling again when that returns to the old status (which also takes
- * out the date the tick wrote), else setting the old status.
- */
-export async function undo() {
-  const last = S.undo;
-  if (!last || editing) return;
-  S.undo = null;
-  const { before, after } = last;
-  const back = statusOf(after.status)?.next === before.status;
-  const change = back ? { op: "toggle" } : { op: "set-status", symbol: before.status };
-  editing = true;
-  try {
-    const { item } = await api.edit({ path: after.path, item: after.id, rev: after.rev, change });
-    patch(item);
-    flash(item.id);
-    toast({
-      glyph: "undo",
-      title: "Put back",
-      detail: h("span", {}, `“${plain(item)}” is ${item.done ? "done" : "open"} again in `, mono(item.path)),
-      timeout: 4000,
-    });
-    render();
-    refresh();
-  } catch (error) {
-    refused(error, after, "put back");
-  } finally {
-    editing = false;
-  }
-}
-
-const inObsidian = (item) => ({
-  label: "Open in Obsidian",
-  key: "o",
-  glyph: "out",
-  run: () => api.openInObsidian(item.path).catch(failed),
-});
-
-/** What each `EditError` (model.rs) means to the person, and whether the view is read again. */
-const REFUSALS = {
-  changed: (e, item) => ({
-    reason: `“${titleOf(item.path)}” changed since lode read it`,
-    detail: h(
-      "span",
-      {},
-      "Another program saved ",
-      mono(item.path),
-      ", so lode wrote nothing. The row now shows the note as it is; tick it again if you still mean to.",
-    ),
-    actions: [{ label: "Show note", run: () => openNote(item.path) }],
-    reread: true,
-  }),
-  "not-found": () => ({
-    reason: "the task isn't in its note any more",
-    detail: "Another program changed or removed it, so lode wrote nothing.",
-    reread: true,
-  }),
-  refused: (e, item) => ({
-    glyph: recurrence(item) ? "repeat" : "alert",
-    reason: recurrence(item) ? "this task repeats" : "lode can't make this change",
-    detail: sentence(e.why),
-    actions: [inObsidian(item)],
-  }),
-  "read-back": (e) => ({ reason: "the change didn't read back as meant", detail: `${sentence(e.why)} lode wrote nothing.` }),
-  io: (e) => ({ reason: "lode couldn't read or write the note", detail: sentence(e.why) }),
-};
-
-function refused(error, item, verb) {
-  const said = REFUSALS[error?.error]?.(error, item) ?? { reason: api.problem(error) };
-  toast({ kind: "warn", glyph: said.glyph ?? "alert", title: `Not ${verb}: ${said.reason}`, detail: said.detail, actions: said.actions });
-  if (said.reread) {
-    flash(item.id);
-    refresh();
-    return;
-  }
-  const row = rowOf(item.id);
-  row?.classList.remove("shake");
-  void row?.offsetWidth;
-  row?.classList.add("shake");
 }
 
 export const failed = (error) => toast({ kind: "warn", glyph: "alert", title: api.problem(error), timeout: 8000 });
