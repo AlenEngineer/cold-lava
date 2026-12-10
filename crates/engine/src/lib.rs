@@ -3,8 +3,10 @@
 //! Every client (the CLI, the app, any script) goes through these functions and the types in
 //! `model`. Nothing else writes to a workspace.
 
+pub mod backfill;
 pub mod edit;
 pub mod fields;
+pub mod history;
 pub mod model;
 pub mod parse;
 pub mod query;

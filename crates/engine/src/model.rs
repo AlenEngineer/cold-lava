@@ -707,8 +707,26 @@ pub struct Moment {
     pub at: String,
     pub note: NoteKey,
     pub source: Source,
+    /// What lode saw of the file when it read one, so a later scan can tell a note that moved
+    /// from a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileSeen>,
     #[serde(flatten)]
     pub what: Happened,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileSeen {
+    /// The file's identity on the machine whose log holds the line (inode and birth time on
+    /// Unix). It stays the same across a rename on one file system, and means nothing on
+    /// another machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// A sketch of the file's lines: near-identical files have near-identical shapes, so a note
+    /// moved by a program that makes a new file (a sync) is still told from a new note. `None`
+    /// when the file has no words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
 }
 
 /// How lode learned of a moment.
