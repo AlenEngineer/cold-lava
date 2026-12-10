@@ -1,0 +1,334 @@
+// What a person can do to a task, in one table: the keys that do it, what the keymap calls it,
+// what it asks for first, and the Change it sends (model.rs). Then running one: saying what it
+// wrote, offering to undo it, and saying why the engine refused it.
+
+import * as api from "./api.js";
+import { S, flash, hold, openNote, picked, refresh, render, renamed, rowOf, select } from "./app.js";
+import { h, kbd, mono, plural, toast } from "./dom.js";
+import { dateOf, failed, plain, shortDate, titleOf } from "./items.js";
+
+const quoted = (item) => `“${plain(item)}”`;
+
+/** Moving a task a step among its siblings, up (-1) or down (1). */
+const step = (by, word, side) => ({
+  keys: [by < 0 ? "Alt+ArrowUp" : "Alt+ArrowDown"],
+  label: `Move ${word} in its note`,
+  verb: "moved",
+  ask: (item) => neighbour(item, by),
+  change: ({ to }) => ({ op: "move", to }),
+  said: (before, { item }, { next }) => ({
+    title: `Moved ${word}`,
+    detail: [quoted(item), ` is now ${side} `, quoted(next), " in ", mono(item.path)],
+    undid: "moving",
+  }),
+});
+
+/**
+ * Every action, in the order the keymap lists them. One with `run` stands alone; the others act
+ * on a task: `ask` (when there is one) gets what the change needs, or null to drop it; `change`
+ * makes the `Change`; `said` is the toast and what Undo calls the change.
+ */
+export const ACTIONS = {
+  tick: {
+    keys: ["x", " "],
+    label: "Tick or untick",
+    verb: "ticked",
+    change: () => ({ op: "toggle" }),
+    said: (before, { item, created }) => ({
+      title: created ? `Ticked · next one ${when(created)}` : item.done ? "Ticked" : "Unticked",
+      detail: [quoted(item), written(before, item), next(created), " in ", mono(item.path)],
+      undid: item.done ? "ticking" : "unticking",
+    }),
+  },
+  rewrite: {
+    keys: ["r"],
+    label: "Edit the words",
+    verb: "edited",
+    ask: rewrite,
+    change: (text) => ({ op: "set-text", text }),
+    said: (before, { item }) => ({
+      title: "Edited",
+      detail: [quoted(item), ", was ", quoted(before), " in ", mono(item.path)],
+      undid: "editing",
+    }),
+  },
+  up: step(-1, "up", "above"),
+  down: step(1, "down", "below"),
+  cancel: {
+    keys: ["Delete", "Backspace"],
+    label: "Cancel, keeping the line",
+    verb: "cancelled",
+    change: () => ({ op: "cancel" }),
+    said: (before, { item }) => ({
+      title: "Cancelled",
+      detail: [quoted(item), written(before, item), " in ", mono(item.path)],
+      undid: "cancelling",
+    }),
+  },
+  delete: {
+    keys: ["Shift+Delete", "Shift+Backspace"],
+    label: "Delete, with its subtasks",
+    verb: "deleted",
+    ask: async (item) => ({ nested: await nestedIn(item) }),
+    change: () => ({ op: "delete" }),
+    said: (before, result, { nested }) => ({
+      title: "Deleted",
+      detail: [quoted(before), along(nested), " taken out of ", mono(before.path)],
+      undid: "deleting",
+    }),
+  },
+  undo: { keys: ["u"], label: "Undo the last change", run: () => undo() },
+};
+
+const UNDO = { label: "Undo", key: "u", glyph: "undo", run: () => undo() };
+
+/** The day a recurring task's next occurrence happens on, as the toast's title says it. */
+function when(created) {
+  const date = dateOf(created);
+  return date ? `${date.word.toLowerCase()} ${shortDate(date.iso)}` : "written";
+}
+
+const EMOJI = { due: "📅", scheduled: "⏳", start: "🛫" };
+
+function next(created) {
+  const date = created && dateOf(created);
+  return date ? [" · next one ", mono(`${EMOJI[date.field]} ${date.iso}`)] : null;
+}
+
+/** The done and cancelled dates a change wrote or took out. */
+function written(before, after) {
+  const marks = [];
+  for (const [field, emoji] of [
+    ["done", "✅"],
+    ["cancelled", "❌"],
+  ]) {
+    const [was, now] = [before.fields?.[field], after.fields?.[field]];
+    if (now && now !== was) marks.push([" · wrote ", mono(`${emoji} ${now}`)]);
+    else if (was && !now) marks.push([" · took out ", mono(`${emoji} ${was}`)]);
+  }
+  return marks;
+}
+
+const along = (nested) => (nested ? ` and the ${plural(nested, "item")} under it` : "");
+
+const noteItems = async (path) => (await api.note(path))?.note.items ?? [];
+
+/** How many items are nested under the task, as its note reads now: they go where it goes. */
+async function nestedIn(item) {
+  const under = new Set([item.id]);
+  let n = 0;
+  for (const i of await noteItems(item.path)) {
+    if (!under.has(i.parent)) continue;
+    under.add(i.id);
+    n += 1;
+  }
+  return n;
+}
+
+/** Where the task goes to trade places with the next task of its parent and section, `by` -1 above or 1 below. */
+async function neighbour(item, by) {
+  const items = await noteItems(item.path);
+  const siblings = items.filter((i) => i.kind === "task" && i.parent === item.parent && i.section === item.section);
+  const at = siblings.findIndex((i) => i.id === item.id);
+  const next = at < 0 ? null : siblings[at + by];
+  if (!next) return nudge(item.id);
+  return { to: { path: item.path, at: { at: by < 0 ? "before" : "after", item: next.id } }, next };
+}
+
+/** Every loaded list that holds items. */
+const lists = () => [S.open, S.page?.note.items, S.found].filter(Boolean);
+const findItem = (id) =>
+  lists()
+    .flat()
+    .find((item) => item.id === id);
+
+/** Puts the item as the engine read it back in place of the one each loaded list holds as `id`. */
+function patch(id, item) {
+  for (const list of lists()) {
+    const at = list.findIndex((i) => i.id === id);
+    if (at >= 0) list[at] = item;
+  }
+}
+
+let busy = false;
+
+/** Does the action `name`: to the task `id` (the picked row's when not given), unless it stands alone. */
+export async function act(name, id = picked()?.dataset.key) {
+  const action = ACTIONS[name];
+  if (action.run) return action.run();
+  const before = findItem(id);
+  if (busy || before?.kind !== "task") return;
+  if (settleRewrite()) render();
+  const row = rowOf(id);
+  if (row) select(row);
+  let asked = null;
+  if (action.ask) {
+    try {
+      asked = await action.ask(before);
+    } catch (error) {
+      return failed(error);
+    }
+    if (asked == null || busy) return;
+  }
+  busy = true;
+  try {
+    const change = action.change(asked);
+    const result = await api.edit({ path: before.path, item: before.id, rev: before.rev, change });
+    done(action.said(before, result, asked), before, result, change.op);
+  } catch (error) {
+    refused(error, before, action.verb);
+  } finally {
+    busy = false;
+  }
+}
+
+/** Says what a change wrote, offers to undo it, and shows the view as it is now. */
+function done(said, before, { item: after, undo }, op) {
+  S.undo = { undo, undid: said.undid, text: quoted(after), from: after.id, back: before.id, path: before.path };
+  toast({ title: said.title, detail: h("span", {}, said.detail), actions: [UNDO] });
+  if (op !== "delete") renamed(before.id, after.id);
+  if (op !== "delete" && op !== "move") patch(before.id, after);
+  if (op === "move" || op === "set-text") flash(after.id);
+  render();
+  const row = rowOf(op === "delete" ? before.id : after.id);
+  if (S.view === "agenda" && row && (op === "delete" || (after.done && !before.done))) leave(row);
+  refresh();
+}
+
+/** Puts back every file the last change wrote, as its `Undo` says. */
+async function undo() {
+  const last = S.undo;
+  if (!last || busy) return;
+  S.undo = null;
+  busy = true;
+  try {
+    await api.undo(last.undo);
+    if (last.back) {
+      renamed(last.from, last.back);
+      flash(last.back);
+    }
+    const paths = last.undo.files.map((file, i) => [i ? ", " : " in ", mono(file.path)]);
+    toast({ glyph: "undo", title: "Put back", detail: h("span", {}, `Undid ${last.undid} ${last.text}`, paths), timeout: 4000 });
+    render();
+    refresh();
+  } catch (error) {
+    refused(error, { id: last.from, path: last.path }, "put back");
+  } finally {
+    busy = false;
+  }
+}
+
+/** A row the agenda no longer holds strikes through, then slides out before the agenda is drawn again. */
+function leave(row) {
+  row.classList.add("ticking");
+  hold(700);
+  setTimeout(() => {
+    const out = { height: "0px", opacity: 0, paddingTop: "0px", paddingBottom: "0px", marginTop: "0px" };
+    row.animate([{ height: `${row.offsetHeight}px`, opacity: 1 }, out], { duration: 240, easing: "ease", fill: "forwards" });
+  }, 420);
+}
+
+/** Shakes the task's row: nothing was written. */
+function nudge(id) {
+  const row = rowOf(id);
+  row?.classList.remove("shake");
+  void row?.offsetWidth;
+  row?.classList.add("shake");
+  return null;
+}
+
+/** Asks for the task's new words in its row. Resolves them, or null when the person lets it be. */
+function rewrite(item) {
+  return new Promise((done) => {
+    S.rewrite = { key: item.id, text: item.text, was: item.text, done };
+    render();
+    const input = document.getElementById("rewrite");
+    input?.focus();
+    input?.setSelectionRange(input.value.length, input.value.length);
+  });
+}
+
+/** Ends editing the task's words, with `text` when given and changed. False when none was being edited. */
+export function settleRewrite(text = null) {
+  const editing = S.rewrite;
+  if (!editing) return false;
+  S.rewrite = null;
+  editing.done(text === editing.was ? null : text);
+  return true;
+}
+
+/** The field the task's words are being edited in, with its keys; null when they aren't. */
+export function rewriting(item) {
+  if (S.rewrite?.key !== item.id) return null;
+  const input = h("input", {
+    class: "input rewrite",
+    id: "rewrite",
+    value: S.rewrite.text,
+    "aria-label": "The task's words",
+    spellcheck: "false",
+    autocomplete: "off",
+  });
+  input.addEventListener("input", () => (S.rewrite.text = input.value));
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (settleRewrite(e.key === "Enter" ? input.value : null)) render();
+  });
+  // A redraw puts a new field in this one's place and focuses it, so the edit ends only when focus
+  // went elsewhere in the window: not to another program, and not to the field drawn after it.
+  input.addEventListener("blur", () =>
+    setTimeout(() => {
+      if (document.hasFocus() && document.activeElement?.id !== "rewrite" && settleRewrite()) render();
+    }),
+  );
+  for (const type of ["click", "dblclick", "contextmenu"]) input.addEventListener(type, (e) => e.stopPropagation());
+  return [input, h("div", { class: "rewrite-keys" }, kbd("Enter"), "save", kbd("Esc"), "leave it as it was")];
+}
+
+const inObsidian = (item) => ({
+  label: "Open in Obsidian",
+  key: "o",
+  glyph: "out",
+  run: () => api.openInObsidian(item.path).catch(failed),
+});
+
+const sentence = (words) => {
+  const s = words.charAt(0).toUpperCase() + words.slice(1);
+  return /[.!?]$/.test(s) ? s : `${s}.`;
+};
+
+/** What each `EditError` (model.rs) means to the person, and whether the view is read again. */
+const REFUSALS = {
+  changed: (e, item) => ({
+    reason: `“${titleOf(item.path)}” changed since lode read it`,
+    detail: h(
+      "span",
+      {},
+      "Another program saved ",
+      mono(item.path),
+      ", so lode wrote nothing. The view now shows the note as it is; try again if you still mean to.",
+    ),
+    actions: [{ label: "Show note", run: () => openNote(item.path) }],
+    reread: true,
+  }),
+  "not-found": () => ({
+    reason: "the task isn't in its note any more",
+    detail: "Another program changed or removed it, so lode wrote nothing.",
+    reread: true,
+  }),
+  refused: (e, item) => ({ reason: "lode can't make this change", detail: sentence(e.why), actions: [inObsidian(item)] }),
+  "read-back": (e) => ({ reason: "the change didn't read back as meant", detail: `${sentence(e.why)} lode wrote nothing.` }),
+  io: (e) => ({ reason: "lode couldn't read or write the note", detail: sentence(e.why) }),
+};
+
+/** What to tell the person about a rejected change to the task `item`. */
+const told = (error, item) => REFUSALS[error?.error]?.(error, item) ?? { reason: api.problem(error) };
+
+function refused(error, item, verb) {
+  const said = told(error, item);
+  toast({ kind: "warn", glyph: "alert", title: `Not ${verb}: ${said.reason}`, detail: said.detail, actions: said.actions });
+  if (!said.reread) return nudge(item.id);
+  if (item.id) flash(item.id);
+  refresh();
+}

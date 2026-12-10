@@ -37,6 +37,11 @@ export const kbd = (...keys) => keys.map((key) => h("kbd", { text: key }));
 export const mono = (text) => h("span", { class: "mono", text });
 export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
+const CAPS = { " ": "Space", Delete: "Del", Backspace: "⌫", ArrowUp: "↑", ArrowDown: "↓" };
+
+/** A key as the keymap names it (`Shift+Delete`), as the keys to press together. */
+export const combo = (key) => kbd(...key.split("+").map((part) => CAPS[part] ?? part));
+
 export const viewHead = (title, sub, ...right) =>
   h("header", { class: "view-head" }, h("div", { class: "grow" }, h("h1", { text: title }), h("div", { class: "sub", text: sub })), right);
 

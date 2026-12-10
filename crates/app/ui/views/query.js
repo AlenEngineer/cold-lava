@@ -1,5 +1,6 @@
 // Query: items found by the conditions of the engine's `Query`, counted, and listed.
 
+import { rewriting } from "../actions.js";
 import * as api from "../api.js";
 import { FIRST_QUERY, S, emptyWorkspace, openNote, refresh, render, select } from "../app.js";
 import { emptyState, h, hints, icon, mono, plural, toast, viewHead } from "../dom.js";
@@ -420,7 +421,7 @@ function row(item, mixed) {
       { class: "c" },
       item.kind === "task" ? checkbox(item) : h("span", { class: "kindtag", text: item.kind === "heading" ? `H${item.level}` : "•" }),
     ),
-    h("td", { class: `t-text${item.done ? " done-text" : ""}` }, itemText(item)),
+    h("td", { class: `t-text${item.done ? " done-text" : ""}` }, rewriting(item) ?? itemText(item)),
     h(
       "td",
       { class: "t-note" },

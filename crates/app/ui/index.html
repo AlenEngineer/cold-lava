@@ -86,7 +86,7 @@
     <div class="try">Or drop the folder onto this window. <button type="button" id="fr-cancel" hidden>Go back</button></div>
     <div class="promise">
       <div><svg class="icon sm"><use href="#i-check"/></svg><span>Your notes stay plain files. Keep writing them in Obsidian, Vim or anything else.</span></div>
-      <div><svg class="icon sm"><use href="#i-check"/></svg><span>lode changes only what you ask it to: ticking a task or setting a field. It never edits your writing.</span></div>
+      <div><svg class="icon sm"><use href="#i-check"/></svg><span>lode changes only what you ask it to, one task at a time: ticking, editing, moving or removing it. The rest of your writing stays as you wrote it.</span></div>
       <div><svg class="icon sm"><use href="#i-check"/></svg><span>If another program changed a note after lode read it, lode writes nothing and tells you.</span></div>
     </div>
   </div>
@@ -110,17 +110,17 @@
           <dt><kbd>?</kbd></dt><dd>This list</dd>
           <dt><kbd>Esc</kbd></dt><dd>Close, leave a field, go back</dd>
         </dl>
-      </div>
-      <div>
         <h4>Lists</h4>
         <dl>
           <dt><kbd>j</kbd><kbd>k</kbd></dt><dd>Next, previous row</dd>
-          <dt><kbd>x</kbd></dt><dd>Tick or untick the task</dd>
-          <dt><kbd>u</kbd></dt><dd>Undo the last tick</dd>
           <dt><kbd>Enter</kbd></dt><dd>Open the note (in a note: its tasks)</dd>
           <dt><kbd>o</kbd></dt><dd>Open in Obsidian</dd>
           <dt><kbd>e</kbd></dt><dd>Open in your editor</dd>
         </dl>
+      </div>
+      <div>
+        <h4>Tasks</h4>
+        <dl id="task-keys"></dl>
       </div>
     </div>
   </div>

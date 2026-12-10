@@ -1,9 +1,10 @@
 // The window: the state the views draw from, read again from the engine whenever it may have
 // changed; the view on screen and the row picked in it; opening a folder; the keys.
 
+import { ACTIONS, act, settleRewrite } from "./actions.js";
 import * as api from "./api.js";
-import { dismissWarnings, emptyState, h, icon, mono, plural, toast } from "./dom.js";
-import { bucketOf, failed, tick, titleOf, today, undo } from "./items.js";
+import { combo, dismissWarnings, emptyState, h, icon, mono, plural, toast } from "./dom.js";
+import { bucketOf, failed, titleOf, today } from "./items.js";
 import * as agenda from "./views/agenda.js";
 import * as notes from "./views/notes.js";
 import * as query from "./views/query.js";
@@ -30,6 +31,7 @@ const START = () => ({
   allRows: false,
   sel: {},
   undo: null,
+  rewrite: null,
   flash: null,
 });
 
@@ -111,6 +113,7 @@ export function render() {
     row.style.setProperty("animation-delay", `${-since}ms`);
     row.classList.add("flash");
   }
+  if (S.rewrite && !$("rewrite")) settleRewrite();
 }
 
 function shell() {
@@ -147,7 +150,7 @@ const ZONES = {
 
 const zone = () => (S.view !== "notes" ? S.view : S.inNote ? "task" : "notes");
 const rowsIn = (name) => [...document.querySelectorAll(ZONES[name])];
-const picked = () => document.querySelector(`${ZONES[zone()]}.selected`);
+export const picked = () => document.querySelector(`${ZONES[zone()]}.selected`);
 export const rowOf = (key) => document.querySelector(`#main [data-key="${CSS.escape(key)}"]`);
 
 /** Keeps a zone's pick on its row among `keys`, or when that row is gone, on the row now in its place. */
@@ -156,6 +159,11 @@ export function keep(name, keys) {
   const found = keys.indexOf(was?.key);
   const at = found >= 0 ? found : Math.max(0, Math.min(was?.at ?? 0, keys.length - 1));
   S.sel[name] = { key: keys[at], at };
+}
+
+/** Moves each zone's pick from `from` to `to`, when a change gave its item a new id. */
+export function renamed(from, to) {
+  for (const sel of Object.values(S.sel)) if (sel?.key === from) sel.key = to;
 }
 
 /** Marks the picked row of each zone on screen; in Notes, the note's tasks only once stepped into. */
@@ -304,11 +312,6 @@ function find() {
   go("notes").then(() => $("search")?.focus());
 }
 
-function tickPicked() {
-  const row = picked();
-  if (row) tick(row.dataset.key);
-}
-
 let gTimer = 0;
 
 /** After `g`, the next key picks a view. */
@@ -326,17 +329,18 @@ const KEYS = {
   ArrowDown: () => move(1),
   k: () => move(-1),
   ArrowUp: () => move(-1),
-  x: tickPicked,
-  " ": tickPicked,
-  u: undo,
   o: () => external("obsidian"),
   e: () => external("editor"),
   Enter: enter,
   Escape: escape,
+  ...Object.fromEntries(Object.entries(ACTIONS).flatMap(([name, action]) => action.keys.map((key) => [key, () => act(name)]))),
 };
 
+/** A key as `KEYS` names it: `Alt+` first, and `Shift+` too when the key isn't a character. */
+const keyName = (e) => `${e.altKey ? "Alt+" : ""}${e.shiftKey && e.key.length > 1 ? "Shift+" : ""}${e.key}`;
+
 function onKey(e) {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.ctrlKey || e.metaKey) return;
   if (!$("keys").hidden) {
     if (e.key === "Escape" || e.key === "?") {
       e.preventDefault();
@@ -359,10 +363,10 @@ function onKey(e) {
     return;
   }
   if ((e.key === " " || e.key === "Enter") && e.target.closest("button")) return;
-  const act = KEYS[e.key];
-  if (act) {
+  const run = KEYS[keyName(e)];
+  if (run) {
     e.preventDefault();
-    act();
+    run();
   }
 }
 
@@ -405,6 +409,7 @@ async function start() {
   $("fr-cancel").addEventListener("click", closeFirstRun);
   $("ws").addEventListener("click", () => askForFolder(S.ws.root));
   for (const button of document.querySelectorAll("#nav button")) button.addEventListener("click", () => go(button.dataset.view));
+  $("task-keys").replaceChildren(...Object.values(ACTIONS).flatMap((action) => [h("dt", {}, combo(action.keys[0])), h("dd", { text: action.label })]));
   $("keys-open").addEventListener("click", () => ($("keys").hidden = false));
   $("keys-close").addEventListener("click", () => ($("keys").hidden = true));
   $("keys").addEventListener("click", (e) => {
