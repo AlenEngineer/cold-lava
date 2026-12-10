@@ -14,7 +14,7 @@ use crate::write;
 use chrono::{DateTime, Local, SecondsFormat, TimeZone};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const FOLDER: &str = ".lode/history";
 
@@ -24,7 +24,7 @@ const NEAR: usize = 6;
 
 /// A workspace's history as this process knows it, and where it appends.
 pub(crate) struct History {
-    log: PathBuf,
+    log: String,
     state: State,
 }
 
@@ -34,7 +34,7 @@ pub fn start(ws: &mut Workspace) {
     let machine = machine();
     let (state, _) = replay(ws.root(), &machine);
     let mut history = History {
-        log: Path::new(FOLDER).join(format!("{machine}.jsonl")),
+        log: format!("{FOLDER}/{machine}.jsonl"),
         state,
     };
     history.catch_up(ws.root(), ws.notes().map(|note| &note.path));

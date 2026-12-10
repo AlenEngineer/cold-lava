@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note,
-    Place, Query, RelPath, Slot, Undo, Workspace, edit, history, query, recur, render,
+    Place, Query, RelPath, Slot, Undo, Workspace, backfill, edit, history, query, recur, render,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -51,6 +51,9 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
   lode watch [ROOT]               one JSON line per change, until stopped
   lode history [ROOT]             what happened to the notes: each day's counts, and when each
                                   note was first seen, last changed and last opened in lode
+      --backfill                   instead, write what the git history says happened to each
+                                   note to .lode/history/git.jsonl; prints how many commits and
+                                   moments
 
 The inbox is `.lode.toml`'s `inbox` (`inbox = \"Inbox.md\"`, or `\"Journal/{date}.md\"` for a
 note a day), else Obsidian's daily note when that is set up, else Inbox.md.
@@ -133,7 +136,16 @@ fn run(args: &[String]) -> Result<ExitCode> {
             }
         }
         "watch" => watch(&split(words, 0)?.0),
-        "history" => print(&json!(history::activity(&recording(&split(words, 0)?.0)?))),
+        "history" => {
+            let (flags, words): (Vec<String>, Vec<String>) =
+                words.iter().cloned().partition(|w| w == "--backfill");
+            let root = split(&words, 0)?.0;
+            if flags.is_empty() {
+                print(&json!(history::activity(&recording(&root)?)))
+            } else {
+                print(&json!(backfill::run(&root)?))
+            }
+        }
         "repeat" => repeat(words),
         other => bail!("no command {other:?}; see `lode help`"),
     }

@@ -382,7 +382,7 @@ fn found(root: &Path, path: &RelPath) -> Found {
 
 /// Hidden files and folders (`.obsidian`, `.git`, `.trash`) and `node_modules` are not in the
 /// workspace.
-fn skipped(name: &str) -> bool {
+pub(crate) fn skipped(name: &str) -> bool {
     name.starts_with('.') || name == "node_modules"
 }
 
