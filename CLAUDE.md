@@ -27,6 +27,13 @@ cargo test --workspace
 cargo run -p lode -- query example-workspace --tasks --open --text-output
 ```
 
+## Working agreement
+
+Set by the operator on 2026-12-10, after the old project drifted: "I can focus in product, you
+focus in implementation, I tell you when you're drifting, you tell me when I'm doing too much."
+Discussing a product idea is not a go to build it; wait for one. Say so when a request widens
+the scope or when shipped work hasn't been used yet.
+
 ## Rules
 
 - Workspace files change only through `write.rs` (`replace`, `create`, and `remove` for a file
