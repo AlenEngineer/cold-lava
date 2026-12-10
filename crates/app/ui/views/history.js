@@ -79,7 +79,7 @@ function stats(byDate, days, now) {
 }
 
 function calendar(byDate, days, level, estimated) {
-  const grid = h("div", { class: "cal", role: "grid", "aria-label": "Writing by day, a column a week" });
+  const grid = h("div", { class: "year", role: "grid", "aria-label": "Writing by day, a column a week" });
   const place = (el, col, row) => {
     el.style.setProperty("grid-column", String(col));
     el.style.setProperty("grid-row", String(row));
@@ -159,8 +159,8 @@ function pickDay(date) {
   if (!shown) return;
   const day = date < shown.first ? shown.first : date > shown.now ? shown.now : date;
   S.histDay = day === shown.now ? null : day;
-  for (const cell of document.querySelectorAll("#main .cal .picked")) cell.classList.remove("picked");
-  document.querySelector(`#main .cal .cell[data-date="${day}"]`)?.classList.add("picked");
+  for (const cell of document.querySelectorAll("#main .year .picked")) cell.classList.remove("picked");
+  document.querySelector(`#main .year .cell[data-date="${day}"]`)?.classList.add("picked");
   const detail = document.getElementById("day-detail");
   if (detail) detail.replaceChildren(...said(day));
 }
