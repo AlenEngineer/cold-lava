@@ -2,8 +2,17 @@
 // and screenshots each view and state. node shots.mjs OUT_DIR [SCENARIO]
 import { chromium } from "/home/alen/.cache/mayordomo-shots/node_modules/playwright-core/index.mjs";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+// One run at a time on this machine: each holds a headless Chromium of its own, and several at once
+// have run the laptop out of memory.
+if (!process.env.LODE_HARNESS_LOCKED) {
+  const lock = `${process.env.HOME}/.cache/lode-harness.lock`;
+  const env = { ...process.env, LODE_HARNESS_LOCKED: "1" };
+  const run = spawnSync("flock", [lock, process.execPath, ...process.argv.slice(1)], { stdio: "inherit", env });
+  process.exit(run.status ?? 1);
+}
 
 const HERE = new URL(".", import.meta.url).pathname;
 const OUT = process.argv[2] ?? `${HERE}shots`;
@@ -153,6 +162,12 @@ async function pickTask(page, text) {
 const pageTasks = (page) =>
   page.evaluate(() => [...document.querySelectorAll("#note .page li.task")].map((li) => [li.querySelector(".own").textContent.trim().slice(0, 16), li.classList.contains("done")]));
 const selectedTask = (page) => page.textContent("#note .page li.selected > .own");
+const SEASON = "Inbox/Field Season.md";
+const agendaPicked = (page) => page.textContent(".agenda .row.selected .text");
+const focusedRow = (page) => page.evaluate(() => document.activeElement.closest(".row")?.querySelector(".text").textContent ?? document.activeElement.tagName);
+/** Waits for the toast that names `task`, which shows once the app is done with the change. */
+const told = (page, task) => page.waitForFunction((task) => document.querySelector(".toast.ok .d")?.textContent.includes(task), task);
+const toastActs = (page) => page.evaluate(() => [...document.querySelectorAll(".toast .acts .btn")].map((b) => b.textContent));
 const checkOf = (page, text) => page.locator("#note .page li.task > .own", { hasText: text }).locator(".check");
 
 const SCENARIOS = {
@@ -179,6 +194,7 @@ const SCENARIOS = {
     await page.waitForSelector("#note h1");
     assert.equal(await page.textContent("#note h1"), "Field Season");
     assert.match(await page.textContent("#note .back"), /Back to Agenda/);
+    assert.match(await selectedTask(page), /Book the flight/, "Enter on a task in the agenda picks it in its note");
     await shot(page, "notes", theme);
     await keys(page, "Enter", "j");
     assert.match(await page.textContent("#note .page li.selected > .own"), /Pack the gas masks/);
@@ -897,7 +913,8 @@ const SCENARIOS = {
     await page.waitForFunction(() => !document.querySelector("#note .page li.selected")?.classList.contains("done"));
 
     await keys(page, "Escape", "Enter");
-    assert.match(await selectedTask(page), /Finish the/);
+    assert.match(await selectedTask(page), /Find a source/, "Esc then Enter comes back to the task left");
+    await pickTask(page, "Finish the");
     await keys(page, "j", "j", "k");
     assert.match(await selectedTask(page), /Sketch the/);
     await keys(page, "k", "x");
@@ -1224,6 +1241,157 @@ const SCENARIOS = {
     await toast(page, "Put back");
     assert.equal(file(PLAN), before);
     await page.waitForFunction(() => !document.querySelector(".dayview .block.selected")?.classList.contains("done"));
+  },
+
+  async undoStack(theme) {
+    fixtures();
+    const [season, journal] = [file(SEASON), file(JOURNAL)];
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "Delete");
+    await toast(page, "Cancelled");
+    await page.waitForFunction(() => !document.querySelector(".agenda .row.selected")?.textContent.includes("Pack the gas masks"));
+    await keys(page, "u");
+    await toast(page, "Put back");
+    assert.match(await agendaPicked(page), /Pack the gas masks/, "undo picks the task it put back, not the one that slid into its place");
+    assert.equal(await focusedRow(page), await agendaPicked(page), "and the focus is on it");
+    await shot(page, "undo-picks-restored", theme);
+    await keys(page, "Shift+Delete");
+    await toast(page, "Deleted");
+    assert.match(await page.textContent(".toast .d"), /Pack the gas masks/);
+    assert.equal(file(SEASON), season.replace("- [ ] Pack the gas masks #trip 📅 2026-12-12\n", ""), "Shift+Del deletes the task put back, and nothing else");
+
+    await pickRow(page, "Finish the");
+    await keys(page, "x");
+    await told(page, "Finish the");
+    assert.notEqual(file(JOURNAL), journal, "x ticks the journal's task");
+    await keys(page, "Control+z");
+    await toast(page, "Put back");
+    assert.equal(file(JOURNAL), journal, "Ctrl+Z undoes the tick");
+    assert.deepEqual(await toastActs(page), ["Undou"], "and offers to undo the change before it");
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .d")?.textContent.startsWith("Undid deleting"));
+    assert.equal(file(SEASON), season, "a second undo puts the deleted task back");
+    await keys(page, "u");
+    await toast(page, "Nothing to undo");
+    await shot(page, "nothing-to-undo", theme);
+    await keys(page, "Control+Shift+z");
+    await toast(page, "lode doesn't redo");
+  },
+
+  async undoStale(theme) {
+    fixtures();
+    const journal = file(JOURNAL);
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    for (const [task, path] of [
+      ["Read up on", SEASON],
+      ["Finish the", JOURNAL],
+      ["Renew the travel insurance", SEASON],
+    ]) {
+      const was = file(path);
+      await pickRow(page, task);
+      await keys(page, "x");
+      await told(page, task);
+      assert.notEqual(file(path), was, `x ticks ${task}`);
+    }
+    writeFileSync(`${EX}/${SEASON}`, `${file(SEASON)}\nWritten in Obsidian.\n`);
+    await keys(page, "u");
+    await page.waitForSelector(".toast.warn");
+    assert.match(await page.textContent(".toast.warn .t"), /^Can't undo ticking “Renew the travel insurance/);
+    assert.match(await page.textContent(".toast.warn .d"), /The 1 older change to it can't be undone either\./);
+    assert.equal((await toastTitles(page)).length, 1, "the change's own toast no longer offers to undo it");
+    assert.match(file(SEASON), /Written in Obsidian/, "the note keeps what the other program wrote");
+    await shot(page, "undo-stale", theme);
+    await keys(page, "u");
+    await told(page, "Undid ticking “Finish the");
+    assert.equal(file(JOURNAL), journal, "a change to another note still undoes");
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast.ok .t")?.textContent === "Nothing to undo");
+  },
+
+  async focus(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row.selected");
+    await keys(page, "j", "j");
+    const picked = await agendaPicked(page);
+    assert.equal(await focusedRow(page), picked, "j moves the focus with the highlight");
+    const check = page.locator(".agenda .row.selected .check");
+    assert.equal(await check.getAttribute("aria-label"), picked, "the checkbox is named after its task");
+    assert.deepEqual([await check.getAttribute("role"), await check.getAttribute("aria-checked")], ["checkbox", "false"]);
+    await keys(page, "?");
+    assert.equal(await focused(page), "Close", "the key list takes the focus");
+    await shot(page, "keys-focused", theme);
+    await keys(page, "Escape");
+    assert.equal(await focusedRow(page), picked, "and gives it back to the row");
+    await keys(page, "n");
+    await page.waitForSelector("#new-text:focus");
+    await keys(page, "Escape");
+    assert.equal(await focusedRow(page), picked, "a dialog gives it back too");
+    await keys(page, "Enter");
+    await page.waitForSelector("#note .page li.task.selected");
+    assert.ok(await page.evaluate(() => document.activeElement.matches("#note .page li.task.selected")), "in a note, the picked task holds the focus");
+    assert.match(await selectedTask(page), new RegExp(picked.slice(0, 12)), "the task Enter was pressed on");
+  },
+
+  async history(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Field Season");
+    assert.match(await selectedTask(page), /Pack the gas masks/, "Enter on a task in the agenda picks it in its note");
+    await shot(page, "agenda-enter-picks", theme);
+    await keys(page, "Alt+ArrowLeft");
+    await page.waitForSelector(".agenda .row.selected");
+    assert.match(await agendaPicked(page), /Pack the gas masks/, "back in the agenda, on the task left");
+
+    await keys(page, "/");
+    await page.waitForSelector("#search:focus");
+    await page.keyboard.type("krakatoa");
+    await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Krakatoa");
+    await page.click("#note .page a:text-is('Ring of Fire')");
+    await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Ring of Fire");
+    assert.equal(await page.inputValue("#search"), "", "following the link leaves the search");
+    assert.match(await page.textContent("#note .back"), /Back to the search “krakatoa”/);
+    await shot(page, "followed-link", theme);
+    await keys(page, "Alt+ArrowLeft");
+    await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Krakatoa");
+    assert.equal(await page.inputValue("#search"), "krakatoa", "a step back brings the search back");
+    await keys(page, "Alt+ArrowRight");
+    await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Ring of Fire");
+    const mouse = (button) => page.evaluate((button) => document.dispatchEvent(new MouseEvent("mouseup", { button, bubbles: true })), button);
+    await mouse(3);
+    await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Krakatoa");
+    await mouse(4);
+    await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Ring of Fire");
+    await page.click("#note .back");
+    await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Krakatoa");
+  },
+
+  async narrowBack(theme) {
+    const page = await open(theme, { width: 640, height: 720 });
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "g", "n");
+    await page.waitForSelector("#nrows .nrow");
+    await page.click("#nrows .nrow >> nth=3");
+    await page.waitForFunction(() => document.querySelector("#notes.has-note #note .back")?.textContent.startsWith("Back to Notes"));
+    await shot(page, "notes-640-back", theme);
+    await page.click("#note .back");
+    await page.waitForFunction(() => !document.querySelector("#notes.has-note"));
+    assert.equal(await page.isVisible("#nrows"), true);
+    await keys(page, "j", "Enter");
+    await page.waitForSelector("#notes.has-note #note .back");
+    await keys(page, "Alt+ArrowLeft");
+    await page.waitForFunction(() => !document.querySelector("#notes.has-note"));
+    await keys(page, "g", "a");
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "Enter");
+    await page.waitForSelector("#notes.has-note #note .back");
+    assert.match(await page.textContent("#note .back"), /Back to Agenda/);
+    assert.match(await selectedTask(page), /Pack the gas masks/);
   },
 };
 

@@ -129,13 +129,13 @@ APPEND = {
     "Journal/2026-12-09.md": """
 ## Plan
 
-- [ ] Call the assay office about the sample fees ⏳ 2026-12-09 [time:: 08:00]
-- [ ] Log the weather 🔁 every day ⏳ 2026-12-09 [time:: 09:00, 21:00]
-- [ ] Sort the sample bags ⏳ 2026-12-09 [time:: 10:30-12:00]
-- [ ] Video call with the assay lab ⏳ 2026-12-09 [time:: 13:00-14:00]
-- [ ] Load the truck ⏳ 2026-12-09 [time:: 13:30-14:30]
+- [ ] Call the assay office about the sample fees [time:: 08:00] ⏳ 2026-12-09
+- [ ] Log the weather [time:: 09:00, 21:00] 🔁 every day ⏳ 2026-12-09
+- [ ] Sort the sample bags [time:: 10:30-12:00] ⏳ 2026-12-09
+- [ ] Video call with the assay lab [time:: 13:00-14:00] ⏳ 2026-12-09
+- [ ] Load the truck [time:: 13:30-14:30] ⏳ 2026-12-09
 - [ ] Buy fuel for the camp stove 🆔 fuel ⏳ 2026-12-09
-- [ ] Test the camp stove ⛔ fuel ⏳ 2026-12-09 [time:: 16:00-16:30]
+- [ ] Test the camp stove [time:: 16:00-16:30] ⛔ fuel ⏳ 2026-12-09
 - [ ] Draft the claim application ⏳ 2026-12-09 📅 2026-12-11
 - [ ] Book the motel in Virginia City 🛫 2026-12-12 📅 2026-12-14
 """,

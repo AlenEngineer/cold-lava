@@ -5,7 +5,7 @@
 
 import { add } from "./actions.js";
 import * as api from "./api.js";
-import { S, picked } from "./app.js";
+import { S, paintSel, picked } from "./app.js";
 import { combo, fold, h, icon, kbd, mono } from "./dom.js";
 import { failed } from "./items.js";
 import { NONE, pickWhen, summary } from "./when.js";
@@ -25,8 +25,12 @@ export function close(root) {
   root.remove();
   stack.splice(stack.indexOf(root), 1);
   const under = stack.at(-1);
-  if (under) under.hidden = false;
-  else document.getElementById("app").inert = false;
+  if (under) {
+    under.hidden = false;
+    return;
+  }
+  document.getElementById("app").inert = false;
+  if (!document.activeElement || document.activeElement === document.body) paintSel();
 }
 
 const handlersOf = new WeakMap();

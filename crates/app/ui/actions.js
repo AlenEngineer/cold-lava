@@ -128,7 +128,7 @@ export const ACTIONS = {
       undid: "deleting",
     }),
   },
-  undo: { keys: ["u"], label: "Undo the last change", run: () => undo() },
+  undo: { keys: ["u"], label: "Undo the last change, then the one before", run: () => undo() },
 };
 
 const UNDO = { label: "Undo", key: "u", glyph: "undo", run: () => undo() };
@@ -243,7 +243,7 @@ export async function edit(before, change, said, verb) {
 
 /** Says what a change wrote, offers to undo it, and shows the view as it is now. */
 function done(said, before, { item: after, undo }, op) {
-  S.undo = { undo, undid: said.undid, text: quoted(after), from: after.id, back: before.id, path: before.path };
+  remember({ undo, undid: said.undid, text: quoted(after), from: after.id, back: before.id });
   toast({ title: said.title, detail: h("span", {}, said.detail), actions: [UNDO] });
   if (op !== "delete") renamed(before.id, after.id);
   if (op !== "delete" && op !== "move") patch(before.id, after);
@@ -265,7 +265,7 @@ export async function add(text, place, label, when = NONE) {
   try {
     const made = await api.create({ place, text, changes: setting(edits(null, NONE, when)) });
     const item = made.item;
-    S.undo = { undo: made.undo, undid: "adding", text: quoted(item), from: item.id, back: null, path: item.path };
+    remember({ undo: made.undo, undid: "adding", text: quoted(item), from: item.id, back: null });
     toast({ title: "Added", detail: h("span", {}, quoted(item), " to ", label, " · ", mono(item.path)), actions: [UNDO] });
     flash(item.id);
     refresh().then(() => {
@@ -284,11 +284,28 @@ export async function add(text, place, label, when = NONE) {
   }
 }
 
-/** Puts back every file the last change wrote, as its `Undo` says. */
+/** Undo goes back through this many changes. */
+const UNDOS = 50;
+
+/**
+ * Keeps a change's `Undo` on top of the ones before it. Each puts its files back only while they
+ * hold what that change wrote, so undoing from the top down puts every file back a step at a time.
+ */
+function remember(entry) {
+  S.undos.push({ ...entry, paths: entry.undo.files.map((file) => file.path) });
+  S.undos.splice(0, S.undos.length - UNDOS);
+}
+
+/**
+ * Puts back every file the newest change not undone yet wrote, as its `Undo` says, and picks the
+ * task it put back. The keys wait until the view shows it, so the next one can't act on the row
+ * that slid into its place meanwhile.
+ */
 async function undo() {
-  const last = S.undo;
-  if (!last || busy) return;
-  S.undo = null;
+  if (busy) return;
+  const last = S.undos.at(-1);
+  if (!last) return toast({ glyph: "undo", title: "Nothing to undo", detail: "lode undoes what it changed since this folder was opened, newest first.", timeout: 3500 });
+  S.undos.pop();
   busy = true;
   try {
     await api.undo(last.undo);
@@ -296,16 +313,54 @@ async function undo() {
       renamed(last.from, last.back);
       flash(last.back);
     }
-    const paths = last.undo.files.map((file, i) => [i ? ", " : " in ", mono(file.path)]);
-    toast({ glyph: "undo", title: "Put back", detail: h("span", {}, `Undid ${last.undid} ${last.text}`, paths), timeout: 4000 });
-    render();
-    refresh();
+    await refresh();
+    const row = last.back && rowOf(last.back);
+    if (row) {
+      select(row);
+      row.scrollIntoView({ block: "nearest" });
+    }
+    const paths = last.paths.map((path, i) => [i ? ", " : " in ", mono(path)]);
+    const more = S.undos.length ? [UNDO] : [];
+    toast({ glyph: "undo", title: "Put back", detail: h("span", {}, `Undid ${last.undid} ${last.text}`, paths), actions: more, timeout: 4000 });
   } catch (error) {
-    refused(error, { id: last.from, path: last.path }, "put back");
+    stale(error, last);
   } finally {
     busy = false;
   }
 }
+
+/**
+ * Says why the engine wouldn't undo `last`, and forgets it with every older change to the same
+ * files: each of those expects the files as a change after it left them, which can't come back.
+ */
+function stale(error, last) {
+  const gone = S.undos.filter((entry) => entry.paths.some((path) => last.paths.includes(path)));
+  S.undos = S.undos.filter((entry) => !gone.includes(entry));
+  const path = last.paths[0];
+  const changed = error?.error === "changed";
+  const detail = changed
+    ? [
+        "Another program saved ",
+        mono(path),
+        " after that change, and putting the note back would lose what it wrote. lode wrote nothing.",
+        gone.length ? ` The ${plural(gone.length, "older change")} to it can't be undone either.` : "",
+      ]
+    : [told(error, { path }).reason, "."];
+  // The toast of the change offers to undo it, and its button would now undo an older one instead.
+  document.querySelectorAll(".toast.ok").forEach((t) => t.remove());
+  toast({
+    kind: "warn",
+    glyph: "alert",
+    title: `Can't undo ${last.undid} ${last.text}`,
+    detail: h("span", {}, detail),
+    actions: [{ label: "Show note", run: () => openNote(path) }],
+  });
+  refresh();
+}
+
+/** lode keeps no redo: an `Undo` holds what a file was, not what the change made it. */
+export const noRedo = () =>
+  toast({ glyph: "undo", title: "lode doesn't redo", detail: "Make the change again, and u undoes it as before.", timeout: 3500 });
 
 /** A row the agenda no longer holds strikes through, then slides out before the agenda is drawn again. */
 function leave(row) {
