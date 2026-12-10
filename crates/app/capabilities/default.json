@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The main window: the app's own commands, and listening for the workspace's changes.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
