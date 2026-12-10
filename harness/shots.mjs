@@ -1607,6 +1607,7 @@ const SCENARIOS = {
   },
 
   async historyEmpty(theme) {
+    fixtures();
     const page = await open(theme, { startup: FRESH });
     await page.waitForSelector(".agenda");
     await keys(page, "g", "h");

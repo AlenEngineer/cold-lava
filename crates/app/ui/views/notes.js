@@ -7,8 +7,6 @@ import { S, emptyWorkspace, external, keep, openNote, openPath, paintSel, placeA
 import { emptyState, fold, h, hints, icon, kbd, mono, plural, viewHead } from "../dom.js";
 import { checkbox, failed, fieldChips, titleOf } from "../items.js";
 
-const VIEW_NAMES = { agenda: "Agenda", day: "Day", query: "Query", history: "History", map: "Map" };
-
 /** The list's rows in order: every note, or when searching, the notes found by name, then the lines found by their words. */
 export function rows() {
   const note = (n) => ({ key: n.path, path: n.path, note: n });

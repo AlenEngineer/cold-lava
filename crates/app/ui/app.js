@@ -314,7 +314,7 @@ export function travel(by) {
   return refresh().then(() => picked()?.scrollIntoView({ block: "nearest" }));
 }
 
-const VIEW_NAMES = { agenda: "Agenda", day: "Day", notes: "Notes", query: "Query" };
+const VIEW_NAMES = { agenda: "Agenda", day: "Day", notes: "Notes", query: "Query", history: "History", map: "Map" };
 
 /** A place as the way back to it names it. */
 export function placeName(place) {
