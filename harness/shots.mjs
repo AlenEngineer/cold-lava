@@ -160,7 +160,7 @@ const SCENARIOS = {
     await shot(page, "query-900", theme);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.click(".presets button:text-is('Done this week')");
-    await page.waitForFunction(() => document.querySelector(".qjson")?.textContent.includes("done_after"));
+    await page.waitForFunction(() => document.querySelector(".qjson")?.textContent.includes('"done":{"after"'));
     await page.waitForSelector(".results tbody tr");
     const done = await page.evaluate(() => [...document.querySelectorAll(".results tbody .t-text")].map((t) => t.textContent));
     assert.deepEqual(done.sort(), ["Check Krakatoa numbers", "Draw the cross-section #diagram", "Ring the rental place about the 4x4", "Sketch the Subduction Zone diagram #diagram"]);

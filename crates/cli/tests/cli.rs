@@ -16,11 +16,13 @@ fn json(out: &Output) -> Value {
 
 #[test]
 fn a_mistake_exits_1_with_its_reason_on_stderr_only() {
-    let mistakes: [&[&str]; 7] = [
+    let mistakes: [&[&str]; 9] = [
         &["frobnicate"],
         &["query", "no-such-workspace"],
         &["query", EXAMPLE, "--due-before", "12/10/2026"],
         &["query", EXAMPLE, "--done-after", "Dec 9"],
+        &["query", EXAMPLE, "--date", "due"],
+        &["query", EXAMPLE, "--state", "later"],
         &["query", EXAMPLE, r#"{"due":"2026-12-10"}"#],
         &["query", EXAMPLE, "--limit"],
         &["edit", EXAMPLE, "tick it please"],
@@ -50,14 +52,20 @@ fn queries_and_refusals_come_back_as_json() {
     assert!(!open.is_empty() && open.len() < tasks.len());
     assert!(open.iter().all(|t| t["done"] == false));
 
-    let done_on = |day: &str| {
-        let args = ["query", EXAMPLE, "--done-after", day, "--done-before", day];
+    let found = |flags: &[&str]| {
+        let args = [&["query", EXAMPLE][..], flags].concat();
         json(&lode(&args))
             .as_array()
             .expect("an array of items")
             .len()
     };
+    let done_on = |day: &str| found(&["--done-after", day, "--done-before", day]);
     assert_eq!((done_on("2026-11-05"), done_on("2026-11-06")), (1, 0));
+    assert_eq!(
+        found(&["--date", "done:2026-11-05"]),
+        1,
+        "FIELD:DAY is that day"
+    );
 
     let unknown = lode(&["toggle", EXAMPLE, "0000000000000000"]);
     assert_eq!(unknown.status.code(), Some(2));
