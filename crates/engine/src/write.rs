@@ -28,12 +28,27 @@ pub enum WriteError {
 
 /// Replaces the file's bytes with `new` when it still holds `expected`, atomically.
 pub fn replace(root: &Path, path: &RelPath, expected: &[u8], new: &[u8]) -> Result<(), WriteError> {
+    replace_with(root, path.as_str(), expected, new, || {})
+}
+
+/// `replace` for lode's own files under `.lode/`, which no workspace path names.
+pub(crate) fn replace_own(
+    root: &Path,
+    path: &str,
+    expected: &[u8],
+    new: &[u8],
+) -> Result<(), WriteError> {
     replace_with(root, path, expected, new, || {})
 }
 
 /// Makes the file with `new` in it, and the folders it is in, when nothing is at its path:
 /// `Changed` when something is. The file appears whole.
 pub fn create(root: &Path, path: &RelPath, new: &[u8]) -> Result<(), WriteError> {
+    create_own(root, path.as_str(), new)
+}
+
+/// `create` for lode's own files under `.lode/`, which no workspace path names.
+pub(crate) fn create_own(root: &Path, path: &str, new: &[u8]) -> Result<(), WriteError> {
     let file = free(root, path)?;
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder).map_err(WriteError::Io)?;
@@ -64,7 +79,7 @@ pub fn create(root: &Path, path: &RelPath, new: &[u8]) -> Result<(), WriteError>
 /// Removes a file a change made, when it still holds `expected`: the only removal of a file in
 /// a workspace. A write another program made in between goes back.
 pub fn remove(root: &Path, path: &RelPath, expected: &[u8]) -> Result<(), WriteError> {
-    let file = unlinked(root, path)?;
+    let file = unlinked(root, path.as_str())?;
     if read_entry(&file).map_err(gone)? != expected {
         return Err(WriteError::Changed);
     }
@@ -83,14 +98,18 @@ pub fn remove(root: &Path, path: &RelPath, expected: &[u8]) -> Result<(), WriteE
 }
 
 /// The path when nothing is there and no folder it is in is a symlink.
-fn free(root: &Path, path: &RelPath) -> Result<PathBuf, WriteError> {
+fn free(root: &Path, path: &str) -> Result<PathBuf, WriteError> {
     let mut at = root.to_path_buf();
-    for part in path.as_str().split('/') {
+    for part in path.split('/') {
         at.push(part);
         match fs::symlink_metadata(&at) {
             Ok(meta) if meta.file_type().is_symlink() => return Err(WriteError::Link),
             Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(path.to_fs(root)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Ok(path
+                    .split('/')
+                    .fold(root.to_path_buf(), |p, part| p.join(part)));
+            }
             Err(e) => return Err(WriteError::Io(e)),
         }
     }
@@ -101,7 +120,7 @@ fn free(root: &Path, path: &RelPath) -> Result<PathBuf, WriteError> {
 /// another program's write.
 fn replace_with(
     root: &Path,
-    path: &RelPath,
+    path: &str,
     expected: &[u8],
     new: &[u8],
     compared: impl FnOnce(),
@@ -115,9 +134,9 @@ fn replace_with(
     swapped
 }
 
-fn unlinked(root: &Path, path: &RelPath) -> Result<PathBuf, WriteError> {
+fn unlinked(root: &Path, path: &str) -> Result<PathBuf, WriteError> {
     let mut at = root.to_path_buf();
-    for part in path.as_str().split('/') {
+    for part in path.split('/') {
         at.push(part);
         if fs::symlink_metadata(&at)
             .map_err(gone)?
@@ -326,7 +345,7 @@ pub(crate) mod tests {
 
         fs::write(&file, "old").unwrap();
         let theirs = || fs::write(&file, "theirs").unwrap();
-        let between = replace_with(&root, &rel("n.md"), b"old", b"new", theirs);
+        let between = replace_with(&root, "n.md", b"old", b"new", theirs);
         assert!(matches!(between, Err(WriteError::Changed)), "{between:?}");
         assert_eq!(
             fs::read(&file).unwrap(),
