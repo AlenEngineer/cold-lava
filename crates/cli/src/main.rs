@@ -1,6 +1,6 @@
 //! `lode`: a workspace's notes and items as JSON, for scripts and extensions.
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note,
@@ -54,6 +54,7 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
       --backfill                   instead, write what the git history says happened to each
                                    note to .lode/history/git.jsonl; prints how many commits and
                                    moments
+      --opened PATH                instead, log that the note at PATH was opened
 
 The inbox is `.lode.toml`'s `inbox` (`inbox = \"Inbox.md\"`, or `\"Journal/{date}.md\"` for a
 note a day), else Obsidian's daily note when that is set up, else Inbox.md.
@@ -139,6 +140,14 @@ fn run(args: &[String]) -> Result<ExitCode> {
         "history" => {
             let (flags, words): (Vec<String>, Vec<String>) =
                 words.iter().cloned().partition(|w| w == "--backfill");
+            if let Some(at) = words.iter().position(|w| w == "--opened") {
+                let rest = [&words[..at], &words[at + 1..]].concat();
+                let (root, path) = split(&rest, 1)?;
+                let path =
+                    RelPath::new(path[0].as_str()).map_err(|e| anyhow!("bad path: {}", e.0))?;
+                history::opened(&mut recording(&root)?, &path);
+                return print(&json!({ "opened": path }));
+            }
             let root = split(&words, 0)?.0;
             if flags.is_empty() {
                 print(&json!(history::activity(&recording(&root)?)))

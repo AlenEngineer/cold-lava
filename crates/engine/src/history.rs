@@ -129,6 +129,7 @@ pub fn activity(ws: &Workspace) -> Activity {
     Activity {
         days: days.collect(),
         notes: notes.collect(),
+        git: crate::backfill::in_repo(ws.root()),
     }
 }
 

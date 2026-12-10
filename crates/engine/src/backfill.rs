@@ -194,6 +194,14 @@ fn output(command: &mut Command) -> io::Result<Option<Vec<u8>>> {
     Ok(out.status.success().then_some(out.stdout))
 }
 
+/// Whether `root` is in a git repository that `run` can read.
+pub fn in_repo(root: &Path) -> bool {
+    matches!(
+        output(git(root).args(["rev-parse", "--show-toplevel"])),
+        Ok(Some(_))
+    )
+}
+
 /// The root's path in its repository, `""` at the top or `Folder/` below it.
 fn prefix(root: &Path) -> io::Result<String> {
     let top = output(git(root).args(["rev-parse", "--show-toplevel"]))?.ok_or_else(|| {

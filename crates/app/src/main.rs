@@ -8,7 +8,7 @@ use base64::prelude::{BASE64_STANDARD, Engine as _};
 use live::{Live, Opened, folder_name};
 use lode_engine::{
     Activity, CreateRequest, EditError, EditRequest, EditResult, Hit, Item, Link, Note, Query,
-    RelPath, Rendered, Slot, Summary, Undo, Workspace, history, search_key,
+    RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, search_key,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
@@ -36,6 +36,7 @@ fn main() {
             create,
             undo,
             history,
+            history_backfill,
             opened,
             preview_repeat,
             open_in_obsidian,
@@ -181,6 +182,13 @@ async fn undo(live: State<'_, Live>, undo: Undo) -> Result<(), EditError> {
 #[tauri::command]
 async fn history(live: State<'_, Live>) -> Result<Activity, String> {
     live.with(|ws| history::activity(ws))
+}
+
+/// Writes what the workspace's git history says happened to its notes, for `history` to read.
+#[tauri::command]
+async fn history_backfill(live: State<'_, Live>) -> Result<backfill::Backfilled, String> {
+    let root = live.with(|ws| ws.root().to_path_buf())?;
+    backfill::run(&root).map_err(|e| e.to_string())
 }
 
 /// The note at `path` was opened in the app.
