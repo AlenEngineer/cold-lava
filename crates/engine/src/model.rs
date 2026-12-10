@@ -168,7 +168,8 @@ pub struct Item {
     /// Tasks only: whether the workspace's statuses count `status` as done (or cancelled).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<bool>,
-    /// Tasks only: what kind of status `status` is, so done and cancelled can be told apart.
+    /// Tasks only: what kind of status `status` is, so done and cancelled can be told apart. A
+    /// symbol the workspace's statuses don't name is `todo`, as the Tasks plugin reads it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<StatusKind>,
     /// Tasks only: the day the task is planned for, `scheduled` when it has one, else `due`
@@ -518,13 +519,15 @@ pub enum At {
     Under { item: ItemId },
 }
 
+/// Changes to one item, made in order and written as one: the note is saved once, with one
+/// `Undo`, and when any change is refused nothing is written. `Delete` and `Move` come alone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EditRequest {
     pub path: RelPath,
     pub item: ItemId,
     /// The item's rev the client saw. The edit is refused when the item changed since.
     pub rev: Rev,
-    pub change: Change,
+    pub changes: Vec<Change>,
 }
 
 /// A new task. Its line is `- [ ] ` and `text` as written, so `text` may hold Tasks fields
@@ -535,6 +538,9 @@ pub struct CreateRequest {
     #[serde(default)]
     pub place: Option<Place>,
     pub text: String,
+    /// Made to the new task before it is written, as an `EditRequest`'s are, in the same write.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<Change>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

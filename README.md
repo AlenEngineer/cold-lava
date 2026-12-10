@@ -32,11 +32,14 @@ for t in tasks:
     print(t["fields"]["due"], t["text"])
 if tasks:
     t = tasks[0]
-    change = {"path": t["path"], "item": t["id"], "rev": t["rev"], "change": {"op": "toggle"}}
-    print(lode("edit", json.dumps(change)))
+    edit = {"path": t["path"], "item": t["id"], "rev": t["rev"], "changes": [{"op": "toggle"}]}
+    print(lode("edit", json.dumps(edit)))
 ```
 
-With the `rev`, lode refuses the edit if the task's line changed after the query.
+With the `rev`, lode refuses the edit if the task's line changed after the query. An edit's
+`changes` are made in order and saved as one write with one undo, or not at all when lode
+refuses one of them: `[{"op": "set-field", "name": "due", "value": "2026-12-24"}, {"op":
+"set-field", "name": "recurrence", "value": "every week"}]` dates a task and makes it repeat.
 `lode toggle ITEM_ID` does the same without that check, and `lode cancel ITEM_ID` and
 `lode delete ITEM_ID` cancel or take out an item that way. `lode watch` prints one JSON line
 per change, for a program that keeps running. `lode summary` counts the notes, tasks and tags

@@ -35,9 +35,11 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
   lode add [ROOT] TEXT            a new task at the end of today's inbox note
       --to PATH                    at the end of the note at PATH instead, made when missing
       --under ID                   last in that heading's section, or nested under that item
-  lode create [ROOT] CREATE       a new task where a CreateRequest puts it
-  lode edit [ROOT] EDIT           one change to one item (an EditRequest): toggle, set-status,
-                                  set-field, set-text, cancel, delete or move
+  lode create [ROOT] CREATE       a new task where a CreateRequest puts it, with its `changes`
+  lode edit [ROOT] EDIT           changes to one item (an EditRequest), made in order and saved
+                                  as one write with one undo, or none when one is refused:
+                                  toggle, set-status, set-field, set-text, cancel; or one
+                                  delete or move alone
   lode toggle [ROOT] ITEM_ID      tick or untick a task as it is now
   lode cancel [ROOT] ITEM_ID      cancel a task as it is now
   lode delete [ROOT] ITEM_ID      take out an item and everything nested under it
@@ -345,7 +347,7 @@ fn by_id(root: &Path, id: ItemId, change: Change) -> Result<ExitCode> {
         path: item.path.clone(),
         item: id,
         rev: item.rev.clone(),
-        change,
+        changes: vec![change],
     };
     history::start(&mut ws);
     edited(edit::apply(&mut ws, &req))
@@ -392,6 +394,7 @@ fn add(args: &[String]) -> Result<ExitCode> {
     let req = CreateRequest {
         place,
         text: rest[0].clone(),
+        changes: Vec::new(),
     };
     edited(edit::create(&mut ws, &req))
 }
