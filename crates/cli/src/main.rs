@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
     Change, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note, Query, RelPath,
-    Workspace, edit, query,
+    Workspace, edit, query, render,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -16,6 +16,7 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
 
   lode notes [ROOT]               every note, without its items and links
   lode note [ROOT] PATH           one note and the links to it
+  lode render [ROOT] PATH         one note as HTML for reading
   lode summary [ROOT]             counts, tags, folders and task statuses
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
   lode query [ROOT] [QUERY]       items matching a Query, as JSON
@@ -55,6 +56,13 @@ fn run(args: &[String]) -> Result<ExitCode> {
         "note" => {
             let (root, rest) = split(words, 1)?;
             note(&root, &RelPath::new(rest[0].as_str())?)
+        }
+        "render" => {
+            let (root, rest) = split(words, 1)?;
+            let path = RelPath::new(rest[0].as_str())?;
+            let page = render::note(&open(&root)?, &path)
+                .with_context(|| format!("no note {path} in the workspace"))?;
+            print(&json!(page))
         }
         "summary" => print(&json!(open(&split(words, 0)?.0)?.summary())),
         "search" => {
