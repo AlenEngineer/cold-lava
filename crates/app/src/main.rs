@@ -12,6 +12,7 @@ use lode_engine::{
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -27,6 +28,7 @@ fn main() {
             open_workspace,
             summary,
             notes,
+            links,
             search,
             note,
             render,
@@ -93,6 +95,16 @@ async fn notes(live: State<'_, Live>, search: Option<String>) -> Result<Vec<Note
     let words = search_key(search.as_deref().unwrap_or_default());
     let words: Vec<&str> = words.split_whitespace().collect();
     live.with(|ws| note_rows(ws, &words))
+}
+
+/// Each note's links, as the files they lead to, by note: the Map's lines.
+#[tauri::command]
+async fn links(live: State<'_, Live>) -> Result<BTreeMap<RelPath, Vec<RelPath>>, String> {
+    live.with(|ws| {
+        let links = ws.links().into_iter();
+        let owned = links.map(|(note, to)| (note.clone(), to.into_iter().cloned().collect()));
+        owned.collect()
+    })
 }
 
 /// The lines of every note that hold `text`, folded.

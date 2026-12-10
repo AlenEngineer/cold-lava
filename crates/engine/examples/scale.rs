@@ -101,25 +101,7 @@ fn main() {
     );
     put("render_plain", answered(runs, || render::note(&ws, &plain)));
     put("history", answered(runs, || history::activity(&ws)));
-    if let Ok(file) = std::env::var("SCALE_LINKS") {
-        let links: serde_json::Map<String, Value> = (ws.notes())
-            .map(|n| {
-                let to = n.links.iter().filter_map(|l| l.resolved.as_ref());
-                (n.path.to_string(), json!(to.collect::<Vec<_>>()))
-            })
-            .collect();
-        std::fs::write(file, Value::Object(links).to_string()).unwrap();
-    }
-    let paths: Vec<RelPath> = ws.notes().map(|n| n.path.clone()).collect();
-    let started = Instant::now();
-    let bytes: usize = paths
-        .iter()
-        .map(|p| serde_json::to_vec(&note_page(&ws, p)).unwrap().len())
-        .sum();
-    put(
-        "map_every_note",
-        json!({"ms": ms(started.elapsed()), "calls": paths.len(), "bytes": bytes}),
-    );
+    put("links", answered(runs, || ws.links()));
 
     let target = query::run(
         &ws,

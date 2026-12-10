@@ -15,6 +15,7 @@ const USAGE: &str = "\
 lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` when left out.
 
   lode notes [ROOT]               every note, without its items and links
+  lode links [ROOT]               each note's links, as the files they lead to, by note
   lode note [ROOT] PATH           one note and the links to it
   lode render [ROOT] PATH         one note as HTML for reading
   lode summary [ROOT]             counts, tags, folders, task statuses and today's inbox note
@@ -87,6 +88,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
     match command.as_str() {
         "help" => usage(),
         "notes" => notes(&split(words, 0)?.0),
+        "links" => print(&json!(open(&split(words, 0)?.0)?.links())),
         "note" => {
             let (root, rest) = split(words, 1)?;
             note(&root, &RelPath::new(rest[0].as_str())?)

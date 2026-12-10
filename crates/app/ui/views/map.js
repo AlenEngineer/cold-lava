@@ -10,42 +10,15 @@ import { h, hints, icon, plural, viewHead } from "../dom.js";
 import { REST, simulation, tick } from "../force.js";
 import { titleOf } from "../items.js";
 
-/** How many notes' links are read at a time. */
-const READS = 8;
 const MIN_ZOOM = 0.04;
 const MAX_ZOOM = 6;
 /** Names drawn at most, each where it covers no other. */
 const MAX_NAMES = 120;
 
-/**
- * Each note's links as last read, by path. A note changed is read again; a note added or removed
- * can change where other notes' links lead, so then every note is.
- */
-const read = new Map();
-let readIn = null;
-api.onChanged(({ payload }) => {
-  for (const e of payload ?? []) {
-    if (e.event === "note-changed" && e.path) read.delete(e.path);
-    else read.clear();
-  }
-});
-
 export async function load() {
-  if (readIn !== S.ws.root) read.clear();
-  readIn = S.ws.root;
-  const [list, history] = await Promise.all([api.notes(), api.history()]);
-  const unread = list.filter((row) => !read.has(row.path));
-  let next = 0;
-  const reader = async () => {
-    while (next < unread.length) {
-      const { path } = unread[next++];
-      const page = await api.note(path).catch(() => null);
-      read.set(path, (page?.note.links ?? []).map((link) => link.resolved).filter(Boolean));
-    }
-  };
-  await Promise.all(Array.from({ length: READS }, reader));
+  const [list, history, links] = await Promise.all([api.notes(), api.history(), api.links()]);
   S.history = history;
-  S.graph = { list, links: list.map((row) => read.get(row.path) ?? []) };
+  S.graph = { list, links };
 }
 
 const M = {
@@ -115,7 +88,8 @@ function scaffold() {
 
 /** Nodes and edges from the notes read; a note already on the map keeps its place. */
 function build() {
-  const { list, links } = S.graph;
+  const { list } = S.graph;
+  const links = list.map((row) => S.graph.links[row.path] ?? []);
   const was = new Map(M.nodes.map((node) => [node.path, node]));
   const index = new Map(list.map((row, i) => [row.path, i]));
   const activity = new Map((S.history?.notes ?? []).map((note) => [note.path, note]));

@@ -145,6 +145,7 @@ COMMANDS = {
     "open_workspace": open_workspace,
     "summary": lambda: lode("summary", root()),
     "notes": notes,
+    "links": lambda: lode("links", root()),
     "search": lambda text: lode("search", root(), text),
     "note": note,
     "render": render,

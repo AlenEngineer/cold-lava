@@ -8,6 +8,7 @@ export const startup = () => invoke("startup");
 export const openWorkspace = (path) => invoke("open_workspace", { path });
 export const summary = () => invoke("summary");
 export const notes = (search) => invoke("notes", { search: search || null });
+export const links = () => invoke("links");
 export const search = (text) => invoke("search", { text });
 export const note = (path) => invoke("note", { path });
 export const render = (path) => invoke("render", { path });

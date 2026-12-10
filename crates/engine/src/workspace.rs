@@ -105,6 +105,16 @@ impl Workspace {
         links.collect()
     }
 
+    /// Each note's links, as the files they lead to in the order written; a link that leads
+    /// nowhere is left out. By path.
+    pub fn links(&self) -> BTreeMap<&RelPath, Vec<&RelPath>> {
+        let notes = self.notes.values().map(|note| {
+            let led = note.links.iter().filter_map(|link| link.resolved.as_ref());
+            (&note.path, led.collect())
+        });
+        notes.collect()
+    }
+
     /// The workspace counted, with its tags, folders and task statuses.
     pub fn summary(&self) -> Summary {
         let items = self.notes.values().flat_map(|note| &note.items);
