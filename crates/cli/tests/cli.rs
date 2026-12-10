@@ -16,10 +16,11 @@ fn json(out: &Output) -> Value {
 
 #[test]
 fn a_mistake_exits_1_with_its_reason_on_stderr_only() {
-    let mistakes: [&[&str]; 6] = [
+    let mistakes: [&[&str]; 7] = [
         &["frobnicate"],
         &["query", "no-such-workspace"],
         &["query", EXAMPLE, "--due-before", "12/10/2026"],
+        &["query", EXAMPLE, "--done-after", "Dec 9"],
         &["query", EXAMPLE, r#"{"due":"2026-12-10"}"#],
         &["query", EXAMPLE, "--limit"],
         &["edit", EXAMPLE, "tick it please"],
@@ -49,7 +50,31 @@ fn queries_and_refusals_come_back_as_json() {
     assert!(!open.is_empty() && open.len() < tasks.len());
     assert!(open.iter().all(|t| t["done"] == false));
 
+    let done_on = |day: &str| {
+        let args = ["query", EXAMPLE, "--done-after", day, "--done-before", day];
+        json(&tally(&args))
+            .as_array()
+            .expect("an array of items")
+            .len()
+    };
+    assert_eq!((done_on("2026-11-05"), done_on("2026-11-06")), (1, 0));
+
     let unknown = tally(&["toggle", EXAMPLE, "0000000000000000"]);
     assert_eq!(unknown.status.code(), Some(2));
     assert_eq!(json(&unknown)["error"], "not-found");
+}
+
+#[test]
+fn the_summary_and_a_search_come_back_as_json() {
+    let summary = json(&tally(&["summary", EXAMPLE]));
+    assert!(
+        summary["notes"].as_u64().is_some_and(|n| n > 20),
+        "{summary}"
+    );
+    let statuses = summary["statuses"].as_array().expect("the statuses");
+    let kinds: Vec<&str> = statuses.iter().filter_map(|s| s["kind"].as_str()).collect();
+    assert_eq!(kinds, ["todo", "done", "done", "in-progress", "cancelled"]);
+
+    let hits = json(&tally(&["search", EXAMPLE, "OLYMPUS"]));
+    assert_eq!(hits[0]["path"], "Inbox/Loose thought.md", "{hits}");
 }

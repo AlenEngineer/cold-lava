@@ -243,8 +243,31 @@ pub struct Status {
     pub name: String,
     /// The symbol a toggle moves to.
     pub next: char,
-    /// Done or cancelled: the task no longer asks for anything.
+    /// Done, cancelled or not a task, as `kind` says: the task no longer asks for anything.
     pub done: bool,
+    pub kind: StatusKind,
+}
+
+/// What a status means: the Tasks plugin's status types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StatusKind {
+    Todo,
+    InProgress,
+    Done,
+    Cancelled,
+    NonTask,
+}
+
+impl StatusKind {
+    /// Done, cancelled and non-task statuses ask for nothing, as the Tasks plugin's own `done`
+    /// and `not done` filters count them.
+    pub fn done(self) -> bool {
+        matches!(
+            self,
+            StatusKind::Done | StatusKind::Cancelled | StatusKind::NonTask
+        )
+    }
 }
 
 /// How this workspace's notes are read. From `.obsidian/` when present.
@@ -253,26 +276,27 @@ pub struct Settings {
     pub statuses: Vec<Status>,
     /// The Tasks plugin's global filter: a checkbox item is a task only when its text holds it.
     pub global_filter: Option<String>,
-    /// Write `✅ YYYY-MM-DD` when a toggle completes a task. Reopening always takes it out, as
-    /// the Tasks plugin does.
+    /// Write the day a change completes a task (`✅ YYYY-MM-DD`) or cancels it
+    /// (`❌ YYYY-MM-DD`). Reopening always takes either out, as the Tasks plugin does.
     pub done_date: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        let s = |symbol, name: &str, next, done| Status {
+        let s = |symbol, name: &str, next, kind: StatusKind| Status {
             symbol,
             name: name.into(),
             next,
-            done,
+            done: kind.done(),
+            kind,
         };
         Settings {
             statuses: vec![
-                s(' ', "Todo", 'x', false),
-                s('x', "Done", ' ', true),
-                s('X', "Done", ' ', true),
-                s('/', "In Progress", 'x', false),
-                s('-', "Cancelled", ' ', true),
+                s(' ', "Todo", 'x', StatusKind::Todo),
+                s('x', "Done", ' ', StatusKind::Done),
+                s('X', "Done", ' ', StatusKind::Done),
+                s('/', "In Progress", 'x', StatusKind::InProgress),
+                s('-', "Cancelled", ' ', StatusKind::Cancelled),
             ],
             global_filter: None,
             done_date: true,
@@ -306,7 +330,45 @@ pub struct Query {
     pub due_before: Option<String>,
     /// `due` on or after this date.
     pub due_after: Option<String>,
+    /// `done`, the day a task was done, on or before this date. Items without `done` don't
+    /// match.
+    pub done_before: Option<String>,
+    /// `done` on or after this date.
+    pub done_after: Option<String>,
     pub limit: Option<usize>,
+}
+
+/// A workspace counted, with what a client's pickers list: its tags, folders and statuses.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Summary {
+    pub notes: usize,
+    pub tasks: usize,
+    /// Tasks whose status the workspace doesn't count as done: what `done: false` finds.
+    pub open_tasks: usize,
+    /// Every tag with the number of notes that have it, most first, then by name.
+    pub tags: Vec<TagCount>,
+    /// Every folder with a note in it or under it, sorted.
+    pub folders: Vec<String>,
+    pub statuses: Vec<Status>,
+    /// As in `Settings`.
+    pub done_date: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TagCount {
+    /// Without `#`, as written.
+    pub tag: String,
+    pub notes: usize,
+}
+
+/// A line of a note that holds the words searched for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hit {
+    pub path: RelPath,
+    /// 0-based.
+    pub line: u32,
+    /// The line without the whitespace around it, cut after 200 characters.
+    pub text: String,
 }
 
 /// One change to one item.

@@ -10,9 +10,10 @@ reference; nothing from it comes back without a reason a user would notice.
 ## Crates
 
 - `crates/engine` (`tally-engine`): `model.rs` is the contract every client sees as JSON;
-  `parse` (text → `Note`), `resolve` (Obsidian link rules), `workspace` (scan, backlinks,
-  reload), `watch`, `settings` (`.obsidian/`), `write` (the only write), `edit` (one change
-  to one item, read back), `query`. No UI dependencies.
+  `parse` (text → `Note`), `fields` (the Tasks plugin's emoji, which `parse` and `edit` both
+  go by), `resolve` (Obsidian link rules), `workspace` (scan, backlinks, reload, summary,
+  full-text search), `watch`, `settings` (`.obsidian/`), `write` (the only write), `edit`
+  (one change to one item, read back), `query`. No UI dependencies.
 - `crates/cli` (`tally`): JSON in and out, for scripts and extensions.
 - `crates/app` (`tally-app`): the Tauri desktop app, a client of the engine.
 

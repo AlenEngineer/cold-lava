@@ -33,4 +33,6 @@ if tasks:
 
 With the `rev`, tally refuses the edit if the task's line changed after the query.
 `tally toggle ITEM_ID` does the same without that check. `tally watch` prints one JSON line per
-change, for a program that keeps running.
+change, for a program that keeps running. `tally summary` counts the notes, tasks and tags and
+lists the folders and task statuses; `tally search TEXT` finds the lines of notes that hold
+TEXT, case and accents aside.

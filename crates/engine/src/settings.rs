@@ -1,6 +1,6 @@
 //! The workspace's settings, read from Obsidian's files under `.obsidian/` when present.
 
-use crate::model::{Settings, Status};
+use crate::model::{Settings, Status, StatusKind};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -67,19 +67,23 @@ impl Tasks {
 }
 
 impl Configured {
-    /// `NON_TASK` counts as done, as the plugin's own `done` and `not done` filters count it.
     fn status(self) -> Option<Status> {
-        let done = match self.r#type.as_str() {
-            "TODO" | "IN_PROGRESS" => false,
-            "DONE" | "CANCELLED" | "NON_TASK" => true,
+        let kind = match self.r#type.as_str() {
+            "TODO" => StatusKind::Todo,
+            "IN_PROGRESS" => StatusKind::InProgress,
+            "DONE" => StatusKind::Done,
+            "CANCELLED" => StatusKind::Cancelled,
+            "NON_TASK" => StatusKind::NonTask,
             _ => return None,
         };
+        let done = kind.done();
         let next = one_char(&self.next_status_symbol).unwrap_or(if done { ' ' } else { 'x' });
         Some(Status {
             symbol: one_char(&self.symbol)?,
             name: self.name,
             next,
             done,
+            kind,
         })
     }
 }
@@ -143,22 +147,23 @@ mod tests {
             symbols, " x/-i",
             "the plugin's statuses, in order, each symbol once"
         );
-        let done = |c| settings.status(c).map(|s| s.done);
+        let read = |c| settings.status(c).map(|s| (s.kind, s.done));
+        use StatusKind::{Cancelled, Done, InProgress, NonTask, Todo};
         assert_eq!(
             [
-                done(' '),
-                done('x'),
-                done('/'),
-                done('-'),
-                done('i'),
-                done('X')
+                read(' '),
+                read('x'),
+                read('/'),
+                read('-'),
+                read('i'),
+                read('X')
             ],
             [
-                Some(false),
-                Some(true),
-                Some(false),
-                Some(true),
-                Some(true),
+                Some((Todo, false)),
+                Some((Done, true)),
+                Some((InProgress, false)),
+                Some((Cancelled, true)),
+                Some((NonTask, true)),
                 None
             ]
         );

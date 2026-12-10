@@ -2,11 +2,11 @@
 
 use crate::model::{
     Change, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note, RelPath, Settings,
-    Status,
+    Status, StatusKind,
 };
-use crate::parse;
 use crate::workspace::Workspace;
 use crate::write::{self, WriteError};
+use crate::{fields, parse};
 use regex::Regex;
 use std::fmt::Debug;
 use std::ops::Range;
@@ -64,7 +64,7 @@ struct Plan {
 const RECURRING: [&str; 2] = ["recurrence", "repeat"];
 
 fn plan(item: &Item, change: &Change, settings: &Settings, today: &str) -> Result<Plan, EditError> {
-    let to = match change {
+    let symbol = match change {
         Change::SetField { name, value } => {
             let fields = vec![(name.clone(), value.clone())];
             return Ok(Plan {
@@ -75,20 +75,29 @@ fn plan(item: &Item, change: &Change, settings: &Settings, today: &str) -> Resul
         Change::Toggle => known(settings, status_of(item)?)?.next,
         Change::SetStatus { symbol } => status_of(item).map(|_| *symbol)?,
     };
-    let was_done = item.done == Some(true);
-    let done = known(settings, to)?.done;
-    if done && !was_done && RECURRING.iter().any(|k| item.fields.contains_key(*k)) {
+    let to = known(settings, symbol)?;
+    let from = item.status.and_then(|s| settings.status(s));
+    let was_done = from.is_some_and(|s| s.done);
+    if to.done && !was_done && RECURRING.iter().any(|k| item.fields.contains_key(*k)) {
         return Err(refused(
             "this task recurs, and Obsidian adds its next occurrence when one is done, which tally doesn't do yet",
         ));
     }
-    let fields = match (was_done, done) {
-        (false, true) if settings.done_date => vec![("done".into(), Some(today.into()))],
-        (true, false) => vec![("done".into(), None)],
-        _ => vec![],
-    };
+    // As the Tasks plugin dates a task: the day it became done, or cancelled, written as it
+    // becomes so, kept while it stays so, and taken out when it is anything else.
+    let mut fields = Vec::new();
+    for (kind, field) in [
+        (StatusKind::Done, "done"),
+        (StatusKind::Cancelled, "cancelled"),
+    ] {
+        if to.kind != kind {
+            fields.push((field.to_string(), None));
+        } else if from.is_none_or(|s| s.kind != kind) && settings.done_date {
+            fields.push((field.to_string(), Some(today.to_string())));
+        }
+    }
     Ok(Plan {
-        status: Some(to),
+        status: Some(symbol),
         fields,
     })
 }
@@ -162,8 +171,9 @@ fn with_field(text: &str, name: &str, value: Option<&str>) -> Result<String, Edi
 /// How a field is written.
 #[derive(Clone, Copy)]
 enum Form {
-    /// The Tasks plugin's emoji and a date: `📅 2026-01-01`.
-    Date(&'static str),
+    /// The Tasks plugin's emoji and a date: `📅 2026-01-01`. Any of the field's emoji is found,
+    /// and the first is written.
+    Date(&'static [&'static str]),
     /// `🔁 every week`.
     Recurrence,
     /// One emoji, which is the value: `⏫` is `high`.
@@ -171,23 +181,6 @@ enum Form {
     /// Dataview's `[name:: value]`.
     Inline,
 }
-
-const DATES: [(&str, &str); 6] = [
-    ("due", "📅"),
-    ("scheduled", "⏳"),
-    ("start", "🛫"),
-    ("created", "➕"),
-    ("done", "✅"),
-    ("cancelled", "❌"),
-];
-
-const PRIORITIES: [(&str, &str); 5] = [
-    ("highest", "🔺"),
-    ("high", "⏫"),
-    ("medium", "🔼"),
-    ("low", "🔽"),
-    ("lowest", "⏬"),
-];
 
 /// A field as the item writes it: all of it, and where its value is.
 struct Found {
@@ -201,7 +194,7 @@ impl Form {
         match name {
             "recurrence" => Form::Recurrence,
             "priority" => Form::Priority,
-            _ => DATES
+            _ => fields::DATES
                 .iter()
                 .find(|(n, _)| *n == name)
                 .map_or(Form::Inline, |&(_, emoji)| Form::Date(emoji)),
@@ -229,9 +222,18 @@ impl Form {
 
     fn find(self, text: &str, name: &str) -> Vec<Found> {
         let pattern = match self {
-            Form::Date(emoji) => format!(r"{emoji}\x{{FE0F}}?[ \t]*(\d{{4}}-\d{{2}}-\d{{2}})"),
-            Form::Recurrence => r"🔁\x{FE0F}?[ \t]*([A-Za-z0-9, !]*[A-Za-z0-9!])".into(),
-            Form::Priority => r"(?:🔺|⏫|🔼|🔽|⏬)\x{FE0F}?".into(),
+            Form::Date(emoji) => format!(
+                r"(?:{})\x{{FE0F}}?[ \t]*(\d{{4}}-\d{{2}}-\d{{2}})",
+                fields::any(emoji.iter().copied())
+            ),
+            Form::Recurrence => format!(
+                r"{}\x{{FE0F}}?[ \t]*([A-Za-z0-9, !]*[A-Za-z0-9!])",
+                regex::escape(fields::RECURRENCE)
+            ),
+            Form::Priority => format!(
+                r"(?:{})\x{{FE0F}}?",
+                fields::any(fields::PRIORITIES.iter().map(|(_, emoji)| *emoji))
+            ),
             Form::Inline => return inline(text, name),
         };
         let re = Regex::new(&pattern).expect("a field's emoji pattern");
@@ -249,8 +251,8 @@ impl Form {
 
     fn written(self, name: &str, value: &str) -> String {
         match self {
-            Form::Date(emoji) => format!("{emoji} {value}"),
-            Form::Recurrence => format!("🔁 {value}"),
+            Form::Date(emoji) => format!("{} {value}", emoji[0]),
+            Form::Recurrence => format!("{} {value}", fields::RECURRENCE),
             Form::Priority => priority(value).unwrap_or_default().into(),
             Form::Inline => format!("[{name}:: {value}]"),
         }
@@ -267,7 +269,7 @@ impl Form {
 static DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}$").unwrap());
 
 fn priority(value: &str) -> Option<&'static str> {
-    PRIORITIES
+    fields::PRIORITIES
         .iter()
         .find(|(n, _)| *n == value)
         .map(|(_, emoji)| *emoji)
@@ -484,6 +486,21 @@ mod tests {
     }
 
     #[test]
+    fn a_cancel_writes_the_cancelled_date_and_reopening_takes_it_out() {
+        let cancel = Change::SetStatus { symbol: '-' };
+        let open = edited("- [ ] Pay rent\n", &task(' ', &[]), cancel.clone());
+        assert_eq!(open.unwrap(), "- [-] Pay rent ❌ 2026-12-09\n");
+
+        let done = task('x', &[("done", "2026-12-01")]);
+        let was_done = edited("- [x] Pay rent ✅ 2026-12-01\n", &done, cancel);
+        assert_eq!(was_done.unwrap(), "- [-] Pay rent ❌ 2026-12-09\n");
+
+        let cancelled = task('-', &[("cancelled", "2026-12-01")]);
+        let reopened = edited("- [-] Pay rent ❌ 2026-12-01\n", &cancelled, Change::Toggle);
+        assert_eq!(reopened.unwrap(), "- [ ] Pay rent\n");
+    }
+
+    #[test]
     fn the_block_id_the_line_endings_and_the_other_lines_are_kept() {
         let lines = "> - [ ] Pay rent ^rent  \r\n>   by card\r\n";
         let ticked = edited(lines, &task(' ', &[]), Change::Toggle);
@@ -505,6 +522,12 @@ mod tests {
             set("due", Some("2026-12-11")),
         );
         assert_eq!(moved.unwrap(), "- [ ] Call 📅 2026-12-11 Ana\n");
+        let other_emoji = edited(
+            "- [ ] Call 📆 2026-12-10\n",
+            &any,
+            set("due", Some("2026-12-11")),
+        );
+        assert_eq!(other_emoji.unwrap(), "- [ ] Call 📆 2026-12-11\n");
         assert_eq!(edited(&due, &any, set("due", None)).unwrap(), line);
 
         let owner = edited(line, &any, set("owner", Some("[[Ana]]"))).unwrap();
