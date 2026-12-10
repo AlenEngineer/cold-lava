@@ -1,110 +1,397 @@
-//! Recurring tasks, as the Tasks plugin repeats them: the rule a task is written with, and the
-//! dates of its next occurrence.
+//! Repeating tasks. A task repeats by a rule of the Tasks plugin's (`🔁 every week on Monday`);
+//! lode's own `[time:: 09:00, 21:00]` makes it recur at several times a day, and
+//! `[until:: 2027-03-01]` ends it. Completing a task and previewing a rule both step through
+//! `Occurrence::next`.
 
-use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
+use crate::model::Slot;
+use chrono::{Datelike, Days, Month, Months, NaiveDate, Weekday};
 use std::collections::BTreeMap;
 
-/// How a task recurs: the Tasks plugin's rules that lode follows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How a task repeats: a rule of the Tasks plugin's, read.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recurrence {
-    step: Step,
+    every: Every,
     /// The next occurrence counts from the day the task is done, not from its dates.
     when_done: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
-    Days(u64),
-    /// A day the month it lands in doesn't have (the 31st, February 29th) is that month's last.
+/// The days a rule lands on, counted from the day it starts, as the Tasks plugin (and the rrule
+/// library under it) counts them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Every {
+    Days(u32),
+    /// Every n weeks, Monday to Sunday, on these weekdays, or on the start's when the rule names
+    /// none.
+    Weeks(u32, Vec<Weekday>),
+    /// Every n months (12 for a year) on the start's day, or on the month's last when it is
+    /// shorter.
     Months(u32),
-    Weekday,
+    /// Every n months on these days. A month that has none of them is skipped.
+    MonthsOn(u32, Vec<MonthDay>),
+    /// In these months of every year, in order, on these days, or on the start's day when the
+    /// rule names none.
+    Yearly(Vec<Month>, Vec<MonthDay>),
 }
 
-/// The dates an occurrence moves, in the order the Tasks plugin picks the one it counts from.
-const DATES: [&str; 3] = ["due", "scheduled", "start"];
+/// A day of a month a rule names: the nth, or the nth of a weekday. Negative counts from the
+/// month's end, -1 being the last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MonthDay {
+    Nth(i32),
+    Weekday(i32, Weekday),
+}
 
 impl Recurrence {
-    /// `every day`, `every 3 weeks`, `every weekday`, `every month when done`: every N days,
-    /// weeks, months or years, or every weekday. `None` for any other rule.
-    pub fn parse(rule: &str) -> Option<Recurrence> {
-        let rule = rule.to_lowercase();
+    /// A rule as the Tasks plugin reads it: `every 3 days`, `every weekday`, `every week on
+    /// Tuesday, Friday`, `every Sunday`, `every 2 weeks`, `every month on the last Friday`,
+    /// `every 6 months on the 2nd Wednesday`, `every January on the 15th`, `every year`, each
+    /// with or without `when done` at the end. `Err` says what lode can't follow in it.
+    pub fn parse(rule: &str) -> Result<Recurrence, String> {
+        let rule = rule.to_lowercase().replace(',', " , ");
         let mut words: Vec<&str> = rule.split_whitespace().collect();
         let when_done = words.ends_with(&["when", "done"]);
         if when_done {
             words.truncate(words.len() - 2);
         }
-        let step = match words[..] {
-            ["every", "weekday"] => Step::Weekday,
-            ["every", unit] => step(1, unit)?,
-            ["every", n, unit] => step(n.parse().ok().filter(|&n| n > 0)?, unit)?,
-            _ => return None,
-        };
-        Some(Recurrence { step, when_done })
-    }
-
-    /// The next occurrence's `due`, `scheduled` and `start`, for those of them `fields` holds.
-    /// The first of them it holds lands where the rule says, counted from that date (from
-    /// `today` when done), and the others keep their distance to it.
-    pub fn next(
-        self,
-        fields: &BTreeMap<String, String>,
-        today: NaiveDate,
-    ) -> Result<Vec<(&'static str, NaiveDate)>, String> {
-        let mut dates = Vec::new();
-        for name in DATES {
-            if let Some(value) = fields.get(name) {
-                let day = NaiveDate::parse_from_str(value, "%Y-%m-%d")
-                    .map_err(|_| format!("its {name} date {value:?} isn't a day"))?;
-                dates.push((name, day));
-            }
+        let mut words = Words { words, at: 0 };
+        let every = words.every()?;
+        match words.next() {
+            None => Ok(Recurrence { every, when_done }),
+            Some("until") => Err(
+                "the Tasks plugin's rules don't end on a day: write the end as [until:: YYYY-MM-DD]"
+                    .into(),
+            ),
+            Some("for") => Err("the Tasks plugin's rules don't stop after a number of times".into()),
+            Some(word) => Err(unread(word)),
         }
-        let Some(&(_, reference)) = dates.first() else {
-            return Ok(dates);
-        };
-        let from = if self.when_done { today } else { reference };
-        let past = || "its next occurrence is past the calendar's end".to_string();
-        let shift = self.after(from).ok_or_else(past)? - reference;
-        let moved = dates.iter().map(|&(name, day)| {
-            let day = day.checked_add_signed(shift).ok_or_else(past)?;
-            Ok((name, day))
-        });
-        moved.collect()
     }
 
-    /// The first day after `from` the rule lands on.
-    fn after(self, from: NaiveDate) -> Option<NaiveDate> {
-        match self.step {
-            Step::Days(n) => from.checked_add_days(Days::new(n)),
-            Step::Months(n) => from.checked_add_months(Months::new(n)),
-            Step::Weekday => from
-                .iter_days()
-                .skip(1)
-                .find(|d| !matches!(d.weekday(), Weekday::Sat | Weekday::Sun)),
+    /// The first day after `start` that the rule, started on `start`, lands on. `None` when no
+    /// day in the calendar is one.
+    fn after(&self, start: NaiveDate) -> Option<NaiveDate> {
+        match &self.every {
+            Every::Days(n) => start.checked_add_days(Days::new((*n).into())),
+            Every::Months(n) => start.checked_add_months(Months::new(*n)),
+            Every::Weeks(n, on) => {
+                let on = if on.is_empty() {
+                    &[start.weekday()][..]
+                } else {
+                    on
+                };
+                let back = start.weekday().num_days_from_monday();
+                let monday = start.checked_sub_days(Days::new(back.into()))?;
+                let later = monday.checked_add_days(Days::new(7 * u64::from(*n)))?;
+                let this_week =
+                    (start.iter_days().skip(1)).take_while(|d| d.weekday() != Weekday::Mon);
+                (this_week.chain(later.iter_days().take(7))).find(|d| on.contains(&d.weekday()))
+            }
+            Every::MonthsOn(n, on) => {
+                let first = start.with_day(1)?;
+                // Months and their days repeat every 400 years: 4800 months.
+                (0..=4800).find_map(|k| {
+                    let month = first.checked_add_months(Months::new(n.checked_mul(k)?))?;
+                    first_after(month, on, start)
+                })
+            }
+            Every::Yearly(months, on) => {
+                let day = [MonthDay::Nth(start.day() as i32)];
+                let on = if on.is_empty() { &day[..] } else { on };
+                (start.year()..=start.year() + 400).find_map(|year| {
+                    months.iter().find_map(|m| {
+                        let month = NaiveDate::from_ymd_opt(year, m.number_from_month(), 1)?;
+                        first_after(month, on, start)
+                    })
+                })
+            }
         }
     }
 }
 
-fn step(n: u32, unit: &str) -> Option<Step> {
-    Some(match unit.strip_suffix('s').unwrap_or(unit) {
-        "day" => Step::Days(n.into()),
-        "week" => Step::Days(u64::from(n) * 7),
-        "month" => Step::Months(n),
-        "year" => Step::Months(n.checked_mul(12)?),
-        _ => return None,
-    })
+/// The first of `days` in the month that starts on `month`, when one is after `after`.
+fn first_after(month: NaiveDate, days: &[MonthDay], after: NaiveDate) -> Option<NaiveDate> {
+    (days.iter().filter_map(|d| d.of(month)))
+        .filter(|d| *d > after)
+        .min()
+}
+
+impl MonthDay {
+    /// This day in the month that starts on `first`, when the month has it.
+    fn of(self, first: NaiveDate) -> Option<NaiveDate> {
+        let last = first.checked_add_months(Months::new(1))?.pred_opt()?;
+        let back = |days: i32| {
+            let day = last.checked_sub_days(Days::new(days as u64))?;
+            (day.month() == first.month()).then_some(day)
+        };
+        match self {
+            MonthDay::Nth(n) if n > 0 => first.with_day(n as u32),
+            MonthDay::Nth(n) => back(-n - 1),
+            MonthDay::Weekday(n, day) if n > 0 => {
+                NaiveDate::from_weekday_of_month_opt(first.year(), first.month(), day, n as u8)
+            }
+            MonthDay::Weekday(n, day) => {
+                let to = last.weekday().num_days_from_monday() + 7 - day.num_days_from_monday();
+                back(to as i32 % 7 + 7 * (-n - 1))
+            }
+        }
+    }
+}
+
+/// A rule's words, lowercase, each comma one, read in order.
+struct Words<'r> {
+    words: Vec<&'r str>,
+    at: usize,
+}
+
+impl<'r> Words<'r> {
+    fn peek(&self) -> Option<&'r str> {
+        self.words.get(self.at).copied()
+    }
+
+    fn next(&mut self) -> Option<&'r str> {
+        let word = self.peek();
+        self.at += usize::from(word.is_some());
+        word
+    }
+
+    fn eat(&mut self, word: &str) -> bool {
+        let ate = self.peek() == Some(word);
+        self.at += usize::from(ate);
+        ate
+    }
+
+    /// The `,`, `and` and `or` between a list's items.
+    fn and(&mut self) -> bool {
+        let at = self.at;
+        while matches!(self.peek(), Some("," | "and" | "or")) {
+            self.at += 1;
+        }
+        self.at > at
+    }
+
+    fn every(&mut self) -> Result<Every, String> {
+        if !self.eat("every") {
+            return Err("a rule starts with \"every\"".into());
+        }
+        let n = self.peek().and_then(|word| word.parse::<u32>().ok());
+        self.at += usize::from(n.is_some());
+        let times = match n {
+            Some(0) => return Err("every 0 is never".into()),
+            n => n.unwrap_or(1),
+        };
+        let unit = self.next().ok_or("it ends after \"every\"")?;
+        Ok(match unit.strip_suffix('s').unwrap_or(unit) {
+            "day" => Every::Days(times),
+            "week" => {
+                let on = if self.eat("on") {
+                    self.list(weekday)?
+                } else {
+                    Vec::new()
+                };
+                Every::Weeks(times, on)
+            }
+            "month" => match self.eat("on") {
+                true => Every::MonthsOn(times, self.days()?),
+                false => Every::Months(times),
+            },
+            "year" => Every::Months(times.checked_mul(12).ok_or("too many years")?),
+            "weekday" if n.is_none() => {
+                use Weekday::*;
+                Every::Weeks(1, vec![Mon, Tue, Wed, Thu, Fri])
+            }
+            "hour" | "minute" => {
+                return Err(
+                    "several times a day are times, [time:: 09:00, 21:00], beside a daily rule"
+                        .into(),
+                );
+            }
+            _ if weekday(unit).is_some() => {
+                self.at -= 1;
+                Every::Weeks(times, self.list(weekday)?)
+            }
+            _ if month(unit).is_some() && n.is_none() => {
+                self.at -= 1;
+                let mut months = self.list(month)?;
+                months.sort_by_key(Month::number_from_month);
+                let days = if self.eat("on") {
+                    self.days()?
+                } else {
+                    Vec::new()
+                };
+                Every::Yearly(months, days)
+            }
+            _ => return Err(unread(unit)),
+        })
+    }
+
+    /// One or more of what `item` reads, between `,`, `and` or `or`.
+    fn list<T>(&mut self, item: fn(&str) -> Option<T>) -> Result<Vec<T>, String> {
+        let mut items = Vec::new();
+        loop {
+            let word = self.next().ok_or("it ends in a list")?;
+            items.push(item(word).ok_or_else(|| unread(word))?);
+            if !self.and() {
+                return Ok(items);
+            }
+        }
+    }
+
+    /// Days of a month: `the 1st and 24th`, `the last`, `the 2nd last Friday`.
+    fn days(&mut self) -> Result<Vec<MonthDay>, String> {
+        let mut days = Vec::new();
+        loop {
+            self.eat("the");
+            days.push(self.day()?);
+            if !self.and() {
+                return Ok(days);
+            }
+        }
+    }
+
+    fn day(&mut self) -> Result<MonthDay, String> {
+        let word = self.next().ok_or("it ends before the day")?;
+        let n = match word {
+            "last" => -1,
+            "first" => 1,
+            "second" => 2,
+            "third" => 3,
+            _ => ordinal(word).ok_or_else(|| unread(word))?,
+        };
+        let n = if !matches!(word, "last" | "first") && self.eat("last") {
+            -n
+        } else {
+            n
+        };
+        match self.peek().and_then(weekday) {
+            Some(day) if n.abs() <= 5 => {
+                self.at += 1;
+                Ok(MonthDay::Weekday(n, day))
+            }
+            None if n.abs() <= 31 => {
+                self.eat("day");
+                Ok(MonthDay::Nth(n))
+            }
+            _ => Err(format!("no month has a {word}")),
+        }
+    }
+}
+
+fn unread(word: &str) -> String {
+    format!("lode doesn't read {word:?} there")
+}
+
+/// `1st`, `2nd`, `24th`, read as the rrule library does: any of the endings after any number.
+fn ordinal(word: &str) -> Option<i32> {
+    let n = ["st", "nd", "rd", "th"]
+        .iter()
+        .find_map(|end| word.strip_suffix(end))?;
+    n.parse().ok().filter(|&n| n > 0)
+}
+
+/// `monday`, `mon` or `mondays`.
+fn weekday(word: &str) -> Option<Weekday> {
+    (word.parse().ok()).or_else(|| word.strip_suffix('s')?.parse().ok())
+}
+
+/// `january` or `jan`.
+fn month(word: &str) -> Option<Month> {
+    word.parse().ok()
+}
+
+fn date(s: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()
+}
+
+/// An occurrence of a repeating task: its dates (due, scheduled and start, those it is written
+/// with) and, when it has several times a day, the one it is at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Occurrence {
+    pub dates: Vec<(&'static str, NaiveDate)>,
+    pub slot: usize,
+}
+
+/// The dates an occurrence moves, in the order the Tasks plugin picks the one it counts from.
+const DATES: [&str; 3] = ["due", "scheduled", "start"];
+
+impl Occurrence {
+    /// The occurrence a task's fields write, at the `slot`th of its times.
+    pub fn of(fields: &BTreeMap<String, String>, slot: usize) -> Result<Occurrence, String> {
+        let mut dates = Vec::new();
+        for name in DATES {
+            if let Some(value) = fields.get(name) {
+                let day =
+                    date(value).ok_or_else(|| format!("its {name} date {value:?} isn't a day"))?;
+                dates.push((name, day));
+            }
+        }
+        Ok(Occurrence { dates, slot })
+    }
+
+    /// The occurrence after this one, done on `today`, of a task repeating by `rule` at `times`
+    /// times a day: its next time the same day, else its first time on the next day the rule
+    /// lands on. That day counts from the occurrence's first date (from `today` when the rule
+    /// says `when done`, or when the occurrence has no dates), and its other dates move as far.
+    /// `None` when its day is after `until`.
+    pub fn next(
+        &self,
+        rule: &Recurrence,
+        times: usize,
+        until: Option<NaiveDate>,
+        today: NaiveDate,
+    ) -> Result<Option<Occurrence>, String> {
+        let day = self.dates.first().map_or(today, |&(_, day)| day);
+        let (day, next) = if self.slot + 1 < times {
+            let next = Occurrence {
+                dates: self.dates.clone(),
+                slot: self.slot + 1,
+            };
+            (day, next)
+        } else {
+            let from = if rule.when_done { today } else { day };
+            let lands =
+                (rule.after(from)).ok_or_else(|| format!("it lands on no day after {from}"))?;
+            let past = || "its next occurrence is past the calendar's end".to_string();
+            let moved = self.dates.iter().map(|&(name, date)| {
+                let date = date.checked_add_signed(lands - day).ok_or_else(past)?;
+                Ok((name, date))
+            });
+            let dates = moved.collect::<Result<_, String>>()?;
+            (lands, Occurrence { dates, slot: 0 })
+        };
+        Ok(until.is_none_or(|until| day <= until).then_some(next))
+    }
 }
 
 /// The next `count` occurrences of a task repeating by `rule` with `times`, after `from`
 /// (YYYY-MM-DD): each `YYYY-MM-DD`, or `YYYY-MM-DD HH:MM` when the task has times. `Err` says
 /// why lode can't follow the rule. For a client to show before it writes a rule.
+///
+/// A task written for `from` is at its first time; the occurrences after it are the ones that
+/// completing it, each time on its own day, writes one after another.
 pub fn preview(
     rule: &str,
-    times: &[crate::model::Slot],
+    times: &[Slot],
     from: &str,
     count: usize,
 ) -> Result<Vec<String>, String> {
-    let _ = (rule, times, from, count);
-    Err("not built yet".into())
+    let rule = Recurrence::parse(rule)?;
+    let from = date(from).ok_or_else(|| format!("{from:?} isn't a day, YYYY-MM-DD"))?;
+    let mut at = Occurrence {
+        dates: vec![("due", from)],
+        slot: 0,
+    };
+    let mut shown = Vec::new();
+    while shown.len() < count {
+        let Some(next) = at.next(&rule, times.len(), None, at.dates[0].1)? else {
+            break;
+        };
+        let day = next.dates[0].1;
+        shown.push(match times.get(next.slot) {
+            Some(time) => format!("{day} {}", time.start),
+            None => day.to_string(),
+        });
+        at = next;
+    }
+    Ok(shown)
 }
 
 #[cfg(test)]
@@ -112,70 +399,133 @@ mod tests {
     use super::*;
 
     fn day(s: &str) -> NaiveDate {
-        NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+        date(s).unwrap()
     }
 
-    /// The next occurrence's dates, done on `today`, or `None` when lode can't follow the rule.
-    fn next(
-        rule: &str,
-        dates: &[(&str, &str)],
-        today: &str,
-    ) -> Option<Vec<(&'static str, String)>> {
-        let fields = dates
-            .iter()
+    /// The next occurrence's dates, done on `today`.
+    fn next(rule: &str, dates: &[(&str, &str)], today: &str) -> Vec<(&'static str, String)> {
+        let fields = (dates.iter())
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
-        let next = Recurrence::parse(rule)?.next(&fields, day(today)).unwrap();
-        Some(next.into_iter().map(|(n, d)| (n, d.to_string())).collect())
+        let rule = Recurrence::parse(rule).unwrap();
+        let now = Occurrence::of(&fields, 0).unwrap();
+        let next = now.next(&rule, 0, None, day(today)).unwrap().unwrap();
+        (next.dates.into_iter())
+            .map(|(n, d)| (n, d.to_string()))
+            .collect()
     }
 
     #[test]
-    fn the_next_occurrence_lands_where_the_rule_says() {
-        let today = "2026-12-09";
+    fn each_rule_lands_where_the_tasks_plugin_puts_it() {
+        // 2026-12-09 is a Wednesday; 2027-01-01 a Friday; 2028 is a leap year.
         let cases = [
+            ("every 3 days", "2026-12-09", "2026-12-12"),
+            ("every 2 weeks", "2026-12-10", "2026-12-24"),
+            ("every weekday", "2026-12-11", "2026-12-14"),
+            ("every Sunday", "2026-12-09", "2026-12-13"),
+            ("every week on Tuesday, Friday", "2026-12-09", "2026-12-11"),
             (
-                "every day",
-                vec![("due", "2026-12-10")],
-                vec![("due", "2026-12-11")],
+                "every week on Tuesday and Friday",
+                "2026-12-11",
+                "2026-12-15",
+            ),
+            ("every 3 weeks on Friday", "2026-12-11", "2027-01-01"),
+            ("every month", "2027-01-31", "2027-02-28"),
+            ("every month on the 1st", "2026-12-09", "2027-01-01"),
+            ("every month on the 31st", "2027-01-31", "2027-03-31"),
+            ("every month on the last", "2027-01-31", "2027-02-28"),
+            ("every month on the last Friday", "2026-12-09", "2026-12-25"),
+            (
+                "every month on the 2nd last Friday",
+                "2026-12-25",
+                "2027-01-22",
             ),
             (
-                "every 2 weeks",
-                vec![("scheduled", "2026-12-10")],
-                vec![("scheduled", "2026-12-24")],
+                "every 6 months on the 2nd Wednesday",
+                "2026-12-09",
+                "2027-06-09",
+            ),
+            ("every January on the 15th", "2026-12-09", "2027-01-15"),
+            ("every February on the last", "2027-02-28", "2028-02-29"),
+            (
+                "every April and December on the 1st and 24th",
+                "2026-12-09",
+                "2026-12-24",
             ),
             (
-                "every month",
-                vec![("start", "2027-01-29"), ("due", "2027-01-31")],
-                vec![("due", "2027-02-28"), ("start", "2027-02-26")],
+                "every April and December on the 1st and 24th",
+                "2026-12-24",
+                "2027-04-01",
             ),
-            (
-                "every year",
-                vec![("due", "2028-02-29")],
-                vec![("due", "2029-02-28")],
-            ),
-            (
-                "every weekday",
-                vec![("due", "2026-12-11")],
-                vec![("due", "2026-12-14")],
-            ),
-            (
-                "Every week when done",
-                vec![("due", "2026-12-01")],
-                vec![("due", "2026-12-16")],
-            ),
-            ("every 3 days", vec![], vec![]),
+            ("every year", "2028-02-29", "2029-02-28"),
         ];
-        for (rule, dates, want) in cases {
-            let want: Vec<(&str, String)> = want.into_iter().map(|(n, d)| (n, d.into())).collect();
-            assert_eq!(next(rule, &dates, today), Some(want), "{rule}");
+        for (rule, due, want) in cases {
+            let got = next(rule, &[("due", due)], "2026-12-09");
+            assert_eq!(got, [("due", want.to_string())], "{rule} from {due}");
         }
+        assert_eq!(
+            next(
+                "every month",
+                &[("start", "2027-01-29"), ("due", "2027-01-31")],
+                "2026-12-09"
+            ),
+            [("due", "2027-02-28".into()), ("start", "2027-02-26".into())],
+            "the other dates keep their distance"
+        );
+        assert_eq!(
+            next(
+                "Every week when done",
+                &[("due", "2026-12-01")],
+                "2026-12-09"
+            ),
+            [("due", "2026-12-16".to_string())]
+        );
+        assert!(next("every 3 days", &[], "2026-12-09").is_empty());
+    }
+
+    #[test]
+    fn a_task_at_several_times_recurs_at_each_until_its_last_day() {
+        let twice = Slot::list("09:00, 21:00").unwrap();
+        assert_eq!(
+            preview("every day", &twice, "2026-12-09", 3).unwrap(),
+            ["2026-12-09 21:00", "2026-12-10 09:00", "2026-12-10 21:00"]
+        );
+        assert_eq!(
+            preview("every month", &[], "2027-01-31", 3).unwrap(),
+            ["2027-02-28", "2027-03-28", "2027-04-28"],
+            "each occurrence counts from the one before, as ticking them would"
+        );
+
+        let rule = Recurrence::parse("every day").unwrap();
+        let fields = [("due".to_string(), "2026-12-09".to_string())].into();
+        let evening = Occurrence::of(&fields, 1).unwrap();
+        let until = Some(day("2026-12-09"));
+        assert_eq!(evening.next(&rule, 2, until, day("2026-12-09")), Ok(None));
+        let morning = Occurrence::of(&fields, 0).unwrap();
+        assert_eq!(
+            morning.next(&rule, 2, until, day("2026-12-09")),
+            Ok(Some(evening)),
+            "the evening is on the last day"
+        );
+    }
+
+    #[test]
+    fn a_rule_lode_cant_follow_is_refused() {
         for rule in [
-            "every week on Monday",
+            "every day until 2027-01-01",
+            "every 10 days for 3 times",
+            "every 6 hours",
             "every 0 days",
             "every fortnight",
             "daily",
+            "every 2 weekdays",
+            "every year on January 15th",
+            "every week on the 1st",
+            "every month on the 6th Friday",
+            "every February on the 32nd",
         ] {
-            assert_eq!(Recurrence::parse(rule), None, "{rule}");
+            assert!(Recurrence::parse(rule).is_err(), "{rule}");
         }
+        assert!(preview("every day", &[], "soon", 1).is_err());
     }
 }
