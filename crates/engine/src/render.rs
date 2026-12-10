@@ -245,7 +245,7 @@ impl<'t> Page<'t> {
 
     /// An embed: an image in the workspace as `<img data-path>`, anything else as a link to it.
     fn image(&self, link_type: LinkType, dest: &str, alt: &str) -> String {
-        let (alt, size) = sized(alt);
+        let (alt, size) = parse::sized(alt);
         let shown = escaped(if alt.is_empty() { dest } else { alt });
         match self.leads(link_type, dest) {
             Leads::File(path, _) if image_type(&path).is_some() => {
@@ -369,21 +369,6 @@ fn alt<'a>(events: &mut impl Iterator<Item = (Event<'a>, Range<usize>)>) -> Stri
         }
     }
     alt
-}
-
-/// An image's text and Obsidian's size for it, written after its last `|`: `300` wide or
-/// `300x200`.
-fn sized(alt: &str) -> (&str, Option<(&str, Option<&str>)>) {
-    let (text, size) = alt.rsplit_once('|').unwrap_or(("", alt));
-    let (width, height) = size
-        .split_once('x')
-        .map_or((size, None), |(w, h)| (w, Some(h)));
-    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    if number(width) && height.is_none_or(number) {
-        (text, Some((width, height)))
-    } else {
-        (alt, None)
-    }
 }
 
 /// `s` as HTML text, or as an attribute's value in double quotes.

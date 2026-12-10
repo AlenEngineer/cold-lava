@@ -6,6 +6,7 @@
 
 use crate::fields;
 use crate::model::{Item, ItemId, ItemKind, Link, LinkForm, Note, RelPath, Rev, Settings};
+use crate::render::image_type;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use regex::{Captures, Regex};
 use serde_json::Value;
@@ -347,7 +348,13 @@ impl<'t> Walk<'t> {
                 found.last = line;
             }
             Some(Frame::FirstParagraph(i)) => self.found[i].words.done = true,
-            Some(Frame::Link(_) | Frame::Inline) => self.word(at.end..at.end),
+            Some(Frame::Link(shown)) => {
+                if let Some(k) = shown {
+                    unsize(&mut self.links[k]);
+                }
+                self.word(at.end..at.end);
+            }
+            Some(Frame::Inline) => self.word(at.end..at.end),
             _ => {}
         }
     }
@@ -493,6 +500,20 @@ impl<'t> Walk<'t> {
     }
 }
 
+/// An embedded image's text after its last `|`, when it is a number or `NxM`, is its size, not
+/// its display.
+fn unsize(link: &mut Link) {
+    let image = RelPath::new(link.target.as_str()).is_ok_and(|path| image_type(&path).is_some());
+    if !link.embed || !image {
+        return;
+    }
+    if let Some(display) = &link.display
+        && let (text, Some(_)) = sized(display)
+    {
+        link.display = (!text.is_empty()).then(|| text.to_string());
+    }
+}
+
 /// A link or an image to `dest` as a `Link` (on line 0, unresolved, with no display yet), and
 /// whether the text inside it is its display. `None` when it leads out of the workspace or
 /// nowhere.
@@ -529,6 +550,21 @@ pub(crate) fn as_link(link_type: LinkType, dest: &str, embed: bool) -> Option<(L
         resolved: None,
     };
     Some((link, shown))
+}
+
+/// An image's text and Obsidian's size for it, written after its last `|`: `300` wide or
+/// `300x200`.
+pub(crate) fn sized(alt: &str) -> (&str, Option<(&str, Option<&str>)>) {
+    let (text, size) = alt.rsplit_once('|').unwrap_or(("", alt));
+    let (width, height) = size
+        .split_once('x')
+        .map_or((size, None), |(w, h)| (w, Some(h)));
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if number(width) && height.is_none_or(number) {
+        (text, Some((width, height)))
+    } else {
+        (alt, None)
+    }
 }
 
 /// Where the tags in `src[at]` are written, each `#name`, outside `%%` comments. `comment` says
@@ -1082,6 +1118,26 @@ mod tests {
             ]
         );
         assert!(note.links.iter().all(|l| l.resolved.is_none()));
+    }
+
+    #[test]
+    fn an_embedded_images_size_is_not_its_display() {
+        let note = read(concat!(
+            "![[scale.png|360]] ![[map.jpg|Map|360x200]] ![Chart|120](chart.svg)\n",
+            "![[Other note|360]] [[scale.png|360]] ![[photo.png|Big]]\n",
+        ));
+        let displays: Vec<_> = note.links.iter().map(|l| l.display.as_deref()).collect();
+        assert_eq!(
+            displays,
+            [
+                None,
+                Some("Map"),
+                Some("Chart"),
+                Some("360"),
+                Some("360"),
+                Some("Big")
+            ]
+        );
     }
 
     #[test]
