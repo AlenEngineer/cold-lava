@@ -5,7 +5,8 @@ mod live;
 
 use live::{Live, Opened, folder_name};
 use lode_engine::{
-    EditError, EditRequest, EditResult, Item, Link, Note, Query, RelPath, Workspace, search_key,
+    EditError, EditRequest, EditResult, Hit, Item, Link, Note, Query, RelPath, Summary, Workspace,
+    search_key,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
@@ -21,7 +22,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             startup,
             open_workspace,
+            summary,
             notes,
+            search,
             note,
             query,
             edit,
@@ -56,6 +59,11 @@ async fn open_workspace(
     Ok(opened)
 }
 
+#[tauri::command]
+async fn summary(live: State<'_, Live>) -> Result<Summary, String> {
+    live.with(|ws| ws.summary())
+}
+
 /// One line of the notes list.
 #[derive(Serialize)]
 struct NoteRow {
@@ -73,6 +81,12 @@ async fn notes(live: State<'_, Live>, search: Option<String>) -> Result<Vec<Note
     let words = search_key(search.as_deref().unwrap_or_default());
     let words: Vec<&str> = words.split_whitespace().collect();
     live.with(|ws| note_rows(ws, &words))
+}
+
+/// The lines of every note that hold `text`, folded.
+#[tauri::command]
+async fn search(live: State<'_, Live>, text: String) -> Result<Vec<Hit>, String> {
+    live.with(|ws| ws.search(&text))
 }
 
 #[derive(Serialize)]
