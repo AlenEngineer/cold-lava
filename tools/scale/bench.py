@@ -28,10 +28,7 @@ ENV = {**os.environ, "LODE_TODAY": TODAY}
 def evict(root):
     for folder, _, files in os.walk(root):
         for name in files:
-            try:
-                fd = os.open(os.path.join(folder, name), os.O_RDONLY)
-            except OSError:
-                continue
+            fd = os.open(os.path.join(folder, name), os.O_RDONLY)
             try:
                 os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
             finally:

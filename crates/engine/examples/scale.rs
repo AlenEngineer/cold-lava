@@ -7,22 +7,27 @@
 //! VAULT is written to (one task is ticked and put back, one note is saved twice), so point it at
 //! the copy `tools/scale/generate.py` makes. Prints one JSON object.
 
-use lode_engine::model::{Change, EditRequest, ItemKind, Query, RelPath, search_key};
+use lode_engine::model::{Change, EditRequest, Query, RelPath};
 use lode_engine::watch::{News, Watcher};
 use lode_engine::{Workspace, edit, history, query, render};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::error::Error;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 const TODAY: &str = "2026-12-09";
 
-fn main() {
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let root = Path::new(args.first().expect("VAULT"))
-        .canonicalize()
-        .unwrap();
-    let runs: usize = args.get(1).map_or(7, |n| n.parse().unwrap());
+    let usage = "usage: scale VAULT [RUNS]";
+    let root = Path::new(args.first().ok_or(usage)?).canonicalize()?;
+    let runs: usize = args.get(1).map_or(Ok(7), |n| n.parse())?;
+    if runs == 0 {
+        return Err(usage.into());
+    }
     // SAFETY: set before any thread starts.
     unsafe { std::env::set_var("LODE_TODAY", TODAY) };
     let mut out = serde_json::Map::new();
@@ -31,25 +36,28 @@ fn main() {
         out.insert(name.into(), value);
     };
 
-    put("open_parts", open_parts(&root));
-    let mut ws = Workspace::open(&root).unwrap();
-    put("rss_after_open_mb", json!(rss_mb()));
-    put("open", timed(runs, || Workspace::open(&root).unwrap()).0);
-    let log = history_bytes(&root);
+    let mut ws = Workspace::open(&root)?;
+    put("rss_after_open_mb", json!(status("VmRSS:")));
+    let mut opens = Vec::new();
+    for _ in 0..runs {
+        let t = Instant::now();
+        Workspace::open(&root)?;
+        opens.push(ms(t.elapsed()));
+    }
+    put("open", spread(opens));
+    let log = history_bytes(&root)?;
     let started = Instant::now();
     history::start(&mut ws);
     put("history_start_ms", json!(ms(started.elapsed())));
     put(
         "history_start_wrote_bytes",
-        json!(history_bytes(&root) - log),
+        json!(history_bytes(&root)? - log),
     );
-    put("rss_after_history_mb", json!(rss_mb()));
+    put("rss_after_history_mb", json!(status("VmRSS:")));
 
-    let q = |v: Value| -> Query { serde_json::from_value(v).unwrap() };
-    let open = json!({"kind": "task", "done": false});
     let day = json!({"day": {"after": TODAY, "before": TODAY}});
     let queries = [
-        ("query_open", open.clone()),
+        ("query_open", json!({"kind": "task", "done": false})),
         (
             "query_started",
             json!({"kind": "task", "done": false, "started": TODAY}),
@@ -74,47 +82,44 @@ fn main() {
         ),
     ];
     for (name, v) in queries {
-        let query = q(v);
-        put(name, answered(runs, || query::run(&ws, &query)));
+        let query: Query = serde_json::from_value(v)?;
+        put(name, answered(runs, || query::run(&ws, &query))?);
     }
-    put("summary", answered(runs, || ws.summary()));
-    put("notes", answered(runs, || note_rows(&ws, "")));
-    put("notes_search", answered(runs, || note_rows(&ws, "basalt")));
-    put("search_common", answered(runs, || ws.search("basalt")));
+    put("summary", answered(runs, || ws.summary())?);
+    put("search_common", answered(runs, || ws.search("basalt"))?);
     put(
         "search_rare",
-        answered(runs, || ws.search("zzqx no such words")),
+        answered(runs, || ws.search("zzqx no such words"))?,
     );
-    let hub = RelPath::new("Maps/Index.md").unwrap();
-    let plain = ws
-        .notes()
+    let hub = RelPath::new("Maps/Index.md")?;
+    let plain = (ws.notes())
         .find(|n| n.path.as_str().starts_with("Projects/"))
-        .unwrap()
+        .ok_or("no note under Projects/")?
         .path
         .clone();
-    put("note_hub", answered(runs, || note_page(&ws, &hub)));
-    put("note_plain", answered(runs, || note_page(&ws, &plain)));
-    let big = RelPath::new("Resources/Dumps/Export 0.md").unwrap();
+    let page = |path: &RelPath| (ws.note(path), ws.backlinks(path));
+    put("note_hub", answered(runs, || page(&hub))?);
+    put("note_plain", answered(runs, || page(&plain))?);
+    let big = RelPath::new("Resources/Dumps/Export 0.md")?;
+    put("render_big", answered(runs, || render::note(&ws, &big))?);
     put(
-        "render_big",
-        answered(runs, || render::note(&ws, &big).unwrap()),
+        "render_plain",
+        answered(runs, || render::note(&ws, &plain))?,
     );
-    put("render_plain", answered(runs, || render::note(&ws, &plain)));
-    put("history", answered(runs, || history::activity(&ws)));
-    put("links", answered(runs, || ws.links()));
+    put("history", answered(runs, || history::activity(&ws))?);
+    put("links", answered(runs, || ws.links())?);
 
-    let target = query::run(
-        &ws,
-        &q(json!({"kind": "task", "done": false, "path": "Projects", "limit": 1})),
-    )
-    .remove(0);
+    let first = json!({"kind": "task", "done": false, "path": "Projects", "limit": 1});
+    let target = (query::run(&ws, &serde_json::from_value(first)?).into_iter())
+        .next()
+        .ok_or("no open task under Projects/")?;
     let mut edits = Vec::new();
     let mut undos = Vec::new();
     for _ in 0..runs {
-        let item = (ws.note(&target.path).unwrap().items.iter())
+        let note = ws.note(&target.path).ok_or("the task's note is gone")?;
+        let item = (note.items.iter())
             .find(|i| i.id == target.id)
-            .unwrap()
-            .clone();
+            .ok_or("the task is gone")?;
         let req = EditRequest {
             path: item.path.clone(),
             item: item.id.clone(),
@@ -122,128 +127,46 @@ fn main() {
             changes: vec![Change::Toggle],
         };
         let t = Instant::now();
-        let done = edit::apply(&mut ws, &req).unwrap();
+        let done = edit::apply(&mut ws, &req)?;
         edits.push(ms(t.elapsed()));
         let t = Instant::now();
-        edit::undo(&mut ws, &done.undo).unwrap();
+        edit::undo(&mut ws, &done.undo)?;
         undos.push(ms(t.elapsed()));
     }
     put("edit_toggle", spread(edits));
     put("edit_undo", spread(undos));
 
     let started = Instant::now();
-    let (watcher, news) = Watcher::new(&root).unwrap();
+    let (watcher, news) = Watcher::new(&root)?;
     put("watch_start_ms", json!(ms(started.elapsed())));
     let saved = root.join(target.path.as_str());
-    let text = std::fs::read_to_string(&saved).unwrap();
+    let text = std::fs::read_to_string(&saved)?;
     let (mut heard_ms, mut applied_ms) = (Vec::new(), Vec::new());
     for n in 0..runs {
         std::thread::sleep(Duration::from_millis(300));
         while news.try_recv().is_ok() {}
         let t = Instant::now();
         // Another program's save, so not through lode's write.
-        std::fs::write(&saved, format!("{text}\nSaved {n}.\n")).unwrap();
-        let first = news.recv_timeout(Duration::from_secs(5)).unwrap();
+        std::fs::write(&saved, format!("{text}\nSaved {n}.\n"))?;
+        let first = news.recv_timeout(Duration::from_secs(5))?;
         heard_ms.push(ms(t.elapsed()));
         let burst: Vec<News> = std::iter::once(first).chain(news.try_iter()).collect();
-        let events = ws.heard(burst);
-        assert!(!events.is_empty(), "the save was read");
+        if ws.heard(burst).is_empty() {
+            return Err(format!("the save of {} was heard but not read", target.path).into());
+        }
         applied_ms.push(ms(t.elapsed()));
     }
-    std::fs::write(&saved, &text).unwrap();
+    std::fs::write(&saved, &text)?;
     drop(watcher);
     put("watch_heard", spread(heard_ms));
     put("watch_applied", spread(applied_ms));
-    put("rss_peak_mb", json!(hwm_mb()));
+    put("rss_peak_mb", json!(status("VmHWM:")));
     println!("{}", Value::Object(out));
-}
-
-/// `Workspace::open` taken apart, each part timed alone: listing the files, reading them,
-/// parsing the notes, making the resolver, and leading every link.
-fn open_parts(root: &Path) -> Value {
-    let settings = lode_engine::settings::load(root);
-    let t = Instant::now();
-    let files: Vec<RelPath> = walkdir::WalkDir::new(root)
-        .into_iter()
-        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'))
-        .flatten()
-        .filter(|e| e.file_type().is_file())
-        .filter_map(|e| RelPath::from_fs(root, e.path()))
-        .collect();
-    let walk = ms(t.elapsed());
-    let t = Instant::now();
-    let texts: Vec<(RelPath, String)> = (files.iter())
-        .filter(|p| p.extension() == Some("md"))
-        .map(|p| (p.clone(), std::fs::read_to_string(p.to_fs(root)).unwrap()))
-        .collect();
-    let read = ms(t.elapsed());
-    let t = Instant::now();
-    let notes: Vec<lode_engine::Note> = (texts.iter())
-        .map(|(p, text)| lode_engine::parse::note(p, text, &settings))
-        .collect();
-    let parse = ms(t.elapsed());
-    let t = Instant::now();
-    let resolver = lode_engine::resolve::Resolver::new(&files);
-    let index = ms(t.elapsed());
-    let t = Instant::now();
-    let mut links = 0;
-    for note in &notes {
-        for link in &note.links {
-            links += 1;
-            std::hint::black_box(resolver.resolve(&note.path, &link.target));
-        }
-    }
-    let resolve = ms(t.elapsed());
-    let mut parse_by_size: Vec<(f64, usize)> = (texts.iter())
-        .map(|(p, text)| {
-            let t = Instant::now();
-            std::hint::black_box(lode_engine::parse::note(p, text, &settings));
-            (ms(t.elapsed()), text.len())
-        })
-        .collect();
-    parse_by_size.sort_by(|a, b| b.0.total_cmp(&a.0));
-    json!({"walk": walk, "read": read, "parse": parse, "resolver": index, "resolve": resolve,
-           "files": files.len(), "notes": notes.len(), "links": links,
-           "slowest_parses_ms_bytes": &parse_by_size[..5]})
-}
-
-/// The notes list, as the app's `notes` command makes it.
-#[derive(Serialize)]
-struct NoteRow<'a> {
-    path: &'a RelPath,
-    title: &'a str,
-    folder: Option<&'a str>,
-    tags: &'a [String],
-    open: usize,
-}
-
-fn note_rows<'a>(ws: &'a Workspace, search: &str) -> Vec<NoteRow<'a>> {
-    let words = search_key(search);
-    let words: Vec<&str> = words.split_whitespace().collect();
-    ws.notes()
-        .filter(|note| {
-            let (aliases, tags) = (note.aliases.join("\n"), note.tags.join("\n"));
-            let key = search_key(&format!("{}\n{aliases}\n{tags}", note.path));
-            words.iter().all(|word| key.contains(word))
-        })
-        .map(|note| NoteRow {
-            path: &note.path,
-            title: &note.title,
-            folder: note.path.parent(),
-            tags: &note.tags,
-            open: (note.items.iter())
-                .filter(|i| i.kind == ItemKind::Task && i.done == Some(false))
-                .count(),
-        })
-        .collect()
-}
-
-fn note_page(ws: &Workspace, path: &RelPath) -> Value {
-    json!({"note": ws.note(path), "backlinks": ws.backlinks(path)})
+    Ok(())
 }
 
 /// Runs `f` `runs` times: its time, and its answer's JSON size and time to make.
-fn answered<T: Serialize>(runs: usize, mut f: impl FnMut() -> T) -> Value {
+fn answered<T: Serialize>(runs: usize, mut f: impl FnMut() -> T) -> serde_json::Result<Value> {
     let (mut engine, mut json) = (Vec::new(), Vec::new());
     let mut size = 0;
     let mut count = None;
@@ -252,60 +175,44 @@ fn answered<T: Serialize>(runs: usize, mut f: impl FnMut() -> T) -> Value {
         let answer = f();
         engine.push(ms(t.elapsed()));
         let t = Instant::now();
-        let bytes = serde_json::to_vec(&answer).unwrap();
+        let bytes = serde_json::to_vec(&answer)?;
         json.push(ms(t.elapsed()));
         size = bytes.len();
-        if let Ok(Value::Array(list)) = serde_json::from_slice::<Value>(&bytes) {
+        if let Value::Array(list) = serde_json::from_slice::<Value>(&bytes)? {
             count = Some(list.len());
         }
     }
-    json!({"engine": spread(engine), "json": spread(json), "bytes": size, "count": count})
+    Ok(json!({"engine": spread(engine), "json": spread(json), "bytes": size, "count": count}))
 }
 
-fn timed<T>(runs: usize, mut f: impl FnMut() -> T) -> (Value, T) {
-    let mut times = Vec::new();
-    let mut last = None;
-    for _ in 0..runs {
-        let t = Instant::now();
-        last = Some(f());
-        times.push(ms(t.elapsed()));
-    }
-    (spread(times), last.unwrap())
-}
-
+/// The median, least and most of `times`; null when there are none.
 fn spread(mut times: Vec<f64>) -> Value {
     times.sort_by(f64::total_cmp);
     let round = |x: f64| (x * 100.0).round() / 100.0;
-    json!({"median": round(times[times.len() / 2]), "min": round(times[0]), "max": round(times[times.len() - 1]), "n": times.len()})
+    let (Some(min), Some(max)) = (times.first(), times.last()) else {
+        return Value::Null;
+    };
+    let median = times[times.len() / 2];
+    json!({"median": round(median), "min": round(*min), "max": round(*max), "n": times.len()})
 }
 
 fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
 
-fn status(field: &str) -> f64 {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let line = status.lines().find(|l| l.starts_with(field));
-    let kb: f64 = line
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(0.0);
-    (kb / 1024.0).round()
+/// A memory line of `/proc/self/status`, such as `VmRSS:`, in MB; null where there is no such
+/// line, as off Linux.
+fn status(field: &str) -> Option<f64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|l| l.starts_with(field))?;
+    let kb: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some((kb / 1024.0).round())
 }
 
-fn rss_mb() -> f64 {
-    status("VmRSS:")
-}
-
-fn hwm_mb() -> f64 {
-    status("VmHWM:")
-}
-
-fn history_bytes(root: &Path) -> u64 {
-    let folder = root.join(".lode/history");
-    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    files
-        .filter_map(|e| e.metadata().ok())
-        .map(|m| m.len())
-        .sum()
+fn history_bytes(root: &Path) -> std::io::Result<u64> {
+    let mut bytes = 0;
+    for entry in std::fs::read_dir(root.join(".lode/history"))? {
+        bytes += entry?.metadata()?.len();
+    }
+    Ok(bytes)
 }
