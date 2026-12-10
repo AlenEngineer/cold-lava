@@ -4,6 +4,7 @@
 //! links and the inline tags. Then each item's words are read (checkbox, block id, fields)
 //! and the item is keyed.
 
+use crate::fields;
 use crate::model::{Item, ItemId, ItemKind, Link, LinkForm, Note, RelPath, Rev, Settings};
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use regex::{Captures, Regex};
@@ -689,40 +690,16 @@ static CHECKBOX: LazyLock<Regex> =
 static BLOCK_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|\s)\^([A-Za-z0-9-]+)\s*$").expect("the block id pattern"));
 
-/// The Tasks plugin's date fields, by the emoji before the date.
-const DATED: &[(&str, &str)] = &[
-    ("📅", "due"),
-    ("📆", "due"),
-    ("🗓", "due"),
-    ("⏳", "scheduled"),
-    ("⌛", "scheduled"),
-    ("🛫", "start"),
-    ("➕", "created"),
-    ("✅", "done"),
-    ("❌", "cancelled"),
-];
-
-/// The Tasks plugin's priorities, by emoji.
-const PRIORITIES: &[(&str, &str)] = &[
-    ("🔺", "highest"),
-    ("⏫", "high"),
-    ("🔼", "medium"),
-    ("🔽", "low"),
-    ("⏬", "lowest"),
-];
-
 static EMOJI: LazyLock<Regex> = LazyLock::new(|| {
-    let any = |table: &[(&str, &str)]| {
-        table
-            .iter()
-            .map(|(glyph, _)| regex::escape(glyph))
-            .collect::<Vec<_>>()
-            .join("|")
-    };
+    let dated = fields::DATES
+        .iter()
+        .flat_map(|(_, emoji)| emoji.iter().copied());
+    let priority = fields::PRIORITIES.iter().map(|(_, emoji)| *emoji);
     let pattern = format!(
-        r"(?<dated>{})\x{{FE0F}}?\s*(?<date>[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})|🔁\x{{FE0F}}?\s*(?<every>[a-zA-Z0-9, !]*[a-zA-Z0-9,!])|(?<priority>{})\x{{FE0F}}?",
-        any(DATED),
-        any(PRIORITIES),
+        r"(?<dated>{})\x{{FE0F}}?\s*(?<date>[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})|{}\x{{FE0F}}?\s*(?<every>[a-zA-Z0-9, !]*[a-zA-Z0-9,!])|(?<priority>{})\x{{FE0F}}?",
+        fields::any(dated),
+        regex::escape(fields::RECURRENCE),
+        fields::any(priority),
     );
     Regex::new(&pattern).expect("the Tasks emoji pattern")
 });
@@ -764,20 +741,20 @@ fn fields(
 }
 
 fn emoji(c: &Captures) -> (String, String) {
-    let named = |table: &[(&str, &str)], glyph: &str| {
-        table
-            .iter()
-            .find(|(g, _)| *g == glyph)
-            .map_or("", |(_, name)| name)
-            .to_string()
-    };
     if let (Some(glyph), Some(date)) = (c.name("dated"), c.name("date")) {
-        (named(DATED, glyph.as_str()), date.as_str().to_string())
+        let glyph = glyph.as_str();
+        let name = fields::DATES
+            .iter()
+            .find(|(_, emoji)| emoji.contains(&glyph));
+        let name = name.map_or("", |(name, _)| name);
+        (name.to_string(), date.as_str().to_string())
     } else if let Some(every) = c.name("every") {
         ("recurrence".to_string(), every.as_str().to_string())
     } else {
         let glyph = c.name("priority").map_or("", |m| m.as_str());
-        ("priority".to_string(), named(PRIORITIES, glyph))
+        let value = fields::PRIORITIES.iter().find(|(_, emoji)| *emoji == glyph);
+        let value = value.map_or("", |(value, _)| value);
+        ("priority".to_string(), value.to_string())
     }
 }
 

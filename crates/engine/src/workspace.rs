@@ -1,9 +1,12 @@
 //! A workspace in memory: every note parsed, links resolved, backlinks known.
 
-use crate::model::{Event, Link, Note, RelPath, Settings};
+use crate::model::{
+    Event, Hit, ItemKind, Link, Note, RelPath, Settings, Summary, TagCount, search_key,
+};
 use crate::resolve::Resolver;
 use crate::watch::News;
 use crate::{parse, settings};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -75,6 +78,68 @@ impl Workspace {
             here.map(|link| (note.path.clone(), link.clone()))
         });
         links.collect()
+    }
+
+    /// The workspace counted, with its tags, folders and task statuses.
+    pub fn summary(&self) -> Summary {
+        let items = self.notes.values().flat_map(|note| &note.items);
+        let tasks: Vec<_> = items.filter(|i| i.kind == ItemKind::Task).collect();
+        let mut tagged: BTreeMap<&str, usize> = BTreeMap::new();
+        for tag in self.notes.values().flat_map(|note| &note.tags) {
+            *tagged.entry(tag).or_default() += 1;
+        }
+        let tags = tagged.into_iter().map(|(tag, notes)| TagCount {
+            tag: tag.to_string(),
+            notes,
+        });
+        let mut tags: Vec<TagCount> = tags.collect();
+        // Stable: tags on as many notes keep the map's order, by name.
+        tags.sort_by_key(|t| Reverse(t.notes));
+        let folders: BTreeSet<&str> = (self.notes.keys())
+            .flat_map(|path| {
+                let path = path.as_str();
+                path.match_indices('/').map(move |(i, _)| &path[..i])
+            })
+            .collect();
+        Summary {
+            notes: self.notes.len(),
+            tasks: tasks.len(),
+            open_tasks: tasks.iter().filter(|t| t.done == Some(false)).count(),
+            tags,
+            folders: folders.into_iter().map(String::from).collect(),
+            statuses: self.settings.statuses.clone(),
+            done_date: self.settings.done_date,
+        }
+    }
+
+    /// The lines of notes that hold `text`, both folded by `search_key`, by path then line: at
+    /// most 200, and none for blank `text`. Each note is read from disk now, as the scan reads
+    /// it, since the workspace keeps no note's text; one that is gone or no longer a note is
+    /// passed over.
+    pub fn search(&self, text: &str) -> Vec<Hit> {
+        let key = search_key(text.trim());
+        let mut hits = Vec::new();
+        if key.is_empty() {
+            return hits;
+        }
+        for path in self.notes.keys() {
+            let Found::Note(body) = found(&self.root, path) else {
+                continue;
+            };
+            for (n, line) in body.lines().enumerate() {
+                if search_key(line).contains(&key) {
+                    hits.push(Hit {
+                        path: path.clone(),
+                        line: n as u32,
+                        text: line.trim().chars().take(200).collect(),
+                    });
+                    if hits.len() == 200 {
+                        return hits;
+                    }
+                }
+            }
+        }
+        hits
     }
 
     /// Reads one file again from disk (added, changed or gone) and says what happened, or
@@ -337,5 +402,75 @@ mod tests {
         assert_eq!(ws.heard(news("c.md")), [removed("c.md"), changed("a.md")]);
         assert_eq!(leads(&ws, "a.md"), links("moved/b.md", None));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn workspace_of(name: &str, files: &[(&str, &str)]) -> Workspace {
+        let dir = crate::write::tests::folder(name);
+        for (path, text) in files {
+            let at = dir.join(path);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, text).unwrap();
+        }
+        Workspace::open(&dir).unwrap()
+    }
+
+    #[test]
+    fn a_summary_counts_notes_tasks_tags_and_folders() {
+        let ws = workspace_of(
+            "workspace-summary",
+            &[
+                (
+                    "a.md",
+                    "---\ntags: [trip]\n---\n- [ ] Pack #home\n- [x] Book #home\n- [-] Skip\n",
+                ),
+                ("Home/Deep/b.md", "- [ ] Call #work #home\n"),
+                ("c.md", "Plain #trip #home #inbox\n"),
+                ("Files/pic.png", ""),
+            ],
+        );
+        let summary = ws.summary();
+        let counts = (summary.notes, summary.tasks, summary.open_tasks);
+        assert_eq!(counts, (3, 4, 2));
+        let tags: Vec<(&str, usize)> = (summary.tags.iter())
+            .map(|t| (t.tag.as_str(), t.notes))
+            .collect();
+        assert_eq!(tags, [("home", 3), ("trip", 2), ("inbox", 1), ("work", 1)]);
+        assert_eq!(
+            serde_json::to_value(&summary.tags[0]).unwrap(),
+            serde_json::json!({ "tag": "home", "notes": 3 })
+        );
+        assert_eq!(summary.folders, ["Home", "Home/Deep"]);
+        assert_eq!(summary.statuses, Settings::default().statuses);
+    }
+
+    #[test]
+    fn search_finds_lines_with_case_and_accents_folded() {
+        let long = format!("kilauea {}", "x".repeat(300));
+        let ws = workspace_of(
+            "workspace-search",
+            &[
+                (
+                    "b.md",
+                    "# Kīlauea\n\n  Lava from KILAUEA reached the sea. \r\nAsh.\n",
+                ),
+                ("a.md", &long),
+                ("pic.png", "kilauea"),
+            ],
+        );
+        let hit = |path: &str, line, text: &str| Hit {
+            path: rel(path),
+            line,
+            text: text.into(),
+        };
+        assert_eq!(
+            ws.search("Kilauea"),
+            [
+                hit("a.md", 0, &long[..200]),
+                hit("b.md", 0, "# Kīlauea"),
+                hit("b.md", 2, "Lava from KILAUEA reached the sea."),
+            ]
+        );
+        assert_eq!(ws.search("Kīlauea").len(), 3);
+        assert!(ws.search(" ").is_empty());
     }
 }

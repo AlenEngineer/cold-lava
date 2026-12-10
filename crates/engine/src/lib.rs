@@ -4,6 +4,7 @@
 //! `model`. Nothing else writes to a workspace.
 
 pub mod edit;
+pub mod fields;
 pub mod model;
 pub mod parse;
 pub mod query;

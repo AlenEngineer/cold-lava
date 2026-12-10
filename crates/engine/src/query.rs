@@ -34,9 +34,14 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
     };
     let says = |t: &str| search_key(&item.text).contains(&search_key(t));
     let holds = |(name, value): (&String, &String)| item.fields.get(name) == Some(value);
-    let due = item.fields.get("due").and_then(|d| date(d));
-    let due_by = |d: &str| due.is_some_and(|due| due <= d);
-    let due_from = |d: &str| due.is_some_and(|due| due >= d);
+    let dated = |field: &str, from: &Option<String>, to: &Option<String>| {
+        let day = item.fields.get(field).and_then(|d| date(d));
+        from.as_deref()
+            .is_none_or(|from| day.is_some_and(|day| day >= from))
+            && to
+                .as_deref()
+                .is_none_or(|to| day.is_some_and(|day| day <= to))
+    };
     q.kind.is_none_or(|kind| item.kind == kind)
         && q.done.is_none_or(|done| item.done == Some(done))
         && q.tag.as_deref().is_none_or(tagged)
@@ -44,8 +49,8 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
         && q.text.as_deref().is_none_or(says)
         && q.has.iter().all(|name| item.fields.contains_key(name))
         && q.fields.iter().all(holds)
-        && q.due_before.as_deref().is_none_or(due_by)
-        && q.due_after.as_deref().is_none_or(due_from)
+        && dated("due", &q.due_after, &q.due_before)
+        && dated("done", &q.done_after, &q.done_before)
 }
 
 /// The `YYYY-MM-DD` that `s` starts with: what date conditions compare, as strings.
@@ -142,6 +147,7 @@ mod tests {
             ),
             (r#"{"due_before":"2026-12-09"}"#, false),
             (r#"{"due_after":"2026-12-11"}"#, false),
+            (r#"{"done_after":"2026-01-01"}"#, false),
             (
                 r#"{"kind":"task","tag":"travel","due_before":"2026-12-31","text":"flight"}"#,
                 true,
@@ -164,5 +170,16 @@ mod tests {
             !matches(&after, &in_note, &undated),
             "a due that isn't a date matches no date"
         );
+
+        let ticked = item(&path, ItemKind::Task, "Pay", &[("done", "2026-12-08")], &[]);
+        let done_in = |range: &str| {
+            let q: Query = serde_json::from_str(range).unwrap();
+            matches(&q, &in_note, &ticked)
+        };
+        assert!(done_in(
+            r#"{"done_after":"2026-12-08","done_before":"2026-12-08"}"#
+        ));
+        assert!(!done_in(r#"{"done_after":"2026-12-09"}"#));
+        assert!(!done_in(r#"{"done_before":"2026-12-07"}"#));
     }
 }

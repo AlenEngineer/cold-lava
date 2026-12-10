@@ -16,9 +16,12 @@ tally: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` wh
 
   tally notes [ROOT]               every note, without its items and links
   tally note [ROOT] PATH           one note and the links to it
+  tally summary [ROOT]             counts, tags, folders and task statuses
+  tally search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
   tally query [ROOT] [QUERY]       items matching a Query, as JSON
       --tasks  --open  --tag T  --path P  --text T  --limit N
       --due-before YYYY-MM-DD  --due-after YYYY-MM-DD
+      --done-before YYYY-MM-DD  --done-after YYYY-MM-DD
       --text-output                one line per item, for people
   tally edit [ROOT] EDIT           one change to one item (an EditRequest)
   tally toggle [ROOT] ITEM_ID      tick or untick a task as it is now
@@ -52,6 +55,11 @@ fn run(args: &[String]) -> Result<ExitCode> {
         "note" => {
             let (root, rest) = split(words, 1)?;
             note(&root, &RelPath::new(rest[0].as_str())?)
+        }
+        "summary" => print(&json!(open(&split(words, 0)?.0)?.summary())),
+        "search" => {
+            let (root, rest) = split(words, 1)?;
+            print(&json!(open(&root)?.search(&rest[0])))
         }
         "query" => query_items(words),
         "edit" => {
@@ -139,6 +147,8 @@ fn query_items(args: &[String]) -> Result<ExitCode> {
             "--text" => ("text", json!(value()?)),
             "--due-before" => ("due_before", json!(value()?)),
             "--due-after" => ("due_after", json!(value()?)),
+            "--done-before" => ("done_before", json!(value()?)),
+            "--done-after" => ("done_after", json!(value()?)),
             "--limit" => {
                 let n = value()?;
                 (
@@ -161,7 +171,8 @@ fn query_items(args: &[String]) -> Result<ExitCode> {
     };
     fields.extend(flags);
     let q: Query = serde_json::from_value(Value::Object(fields)).context("not a query")?;
-    for day in [&q.due_before, &q.due_after].into_iter().flatten() {
+    let days = [&q.due_before, &q.due_after, &q.done_before, &q.done_after];
+    for day in days.into_iter().flatten() {
         ensure!(
             query::date(day) == Some(day.as_str()),
             "{day} isn't a date (YYYY-MM-DD)"
