@@ -46,8 +46,11 @@ impl Workspace {
             tied: BTreeSet::new(),
             history: None,
         };
-        for path in walk(&workspace.root, &workspace.root) {
-            workspace.take(&path);
+        let paths = walk(&workspace.root, &workspace.root);
+        let (root, settings) = (&workspace.root, &workspace.settings);
+        let seen = par_map(&paths, |path| seen(root, path, settings));
+        for (path, seen) in paths.iter().zip(seen) {
+            workspace.put(path, seen);
         }
         workspace.relink();
         workspace.block();
@@ -264,13 +267,16 @@ impl Workspace {
     /// there, and whether the set of files changed. A note read again has its links led by the
     /// resolver as it is, so a change to the set of files needs `relink` after.
     fn take(&mut self, path: &RelPath) -> (Option<Event>, bool) {
-        let (listed, new) = match found(&self.root, path) {
-            Found::Nothing => (self.files.remove(path), None),
-            Found::File => (self.files.insert(path.clone()), None),
-            Found::Note(text) => {
-                let note = parse::note(path, &text, &self.settings);
-                (self.files.insert(path.clone()), Some(note))
-            }
+        let seen = seen(&self.root, path, &self.settings);
+        self.put(path, seen)
+    }
+
+    /// `take` with the file at `path` already read.
+    fn put(&mut self, path: &RelPath, seen: Seen) -> (Option<Event>, bool) {
+        let (listed, new) = match seen {
+            Seen::Nothing => (self.files.remove(path), None),
+            Seen::File => (self.files.insert(path.clone()), None),
+            Seen::Note(note) => (self.files.insert(path.clone()), Some(note)),
         };
         let old = self.notes.get(path).map(|note| note.rev.clone());
         let path = path.clone();
@@ -378,6 +384,42 @@ fn found(root: &Path, path: &RelPath) -> Found {
         Ok(Ok(text)) => Found::Note(text),
         _ => Found::File,
     }
+}
+
+/// `Found`, with a note's text read into a `Note`.
+enum Seen {
+    Nothing,
+    File,
+    Note(Note),
+}
+
+fn seen(root: &Path, path: &RelPath, settings: &Settings) -> Seen {
+    match found(root, path) {
+        Found::Nothing => Seen::Nothing,
+        Found::File => Seen::File,
+        Found::Note(text) => Seen::Note(parse::note(path, &text, settings)),
+    }
+}
+
+/// `f` of each item, in order, made on up to eight threads. A panic in `f` goes on in the caller.
+pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let threads = threads.min(items.len().div_ceil(64)).max(1);
+    let f = &f;
+    let parts = std::thread::scope(|scope| {
+        // Thread t makes items t, t + threads, …, so that a run of big files is shared out.
+        let handles: Vec<_> = (0..threads)
+            .map(|t| scope.spawn(move || items.iter().skip(t).step_by(threads).map(f).collect()))
+            .collect();
+        let joined = handles.into_iter().map(|h| h.join());
+        joined
+            .map(|part| part.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+            .collect::<Vec<Vec<R>>>()
+    });
+    let mut parts: Vec<_> = parts.into_iter().map(Vec::into_iter).collect();
+    (0..items.len())
+        .filter_map(|i| parts[i % threads].next())
+        .collect()
 }
 
 /// Hidden files and folders (`.obsidian`, `.git`, `.trash`) and `node_modules` are not in the
