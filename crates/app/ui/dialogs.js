@@ -239,6 +239,11 @@ export async function newTask() {
   });
   const dates = h("button", { class: "when-btn", type: "button", title: "Dates, times and repeat (↑)", onclick: () => date() });
   const dest = h("button", { class: "dest", type: "button", title: "Put it somewhere else (↓)", onclick: () => choose() });
+  const daily = S.ws.settings?.inbox?.kind === "daily";
+  const inboxSaid = h("p", {
+    class: "tip",
+    text: `The inbox is ${daily ? "today's daily note" : "the note new tasks go to"}, unless you pick another place.`,
+  });
   const err = h("div", { class: "err", role: "alert" });
   const shut = () => close(root);
   const form = h(
@@ -246,7 +251,7 @@ export async function newTask() {
     { class: "dialog compose", role: "dialog", "aria-modal": "true", "aria-label": "New task", autocomplete: "off" },
     head("New task", shut),
     text,
-    h("p", { class: "tip", text: "As in Obsidian: ⏫ high priority, #tags, [[links]]." }),
+    h("p", { class: "tip", text: "#tags and [[links]] work as in Obsidian." }),
     h(
       "div",
       { class: "opts" },
@@ -257,6 +262,7 @@ export async function newTask() {
       dest,
       h("span", { class: "muted" }, kbd("↓"), " somewhere else"),
     ),
+    inboxSaid,
     err,
     h("div", { class: "foot" }, h("button", { class: "btn primary", type: "submit" }, "Add task", kbd("Enter"))),
   );
@@ -273,6 +279,7 @@ export async function newTask() {
         icon("p-down", "sm"),
       ].filter(Boolean),
     );
+    inboxSaid.hidden = Boolean(place);
   };
   const date = async () => {
     const picked = await pickWhen(when, { words: text.value.trim() }).catch(failed);
@@ -289,7 +296,13 @@ export async function newTask() {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const words = text.value.trim();
-    if (!words) return text.focus();
+    if (!words) {
+      err.replaceChildren(icon("alert", "sm"), h("span", { text: "Type what needs doing first: a task needs words." }));
+      text.classList.remove("shake");
+      void text.offsetWidth;
+      text.classList.add("shake");
+      return text.focus();
+    }
     err.replaceChildren();
     const problem = await add(words, place?.to ?? null, place ? place.label : "the inbox", when);
     if (!problem) return shut();

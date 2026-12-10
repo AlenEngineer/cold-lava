@@ -5,8 +5,8 @@
 import { ACTIONS, act, settleRewrite } from "./actions.js";
 import * as api from "./api.js";
 import { dialogOpen } from "./dialogs.js";
-import { combo, dismissWarnings, emptyState, h, icon, mono, plural, toast } from "./dom.js";
-import { bucketOf, failed, titleOf, today } from "./items.js";
+import { combo, dismissNotices, dismissWarnings, emptyState, h, icon, mono, plural, toast } from "./dom.js";
+import { failed, tally, titleOf, today } from "./items.js";
 import * as agenda from "./views/agenda.js";
 import * as day from "./views/day.js";
 import * as notes from "./views/notes.js";
@@ -17,6 +17,9 @@ const $ = (id) => document.getElementById(id);
 
 /** Every open task: what the agenda and the sidebar show, and where the Query view starts. */
 export const FIRST_QUERY = { kind: "task", done: false };
+
+/** Every cancelled task: each stays in its note, out of the open lists, and is found here. */
+export const CANCELLED = { kind: "task", state: "cancelled" };
 
 const START = () => ({
   view: "agenda",
@@ -43,8 +46,8 @@ const START = () => ({
 });
 
 /**
- * What the views draw: the open workspace (`Opened`, live.rs), its `Summary` and open tasks, read
- * on every refresh, and the rest, each view's own: the agenda's tasks that have `started`, the
+ * What the views draw: the open workspace (`Opened`, live.rs), its `Summary`, its open tasks and
+ * those of them that have `started`, read on every refresh, and the rest, each view's own: the
  * Day view's `date` (null: today) and the `day` it read.
  */
 export const S = { ws: null, summary: null, open: [], ...START() };
@@ -83,9 +86,15 @@ export function refresh() {
 }
 
 async function load() {
-  const [summary, open] = await Promise.all([api.summary(), api.query(FIRST_QUERY), VIEWS[S.view].load()]);
+  const [summary, open, started] = await Promise.all([
+    api.summary(),
+    api.query(FIRST_QUERY),
+    api.query({ ...FIRST_QUERY, started: today() }),
+    VIEWS[S.view].load(),
+  ]);
   S.summary = summary;
   S.open = open;
+  S.started = started;
 }
 
 const SCROLLERS = ".scroll, .nrows, .note";
@@ -105,6 +114,7 @@ export function render() {
   const typing = main.contains(document.activeElement) ? document.activeElement : null;
   const caret = typing?.id ? [typing.id, typing.selectionStart, typing.selectionEnd] : null;
   const scrolled = main.dataset.view === S.view ? [...main.querySelectorAll(SCROLLERS)].map((el) => el.scrollTop) : [];
+  if (main.dataset.view && main.dataset.view !== S.view) dismissNotices();
   main.dataset.view = S.view;
   main.replaceChildren();
   VIEWS[S.view].draw(main);
@@ -131,9 +141,7 @@ function shell() {
   $("ws").title = `${ws.root}\nOpen another folder`;
   for (const button of document.querySelectorAll("#nav button"))
     button.setAttribute("aria-current", button.dataset.view === S.view ? "page" : "false");
-  const now = today();
-  const count = (key) => S.open.filter((task) => bucketOf(task, now).key === key).length;
-  const [late, due] = [count("overdue"), count("today")];
+  const { overdue: late, today: due } = tally(S.open);
   const badge = document.querySelector('[data-count="agenda"]');
   badge.textContent = late + due ? String(late + due) : "";
   badge.classList.toggle("alert", late > 0);
@@ -250,13 +258,16 @@ export async function openPath(path) {
   api.openInEditor(path).catch(failed);
 }
 
-/** Every task with the tag, in Query. */
-export function queryTag(tag) {
-  S.q = { kind: "task", tag };
+/** The items the query `q` finds, in Query. */
+export function showQuery(q) {
+  S.q = { ...q };
   S.allRows = false;
   S.sel.query = undefined;
   return go("query");
 }
+
+/** Every task with the tag, in Query. */
+export const queryTag = (tag) => showQuery({ kind: "task", tag });
 
 const OUTSIDE = { obsidian: [api.openInObsidian, "Obsidian"], editor: [api.openInEditor, "your editor"] };
 

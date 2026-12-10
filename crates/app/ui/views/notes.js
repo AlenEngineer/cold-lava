@@ -5,7 +5,7 @@ import { menu, rewriting } from "../actions.js";
 import * as api from "../api.js";
 import { S, back, emptyWorkspace, external, keep, openNote, openPath, paintSel, queryTag, refresh, select } from "../app.js";
 import { emptyState, fold, h, hints, icon, kbd, mono, plural, viewHead } from "../dom.js";
-import { checkbox, failed, titleOf } from "../items.js";
+import { checkbox, failed, fieldChips, titleOf } from "../items.js";
 
 const VIEW_NAMES = { agenda: "Agenda", day: "Day", query: "Query" };
 
@@ -77,8 +77,12 @@ export function draw(main) {
     typing = setTimeout(refresh, 120);
   });
   const lines = S.hits.length >= 200 ? "200+ lines" : plural(S.hits.length, "line");
+  const found = [
+    S.matches.length || !S.hits.length ? `${S.matches.length.toLocaleString()} by name` : null,
+    S.hits.length ? `${lines} in ${plural(new Set(S.hits.map((hit) => hit.path)).size, "note")}` : null,
+  ];
   const meta = words
-    ? [h("span", { text: `${plural(S.matches.length, "note")}, ${lines}` }), h("span", {}, kbd("Esc"), " clear")]
+    ? [h("span", { text: found.filter(Boolean).join(" · ") }), h("span", {}, kbd("Esc"), " clear")]
     : h("span", { text: "By folder" });
   main.append(
     h(
@@ -229,8 +233,10 @@ function article(items, rendered) {
     ownLine(li);
     const check = checkbox(task);
     box.replaceWith(check);
+    const own = li.querySelector(":scope > .own");
     const editing = rewriting(task);
-    if (editing) li.querySelector(":scope > .own").replaceChildren(check, ...editing);
+    if (editing) own.replaceChildren(check, ...editing);
+    else if (own) chips(own, task);
     li.classList.add("task");
     li.classList.toggle("done", Boolean(task.done));
     Object.assign(li.dataset, { key: task.id, path: task.path });
@@ -265,6 +271,30 @@ function ownLine(li) {
   }
   if (line.some((node) => node.nodeType === Node.ELEMENT_NODE || node.textContent.trim())) li.prepend(h("span", { class: "own" }, line));
   else li.querySelector(":scope > p")?.classList.add("own");
+}
+
+/** The emoji the Tasks plugin writes before a field's value, as the engine's fields.rs reads them. */
+const SIGNS = { due: "📅📆🗓", scheduled: "⏳⌛", start: "🛫", created: "➕", done: "✅", cancelled: "❌", recurrence: "🔁", id: "🆔", dependsOn: "⛔" };
+const PRIORITY_SIGNS = { highest: "🔺", high: "⏫", medium: "🔼", low: "🔽", lowest: "⏬" };
+const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The text of each field the engine read in the task, as its line writes it. */
+function fieldsWritten(task) {
+  const each = Object.entries(task.fields ?? {}).flatMap(([name, value]) => {
+    if (name === "priority") return PRIORITY_SIGNS[value] ? [`${PRIORITY_SIGNS[value]}\\uFE0F?`] : [];
+    if (SIGNS[name]) return [`[${SIGNS[name]}]\\uFE0F?\\s*${escaped(value)}`];
+    return [`[\\[(]\\s*${escaped(name)}\\s*::\\s*${escaped(value)}\\s*[\\])]`];
+  });
+  return each.length ? new RegExp(`\\s*(?:${each.join("|")})`, "gu") : null;
+}
+
+/** Shows a task's fields as the agenda's chips in place of their emoji and brackets; the file keeps them. */
+function chips(own, task) {
+  const written = fieldsWritten(task);
+  if (!written) return;
+  const walk = document.createTreeWalker(own, NodeFilter.SHOW_TEXT);
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) node.data = node.data.replace(written, "");
+  own.append(h("span", { class: "chips" }, fieldChips(task)));
 }
 
 /**
@@ -372,6 +402,9 @@ function outline(headings) {
   return sect("Outline", null, h("ul", { class: "outline" }, headings.map(li)));
 }
 
+/** An embed of a file that isn't a note, such as an image, that no file in the workspace answers. */
+const noFile = (link) => link.embed && /\.[a-z0-9]+$/i.test(link.target) && !/\.md$/i.test(link.target);
+
 function linksOut(note) {
   const seen = new Set();
   const links = (note.links ?? []).filter((l) => !seen.has(`${l.target}#${l.subpath}`) && seen.add(`${l.target}#${l.subpath}`));
@@ -389,8 +422,8 @@ function linksOut(note) {
             onclick: () => openPath(l.resolved),
           })
         : [
-            h("span", { class: "unres", title: "No note by this name yet", text: l.target }),
-            h("span", { class: "kind", text: "no note yet" }),
+            h("span", { class: "unres", title: noFile(l) ? "No file by this name in the workspace" : "No note by this name yet", text: l.target }),
+            h("span", { class: "kind", text: noFile(l) ? "file not found" : "no note yet" }),
           ],
       h("span", { class: "ln", text: `line ${l.line + 1}` }),
     );

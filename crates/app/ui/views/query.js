@@ -2,13 +2,12 @@
 
 import { menu, rewriting } from "../actions.js";
 import * as api from "../api.js";
-import { FIRST_QUERY, S, emptyWorkspace, openNote, refresh, render, select } from "../app.js";
+import { CANCELLED, FIRST_QUERY, S, emptyWorkspace, openNote, refresh, render, select } from "../app.js";
 import { emptyState, h, hints, icon, mono, plural, toast, viewHead } from "../dom.js";
 import {
   BUCKETS,
   UNDATED,
   addDays,
-  bucketOf,
   checkbox,
   dateCell,
   dateOf,
@@ -16,6 +15,7 @@ import {
   priorityIcon,
   priorityRank,
   statusOf,
+  tally,
   titleOf,
   today,
   weekStart,
@@ -64,6 +64,14 @@ const SORTS = {
   prio: { word: "priority", cmp: (a, b) => priorityRank(a) - priorityRank(b) },
 };
 
+/** The Status buttons and the conditions each sets: a done task and a cancelled one are both no longer open. */
+const STATUSES = [
+  ["Any", {}],
+  ["Open", { done: false }],
+  ["Done", { state: "done" }],
+  ["Cancelled", { state: "cancelled" }],
+];
+
 const SOME_ROWS = 200;
 const NO_TAG = "(no tag)";
 let typing = 0;
@@ -93,9 +101,10 @@ function presets() {
   const [tag] = [...tagged].sort(([a, n], [b, m]) => m - n || a.localeCompare(b))[0] ?? [];
   const all = [
     ["Open tasks", FIRST_QUERY],
-    ["Overdue", { kind: "task", done: false, dates: { due: { before: addDays(now, -1) } } }],
+    ["Overdue", { ...FIRST_QUERY, started: now, dates: { day: { before: addDays(now, -1) } } }],
     ["Due this week", { kind: "task", done: false, dates: { due: { after: now, before: addDays(now, 7) } } }],
-    ["Done this week", { kind: "task", done: true, dates: { done: { after: weekStart(now), before: now } } }],
+    ["Done this week", { kind: "task", state: "done", dates: { done: { after: weekStart(now), before: now } } }],
+    ["Cancelled", CANCELLED],
     tag && [`#${tag}`, { kind: "task", tag }],
   ];
   return h(
@@ -175,11 +184,18 @@ function builder() {
       "div",
       { class: "cell" },
       "Status",
-      seg("done", [
-        [undefined, "Any"],
-        [false, "Open"],
-        [true, "Done"],
-      ]),
+      h(
+        "div",
+        { class: "seg", role: "group" },
+        STATUSES.map(([label, status]) =>
+          h("button", {
+            type: "button",
+            "aria-pressed": String(S.q.done === status.done && S.q.state === status.state),
+            text: label,
+            onclick: () => set({ done: undefined, state: undefined, ...status }),
+          }),
+        ),
+      ),
     ),
     choose(
       "tag",
@@ -301,16 +317,14 @@ function metrics(found) {
   );
 }
 
-/** Open tasks among the items, by the agenda's groups. */
+/** Open tasks among the items, counted into the agenda's groups as the agenda counts them. */
 function dueLine(found) {
   const open = found.filter((item) => item.kind === "task" && !item.done);
   if (!open.length) return null;
-  const now = today();
-  const n = counts(open, (item) => [bucketOf(item, now).key]);
-  const many = (key) => n.find(([k]) => k === key)?.[1] ?? 0;
-  const span = (b) =>
-    h("span", { class: b.key === "overdue" && many(b.key) ? "late" : null }, h("b", { text: many(b.key) }), b.name.toLowerCase());
-  return h("div", { class: "dueline" }, [...BUCKETS, UNDATED].map(span));
+  const n = tally(open);
+  const span = (b) => h("span", { class: b.key === "overdue" && n[b.key] ? "late" : null }, h("b", { text: n[b.key] }), b.name.toLowerCase());
+  const waiting = n.waiting ? h("span", { title: "Tasks that start after today" }, h("b", { text: n.waiting }), "not started yet") : null;
+  return h("div", { class: "dueline" }, [...BUCKETS, UNDATED].map(span), waiting);
 }
 
 function bars(rows, pick, label) {

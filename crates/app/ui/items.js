@@ -86,6 +86,26 @@ export function bucketOf(item, now) {
   return day ? BUCKETS.find((b) => b.holds(daysFrom(now, day.iso))) : UNDATED;
 }
 
+/** The ids of the open tasks that have started, as the engine read them on the last refresh. */
+export const startedIds = () => new Set(S.started.map((task) => task.id));
+
+/**
+ * The one rule every view counts open tasks by: one that has started (its id in `started`) counts
+ * in the agenda group of its planned day, and `open` is how many those are; one that starts after
+ * today counts only as `waiting`.
+ */
+export function tally(tasks, started = startedIds(), now = today()) {
+  const n = { overdue: 0, today: 0, week: 0, later: 0, none: 0, open: 0, waiting: 0 };
+  for (const task of tasks) {
+    if (!started.has(task.id)) n.waiting += 1;
+    else {
+      n[bucketOf(task, now).key] += 1;
+      n.open += 1;
+    }
+  }
+  return n;
+}
+
 /** The Tasks plugin's priorities: their icon and where they sort, none between medium and low. */
 const PRIORITY = { highest: ["p-up2", 0], high: ["p-up2", 1], medium: ["p-up", 2], low: ["p-down", 4], lowest: ["p-down2", 5] };
 export const priorityRank = (item) => PRIORITY[item.fields?.priority]?.[1] ?? 3;
@@ -220,15 +240,31 @@ function about(item, { where, group, unstarted }) {
   const repeats = recurrence(item);
   if (repeats) sub.push(field("Repeats", "repeat", repeats));
   for (const [k, v] of Object.entries(item.fields ?? {})) {
-    const dated = k === "done" || k === "cancelled";
+    const dated = (k === "done" || k === "cancelled") && isoDate(v);
     if (SHOWN.has(k) || (dated && where)) continue;
     if (k === "dependsOn") {
       sub.push(h("span", { class: "field", title: "Waits for these tasks (⛔)" }, h("span", { class: "k", text: "waits for" }), v));
       continue;
     }
-    sub.push(h("span", { class: "field" }, h("span", { class: "k", text: k }), dated ? mono(v) : v));
+    sub.push(h("span", { class: "field", title: dated ? `${k} ${v}` : null }, h("span", { class: "k", text: k }), dated ? shortDate(dated) : v));
   }
   return sub;
+}
+
+/**
+ * A task's fields in a note's page, as the agenda shows them: its days in words, then what a row
+ * says besides them. The line in the file keeps its emoji.
+ */
+export function fieldChips(item) {
+  const days = [...DAYS, ["created", "Created"]].flatMap(([field, word]) => {
+    const iso = isoDate(item.fields?.[field]);
+    if (!iso) return [];
+    const late = field === "due" && iso < today() && !item.done;
+    const n = daysFrom(today(), iso);
+    const when = n === 0 ? "today" : n === 1 ? "tomorrow" : shortDate(iso);
+    return [h("span", { class: `field${late ? " late" : ""}`, title: `${word} ${iso}` }, h("span", { class: "k", text: word.toLowerCase() }), when)];
+  });
+  return [...days, ...about(item, { where: false }), priorityIcon(item)].filter(Boolean);
 }
 
 /**
