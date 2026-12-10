@@ -74,6 +74,8 @@ fn the_summary_and_a_search_come_back_as_json() {
     let statuses = summary["statuses"].as_array().expect("the statuses");
     let kinds: Vec<&str> = statuses.iter().filter_map(|s| s["kind"].as_str()).collect();
     assert_eq!(kinds, ["todo", "done", "done", "in-progress", "cancelled"]);
+    let inbox = summary["inbox"].as_str().unwrap_or_default();
+    assert!(inbox.starts_with("Journal/"), "today's daily note: {inbox}");
 
     let hits = json(&lode(&["search", EXAMPLE, "OLYMPUS"]));
     assert_eq!(hits[0]["path"], "Inbox/Loose thought.md", "{hits}");

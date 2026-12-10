@@ -1,16 +1,146 @@
-//! The workspace's settings, read from Obsidian's files under `.obsidian/` when present.
+//! The workspace's settings, read from Obsidian's files under `.obsidian/` when present, and
+//! from lode's own `.lode.toml`.
 
-use crate::model::{Settings, Status, StatusKind};
+use crate::model::{Inbox, RelPath, Settings, Status, StatusKind};
 use serde::Deserialize;
+use serde_json::Value;
+use std::fs;
 use std::path::Path;
 
 /// Never fails: a missing or unreadable file gives the defaults.
 pub fn load(root: &Path) -> Settings {
     let file = root.join(".obsidian/plugins/obsidian-tasks-plugin/data.json");
-    let tasks: Option<Tasks> = std::fs::read(file)
+    let tasks: Option<Tasks> = fs::read(file)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    tasks.map_or_else(Settings::default, Tasks::settings)
+    Settings {
+        inbox: inbox(root),
+        ..tasks.map_or_else(Settings::default, Tasks::settings)
+    }
+}
+
+/// `.lode.toml`'s `inbox`, else Obsidian's daily notes when they're set up and on, else
+/// `Inbox.md`.
+fn inbox(root: &Path) -> Inbox {
+    lodes(root)
+        .or_else(|| daily_notes(root))
+        .unwrap_or_default()
+}
+
+/// `.lode.toml`, for a workspace that Obsidian doesn't set up, or to override it.
+#[derive(Deserialize)]
+struct Lode {
+    inbox: Option<String>,
+}
+
+/// `inbox = "Inbox.md"` is one note, `inbox = "Journal/{date}.md"` one a day. `.md` is added to
+/// a path without it.
+fn lodes(root: &Path) -> Option<Inbox> {
+    let text = fs::read_to_string(root.join(".lode.toml")).ok()?;
+    let path = toml::from_str::<Lode>(&text).ok()?.inbox?;
+    let path = if path.ends_with(".md") {
+        path
+    } else {
+        format!("{path}.md")
+    };
+    if path.contains("{date}") {
+        return Some(Inbox::Daily {
+            pattern: path,
+            format: None,
+        });
+    }
+    Some(RelPath::new(path).map_or_else(|_| Inbox::default(), |path| Inbox::Note { path }))
+}
+
+/// Obsidian's daily notes settings, as far as lode reads them. Not the template: lode writes only
+/// the task into a daily note it makes.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DailyNotes {
+    folder: String,
+    format: String,
+}
+
+/// A note a day in the folder Obsidian's settings name, called by the date in their format.
+/// `None` when the daily notes plugin is off, or its format has a token strftime can't write.
+fn daily_notes(root: &Path) -> Option<Inbox> {
+    let obsidian = root.join(".obsidian");
+    let bytes = fs::read(obsidian.join("daily-notes.json")).ok()?;
+    if core_plugin_off(&obsidian, "daily-notes") {
+        return None;
+    }
+    let daily: DailyNotes = serde_json::from_slice(&bytes).unwrap_or_default();
+    let format = strftime(match daily.format.trim() {
+        "" => "YYYY-MM-DD",
+        format => format,
+    })?;
+    let pattern = match daily.folder.trim().trim_matches('/') {
+        "" => "{date}.md".to_string(),
+        folder => format!("{folder}/{{date}}.md"),
+    };
+    let format = (format != "%Y-%m-%d").then_some(format);
+    Some(Inbox::Daily { pattern, format })
+}
+
+/// Whether `core-plugins.json` turns a core plugin off: it maps each plugin to whether it is on,
+/// or (older Obsidian) lists those that are.
+fn core_plugin_off(obsidian: &Path, id: &str) -> bool {
+    let Ok(bytes) = fs::read(obsidian.join("core-plugins.json")) else {
+        return false;
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(Value::Object(on)) => on.get(id) == Some(&Value::Bool(false)),
+        Ok(Value::Array(on)) => !on.iter().any(|plugin| plugin.as_str() == Some(id)),
+        _ => false,
+    }
+}
+
+/// A moment.js date format, which Obsidian's settings hold, as strftime. `None` when it has a
+/// token strftime has nothing for, like `Do` (`9th`).
+fn strftime(moment: &str) -> Option<String> {
+    const TOKENS: [(&str, Option<&str>); 19] = [
+        ("YYYY", Some("%Y")),
+        ("YY", Some("%y")),
+        ("MMMM", Some("%B")),
+        ("MMM", Some("%b")),
+        ("MM", Some("%m")),
+        ("M", Some("%-m")),
+        ("Do", None),
+        ("DDDD", Some("%j")),
+        ("DDD", Some("%-j")),
+        ("DD", Some("%d")),
+        ("D", Some("%-d")),
+        ("dddd", Some("%A")),
+        ("ddd", Some("%a")),
+        ("dd", None),
+        ("d", Some("%w")),
+        ("E", Some("%u")),
+        ("WW", Some("%V")),
+        ("W", Some("%-V")),
+        ("GGGG", Some("%G")),
+    ];
+    let mut out = String::new();
+    let mut rest = moment;
+    while let Some(c) = rest.chars().next() {
+        if let Some(literal) = rest.strip_prefix('[') {
+            let (inside, after) = literal.split_once(']').unwrap_or((literal, ""));
+            out.push_str(&inside.replace('%', "%%"));
+            rest = after;
+        } else if let Some((token, written)) = TOKENS.iter().find(|(t, _)| rest.starts_with(t)) {
+            out.push_str((*written)?);
+            rest = &rest[token.len()..];
+        } else if c.is_ascii_alphabetic() {
+            return None;
+        } else {
+            out.push_str(if c == '%' {
+                "%%"
+            } else {
+                &rest[..c.len_utf8()]
+            });
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    Some(out)
 }
 
 /// The Tasks plugin's `data.json`, as far as lode reads it.
@@ -192,5 +322,37 @@ mod tests {
             Some(r#"{ "globalFilter": "" }"#),
         ));
         assert_eq!(empty_filter, Settings::default());
+    }
+
+    #[test]
+    fn the_inbox_is_lodes_setting_else_obsidians_daily_note_else_inbox_md() {
+        let root = workspace_with("settings-inbox", None);
+        let write = |path: &str, text: &str| std::fs::write(root.join(path), text).unwrap();
+        let inbox = || load(&root).inbox.path_on("2026-12-09").to_string();
+        assert_eq!(inbox(), "Inbox.md");
+
+        let daily =
+            r#"{ "folder": "/Journal/", "format": "YYYY/MM/YYYY-MM-DD ddd", "template": "T" }"#;
+        write(".obsidian/daily-notes.json", daily);
+        assert_eq!(inbox(), "Journal/2026/12/2026-12-09 Wed.md");
+        write(".obsidian/core-plugins.json", r#"{ "daily-notes": false }"#);
+        assert_eq!(inbox(), "Inbox.md", "the daily notes plugin is off");
+        write(
+            ".obsidian/core-plugins.json",
+            r#"["file-explorer", "daily-notes"]"#,
+        );
+        assert_eq!(inbox(), "Journal/2026/12/2026-12-09 Wed.md");
+        write(
+            ".obsidian/daily-notes.json",
+            r#"{ "format": "MMMM Do, YYYY" }"#,
+        );
+        assert_eq!(inbox(), "Inbox.md", "no strftime for Do");
+        write(".obsidian/daily-notes.json", "{}");
+        assert_eq!(inbox(), "2026-12-09.md");
+
+        write(".lode.toml", "inbox = \"Todo/{date}\"\n");
+        assert_eq!(inbox(), "Todo/2026-12-09.md");
+        write(".lode.toml", "# mine\ninbox = 'Tasks.md'\n");
+        assert_eq!(inbox(), "Tasks.md");
     }
 }
