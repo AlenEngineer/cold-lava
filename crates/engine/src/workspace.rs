@@ -503,10 +503,10 @@ mod tests {
             path: rel("Walls.md"),
             item: raise.id.clone(),
             rev: raise.rev.clone(),
-            change: crate::model::Change::SetField {
+            changes: vec![crate::model::Change::SetField {
                 name: "dependsOn".into(),
                 value: Some("base".into()),
-            },
+            }],
         };
         crate::edit::apply(&mut ws, &wait).unwrap();
         assert_eq!(

@@ -32,7 +32,7 @@ const step = (by, word, side) => ({
 /**
  * Every action, in the order the keymap and the row menu list them. One with `run` stands alone;
  * the others act on a task: `ask` (when there is one) gets what the change needs, or null to drop
- * it; `change` makes the `Change`, or several sent one after another; `said` is the toast and what
+ * it; `change` makes the `Change`, or several written as one; `said` is the toast and what
  * Undo calls the change.
  */
 export const ACTIONS = {
@@ -223,52 +223,22 @@ export async function act(name, id = picked()?.dataset.item) {
 }
 
 /**
- * Makes `change` (or several, one after another) to the task `before`: `said(result)` is the toast and what Undo calls the change,
- * `verb` what a refusal says wasn't done.
+ * Makes `change` (or several, saved as one write that the engine makes whole or not at all) to the
+ * task `before`: `said(result)` is the toast and what Undo calls the change, `verb` what a refusal
+ * says wasn't done.
  */
 export async function edit(before, change, said, verb) {
   if (busy) return;
   busy = true;
   try {
     const changes = [change].flat();
-    const result = await chain(before, changes);
+    const result = await api.edit({ path: before.path, item: before.id, rev: before.rev, changes });
     done(said(result), before, result, changes[0].op);
   } catch (error) {
     refused(error, before, verb);
   } finally {
     busy = false;
   }
-}
-
-/**
- * Sends `changes` one after another, each to `item` as the write before left it, after the writes
- * already in `results`. When the engine refuses one, puts back everything written and throws the
- * refusal. Resolves the last write's EditResult, with one Undo for them all.
- */
-async function chain(item, changes, results = []) {
-  for (const change of changes) {
-    const at = results.at(-1)?.item ?? item;
-    try {
-      results.push(await api.edit({ path: at.path, item: at.id, rev: at.rev, change }));
-    } catch (error) {
-      if (results.length) await api.undo(joined(results)).catch(failed);
-      throw error;
-    }
-  }
-  return { ...results.at(-1), undo: joined(results) };
-}
-
-/**
- * One Undo for changes written one after another. It puts each file back as it was before the
- * first of them, and only while the file still holds what the last of them wrote.
- */
-function joined(results) {
-  const files = new Map();
-  for (const file of results.flatMap((result) => result.undo.files)) {
-    const first = files.get(file.path);
-    files.set(file.path, { ...file, before: first ? first.before : file.before });
-  }
-  return { files: [...files.values()] };
 }
 
 /** Says what a change wrote, offers to undo it, and shows the view as it is now. */
@@ -285,18 +255,17 @@ function done(said, before, { item: after, undo }, op) {
 }
 
 /**
- * Writes a new task of `text` at `place` (today's inbox when null), then the fields of `when` on it
- * as the dates action does, says so and offers to undo it all. Resolves null, or when it couldn't,
- * what to tell the person.
+ * Writes a new task of `text` at `place` (today's inbox when null) with the fields of `when` on it
+ * as the dates action writes them, in one write, says so and offers to undo it. Resolves null, or
+ * when it couldn't, what to tell the person.
  */
 export async function add(text, place, label, when = NONE) {
   if (busy) return { reason: "lode is still writing the last change", detail: "Try again in a moment." };
   busy = true;
   try {
-    const made = await api.create({ place, text });
-    const result = await chain(made.item, setting(edits(made.item, NONE, when)), [made]);
-    const item = result.item;
-    S.undo = { undo: result.undo, undid: "adding", text: quoted(item), from: item.id, back: null, path: item.path };
+    const made = await api.create({ place, text, changes: setting(edits(null, NONE, when)) });
+    const item = made.item;
+    S.undo = { undo: made.undo, undid: "adding", text: quoted(item), from: item.id, back: null, path: item.path };
     toast({ title: "Added", detail: h("span", {}, quoted(item), " to ", label, " · ", mono(item.path)), actions: [UNDO] });
     flash(item.id);
     refresh().then(() => {

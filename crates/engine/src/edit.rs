@@ -33,35 +33,101 @@ pub fn apply(ws: &mut Workspace, req: &EditRequest) -> Result<EditResult, EditEr
             what: format!("item {} in {}", req.item.0, req.path),
         });
     }
-    let today = today();
-    let planned = match &req.change {
-        Change::Toggle => {
-            let to = known(&settings, status_of(item)?)?.next;
-            restatus(&src, i, &Mark::Status(to), &settings, &today)?
+    let planned = match req.changes.as_slice() {
+        [Change::Delete] => delete(&src, i, &settings)?,
+        [Change::Move { to }] => moved(ws.root(), &src, i, to, &settings)?,
+        changes => {
+            let old = src.file.clone();
+            in_place(src, i, changes, &settings, &today())?.planned(old, None)
         }
-        Change::SetStatus { symbol } => {
-            status_of(item)?;
-            restatus(&src, i, &Mark::Status(*symbol), &settings, &today)?
-        }
-        Change::Cancel => {
-            status_of(item)?;
-            let cancelled = settings
-                .statuses
-                .iter()
-                .find(|s| s.kind == StatusKind::Cancelled);
-            let none = || refused("none of this workspace's statuses is a cancelled one");
-            let to = cancelled.ok_or_else(none)?.symbol;
-            restatus(&src, i, &Mark::Status(to), &settings, &today)?
-        }
-        Change::SetField { name, value } => {
-            let mark = Mark::Field(name.clone(), value.clone());
-            restatus(&src, i, &mark, &settings, &today)?
-        }
-        Change::SetText { text } => retext(&src, i, text, &settings)?,
-        Change::Delete => delete(&src, i, &settings)?,
-        Change::Move { to } => moved(ws.root(), &src, i, to, &settings)?,
     };
     planned.commit(ws)
+}
+
+/// `changes` made to item `at` of `src` one after another, each read back as meant before the
+/// next, which reads the text the one before left: what they leave, and where.
+fn in_place(
+    mut src: Source,
+    mut at: usize,
+    changes: &[Change],
+    settings: &Settings,
+    today: &str,
+) -> Result<Changed, EditError> {
+    if changes.is_empty() {
+        return Err(refused("an edit makes at least one change"));
+    }
+    let mut created = None;
+    for change in changes {
+        let item = &src.note.items[at];
+        let step = match change {
+            Change::Toggle => {
+                let to = known(settings, status_of(item)?)?.next;
+                restatus(&src, at, &Mark::Status(to), settings, today)?
+            }
+            Change::SetStatus { symbol } => {
+                status_of(item)?;
+                restatus(&src, at, &Mark::Status(*symbol), settings, today)?
+            }
+            Change::Cancel => {
+                status_of(item)?;
+                let cancelled = settings
+                    .statuses
+                    .iter()
+                    .find(|s| s.kind == StatusKind::Cancelled);
+                let none = || refused("none of this workspace's statuses is a cancelled one");
+                let to = cancelled.ok_or_else(none)?.symbol;
+                restatus(&src, at, &Mark::Status(to), settings, today)?
+            }
+            Change::SetField { name, value } => {
+                let mark = Mark::Field(name.clone(), value.clone());
+                restatus(&src, at, &mark, settings, today)?
+            }
+            Change::SetText { text } => retext(&src, at, text, settings)?,
+            Change::Delete | Change::Move { .. } => {
+                return Err(refused(
+                    "a delete or a move is an edit of its own, not one of several changes",
+                ));
+            }
+        };
+        // A next occurrence goes in above the item, so one written before keeps its place.
+        created = step.created.or(created);
+        at = step.at;
+        src = Source::parse(&src.path, Some(step.note.new), settings);
+    }
+    Ok(Changed { src, at, created })
+}
+
+/// What changes made in place leave: the note's text, the item's place in it, and the place of
+/// the next occurrence the last completion of a recurring task wrote.
+struct Changed {
+    src: Source,
+    at: usize,
+    created: Option<usize>,
+}
+
+impl Changed {
+    /// The one write that takes the note from `old` to what the changes left. `created`, when
+    /// given, is the task the result says was written besides the item.
+    fn planned(self, old: Option<String>, created: Option<usize>) -> Planned {
+        let Changed {
+            src,
+            at,
+            created: next,
+        } = self;
+        let created = created.or(next);
+        let note = Rewrite {
+            path: src.path,
+            old,
+            new: src.file.unwrap_or_default(),
+            after: src.note,
+        };
+        Planned {
+            item: note.after.items[at].clone(),
+            note_rev: note.after.rev.clone(),
+            created: created.map(|c| note.after.items[c].clone()),
+            notes: vec![note],
+        }
+    }
 }
 
 /// A new task, `- [ ] ` and its text, at its place: by default at the end of today's inbox note,
@@ -87,7 +153,7 @@ pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, Edi
     })?;
     if settings.created_date && !task.fields.contains_key("created") {
         line = with_field(&line, "created", Some(&today))?;
-        task.fields.insert("created".into(), today);
+        task.fields.insert("created".into(), today.clone());
     }
     let dest = Source::read(ws.root(), &place.path, &settings)?;
     let slot = Slot::find(&dest, &place.at, None)?;
@@ -100,12 +166,19 @@ pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, Edi
         &want,
         &settings,
     )?;
-    let item = note.after.items[slot.index].clone();
-    let planned = Planned {
-        note_rev: note.after.rev.clone(),
-        created: Some(item.clone()),
-        item,
-        notes: vec![note],
+    let planned = if req.changes.is_empty() {
+        let item = note.after.items[slot.index].clone();
+        Planned {
+            note_rev: note.after.rev.clone(),
+            created: Some(item.clone()),
+            item,
+            notes: vec![note],
+        }
+    } else {
+        let made = Source::parse(&place.path, Some(note.new), &settings);
+        let changed = in_place(made, slot.index, &req.changes, &settings, &today)?;
+        let at = changed.at;
+        changed.planned(dest.file, Some(at))
     };
     planned.commit(ws)
 }
@@ -221,14 +294,18 @@ impl Source {
                 });
             }
         };
+        Ok(Source::parse(path, file, settings))
+    }
+
+    fn parse(path: &RelPath, file: Option<String>, settings: &Settings) -> Source {
         let (note, layout) = parse::read(path, file.as_deref().unwrap_or_default(), settings);
-        Ok(Source {
+        Source {
             path: path.clone(),
             seen: outline(&note),
             file,
             note,
             layout,
-        })
+        }
     }
 
     fn text(&self) -> &str {
@@ -559,8 +636,9 @@ fn plan(item: &Item, mark: &Mark, settings: &Settings, today: &str) -> Result<Pl
 /// fields its line changes, and its next occurrence, none after its last. With several times a
 /// day, the done line keeps the time it was done at, and the next occurrence is the next time,
 /// which `[next:: …]` names unless it is the first. The next occurrence's dates move as its rule
-/// says, its status is of kind todo, and it has none of the days it was done, cancelled or made
-/// (the Tasks plugin writes that day only when set to).
+/// says, its status is of kind todo, and it has none of the days it was done or cancelled. It is
+/// made today (`➕`) with `Settings::created_date`, and otherwise has no day it was made, as the
+/// Tasks plugin's `createNextOccurrence` writes it.
 fn recurs(
     item: &Item,
     rule: &str,
@@ -596,7 +674,9 @@ fn recurs(
     });
     let at = (next.slot > 0).then(|| times[next.slot].to_string());
     let at = several.then(|| (fields::NEXT.to_string(), at));
-    let undated = ["done", "cancelled", "created"].map(|name| (name.to_string(), None));
+    let made = settings.created_date.then(|| today.to_string());
+    let undated = [("done", None), ("cancelled", None), ("created", made)];
+    let undated = undated.map(|(name, day)| (name.to_string(), day));
     let todo = settings
         .status(done.next)
         .filter(|s| s.kind == StatusKind::Todo);
@@ -621,7 +701,7 @@ fn restatus(
     mark: &Mark,
     settings: &Settings,
     today: &str,
-) -> Result<Planned, EditError> {
+) -> Result<Step, EditError> {
     let item = &src.note.items[i];
     let plan = plan(item, mark, settings, today)?;
     let span = lines(src.text(), item.line, item.end_line);
@@ -636,13 +716,19 @@ fn restatus(
         want.insert(i, seen);
         at = i + 1;
     }
-    let note = Rewrite::new(src, splices, &want, settings)?;
-    Ok(Planned {
-        item: note.after.items[at].clone(),
-        note_rev: note.after.rev.clone(),
-        created: plan.next.map(|_| note.after.items[i].clone()),
-        notes: vec![note],
+    Ok(Step {
+        note: Rewrite::new(src, splices, &want, settings)?,
+        at,
+        created: plan.next.map(|_| i),
     })
+}
+
+/// One change made in place to a note's text, read back: the item's place in it, and the place
+/// of the next occurrence it wrote.
+struct Step {
+    note: Rewrite,
+    at: usize,
+    created: Option<usize>,
 }
 
 /// `seen` with the status and fields a change writes.
@@ -701,7 +787,7 @@ fn occurrence(
 
 /// Item `i` with `text` for its words, written on one line after its checkbox, with its fields
 /// and block id after them.
-fn retext(src: &Source, i: usize, text: &str, settings: &Settings) -> Result<Planned, EditError> {
+fn retext(src: &Source, i: usize, text: &str, settings: &Settings) -> Result<Step, EditError> {
     let item = &src.note.items[i];
     let layout = &src.layout[i];
     let text = one_line(text)?;
@@ -734,12 +820,10 @@ fn retext(src: &Source, i: usize, text: &str, settings: &Settings) -> Result<Pla
     let mut want = src.seen.clone();
     want[i].text = read.text;
     want[i].tags = read.tags;
-    let note = Rewrite::new(src, vec![(layout.words.clone(), words)], &want, settings)?;
-    Ok(Planned {
-        item: note.after.items[i].clone(),
-        note_rev: note.after.rev.clone(),
+    Ok(Step {
+        note: Rewrite::new(src, vec![(layout.words.clone(), words)], &want, settings)?,
+        at: i,
         created: None,
-        notes: vec![note],
     })
 }
 
@@ -1485,12 +1569,76 @@ mod tests {
     }
 
     fn change(item: &Item, change: Change) -> EditRequest {
+        changes(item, vec![change])
+    }
+
+    fn changes(item: &Item, changes: Vec<Change>) -> EditRequest {
         EditRequest {
             path: item.path.clone(),
             item: item.id.clone(),
             rev: item.rev.clone(),
-            change,
+            changes,
         }
+    }
+
+    fn field(name: &str, value: Option<&str>) -> Change {
+        Change::SetField {
+            name: name.into(),
+            value: value.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn several_changes_are_one_write_with_one_undo_and_a_refused_one_writes_nothing() {
+        let before = "- [ ] Call Ana ^call\r\n- [ ] Other\r\n";
+        let mut ws = workspace("edit-several", &[("n.md", before)]);
+        let call = item(&ws, "n.md", "Call Ana");
+        let when = vec![
+            field("time", Some("09:00")),
+            field("recurrence", Some("every week")),
+            field("due", Some("2026-12-24")),
+            Change::SetText {
+                text: "Call Ana back".into(),
+            },
+        ];
+        let done = apply(&mut ws, &changes(&call, when)).unwrap();
+        let written = "- [ ] Call Ana back [time:: 09:00] 🔁 every week 📅 2026-12-24 ^call\r\n- [ ] Other\r\n";
+        assert_eq!(text(&ws, "n.md"), written);
+        assert_eq!(done.item.text, "Call Ana back");
+        assert_eq!(done.undo.files.len(), 1, "one file, put back in one step");
+        undo(&mut ws, &done.undo).unwrap();
+        assert_eq!(text(&ws, "n.md"), before);
+
+        let soon = vec![field("due", Some("2026-12-24")), field("due", Some("soon"))];
+        let refused = apply(&mut ws, &changes(&call, soon));
+        assert!(
+            matches!(refused, Err(EditError::Refused { .. })),
+            "{refused:?}"
+        );
+        let gone = vec![field("due", Some("2026-12-24")), Change::Delete];
+        let refused = apply(&mut ws, &changes(&call, gone));
+        assert!(
+            matches!(refused, Err(EditError::Refused { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(text(&ws, "n.md"), before, "nothing written");
+
+        let req = CreateRequest {
+            place: Some(Place {
+                path: rel("n.md"),
+                at: At::End,
+            }),
+            text: "Book the dentist".into(),
+            changes: vec![field("scheduled", Some("2026-12-14"))],
+        };
+        let made = create(&mut ws, &req).unwrap();
+        assert_eq!(
+            text(&ws, "n.md"),
+            format!("{before}- [ ] Book the dentist ⏳ 2026-12-14\r\n")
+        );
+        assert_eq!(made.created.as_ref(), Some(&made.item));
+        undo(&mut ws, &made.undo).unwrap();
+        assert_eq!(text(&ws, "n.md"), before);
     }
 
     #[test]
@@ -1610,6 +1758,7 @@ mod tests {
         let req = CreateRequest {
             place: None,
             text: " Call Ana 📅 2026-12-24 ".into(),
+            changes: Vec::new(),
         };
         let made = create(&mut ws, &req).unwrap();
         let inbox = format!("Inbox {}.md", today());
@@ -1636,6 +1785,7 @@ mod tests {
             let req = CreateRequest {
                 place: None,
                 text: text.into(),
+                changes: Vec::new(),
             };
             create(&mut ws, &req).unwrap();
         }
@@ -1667,6 +1817,35 @@ mod tests {
         assert_eq!(
             (next.status, next.fields["due"].as_str()),
             (Some(' '), "2026-12-17")
+        );
+    }
+
+    #[test]
+    fn the_next_occurrence_is_made_today_only_when_the_tasks_plugin_is_set_to() {
+        let water = "- [ ] Water the fern 🔁 every week ➕ 2026-12-01 📅 2026-12-10\n";
+        let mut ws = workspace("edit-recur-made", &[("n.md", water)]);
+        let tick = |ws: &mut Workspace| {
+            let fern = item(ws, "n.md", "Water the fern");
+            let done = apply(ws, &change(&fern, Change::Toggle)).unwrap();
+            let next = text(ws, "n.md").lines().next().unwrap().to_string();
+            undo(ws, &done.undo).unwrap();
+            next
+        };
+        assert_eq!(
+            tick(&mut ws),
+            "- [ ] Water the fern 🔁 every week 📅 2026-12-17"
+        );
+
+        let tasks = ws.root().join(".obsidian/plugins/obsidian-tasks-plugin");
+        fs::create_dir_all(&tasks).unwrap();
+        fs::write(tasks.join("data.json"), r#"{ "setCreatedDate": true }"#).unwrap();
+        ws.rescan().unwrap();
+        assert_eq!(
+            tick(&mut ws),
+            format!(
+                "- [ ] Water the fern 🔁 every week ➕ {} 📅 2026-12-17",
+                today()
+            )
         );
     }
 
