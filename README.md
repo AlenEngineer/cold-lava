@@ -27,7 +27,7 @@ def lode(*args):  # a refused edit exits with 2 and still prints its JSON
 
 today = datetime.date.today()
 sunday = today + datetime.timedelta(days=6 - today.weekday())
-tasks = lode("query", "--tasks", "--open", "--due-before", sunday.isoformat())
+tasks = lode("query", "--tasks", "--open", "--date", f"due:..{sunday.isoformat()}")
 for t in tasks:
     print(t["fields"]["due"], t["text"])
 if tasks:
@@ -43,6 +43,18 @@ per change, for a program that keeps running. `lode summary` counts the notes, t
 and lists the folders and task statuses; `lode search TEXT` finds the lines of notes that hold
 TEXT, case and accents aside.
 
+An item matches a query when it meets every condition the query sets. A date condition names a
+field and includes both end days, so `{"dates": {"due": {"after": "2026-12-01", "before":
+"2026-12-31"}}}` finds the items due in December. Add `"missing": true` to let items with no
+date in that field match too. Any field that holds a date works. The field `day` is the day a
+task is planned for, which is its scheduled date, or its due date when it has none.
+`"started": "2026-12-09"` keeps the tasks that have no start date or start by that day.
+`"state"` is the kind of a task's status (`todo`, `in-progress`, `done`, `cancelled` or
+`non-task`), and `"blocked": true` finds the tasks that wait, with `⛔ ID`, for an open task
+marked `🆔 ID` in any note. On the command line, these are `--date due:2026-12-01..2026-12-31`
+(either end may be left out), `--missing FIELD`, `--on DAY` for `--date day:DAY`,
+`--started DAY`, `--state KIND`, and `--blocked` or `--unblocked`.
+
 Besides `toggle`, an edit can `set-status`, `set-field`, `set-text`, `cancel` or `delete` an
 item, or `move` it with everything nested under it:
 
@@ -53,7 +65,8 @@ item, or `move` it with everything nested under it:
 `at` is also `before`, `after`, `end`, or `in-section` with a `heading`. Each edit's result
 holds an `undo`. `lode undo UNDO` puts every file back, and refuses when one changed since.
 
-`lode add "Call Ana 📅 2026-12-24"` writes a new task at the end of today's inbox note. The
+`lode add "Call Ana 📅 2026-12-24"` writes a new task at the end of today's inbox note, with
+`➕` and today's date when the Tasks plugin is set to date the tasks it adds. The
 inbox is `inbox = "Inbox.md"` in a `.lode.toml` at the workspace root, or a note a day with
 `inbox = "Journal/{date}.md"`. Without one, it is Obsidian's daily note when that core plugin is
 set up, else `Inbox.md`. `--to PATH` and `--under ID` put the task elsewhere, and

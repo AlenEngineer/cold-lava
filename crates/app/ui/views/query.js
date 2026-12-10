@@ -21,12 +21,14 @@ import {
   weekStart,
 } from "../items.js";
 
-/** The engine's `Query` from the builder's values, blank ones left out. */
+const isMap = (v) => v?.constructor === Object;
+
+/** The engine's `Query` from the builder's values, blank ones left out, inside `dates` too. */
 const wire = (q) =>
   Object.fromEntries(
     Object.entries(q)
-      .map(([k, v]) => [k, typeof v === "string" ? v.trim() : v])
-      .filter(([, v]) => v !== undefined && v !== ""),
+      .map(([k, v]) => [k, typeof v === "string" ? v.trim() : isMap(v) ? wire(v) : v])
+      .filter(([, v]) => v !== undefined && v !== "" && !(isMap(v) && !Object.keys(v).length)),
   );
 
 export async function load() {
@@ -91,9 +93,9 @@ function presets() {
   const [tag] = [...tagged].sort(([a, n], [b, m]) => m - n || a.localeCompare(b))[0] ?? [];
   const all = [
     ["Open tasks", FIRST_QUERY],
-    ["Overdue", { kind: "task", done: false, due_before: addDays(now, -1) }],
-    ["Due this week", { kind: "task", done: false, due_after: now, due_before: addDays(now, 7) }],
-    ["Done this week", { kind: "task", done: true, done_after: weekStart(now), done_before: now }],
+    ["Overdue", { kind: "task", done: false, dates: { due: { before: addDays(now, -1) } } }],
+    ["Due this week", { kind: "task", done: false, dates: { due: { after: now, before: addDays(now, 7) } } }],
+    ["Done this week", { kind: "task", done: true, dates: { done: { after: weekStart(now), before: now } } }],
     tag && [`#${tag}`, { kind: "task", tag }],
   ];
   return h(
@@ -136,12 +138,12 @@ function builder() {
     clearTimeout(typing);
     typing = setTimeout(() => set({}), 160);
   });
-  const day = (field, label) => {
+  const day = (field, end, label) => {
     const input = h("input", {
-      id: `q-${field}`,
+      id: `q-${field}-${end}`,
       class: "mono",
       type: "text",
-      value: S.q[field] ?? "",
+      value: S.q.dates?.[field]?.[end] ?? "",
       "aria-label": label,
       title: label,
       placeholder: "YYYY-MM-DD",
@@ -152,7 +154,7 @@ function builder() {
       const v = input.value.trim();
       const ok = !v || /^\d{4}-\d{2}-\d{2}$/.test(v);
       input.setAttribute("aria-invalid", String(!ok));
-      if (ok) set({ [field]: v });
+      if (ok) set({ dates: { ...S.q.dates, [field]: { ...S.q.dates?.[field], [end]: v } } });
     });
     return input;
   };
@@ -196,13 +198,13 @@ function builder() {
       "div",
       { class: "cell" },
       "Due between",
-      h("span", { class: "pair" }, day("due_after", "Due on or after"), day("due_before", "Due on or before")),
+      h("span", { class: "pair" }, day("due", "after", "Due on or after"), day("due", "before", "Due on or before")),
     ),
     h(
       "div",
       { class: "cell" },
       "Done between",
-      h("span", { class: "pair" }, day("done_after", "Done on or after"), day("done_before", "Done on or before")),
+      h("span", { class: "pair" }, day("done", "after", "Done on or after"), day("done", "before", "Done on or before")),
     ),
     h(
       "div",
@@ -438,13 +440,13 @@ function row(item, mixed) {
 }
 
 function noneFound() {
-  const conditions = Object.entries(wire(S.q)).filter(([k]) => k !== "kind");
-  const drop = ([k, v]) =>
-    h(
-      "button",
-      { class: "chip", type: "button", title: "Take this condition off", onclick: () => set({ [k]: undefined }) },
-      `${k}: ${v} ×`,
-    );
+  const { kind, dates = {}, ...rest } = wire(S.q);
+  const conditions = [
+    ...Object.entries(rest).map(([k, v]) => [`${k}: ${v}`, { [k]: undefined }]),
+    ...Object.entries(dates).map(([f, r]) => [`${f}: ${r.after ?? ""}..${r.before ?? ""}`, { dates: { ...S.q.dates, [f]: undefined } }]),
+  ];
+  const drop = ([label, off]) =>
+    h("button", { class: "chip", type: "button", title: "Take this condition off", onclick: () => set(off) }, `${label} ×`);
   return [
     h("div", { class: "results-head" }, h("h2", { text: "Items" })),
     h(

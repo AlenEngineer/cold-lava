@@ -19,10 +19,18 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
   lode render [ROOT] PATH         one note as HTML for reading
   lode summary [ROOT]             counts, tags, folders, task statuses and today's inbox note
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
-  lode query [ROOT] [QUERY]       items matching a Query, as JSON
+  lode query [ROOT] [QUERY]       items matching a Query, as JSON; a DAY is YYYY-MM-DD
       --tasks  --open  --tag T  --path P  --text T  --limit N
-      --due-before YYYY-MM-DD  --due-after YYYY-MM-DD
-      --done-before YYYY-MM-DD  --done-after YYYY-MM-DD
+      --date FIELD:AFTER..BEFORE   a date in FIELD from AFTER to BEFORE, both in; leave either
+                                   out for no bound, or give FIELD:DAY for one day. FIELD `day`
+                                   is the day a task is planned for: scheduled, else due
+      --missing FIELD              an item with no date in FIELD matches --date FIELD too
+      --on DAY                     tasks planned for DAY, as --date day:DAY
+      --due-before DAY  --due-after DAY  --done-before DAY  --done-after DAY
+      --state KIND                 tasks whose status is todo, in-progress, done, cancelled
+                                   or non-task
+      --blocked  --unblocked       tasks waiting, or not, for an open task their ⛔ names
+      --started DAY                tasks with no start date, or one on or before DAY
       --text-output                one line per item, for people
   lode add [ROOT] TEXT            a new task at the end of today's inbox note
       --to PATH                    at the end of the note at PATH instead, made when missing
@@ -170,52 +178,74 @@ fn note(root: &Path, path: &RelPath) -> Result<ExitCode> {
     print(&json!({ "note": note, "backlinks": backlinks }))
 }
 
-/// `[ROOT] [QUERY] [FLAGS]`: the flags set their fields over the QUERY's.
+/// `[ROOT] [QUERY] [FLAGS]`: each flag sets its conditions over the QUERY's and the flags'
+/// before it, a date range's ends one by one.
 fn query_items(args: &[String]) -> Result<ExitCode> {
     let mut words = Vec::new();
-    let mut flags = Map::new();
+    let mut flags = json!({});
     let mut text_output = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
-        let (field, set) = match arg.as_str() {
+        let range = |field: &str, ends: Value| json!({ "dates": { field: ends } });
+        let set = match arg.as_str() {
             "--text-output" => {
                 text_output = true;
                 continue;
             }
-            "--tasks" => ("kind", json!(ItemKind::Task)),
-            "--open" => ("done", json!(false)),
-            "--tag" => ("tag", json!(value()?)),
-            "--path" => ("path", json!(value()?)),
-            "--text" => ("text", json!(value()?)),
-            "--due-before" => ("due_before", json!(value()?)),
-            "--due-after" => ("due_after", json!(value()?)),
-            "--done-before" => ("done_before", json!(value()?)),
-            "--done-after" => ("done_after", json!(value()?)),
+            "--tasks" => json!({ "kind": ItemKind::Task }),
+            "--open" => json!({ "done": false }),
+            "--tag" => json!({ "tag": value()? }),
+            "--path" => json!({ "path": value()? }),
+            "--text" => json!({ "text": value()? }),
+            "--date" => {
+                let spec = value()?;
+                let (field, days) = spec
+                    .split_once(':')
+                    .filter(|(field, _)| !field.is_empty())
+                    .with_context(|| format!("--date {spec}: give FIELD:AFTER..BEFORE"))?;
+                let (after, before) = days.split_once("..").unwrap_or((days, days));
+                let end = |day: &str| (!day.is_empty()).then(|| day.to_string());
+                range(field, json!({ "after": end(after), "before": end(before) }))
+            }
+            "--missing" => range(value()?, json!({ "missing": true })),
+            "--on" => {
+                let day = value()?;
+                range("day", json!({ "after": day, "before": day }))
+            }
+            "--due-before" => range("due", json!({ "before": value()? })),
+            "--due-after" => range("due", json!({ "after": value()? })),
+            "--done-before" => range("done", json!({ "before": value()? })),
+            "--done-after" => range("done", json!({ "after": value()? })),
+            "--state" => json!({ "state": value()? }),
+            "--blocked" => json!({ "blocked": true }),
+            "--unblocked" => json!({ "blocked": false }),
+            "--started" => json!({ "started": value()? }),
             "--limit" => {
                 let n = value()?;
-                (
-                    "limit",
-                    json!(n.parse::<usize>().with_context(|| format!("--limit {n}"))?),
-                )
+                json!({ "limit": n.parse::<usize>().with_context(|| format!("--limit {n}"))? })
             }
             _ => {
                 words.push(arg.clone());
                 continue;
             }
         };
-        flags.insert(field.into(), set);
+        merge(&mut flags, set);
     }
     let given = words.last().is_some_and(|w| w.starts_with('{'));
     let (root, rest) = split(&words, usize::from(given))?;
-    let mut fields: Map<String, Value> = match rest.first() {
+    let query: Map<String, Value> = match rest.first() {
         Some(json) => serde_json::from_str(json).context("QUERY isn't a JSON object")?,
         None => Map::new(),
     };
-    fields.extend(flags);
-    let q: Query = serde_json::from_value(Value::Object(fields)).context("not a query")?;
-    let days = [&q.due_before, &q.due_after, &q.done_before, &q.done_after];
-    for day in days.into_iter().flatten() {
+    let mut query = Value::Object(query);
+    merge(&mut query, flags);
+    let q: Query = serde_json::from_value(query).context("not a query")?;
+    let ends = q
+        .dates
+        .values()
+        .flat_map(|r| r.after.iter().chain(&r.before));
+    for day in ends.chain(&q.started) {
         ensure!(
             query::date(day) == Some(day.as_str()),
             "{day} isn't a date (YYYY-MM-DD)"
@@ -230,6 +260,18 @@ fn query_items(args: &[String]) -> Result<ExitCode> {
         writeln!(out, "{}", line(item))?;
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `over` set into `base`: an object key by key, anything else whole.
+fn merge(base: &mut Value, over: Value) {
+    match (base, over) {
+        (Value::Object(base), Value::Object(over)) => {
+            for (key, value) in over {
+                merge(base.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (base, over) => *base = over,
+    }
 }
 
 /// `path:line  [status] text  due DATE`, the line counted from 1 as editors do, with nothing a

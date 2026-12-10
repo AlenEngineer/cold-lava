@@ -355,27 +355,20 @@ pub struct Query {
     pub has: Vec<String>,
     /// Field equals value.
     pub fields: BTreeMap<String, String>,
-    /// `due` on or before this date (YYYY-MM-DD). Items without `due` don't match.
-    pub due_before: Option<String>,
-    /// `due` on or after this date.
-    pub due_after: Option<String>,
-    /// `done`, the day a task was done, on or before this date. Items without `done` don't
-    /// match.
-    pub done_before: Option<String>,
-    /// `done` on or after this date.
-    pub done_after: Option<String>,
-    /// Date conditions by field name (`due`, `scheduled`, `start`, `created`, `done`,
-    /// `cancelled`, or `day`, which is `Item::day`). Replaces `due_*` and `done_*`.
+    /// Date conditions by field name: `due`, `scheduled`, `start`, `created`, `done`,
+    /// `cancelled`, any other field that holds a date, or `day`, which is `Item::day`.
     pub dates: BTreeMap<String, DateRange>,
+    /// Tasks whose status is of this kind.
     pub state: Option<StatusKind>,
+    /// Tasks that are blocked (`Item::blocked`), or that aren't.
     pub blocked: Option<bool>,
     /// Tasks that have started by this date: no `start`, or `start` on or before it.
     pub started: Option<String>,
     pub limit: Option<usize>,
 }
 
-/// Dates (YYYY-MM-DD), both ends included. With `missing`, an item without the field matches
-/// too; without it, such an item never does.
+/// Dates (YYYY-MM-DD), both ends included. With `missing`, an item with no date in the field
+/// (no such field, or one that isn't a date) matches too; without it, such an item never does.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DateRange {

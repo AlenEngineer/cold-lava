@@ -65,17 +65,19 @@ pub fn apply(ws: &mut Workspace, req: &EditRequest) -> Result<EditResult, EditEr
 }
 
 /// A new task, `- [ ] ` and its text, at its place: by default at the end of today's inbox note,
-/// which is made when missing.
+/// which is made when missing. With `Settings::created_date` it is dated `➕` today, unless its
+/// text says when it was made.
 pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, EditError> {
     let settings = ws.settings().clone();
+    let today = today();
     let place = req.place.clone().unwrap_or_else(|| Place {
-        path: settings.inbox.path_on(&today()),
+        path: settings.inbox.path_on(&today),
         at: At::End,
     });
     markdown(&place.path)?;
-    let line = format!("- [ ] {}", one_line(&req.text)?);
+    let mut line = format!("- [ ] {}", one_line(&req.text)?);
     let task = alone(&place.path, &line, &settings).filter(|t| t.kind == ItemKind::Task);
-    let task = task.ok_or_else(|| {
+    let mut task = task.ok_or_else(|| {
         refused(match &settings.global_filter {
             Some(filter) => format!(
                 "a checkbox is a task in this workspace only when its text holds {filter:?}"
@@ -83,6 +85,10 @@ pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, Edi
             None => "those words don't make a task".to_string(),
         })
     })?;
+    if settings.created_date && !task.fields.contains_key("created") {
+        line = with_field(&line, "created", Some(&today))?;
+        task.fields.insert("created".into(), today);
+    }
     let dest = Source::read(ws.root(), &place.path, &settings)?;
     let slot = Slot::find(&dest, &place.at, None)?;
     let block = Prefix::default().moved(&line, &slot.prefix, dest.eol());
@@ -1044,6 +1050,8 @@ enum Form {
     Recurrence,
     /// One emoji, which is the value: `⏫` is `high`.
     Priority,
+    /// An emoji and the task ids of `fields::IDS`, with the pattern of the value: `⛔ ab,cd`.
+    Ids(&'static str, &'static str),
     /// Dataview's `[name:: value]`.
     Inline,
 }
@@ -1057,6 +1065,9 @@ struct Found {
 
 impl Form {
     fn of(name: &str) -> Form {
+        if let Some(&(_, emoji, value)) = fields::IDS.iter().find(|(n, ..)| *n == name) {
+            return Form::Ids(emoji, value);
+        }
         match name {
             "recurrence" => Form::Recurrence,
             "priority" => Form::Priority,
@@ -1073,6 +1084,11 @@ impl Form {
             Form::Date(_) if !DATE.is_match(value) => format!("{name} is a date, YYYY-MM-DD"),
             Form::Priority if priority(value).is_none() => {
                 "priority is highest, high, medium, low or lowest".into()
+            }
+            Form::Ids(_, ids)
+                if !Regex::new(&format!("^(?:{ids})$")).is_ok_and(|re| re.is_match(value)) =>
+            {
+                format!("{value:?} isn't a task id: letters, digits, - and _, several at commas")
             }
             Form::Inline
                 if name.is_empty() || name.contains(['[', ']', '(', ')', ':', '\n', '\r']) =>
@@ -1100,6 +1116,7 @@ impl Form {
                 r"(?:{})\x{{FE0F}}?",
                 fields::any(fields::PRIORITIES.iter().map(|(_, emoji)| *emoji))
             ),
+            Form::Ids(emoji, ids) => format!(r"{}\x{{FE0F}}?[ \t]*({ids})", regex::escape(emoji)),
             Form::Inline => return inline(text, name),
         };
         let re = Regex::new(&pattern).expect("a field's emoji pattern");
@@ -1120,6 +1137,7 @@ impl Form {
             Form::Date(emoji) => format!("{} {value}", emoji[0]),
             Form::Recurrence => format!("{} {value}", fields::RECURRENCE),
             Form::Priority => priority(value).unwrap_or_default().into(),
+            Form::Ids(emoji, _) => format!("{emoji} {value}"),
             Form::Inline => format!("[{name}:: {value}]"),
         }
     }
@@ -1546,6 +1564,26 @@ mod tests {
             "the note lode made is gone"
         );
         assert!(ws.note(&rel(&inbox)).is_none());
+
+        let tasks = ws.root().join(".obsidian/plugins/obsidian-tasks-plugin");
+        fs::create_dir_all(&tasks).unwrap();
+        fs::write(tasks.join("data.json"), r#"{ "setCreatedDate": true }"#).unwrap();
+        ws.rescan().unwrap();
+        for text in ["Call Bo ^bo", "Call Cy ➕ 2026-01-01"] {
+            let req = CreateRequest {
+                place: None,
+                text: text.into(),
+            };
+            create(&mut ws, &req).unwrap();
+        }
+        assert_eq!(
+            text(&ws, &inbox),
+            format!(
+                "- [ ] Call Bo ➕ {} ^bo\n- [ ] Call Cy ➕ 2026-01-01\n",
+                today()
+            ),
+            "dated the day it was made, as the Tasks plugin is set to, unless its words date it"
+        );
     }
 
     #[test]

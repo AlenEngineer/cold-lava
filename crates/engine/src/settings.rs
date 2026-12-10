@@ -149,6 +149,7 @@ fn strftime(moment: &str) -> Option<String> {
 struct Tasks {
     global_filter: Option<String>,
     set_done_date: Option<bool>,
+    set_created_date: Option<bool>,
     status_settings: Option<Statuses>,
 }
 
@@ -192,7 +193,7 @@ impl Tasks {
             statuses,
             global_filter: self.global_filter.filter(|f| !f.is_empty()),
             done_date: self.set_done_date.unwrap_or(true),
-            created_date: false,
+            created_date: self.set_created_date.unwrap_or(false),
             inbox: Default::default(),
         }
     }
