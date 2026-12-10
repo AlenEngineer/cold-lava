@@ -35,10 +35,10 @@ pub(crate) struct Layout {
 
 /// `note`, with the layout of each of its items, in the order of `Note::items`.
 pub(crate) fn read(path: &RelPath, text: &str, settings: &Settings) -> (Note, Vec<Layout>) {
-    let (yaml, body) = frontmatter(text);
+    let (yaml, _) = frontmatter(text);
     let properties = yaml.map(properties).unwrap_or_default();
     let lines = Lines::new(text);
-    let walk = Walk::over(text, body, &lines);
+    let walk = Walk::over(text, &lines);
     // Frontmatter `tags` is a list of names or one string of them, split at commas and spaces.
     let listed = strings(properties.get("tags")).into_iter();
     let listed = listed.flat_map(|s| s.split(|c: char| c == ',' || c.is_whitespace()));
@@ -72,15 +72,31 @@ pub(crate) fn read(path: &RelPath, text: &str, settings: &Settings) -> (Note, Ve
     (note, layout)
 }
 
+/// How notes are read as Markdown. `render` reads them the same way, so that both find the
+/// same items, links and tags.
+const OPTIONS: Options = Options::ENABLE_WIKILINKS
+    .union(Options::ENABLE_TASKLISTS)
+    .union(Options::ENABLE_TABLES)
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_MATH);
+
+/// The Markdown events of a note's body (after its frontmatter), each with where it is in the
+/// whole text.
+pub(crate) fn events(text: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
+    let (_, body) = frontmatter(text);
+    let parser = Parser::new_ext(&text[body..], OPTIONS).into_offset_iter();
+    parser.map(move |(event, at)| (event, at.start + body..at.end + body))
+}
+
 /// Where each line starts, so that a byte offset gives its 0-based line. A line ends at `\n`;
 /// a `\r` before it is part of the ending.
-struct Lines<'t> {
+pub(crate) struct Lines<'t> {
     text: &'t str,
     starts: Vec<usize>,
 }
 
 impl<'t> Lines<'t> {
-    fn new(text: &'t str) -> Self {
+    pub(crate) fn new(text: &'t str) -> Self {
         let ends = text.match_indices('\n').map(|(i, _)| i + 1);
         Lines {
             text,
@@ -88,7 +104,7 @@ impl<'t> Lines<'t> {
         }
     }
 
-    fn of(&self, at: usize) -> u32 {
+    pub(crate) fn of(&self, at: usize) -> u32 {
         (self.starts.partition_point(|&start| start <= at) - 1) as u32
     }
 
@@ -231,7 +247,7 @@ enum Frame {
 }
 
 impl<'t> Walk<'t> {
-    fn over(src: &'t str, body: usize, lines: &'t Lines<'t>) -> Self {
+    fn over(src: &'t str, lines: &'t Lines<'t>) -> Self {
         let mut walk = Walk {
             src,
             lines,
@@ -244,13 +260,7 @@ impl<'t> Walk<'t> {
             comment: false,
             pending: None,
         };
-        let options = Options::ENABLE_WIKILINKS
-            | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_TABLES
-            | Options::ENABLE_STRIKETHROUGH
-            | Options::ENABLE_MATH;
-        for (event, at) in Parser::new_ext(&src[body..], options).into_offset_iter() {
-            let at = at.start + body..at.end + body;
+        for (event, at) in events(src) {
             if !matches!(event, Event::Text(_)) {
                 walk.flush();
             }
@@ -460,81 +470,101 @@ impl<'t> Walk<'t> {
         if self.comment {
             return None;
         }
-        let (form, dest, shown) = match link_type {
-            // In a table `|` is written `\|`, and pulldown-cmark leaves the `\` on the target.
-            LinkType::WikiLink { has_pothole } => (
-                LinkForm::Wiki,
-                dest.strip_suffix('\\').unwrap_or(dest),
-                has_pothole,
-            ),
-            LinkType::Autolink | LinkType::Email => return None,
-            _ if has_scheme(dest) => return None,
-            _ => (LinkForm::Markdown, dest, true),
-        };
-        let read = |part: &str| match form {
-            LinkForm::Wiki => part.to_string(),
-            LinkForm::Markdown => percent_decoded(part),
-        };
-        let (target, subpath) = dest
-            .split_once('#')
-            .map_or((dest, None), |(t, s)| (t, Some(s)));
-        let subpath = subpath.filter(|s| !s.is_empty()).map(read);
-        if target.is_empty() && subpath.is_none() {
-            return None;
-        }
+        let (link, shown) = as_link(link_type, dest, embed)?;
         self.links.push(Link {
-            target: read(target),
-            subpath,
-            display: None,
-            embed,
-            form,
             line: self.lines.of(at),
-            resolved: None,
+            ..link
         });
         shown.then_some(self.links.len() - 1)
     }
 
-    /// Searches the pending text for tags outside comments, and for the `%%` that open and
-    /// close them.
+    /// Reads the tags in the pending text.
     fn flush(&mut self) {
         let Some((at, owner)) = self.pending.take() else {
             return;
         };
-        let src = self.src;
-        let mut from = at.start;
-        for (i, _) in src[at.clone()].match_indices("%%") {
-            if !self.comment {
-                self.find_tags(from..at.start + i, owner);
+        for tag in tags(self.src, at, &mut self.comment) {
+            let name = self.src[tag.start + 1..tag.end].to_string();
+            if let Some(owner) = owner {
+                push_new(&mut self.found[owner].tags, name.clone());
             }
-            self.comment = !self.comment;
-            from = at.start + i + 2;
-        }
-        if !self.comment {
-            self.find_tags(from..at.end, owner);
+            self.tags.push(name);
         }
     }
+}
 
-    /// `#name`, not after a word character or a `\`, and not in a URL.
-    fn find_tags(&mut self, at: Range<usize>, owner: Option<usize>) {
-        let src = self.src;
-        let text = &src[at.clone()];
-        let urls: Vec<Range<usize>> = URL.find_iter(text).map(|m| m.range()).collect();
-        for (i, _) in text.match_indices('#') {
-            let before = src[..at.start + i].chars().next_back();
-            let joined = before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '\\');
-            if joined || urls.iter().any(|url| url.contains(&i)) {
-                continue;
-            }
-            let name = &text[i + 1..];
-            let name = &name[..name.find(|c: char| !is_tag_char(c)).unwrap_or(name.len())];
-            if is_tag(name) {
-                self.tags.push(name.to_string());
-                if let Some(owner) = owner {
-                    push_new(&mut self.found[owner].tags, name.to_string());
-                }
-            }
-        }
+/// A link or an image to `dest` as a `Link` (on line 0, unresolved, with no display yet), and
+/// whether the text inside it is its display. `None` when it leads out of the workspace or
+/// nowhere.
+pub(crate) fn as_link(link_type: LinkType, dest: &str, embed: bool) -> Option<(Link, bool)> {
+    let (form, dest, shown) = match link_type {
+        // In a table `|` is written `\|`, and pulldown-cmark leaves the `\` on the target.
+        LinkType::WikiLink { has_pothole } => (
+            LinkForm::Wiki,
+            dest.strip_suffix('\\').unwrap_or(dest),
+            has_pothole,
+        ),
+        LinkType::Autolink | LinkType::Email => return None,
+        _ if has_scheme(dest) => return None,
+        _ => (LinkForm::Markdown, dest, true),
+    };
+    let read = |part: &str| match form {
+        LinkForm::Wiki => part.to_string(),
+        LinkForm::Markdown => percent_decoded(part),
+    };
+    let (target, subpath) = dest
+        .split_once('#')
+        .map_or((dest, None), |(t, s)| (t, Some(s)));
+    let subpath = subpath.filter(|s| !s.is_empty()).map(read);
+    if target.is_empty() && subpath.is_none() {
+        return None;
     }
+    let link = Link {
+        target: read(target),
+        subpath,
+        display: None,
+        embed,
+        form,
+        line: 0,
+        resolved: None,
+    };
+    Some((link, shown))
+}
+
+/// Where the tags in `src[at]` are written, each `#name`, outside `%%` comments. `comment` says
+/// whether a comment is open where `at` starts, and is left saying whether one is where it
+/// ends.
+pub(crate) fn tags(src: &str, at: Range<usize>, comment: &mut bool) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut from = at.start;
+    for (i, _) in src[at.clone()].match_indices("%%") {
+        if !*comment {
+            found.extend(tags_in(src, from..at.start + i));
+        }
+        *comment = !*comment;
+        from = at.start + i + 2;
+    }
+    if !*comment {
+        found.extend(tags_in(src, from..at.end));
+    }
+    found
+}
+
+/// `#name`, not after a word character or a `\`, and not in a URL.
+fn tags_in(src: &str, at: Range<usize>) -> impl Iterator<Item = Range<usize>> {
+    let text = &src[at.clone()];
+    let urls: Vec<Range<usize>> = URL.find_iter(text).map(|m| m.range()).collect();
+    text.match_indices('#').filter_map(move |(i, _)| {
+        let before = src[..at.start + i].chars().next_back();
+        let joined = before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '\\');
+        if joined || urls.iter().any(|url| url.contains(&i)) {
+            return None;
+        }
+        let name = &text[i + 1..];
+        let name = &name[..name.find(|c: char| !is_tag_char(c)).unwrap_or(name.len())];
+        let start = at.start + i;
+        is_tag(name).then(|| start..start + 1 + name.len())
+    })
 }
 
 static URL: LazyLock<Regex> =

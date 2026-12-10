@@ -10,12 +10,15 @@ export const summary = () => invoke("summary");
 export const notes = (search) => invoke("notes", { search: search || null });
 export const search = (text) => invoke("search", { text });
 export const note = (path) => invoke("note", { path });
+export const render = (path) => invoke("render", { path });
+export const image = (path) => invoke("image", { path });
 export const query = (q) => invoke("query", { q });
 export const edit = (req) => invoke("edit", { req });
 export const create = (req) => invoke("create", { req });
 export const undo = (undo) => invoke("undo", { undo });
 export const openInObsidian = (path) => invoke("open_in_obsidian", { path });
 export const openInEditor = (path) => invoke("open_in_editor", { path });
+export const openUrl = (url) => invoke("open_url", { url });
 
 /** Calls `handler` whenever another program changes the workspace. */
 export const onChanged = (handler) => listen("workspace-changed", handler);

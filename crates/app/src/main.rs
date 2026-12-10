@@ -4,14 +4,16 @@
 mod editor;
 mod live;
 
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use live::{Live, Opened, folder_name};
 use lode_engine::{
     CreateRequest, EditError, EditRequest, EditResult, Hit, Item, Link, Note, Query, RelPath,
-    Summary, Undo, Workspace, search_key,
+    Rendered, Summary, Undo, Workspace, search_key,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
-use std::io::ErrorKind;
+use std::fs::File;
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -27,12 +29,15 @@ fn main() {
             notes,
             search,
             note,
+            render,
+            image,
             query,
             edit,
             create,
             undo,
             open_in_obsidian,
             open_in_editor,
+            open_url,
         ])
         .run(tauri::generate_context!())
         .expect("lode couldn't start");
@@ -105,6 +110,45 @@ async fn note(live: State<'_, Live>, path: RelPath) -> Result<Option<NotePage>, 
     live.with(|ws| note_page(ws, &path))
 }
 
+/// The note at `path` as a page to read; `None` when there's no note there, or not any more.
+#[tauri::command]
+async fn render(live: State<'_, Live>, path: RelPath) -> Result<Option<Rendered>, String> {
+    live.with(|ws| lode_engine::render::note(ws, &path))
+}
+
+/// The biggest image a page shows: each goes to the page whole, as a `data:` URL.
+const IMAGE_LIMIT: u64 = 16 << 20;
+
+/// An image in the workspace as a `data:` URL, for a page's `<img data-path>`.
+#[tauri::command]
+async fn image(live: State<'_, Live>, path: RelPath) -> Result<String, String> {
+    let mime = lode_engine::render::image_type(&path);
+    let mime = mime.ok_or_else(|| format!("{path} isn't an image."))?;
+    let file = live.with(|ws| {
+        let listed = ws.files().any(|f| *f == path);
+        listed.then(|| path.to_fs(ws.root()))
+    })?;
+    let file = file.ok_or_else(|| format!("There's no {path} in the workspace."))?;
+    let bytes = read_image(&file).map_err(|e| format!("Can't show {path}: {e}."))?;
+    let data = BASE64_STANDARD.encode(bytes);
+    Ok(format!("data:{mime};base64,{data}"))
+}
+
+/// The bytes of a plain file, not a symlink, of at most `IMAGE_LIMIT`.
+fn read_image(file: &Path) -> io::Result<Vec<u8>> {
+    if !std::fs::symlink_metadata(file)?.is_file() {
+        return Err(io::Error::other("it isn't a plain file"));
+    }
+    let mut bytes = Vec::new();
+    let mut limited = File::open(file)?.take(IMAGE_LIMIT + 1);
+    limited.read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > IMAGE_LIMIT {
+        let most = IMAGE_LIMIT >> 20;
+        return Err(io::Error::other(format!("it's over {most} MB")));
+    }
+    Ok(bytes)
+}
+
 #[tauri::command]
 async fn query(live: State<'_, Live>, q: Query) -> Result<Vec<Item>, String> {
     live.with(|ws| lode_engine::query::run(ws, &q))
@@ -139,6 +183,23 @@ async fn open_in_obsidian(
     app.opener()
         .open_url(obsidian_url(&vault, &path), None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+/// Opens a link out of the workspace in the browser or the mail app. A note can hold a link of
+/// any kind; only web and mail links are opened.
+#[tauri::command]
+async fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    if !web_or_mail(&url) {
+        return Err(format!("lode opens web and mail links only, not {url}"));
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+fn web_or_mail(url: &str) -> bool {
+    let scheme = url.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
+    matches!(scheme.as_deref(), Some("http" | "https" | "mailto"))
 }
 
 /// Opens the file with whatever the system opens that kind of file with, in a terminal when
@@ -257,5 +318,15 @@ mod tests {
             obsidian_url("My notes", &file),
             "obsidian://open?vault=My%20notes&file=Volcanoes%2FK%C4%ABlauea%20%26%20co.md"
         );
+    }
+
+    #[test]
+    fn a_note_opens_web_and_mail_links_only() {
+        for url in ["https://a.org", "HTTP://a.org", "mailto:me@a.org"] {
+            assert!(web_or_mail(url), "{url}");
+        }
+        for url in ["file:///etc", "obsidian://x", "javascript:x", "x"] {
+            assert!(!web_or_mail(url), "{url}");
+        }
     }
 }

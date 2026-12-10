@@ -9,6 +9,7 @@ publish = false
 tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
+base64 = "0.23"
 lode-engine.workspace = true
 percent-encoding = "2.3"
 serde.workspace = true
