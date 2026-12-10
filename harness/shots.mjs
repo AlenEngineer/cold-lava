@@ -28,6 +28,11 @@ for (let i = 0; i < 100; i++) {
     await sleep(100);
   }
 }
+if ((await fetch(`${ORIGIN}/harness/pid`).then((r) => r.json()).catch(() => null)) !== server.pid) {
+  console.log(`FAIL another server answers on port ${PORT}: run with PORT set to a free one`);
+  server.kill();
+  process.exit(1);
+}
 
 const browser = await chromium.launch({ executablePath: SHELL });
 const problems = [];

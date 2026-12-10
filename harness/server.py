@@ -160,6 +160,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/harness/calls":
             return self.answer(state["calls"])
+        if self.path == "/harness/pid":
+            return self.answer(os.getpid())
         return super().do_GET()
 
     def do_POST(self):
@@ -178,4 +180,6 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8775
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"server {os.getpid()} answers on port {port}", flush=True)
+    server.serve_forever()
