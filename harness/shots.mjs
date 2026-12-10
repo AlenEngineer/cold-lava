@@ -10,7 +10,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 if (!process.env.LODE_HARNESS_LOCKED) {
   const lock = `${process.env.HOME}/.cache/lode-harness.lock`;
   const env = { ...process.env, LODE_HARNESS_LOCKED: "1" };
-  const run = spawnSync("flock", [lock, process.execPath, ...process.argv.slice(1)], { stdio: "inherit", env });
+  const args = [process.execPath, ...process.argv.slice(1)];
+  let run = spawnSync("flock", ["-n", "-E", "75", lock, ...args], { stdio: "inherit", env });
+  if (run.status === 75) {
+    console.error(`Waiting for another harness run to finish (${lock}). Don't wrap this script in flock: it takes the lock itself.`);
+    run = spawnSync("flock", [lock, ...args], { stdio: "inherit", env });
+  }
   process.exit(run.status ?? 1);
 }
 
