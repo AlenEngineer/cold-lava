@@ -155,7 +155,7 @@ async function neighbour(item, by) {
 }
 
 /** Every loaded list that holds items. */
-const lists = () => [S.open, S.page?.note.items, S.found].filter(Boolean);
+const lists = () => [S.open, S.started, S.page?.note.items, S.found].filter(Boolean);
 const findItem = (id) =>
   lists()
     .flat()

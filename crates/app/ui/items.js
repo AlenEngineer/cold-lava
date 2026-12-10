@@ -29,7 +29,7 @@ export function addDays(iso, n) {
 }
 
 export const weekStart = (iso) => addDays(iso, -((dayOf(iso).getDay() + 6) % 7));
-const daysFrom = (a, b) => Math.round((dayOf(b) - dayOf(a)) / 864e5);
+export const daysFrom = (a, b) => Math.round((dayOf(b) - dayOf(a)) / 864e5);
 
 /** The day a field starts with, as the engine's date conditions read it. */
 const isoDate = (value) => (/^\d{4}-\d{2}-\d{2}/.test(value ?? "") ? value.slice(0, 10) : null);
@@ -60,7 +60,17 @@ export function dateOf(item) {
   return null;
 }
 
-/** The agenda's groups, in order: a dated task is in the first that holds its day. */
+/** The day a task is planned for, which the agenda and the Day view go by: `Item::day`, its scheduled date, else its due one. */
+export function planned(item) {
+  const iso = isoDate(item.day);
+  const [field, word] = DAYS[item.fields?.scheduled ? 1 : 0];
+  return iso && { iso, field, word };
+}
+
+/** A time of day as people read it: `09:00–10:15`. */
+export const slotText = (slot) => (slot.end ? `${slot.start}–${slot.end}` : slot.start);
+
+/** The agenda's groups, in order: a task with a planned day is in the first that holds it. */
 export const BUCKETS = [
   { key: "overdue", name: "Overdue", holds: (n) => n < 0, range: () => "oldest first" },
   { key: "today", name: "Today", holds: (n) => n === 0, range: (t) => shortDate(t) },
@@ -70,8 +80,8 @@ export const BUCKETS = [
 export const UNDATED = { key: "none", name: "No date", range: () => "" };
 
 export function bucketOf(item, now) {
-  const date = dateOf(item);
-  return date ? BUCKETS.find((b) => b.holds(daysFrom(now, date.iso))) : UNDATED;
+  const day = planned(item);
+  return day ? BUCKETS.find((b) => b.holds(daysFrom(now, day.iso))) : UNDATED;
 }
 
 /** The Tasks plugin's priorities: their icon and where they sort, none between medium and low. */
@@ -168,15 +178,18 @@ export function checkbox(item) {
   );
 }
 
-/** The date a row shows. In an agenda `group`, it says only what the group doesn't. */
+/**
+ * The date a row shows. In an agenda `group`, or the Day view's (`day`), it is the day the task is
+ * planned for and says only what the group doesn't.
+ */
 export function dateCell(item, group) {
-  const date = dateOf(item);
+  const date = group ? planned(item) : dateOf(item);
   if (!date) return h("span", { class: "date" });
   const now = today();
   const n = daysFrom(now, date.iso);
   const d = dayOf(date.iso);
   let label = n === 0 ? "Today" : n === 1 ? "Tomorrow" : shortDate(date.iso, now);
-  if (group === "today") label = "";
+  if (group === "today" || group === "day") label = "";
   else if (group === "week" && n > 1) label = `${WD[d.getDay()]} ${d.getDate()}`;
   const late = n < 0 && !item.done;
   const tip = `${date.word} ${date.iso}${late ? `, ${plural(-n, "day")} ago` : ""}`;
@@ -185,27 +198,43 @@ export function dateCell(item, group) {
 }
 
 /** Fields a row shows in its own place, or that say what its checkbox says. */
-const SHOWN = new Set(["due", "scheduled", "start", "priority", "recurrence", "repeat", "created"]);
+const SHOWN = new Set(["due", "scheduled", "start", "priority", "recurrence", "repeat", "created", "time"]);
 
-/**
- * A task as a row. `where`: show the note and section it is in (the agenda). `group`: the agenda
- * group it is in.
- */
-export function taskRow(item, { where, group } = {}) {
+/** What a row says besides the task's words: its status, what holds it back, when, how it repeats, its other fields. */
+function about(item, { where, group, unstarted }) {
   const status = statusOf(item.status);
   const sub = [];
+  const field = (title, glyph, ...text) => h("span", { class: "field", title }, icon(glyph, "sm"), text);
   if (status?.kind === "in-progress") sub.push(h("span", { class: "field", text: status.name }));
+  if (item.blocked) sub.push(h("span", { class: "field blocked", title: "Waits on a task that is still open (⛔)" }, icon("lock", "sm"), "Blocked"));
+  const start = isoDate(item.fields?.start);
+  if (unstarted && start) sub.push(field(`Starts ${start} (🛫)`, "start", `Starts ${shortDate(start)}`));
+  if (item.times?.length) sub.push(field("Time of day", "clock", item.times.map(slotText).join(", ")));
+  const due = group && isoDate(item.fields?.due);
+  if (due && due !== planned(item)?.iso) {
+    const late = due < today() && !item.done;
+    sub.push(h("span", { class: `field${late ? " late" : ""}`, title: `Due ${due}` }, h("span", { class: "k", text: "due" }), shortDate(due)));
+  }
   const repeats = recurrence(item);
-  if (repeats) sub.push(h("span", { class: "field", title: "Repeats" }, icon("repeat", "sm"), repeats));
+  if (repeats) sub.push(field("Repeats", "repeat", repeats));
   for (const [k, v] of Object.entries(item.fields ?? {})) {
     const dated = k === "done" || k === "cancelled";
     if (SHOWN.has(k) || (dated && where)) continue;
     sub.push(h("span", { class: "field" }, h("span", { class: "k", text: k }), dated ? mono(v) : v));
   }
-  const kinds = ["row", item.done && "done", !where && "bare", !where && item.parent && "child"];
+  return sub;
+}
+
+/**
+ * A task as a row. `where`: show the note and section it is in (the agenda). `group`: the agenda
+ * group it is in, or the Day view's (`day`). `unstarted`: it starts after today.
+ */
+export function taskRow(item, { where, group, unstarted } = {}) {
+  const sub = about(item, { where, group, unstarted });
+  const kinds = ["row", item.done && "done", item.blocked && "blocked", unstarted && "unstarted", !where && "bare", !where && item.parent && "child"];
   const row = h(
     "li",
-    { class: kinds.filter(Boolean).join(" "), data: { key: item.id, path: item.path } },
+    { class: kinds.filter(Boolean).join(" "), data: { key: item.id, item: item.id, path: item.path } },
     checkbox(item),
     h("div", { class: "body" }, h("div", { class: "text" }, rewriting(item) ?? itemText(item)), sub.length ? h("div", { class: "sub" }, sub) : null),
     where ? noteLink(item) : null,
@@ -215,6 +244,11 @@ export function taskRow(item, { where, group } = {}) {
   row.addEventListener("dblclick", () => openNote(item.path));
   row.addEventListener("contextmenu", (e) => menu(e, item));
   return row;
+}
+
+/** Reads the workspace's headings, for the rows that say which section of its note a task is in. */
+export async function readSections() {
+  S.sections = new Map((await api.query({ kind: "heading" })).map((heading) => [heading.id, heading.text]));
 }
 
 function noteLink(item) {

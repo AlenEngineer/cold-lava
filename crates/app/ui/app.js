@@ -20,6 +20,8 @@ const START = () => ({
   view: "agenda",
   back: null,
   sections: new Map(),
+  started: [],
+  showUnstarted: false,
   search: "",
   list: [],
   matches: [],
@@ -38,7 +40,7 @@ const START = () => ({
 
 /**
  * What the views draw: the open workspace (`Opened`, live.rs), its `Summary` and open tasks, read
- * on every refresh, and the rest, each view's own.
+ * on every refresh, and the rest, each view's own: the agenda's tasks that have `started`.
  */
 export const S = { ws: null, summary: null, open: [], ...START() };
 

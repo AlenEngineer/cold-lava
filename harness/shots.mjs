@@ -77,6 +77,7 @@ const file = (path) => readFileSync(`${EX}/${path}`, "utf8");
 
 const JOURNAL = "Journal/2026-12-08.md";
 const ASH = "Volcanoes/Eyjafjallajökull.md";
+const starts = (seen, wanted) => assert.ok(seen.length === wanted.length && seen.every((s, i) => s.startsWith(wanted[i])), `${JSON.stringify(seen)} doesn't start ${JSON.stringify(wanted)}`);
 
 /** Opens the journal note, which has tasks, links, tags, a table and an image, from the agenda. */
 async function openJournal(page) {
@@ -114,7 +115,7 @@ const SCENARIOS = {
       g.map(([name]) => name),
       ["Overdue", "Today", "Next 7 days", "Later", "No date"],
     );
-    assert.equal(await page.textContent('[data-count="agenda"]'), "8");
+    assert.equal(await page.textContent('[data-count="agenda"]'), "16", "4 overdue, 12 planned for today");
     await shot(page, "agenda", theme);
     await page.setViewportSize({ width: 900, height: 800 });
     await shot(page, "agenda-900", theme);
@@ -503,7 +504,7 @@ const SCENARIOS = {
     writeFileSync(path, `${file("Inbox/Loose thought.md")}\n- [ ] Call the observatory 📅 2026-12-09\n`);
     await page.evaluate(() => window.__harnessEmit("workspace-changed", [{ kind: "note-changed" }]));
     await page.waitForFunction(() => document.querySelector("#g-today")?.textContent.includes("Call the observatory"));
-    assert.equal(await page.textContent('[data-count="agenda"]'), "9");
+    assert.equal(await page.textContent('[data-count="agenda"]'), "17");
   },
 
   async undoInProgress(theme) {
@@ -769,6 +770,31 @@ const SCENARIOS = {
     await shot(page, "notes-640-note", theme);
     await keys(page, "Escape");
     assert.equal(await page.isVisible("#nrows"), true);
+  },
+
+  async agendaRules(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    const texts = (sel) => page.evaluate((sel) => [...document.querySelectorAll(sel)].map((t) => t.textContent), sel);
+    const today = await texts("#g-today .row .text");
+    assert.ok(today.some((t) => t.startsWith("Draft the claim application")), "planned for today by ⏳, though due on the 11th");
+    assert.match(await page.locator("#g-today .row", { hasText: "Draft the claim application" }).textContent(), /due\s*Fri 11 Dec/);
+    assert.match(today.at(-1), /^Test the camp stove/, "the blocked task comes after the others of its day");
+    assert.equal(await page.locator("#g-today .row.blocked .field.blocked").count(), 1);
+    assert.match(await page.locator("#g-week .row", { hasText: "Check the weather in Virginia City" }).textContent(), /due\s*Mon 14 Dec.*Sun 13/s);
+    const all = await texts(".agenda .row .text");
+    assert.ok(!all.some((t) => t.startsWith("Book the motel") || t.startsWith("Walk the old Ophir")), "tasks that start after today wait");
+    assert.equal(await page.textContent(".pill.quiet"), "2not started yet");
+    await shot(page, "agenda-rules", theme);
+    await page.click(".pill.quiet");
+    await page.waitForSelector(".agenda .row.unstarted");
+    const waiting = await texts(".agenda .row.unstarted .text");
+    starts(waiting.sort(), ["Book the motel in Virginia City", "Walk the old Ophir workings"]);
+    assert.match(await page.locator(".row.unstarted", { hasText: "Book the motel" }).textContent(), /Starts Sat 12 Dec/);
+    await page.locator("#g-week").scrollIntoViewIfNeeded();
+    await shot(page, "agenda-unstarted", theme);
+    await page.click(".pill.quiet");
+    await page.waitForFunction(() => !document.querySelector(".agenda .row.unstarted"));
   },
 };
 
