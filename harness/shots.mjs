@@ -1223,7 +1223,7 @@ const SCENARIOS = {
     assert.match(await dayPicked(page), /^Log the weather/);
     await keys(page, "Alt+ArrowDown");
     await toast(page, "Moved to 09:15");
-    assert.match(file(PLAN), /- \[ \] Log the weather 🔁 every day ⏳ 2026-12-09 \[time:: 09:15, 21:00\]\n/);
+    assert.match(file(PLAN), /- \[ \] Log the weather \[time:: 09:15, 21:00\] 🔁 every day ⏳ 2026-12-09\n/);
     await page.waitForFunction(() => document.querySelector(".dayview .block.selected .when .mono")?.textContent === "09:15");
     await shot(page, "day-moved", theme);
     await keys(page, "u");
@@ -1233,7 +1233,7 @@ const SCENARIOS = {
 
     await keys(page, "k", "Alt+ArrowUp");
     await toast(page, "Moved to 07:45");
-    assert.match(file(PLAN), /- \[ \] Call the assay office about the sample fees ⏳ 2026-12-09 \[time:: 07:45\]\n/);
+    assert.match(file(PLAN), /- \[ \] Call the assay office about the sample fees \[time:: 07:45\] ⏳ 2026-12-09\n/);
     await keys(page, "u");
     await toast(page, "Put back");
     assert.equal(file(PLAN), before);
@@ -1369,7 +1369,7 @@ const SCENARIOS = {
     await shot(page, "day-dragging", theme);
     await page.mouse.up();
     await toast(page, "Moved to 11:30–13:00");
-    assert.match(file(PLAN), /- \[ \] Sort the sample bags ⏳ 2026-12-09 \[time:: 11:30-13:00\]\n/);
+    assert.match(file(PLAN), /- \[ \] Sort the sample bags \[time:: 11:30-13:00\] ⏳ 2026-12-09\n/);
     await page.waitForFunction(() => document.querySelector(".dayview .block.selected .when .mono")?.textContent === "11:30–13:00");
     await keys(page, "u");
     await toast(page, "Put back");
@@ -1384,7 +1384,7 @@ const SCENARIOS = {
     await page.locator(".dayview .block", { hasText: "Sort the sample bags" }).click();
     await keys(page, "x");
     await toast(page, "Ticked");
-    assert.match(file(PLAN), /- \[x\] Sort the sample bags ⏳ 2026-12-09 \[time:: 10:30-12:00\] ✅ 2026-12-09\n/);
+    assert.match(file(PLAN), /- \[x\] Sort the sample bags \[time:: 10:30-12:00\] ⏳ 2026-12-09 ✅ 2026-12-09\n/);
     await page.waitForFunction(() => document.querySelector(".dayview .block.selected")?.classList.contains("done"));
     await page.waitForFunction(() => document.querySelectorAll(".view-head .pill")[1]?.textContent === "1done");
     await shot(page, "day-ticked", theme);
@@ -1401,7 +1401,7 @@ const SCENARIOS = {
     await page.waitForSelector(".agenda .row");
     await pickRow(page, "Pack the gas masks");
     await keys(page, "Delete");
-    await toast(page, "Cancelled");
+    await toast(page, "Task cancelled");
     await page.waitForFunction(() => !document.querySelector(".agenda .row.selected")?.textContent.includes("Pack the gas masks"));
     await keys(page, "u");
     await toast(page, "Put back");
