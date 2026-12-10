@@ -1,6 +1,7 @@
 //! lode's desktop app: one window onto one workspace. Every read and write goes through the
 //! engine; the UI in `ui/` calls the commands below.
 
+mod editor;
 mod live;
 
 use live::{Live, Opened, folder_name};
@@ -125,7 +126,8 @@ async fn open_in_obsidian(
         .map_err(|e| e.to_string())
 }
 
-/// Opens the file with whatever the system opens that kind of file with.
+/// Opens the file with whatever the system opens that kind of file with, in a terminal when
+/// that app needs one.
 #[tauri::command]
 async fn open_in_editor(
     app: AppHandle,
@@ -133,6 +135,11 @@ async fn open_in_editor(
     path: RelPath,
 ) -> Result<(), String> {
     let file = live.with(|ws| path.to_fs(ws.root()))?;
+    if let Some(mut command) = editor::terminal_command(&file)? {
+        let mut child = command.spawn().map_err(|e| e.to_string())?;
+        std::thread::spawn(move || child.wait());
+        return Ok(());
+    }
     app.opener()
         .open_path(file.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
