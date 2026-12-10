@@ -247,6 +247,14 @@ impl<'t> Walk<'t> {
     }
 
     fn start(&mut self, tag: Tag, at: Range<usize>) {
+        // pulldown-cmark starts a list or a list item indented with a tab at the line break
+        // before it.
+        let at = match tag {
+            Tag::Item | Tag::List(_) if self.src[at.start..].starts_with('\n') => {
+                at.start + 1..at.end
+            }
+            _ => at,
+        };
         let frame = match tag {
             Tag::Heading { level, .. } => self.open(Some(level as u8), at.start),
             Tag::Item => self.open(None, at.start),
@@ -1013,7 +1021,8 @@ mod tests {
             "# Day\n- [ ] Plan the trip\n  with the kids\n  - [ ] Book seats\n\n## Later\n- Note\n",
         );
         let mut ids = Vec::new();
-        for text in [lf.to_string(), lf.replace('\n', "\r\n")] {
+        let tabbed = lf.replace("  - [ ] Book", "\t- [ ] Book");
+        for text in [lf.to_string(), lf.replace('\n', "\r\n"), tabbed] {
             let note = read(&text);
             assert_eq!(note.tags, ["trip"]);
             let [day, plan, book, later, item] = &note.items[..] else {
