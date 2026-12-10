@@ -776,7 +776,7 @@ pub struct Activity {
     pub days: Vec<DayActivity>,
     /// Every note in the workspace now, with what the log knows of it.
     pub notes: Vec<NoteActivity>,
-    /// The workspace is in a git repository, so `lode history --backfill` can read its past.
+    /// The workspace has git history, so `lode history --backfill` can read its past.
     pub git: bool,
 }
 

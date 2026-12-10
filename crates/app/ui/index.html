@@ -44,6 +44,8 @@
   <symbol id="i-prev" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></symbol>
   <symbol id="i-next" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="4" height="4" rx="1"/><rect x="10" y="4.5" width="4" height="4" rx="1"/><rect x="16.5" y="4.5" width="4" height="4" rx="1"/><rect x="3.5" y="11" width="4" height="4" rx="1"/><rect x="10" y="11" width="4" height="4" rx="1"/><rect x="3.5" y="17.5" width="4" height="4" rx="1"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.5"/><circle cx="17.5" cy="5.5" r="2"/><circle cx="12" cy="13.5" r="3"/><circle cx="5.5" cy="19" r="2"/><circle cx="18.5" cy="18" r="2.5"/><path d="M8 8.5l2 3M15.8 7l-2.4 4M10 15.8l-3 2M14.8 15l1.8 1.5"/></symbol>
   <symbol id="i-start" viewBox="0 0 24 24"><path d="M4 12h11M11 7.5l4.5 4.5-4.5 4.5M19.5 5v14"/></symbol>
 </svg>
 
@@ -73,6 +75,14 @@
       <button type="button" data-view="query" title="Query (g q)">
         <svg class="icon"><use href="#i-query"/></svg><span class="label">Query</span>
         <span class="count"></span><span class="keys"><kbd>g</kbd><kbd>q</kbd></span>
+      </button>
+      <button type="button" data-view="history" title="History (g h)">
+        <svg class="icon"><use href="#i-history"/></svg><span class="label">History</span>
+        <span class="count"></span><span class="keys"><kbd>g</kbd><kbd>h</kbd></span>
+      </button>
+      <button type="button" data-view="map" title="Map (g m)">
+        <svg class="icon"><use href="#i-map"/></svg><span class="label">Map</span>
+        <span class="count"></span><span class="keys"><kbd>g</kbd><kbd>m</kbd></span>
       </button>
     </nav>
     <div class="side-foot">
@@ -123,6 +133,8 @@
           <dt><kbd>g</kbd><kbd>d</kbd></dt><dd>Day</dd>
           <dt><kbd>g</kbd><kbd>n</kbd></dt><dd>Notes</dd>
           <dt><kbd>g</kbd><kbd>q</kbd></dt><dd>Query</dd>
+          <dt><kbd>g</kbd><kbd>h</kbd></dt><dd>History</dd>
+          <dt><kbd>g</kbd><kbd>m</kbd></dt><dd>Map</dd>
           <dt><kbd>/</kbd></dt><dd>Search notes, or the query's text</dd>
           <dt><kbd>?</kbd></dt><dd>This list</dd>
           <dt><kbd>Esc</kbd></dt><dd>Close, leave a field, go back</dd>
@@ -142,6 +154,12 @@
           <dt><kbd>t</kbd></dt><dd>Back to today</dd>
           <dt><kbd>Alt</kbd><kbd>↑</kbd><kbd>↓</kbd></dt><dd>A task's time 15 minutes earlier, later; here they never move it in its note</dd>
         </dl>
+        <h4>History and Map</h4>
+        <dl>
+          <dt><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Another day; on the map, the next note that way</dd>
+          <dt><kbd>b</kbd></dt><dd>Read the git history, when offered</dd>
+          <dt><kbd>+</kbd><kbd>-</kbd><kbd>0</kbd></dt><dd>Zoom the map in, out, to every note</dd>
+        </dl>
       </div>
       <div>
         <h4>Tasks</h4>
@@ -153,7 +171,7 @@
 </div>
 
 <div class="gpending" id="gpending" hidden>
-  <span><kbd>a</kbd> Agenda</span><span><kbd>d</kbd> Day</span><span><kbd>n</kbd> Notes</span><span><kbd>q</kbd> Query</span>
+  <span><kbd>a</kbd> Agenda</span><span><kbd>d</kbd> Day</span><span><kbd>n</kbd> Notes</span><span><kbd>q</kbd> Query</span><span><kbd>h</kbd> History</span><span><kbd>m</kbd> Map</span>
 </div>
 
 </body>

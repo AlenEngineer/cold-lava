@@ -66,6 +66,18 @@ def open_workspace(path):
     return {"root": str(p), "name": p.name, "settings": settings, "unwatched": None}
 
 
+def history():
+    return lode("history", root())
+
+
+def opened(path):
+    return lode("history", root(), "--opened", path)
+
+
+def history_backfill():
+    return lode("history", root(), "--backfill")
+
+
 def notes(search=None):
     words = fold(search or "").split()
     open_by_path = Counter(i["path"] for i in lode("query", root(), json.dumps({"kind": "task", "done": False})))
@@ -145,6 +157,9 @@ COMMANDS = {
     "open_in_obsidian": lambda path: None,
     "open_in_editor": lambda path: None,
     "open_url": open_url,
+    "history": history,
+    "opened": opened,
+    "history_backfill": history_backfill,
 }
 
 

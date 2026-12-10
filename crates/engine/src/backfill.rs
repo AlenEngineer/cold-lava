@@ -194,12 +194,10 @@ fn output(command: &mut Command) -> io::Result<Option<Vec<u8>>> {
     Ok(out.status.success().then_some(out.stdout))
 }
 
-/// Whether `root` is in a git repository that `run` can read.
+/// Whether `run` has commits to read: `root` is in a git repository whose history touches it.
 pub fn in_repo(root: &Path) -> bool {
-    matches!(
-        output(git(root).args(["rev-parse", "--show-toplevel"])),
-        Ok(Some(_))
-    )
+    let last = output(git(root).args(["log", "-1", "--format=%H", "--", "."]));
+    matches!(last, Ok(Some(sha)) if !sha.is_empty())
 }
 
 /// The root's path in its repository, `""` at the top or `Folder/` below it.
