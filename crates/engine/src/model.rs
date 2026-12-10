@@ -686,6 +686,105 @@ pub enum Event {
     Rescanned,
 }
 
+/// A note's identity through its life, kept by the history log, never written into the note. It
+/// follows the note across renames and edits; a note seen for the first time gets a new one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct NoteKey(pub String);
+
+/// One thing that happened to a note: one JSON line of `.lode/history/<machine>.jsonl`, or of
+/// `.lode/history/git.jsonl` for what the git history says. Each machine appends only to its own
+/// file, so syncing the vault never merges two writers into one file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Moment {
+    /// RFC 3339 with the offset where it happened.
+    pub at: String,
+    pub note: NoteKey,
+    pub source: Source,
+    #[serde(flatten)]
+    pub what: Happened,
+}
+
+/// How lode learned of a moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Source {
+    /// lode saw it happen: its watcher, an edit, or the app opening the note.
+    Live,
+    /// A scan found the file newer than anything logged: it changed while lode wasn't running,
+    /// at its modified time.
+    Scan,
+    /// A commit in the workspace's git history, at the commit's time.
+    Git,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "kebab-case")]
+pub enum Happened {
+    Created {
+        path: RelPath,
+    },
+    Changed {
+        path: RelPath,
+    },
+    Renamed {
+        from: RelPath,
+        to: RelPath,
+    },
+    Removed {
+        path: RelPath,
+    },
+    /// Opened in lode. Opening it in another editor leaves no trace.
+    Opened {
+        path: RelPath,
+    },
+    /// A task was ticked done, or written new, in this note.
+    TaskDone {
+        path: RelPath,
+        text: String,
+    },
+    TaskAdded {
+        path: RelPath,
+        text: String,
+    },
+}
+
+/// What `lode history` answers: the workspace's history read back, for an activity calendar and
+/// for notes nobody has touched in a while.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Activity {
+    /// Every day with something in it, oldest first. Counts are of distinct notes or tasks, so the
+    /// same change seen by two sources (a live edit and a commit) counts once.
+    pub days: Vec<DayActivity>,
+    /// Every note in the workspace now, with what the log knows of it.
+    pub notes: Vec<NoteActivity>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayActivity {
+    /// YYYY-MM-DD, local.
+    pub date: String,
+    pub created: u32,
+    pub changed: u32,
+    pub opened: u32,
+    pub tasks_done: u32,
+    pub tasks_added: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteActivity {
+    pub key: NoteKey,
+    pub path: RelPath,
+    /// RFC 3339: first seen, last changed, last opened in lode. A note with no history yet
+    /// has its file's modified time as both `first` and `changed`.
+    pub first: String,
+    pub changed: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opened: Option<String>,
+    /// Distinct days it changed on.
+    pub days_changed: u32,
+}
+
 /// Lowercase with accents and ʻokina taken out. Every user-facing search folds both sides with it.
 pub fn search_key(s: &str) -> String {
     use std::fmt::Write;
