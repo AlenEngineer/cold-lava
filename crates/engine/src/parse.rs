@@ -8,7 +8,7 @@ use crate::fields;
 use crate::model::{Item, ItemId, ItemKind, Link, LinkForm, Note, RelPath, Rev, Settings, Slot};
 use crate::render::image_type;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
-use regex::{Captures, Regex};
+use regex::Regex;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -798,7 +798,12 @@ impl Parts {
             block_id = Some(id[1].to_string());
             kept.push(to..mask.len());
         }
-        let fields = fields(&written, &mask, from..to, &mut kept);
+        // The Tasks plugin reads a task's first line, and only after a space as a block id.
+        let mut tail = words.lines.first().map_or(mask.len(), |line| line.len());
+        if mask[to..].starts_with(' ') {
+            tail = tail.min(to);
+        }
+        let fields = fields(&written, &mask, from..to, tail.max(from), &mut kept);
         kept.sort_by_key(|k| k.start);
         let mut cuts = kept.clone();
         if from > 0 {
@@ -880,26 +885,84 @@ struct Field {
     value: String,
 }
 
-/// The Dataview and Tasks emoji fields in `range` of the words, each cut from the text. Of
-/// two with one name, the first written counts.
+/// Each of `fields::TRAILING` with its pattern, which matches only at the end of the text.
+static TRAILING: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
+    let date = "([0-9]{4}-[0-9]{2}-[0-9]{2})";
+    let pattern = |name: &str| match name {
+        "#" => r#"(?:^|\s)#[^ !@#$%^&*(),.?":{}|<>]+$"#.to_string(),
+        "priority" => {
+            let emoji = fields::PRIORITIES.iter().map(|(_, emoji)| *emoji);
+            format!(r"({})\x{{FE0F}}?$", fields::any(emoji))
+        }
+        "recurrence" => format!(
+            r"{}\x{{FE0F}}? *([a-zA-Z0-9, !]+)$",
+            regex::escape(fields::RECURRENCE)
+        ),
+        _ => match fields::IDS.iter().find(|(n, ..)| *n == name) {
+            Some((_, emoji, value)) => format!(r"{}\x{{FE0F}}? *({value})$", regex::escape(emoji)),
+            None => {
+                let (_, emoji) = fields::DATES
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .expect("a date");
+                format!(
+                    r"(?:{})\x{{FE0F}}? *{date}$",
+                    fields::any(emoji.iter().copied())
+                )
+            }
+        },
+    };
+    (fields::TRAILING.iter())
+        .map(|&name| {
+            (
+                name,
+                Regex::new(&pattern(name)).expect("a trailing field's pattern"),
+            )
+        })
+        .collect()
+});
+
+/// The Dataview fields in `range` of the words and the Tasks emoji fields ending its first
+/// `tail` bytes, each cut from the text. The emoji count only where the Tasks plugin reads them:
+/// it takes fields and steps over tags from the end of the line, trying each kind in turn, until
+/// a pass takes nothing. Of two with one name, the first written counts.
 fn fields(
     written: &str,
     mask: &str,
     range: Range<usize>,
+    tail: usize,
     cuts: &mut Vec<Range<usize>>,
 ) -> BTreeMap<String, String> {
     let mut found = dataview(written, mask, range.clone());
-    for c in EMOJI.captures_iter(&mask[range.clone()]) {
-        let Some(whole) = c.get(0) else { continue };
-        let at = range.start + whole.start()..range.start + whole.end();
-        if found
-            .iter()
-            .any(|f| f.at.start < at.end && at.start < f.at.end)
-        {
-            continue;
+    let mut end = tail;
+    // The Tasks plugin gives up after 21 passes.
+    for _ in 0..21 {
+        let mut matched = false;
+        for (name, pattern) in TRAILING.iter() {
+            let head = mask[range.start..end].trim_end();
+            let Some(c) = pattern.captures(head) else {
+                continue;
+            };
+            let whole = c.get(0).expect("a match");
+            end = range.start + whole.start();
+            matched = true;
+            let value = c.get(1).map_or("", |v| v.as_str().trim());
+            let value = match *name {
+                "#" => continue,
+                "priority" => (fields::PRIORITIES.iter())
+                    .find(|(_, emoji)| *emoji == value)
+                    .map_or("", |(value, _)| value),
+                _ => value,
+            };
+            found.push(Field {
+                at: range.start + whole.start()..range.start + whole.end(),
+                name: name.to_string(),
+                value: value.to_string(),
+            });
         }
-        let (name, value) = emoji(&c);
-        found.push(Field { at, name, value });
+        if !matched {
+            break;
+        }
     }
     found.sort_by_key(|f| f.at.start);
     let mut fields = BTreeMap::new();
@@ -908,28 +971,6 @@ fn fields(
         fields.entry(f.name).or_insert(f.value);
     }
     fields
-}
-
-fn emoji(c: &Captures) -> (String, String) {
-    if let (Some(glyph), Some(date)) = (c.name("dated"), c.name("date")) {
-        let glyph = glyph.as_str();
-        let name = fields::DATES
-            .iter()
-            .find(|(_, emoji)| emoji.contains(&glyph));
-        let name = name.map_or("", |(name, _)| name);
-        (name.to_string(), date.as_str().to_string())
-    } else if let Some(every) = c.name("every") {
-        ("recurrence".to_string(), every.as_str().to_string())
-    } else if let Some((name, value)) = (fields::IDS.iter().enumerate())
-        .find_map(|(n, (name, ..))| Some((name, c.name(&format!("id{n}"))?)))
-    {
-        (name.to_string(), value.as_str().to_string())
-    } else {
-        let glyph = c.name("priority").map_or("", |m| m.as_str());
-        let value = fields::PRIORITIES.iter().find(|(_, emoji)| *emoji == glyph);
-        let value = value.map_or("", |(value, _)| value);
-        ("priority".to_string(), value.to_string())
-    }
 }
 
 /// `[name:: value]` and `(name:: value)` in `range`, found in the mask so that brackets in
@@ -1075,6 +1116,31 @@ mod tests {
             [
                 (ItemKind::Task, Some(' '), "Counts #task"),
                 (ItemKind::ListItem, None, "Doesn't")
+            ]
+        );
+    }
+
+    #[test]
+    fn tasks_emoji_count_only_where_the_tasks_plugin_reads_them() {
+        let note = read(concat!(
+            "- [ ] Pay 📅 2025-12-01 early ⏫\n",
+            "- [ ] Water 📅 2026-01-02 #home 🏁 delete\n",
+            "- [ ] Tabbed 📅\t2026-01-02 #home\n",
+            "- [ ] Before a tabbed block id 📅 2026-01-02\t^ref\n",
+        ));
+        let read: Vec<_> = (note.items.iter())
+            .map(|i| (i.text.as_str(), i.fields.clone()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("Pay 📅 2025-12-01 early", fields(&[("priority", "high")])),
+                (
+                    "Water #home",
+                    fields(&[("due", "2026-01-02"), ("onCompletion", "delete")])
+                ),
+                ("Tabbed 📅 2026-01-02 #home", fields(&[])),
+                ("Before a tabbed block id 📅 2026-01-02", fields(&[])),
             ]
         );
     }

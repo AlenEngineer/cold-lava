@@ -100,3 +100,6 @@ the end of a line. lode follows the Tasks plugin's rules: `every 3 days`, `every
 `every January on the 15th`, `every year`, each with or without `when done`.
 `lode repeat "every month on the 1st" --times 09:00` prints the next days a rule lands on, or
 why lode can't follow it.
+
+`tools/tasks-oracle` checks this against the Tasks plugin's own code: it reads thousands of task
+lines and repeat rules with both and lists where they differ.
