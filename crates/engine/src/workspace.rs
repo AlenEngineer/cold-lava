@@ -148,24 +148,40 @@ impl Workspace {
         if key.is_empty() {
             return hits;
         }
-        for path in self.notes.keys() {
-            let Found::Note(body) = found(&self.root, path) else {
-                continue;
-            };
-            for (n, line) in body.lines().enumerate() {
-                if search_key(line).contains(&key) {
-                    hits.push(Hit {
-                        path: path.clone(),
-                        line: n as u32,
-                        text: line.trim().chars().take(200).collect(),
-                    });
-                    if hits.len() == 200 {
-                        return hits;
-                    }
+        let paths: Vec<&RelPath> = self.notes.keys().collect();
+        // Some notes at a time, on several threads, so that a common word stops early.
+        for some in paths.chunks(1024) {
+            for hit in par_map(some, |path| self.hits(path, &key))
+                .into_iter()
+                .flatten()
+            {
+                hits.push(hit);
+                if hits.len() == 200 {
+                    return hits;
                 }
             }
         }
         hits
+    }
+
+    /// The lines of the note at `path` that hold `key`, folded.
+    fn hits(&self, path: &RelPath, key: &str) -> Vec<Hit> {
+        let Found::Note(body) = found(&self.root, path) else {
+            return Vec::new();
+        };
+        // `search_key` folds each character alone, so a line holds `key` only if the note does.
+        if !search_key(&body).contains(key) {
+            return Vec::new();
+        }
+        let lines = body.lines().enumerate();
+        let lines = lines.filter(|(_, line)| search_key(line).contains(key));
+        lines
+            .map(|(n, line)| Hit {
+                path: path.clone(),
+                line: n as u32,
+                text: line.trim().chars().take(200).collect(),
+            })
+            .collect()
     }
 
     /// Reads one file again from disk (added, changed or gone) and says what happened, or

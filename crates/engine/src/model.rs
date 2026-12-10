@@ -813,7 +813,6 @@ pub struct NoteActivity {
 
 /// Lowercase with accents and ʻokina taken out. Every user-facing search folds both sides with it.
 pub fn search_key(s: &str) -> String {
-    use std::fmt::Write;
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         let base = match c {
@@ -827,7 +826,7 @@ pub fn search_key(s: &str) -> String {
             'ʻ' | '\u{0301}' | '\u{0300}' | '\u{0304}' => continue,
             c => c,
         };
-        let _ = write!(out, "{}", base.to_lowercase());
+        out.extend(base.to_lowercase());
     }
     out
 }
