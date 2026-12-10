@@ -1,47 +1,18 @@
-//! The workspace engine: what cold-lava knows about a workspace, with no user interface. See "Engine
-//! and frontend" in docs/engine.md.
+//! The lode engine: a workspace of Markdown notes read as data.
+//!
+//! Every client (the CLI, the app, any script) goes through these functions and the types in
+//! `model`. Nothing else writes to a workspace.
 
-pub mod act;
-pub mod alphabet;
-pub mod bind;
-pub mod bounded;
-pub mod configured;
-pub mod core;
-pub mod cst;
-pub mod daily;
 pub mod edit;
 pub mod fields;
-pub mod files;
-pub mod frontmatter;
-pub mod gateway;
-pub mod identity;
-pub mod index;
-pub mod items;
-pub mod json_canvas;
-pub mod links;
-pub mod markdown;
-pub mod matcher;
-pub mod merge;
-pub mod origin;
-pub mod owner;
-pub mod paths;
-pub mod problem;
-pub mod read;
-pub mod recipe;
-pub mod rel_path;
-pub mod rename;
-pub mod resolver;
-pub mod search;
-pub mod serde_words;
-pub mod shapes;
-pub mod shows;
-pub mod sources;
-pub mod style;
-pub mod tasks;
-pub mod tasks_settings;
-pub mod templates;
-pub mod tidy;
-pub mod trash;
-pub mod types;
+pub mod model;
+pub mod parse;
+pub mod query;
+pub mod resolve;
+pub mod settings;
+pub mod watch;
 pub mod workspace;
 pub mod write;
+
+pub use model::*;
+pub use workspace::Workspace;

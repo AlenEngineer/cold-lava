@@ -1,0 +1,246 @@
+//! lode's desktop app: one window onto one workspace. Every read and write goes through the
+//! engine; the UI in `ui/` calls the commands below.
+
+mod editor;
+mod live;
+
+use live::{Live, Opened, folder_name};
+use lode_engine::{
+    EditError, EditRequest, EditResult, Hit, Item, Link, Note, Query, RelPath, Summary, Workspace,
+    search_key,
+};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use serde::Serialize;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_opener::OpenerExt;
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .manage(Live::default())
+        .invoke_handler(tauri::generate_handler![
+            startup,
+            open_workspace,
+            summary,
+            notes,
+            search,
+            note,
+            query,
+            edit,
+            open_in_obsidian,
+            open_in_editor,
+        ])
+        .run(tauri::generate_context!())
+        .expect("lode couldn't start");
+}
+
+/// The folder to open first: the one named on the command line, else the last one opened.
+#[tauri::command]
+async fn startup(app: AppHandle) -> Option<String> {
+    let named = std::env::args_os()
+        .nth(1)
+        .and_then(|arg| arg.into_string().ok());
+    named.or_else(|| last_opened(&app))
+}
+
+#[tauri::command]
+async fn open_workspace(
+    app: AppHandle,
+    live: State<'_, Live>,
+    path: String,
+) -> Result<Opened, String> {
+    let root = folder(&app, &path)?;
+    let opened = live.open(&app, &root)?;
+    remember(&app, &root);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_title(&format!("{} – lode", opened.name));
+    }
+    Ok(opened)
+}
+
+#[tauri::command]
+async fn summary(live: State<'_, Live>) -> Result<Summary, String> {
+    live.with(|ws| ws.summary())
+}
+
+/// One line of the notes list.
+#[derive(Serialize)]
+struct NoteRow {
+    path: RelPath,
+    title: String,
+    folder: Option<String>,
+    tags: Vec<String>,
+    /// Tasks not done yet.
+    open: usize,
+}
+
+/// Every note, or those whose path, aliases and tags hold each word of `search`, folded.
+#[tauri::command]
+async fn notes(live: State<'_, Live>, search: Option<String>) -> Result<Vec<NoteRow>, String> {
+    let words = search_key(search.as_deref().unwrap_or_default());
+    let words: Vec<&str> = words.split_whitespace().collect();
+    live.with(|ws| note_rows(ws, &words))
+}
+
+/// The lines of every note that hold `text`, folded.
+#[tauri::command]
+async fn search(live: State<'_, Live>, text: String) -> Result<Vec<Hit>, String> {
+    live.with(|ws| ws.search(&text))
+}
+
+#[derive(Serialize)]
+struct NotePage {
+    note: Note,
+    /// The note each link to this one is in, and the link.
+    backlinks: Vec<(RelPath, Link)>,
+}
+
+/// `None` when there's no note at `path`, or not any more.
+#[tauri::command]
+async fn note(live: State<'_, Live>, path: RelPath) -> Result<Option<NotePage>, String> {
+    live.with(|ws| note_page(ws, &path))
+}
+
+#[tauri::command]
+async fn query(live: State<'_, Live>, q: Query) -> Result<Vec<Item>, String> {
+    live.with(|ws| lode_engine::query::run(ws, &q))
+}
+
+#[tauri::command]
+async fn edit(live: State<'_, Live>, req: EditRequest) -> Result<EditResult, EditError> {
+    live.with(|ws| lode_engine::edit::apply(ws, &req))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+#[tauri::command]
+async fn open_in_obsidian(
+    app: AppHandle,
+    live: State<'_, Live>,
+    path: RelPath,
+) -> Result<(), String> {
+    let vault = live.with(|ws| folder_name(ws.root()))?;
+    app.opener()
+        .open_url(obsidian_url(&vault, &path), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+/// Opens the file with whatever the system opens that kind of file with, in a terminal when
+/// that app needs one.
+#[tauri::command]
+async fn open_in_editor(
+    app: AppHandle,
+    live: State<'_, Live>,
+    path: RelPath,
+) -> Result<(), String> {
+    let file = live.with(|ws| path.to_fs(ws.root()))?;
+    if let Some(mut command) = editor::terminal_command(&file)? {
+        let mut child = command.spawn().map_err(|e| e.to_string())?;
+        std::thread::spawn(move || child.wait());
+        return Ok(());
+    }
+    app.opener()
+        .open_path(file.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+fn note_rows(ws: &Workspace, words: &[&str]) -> Vec<NoteRow> {
+    ws.notes()
+        .filter(|note| {
+            let (aliases, tags) = (note.aliases.join("\n"), note.tags.join("\n"));
+            let key = search_key(&format!("{}\n{aliases}\n{tags}", note.path));
+            words.iter().all(|word| key.contains(word))
+        })
+        .map(|note| NoteRow {
+            path: note.path.clone(),
+            title: note.title.clone(),
+            folder: note.path.parent().map(str::to_owned),
+            tags: note.tags.clone(),
+            open: note
+                .items
+                .iter()
+                .filter(|item| item.done == Some(false))
+                .count(),
+        })
+        .collect()
+}
+
+fn note_page(ws: &Workspace, path: &RelPath) -> Option<NotePage> {
+    let note = ws.note(path)?.clone();
+    Some(NotePage {
+        note,
+        backlinks: ws.backlinks(path),
+    })
+}
+
+/// RFC 3986's unreserved characters stay; everything else is percent-encoded.
+const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+fn obsidian_url(vault: &str, file: &RelPath) -> String {
+    let vault = utf8_percent_encode(vault, COMPONENT);
+    let file = utf8_percent_encode(file.as_str(), COMPONENT);
+    format!("obsidian://open?vault={vault}&file={file}")
+}
+
+/// The folder a person named, absolute: `~` is their home, a relative path is from where the
+/// app started.
+fn folder(app: &AppHandle, typed: &str) -> Result<PathBuf, String> {
+    let typed = typed.trim();
+    let path = match typed.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            let home = app.path().home_dir().map_err(|e| e.to_string())?;
+            home.join(rest.trim_start_matches('/'))
+        }
+        _ => PathBuf::from(typed),
+    };
+    let path = std::fs::canonicalize(path).map_err(|e| match e.kind() {
+        ErrorKind::NotFound => format!("There's no folder at {typed}."),
+        _ => format!("Can't open {typed}: {e}."),
+    })?;
+    if path.is_dir() {
+        Ok(path)
+    } else {
+        Err(format!(
+            "{typed} is a file. Pick the folder your notes are in."
+        ))
+    }
+}
+
+fn last_opened_file(app: &AppHandle) -> Option<PathBuf> {
+    Some(app.path().app_config_dir().ok()?.join("last-workspace"))
+}
+
+fn last_opened(app: &AppHandle) -> Option<String> {
+    let path = std::fs::read_to_string(last_opened_file(app)?).ok()?;
+    (!path.is_empty()).then_some(path)
+}
+
+/// The app's own settings file, not a workspace file, so a plain write is right here.
+fn remember(app: &AppHandle, root: &Path) {
+    let Some(file) = last_opened_file(app) else {
+        return;
+    };
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(file, root.to_string_lossy().as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn obsidian_opens_the_note_in_the_vault_named_after_the_folder() {
+        let file = RelPath::new("Volcanoes/Kīlauea & co.md").unwrap();
+        assert_eq!(
+            obsidian_url("My notes", &file),
+            "obsidian://open?vault=My%20notes&file=Volcanoes%2FK%C4%ABlauea%20%26%20co.md"
+        );
+    }
+}

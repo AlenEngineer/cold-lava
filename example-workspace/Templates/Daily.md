@@ -7,5 +7,3 @@ tags: [journal]
 - [ ] 
 
 ## Notes
-
-Back to [[Start Here]].

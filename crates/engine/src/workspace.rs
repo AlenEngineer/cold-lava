@@ -1,701 +1,476 @@
-//! Scans a workspace (an Obsidian vault or any folder of notes): finds notes and extracts their
-//! links and tags.
+//! A workspace in memory: every note parsed, links resolved, backlinks known.
 
-use crate::configured::Configured;
-use crate::items::{self, Item};
-use crate::owner::markdown;
-use anyhow::{Context, Result};
-use std::borrow::Cow;
-use std::collections::HashMap;
+use crate::model::{
+    Event, Hit, ItemKind, Link, Note, RelPath, Settings, Summary, TagCount, search_key,
+};
+use crate::resolve::Resolver;
+use crate::watch::News;
+use crate::{parse, settings};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
 use walkdir::WalkDir;
 
-/// Text normalised for searching: lowercase, without accents or Hawaiian ʻokina,
-/// so "kil" finds "Kīlauea" and "cafe" finds "Café".
-pub fn search_key(s: &str) -> String {
-    use unicode_normalization::UnicodeNormalization;
-    s.nfd()
-        .filter(|c| {
-            !unicode_normalization::char::is_combining_mark(*c) && !matches!(c, 'ʻ' | 'ʼ' | '‘')
-        })
-        .collect::<String>()
-        .to_lowercase()
-}
-
-pub struct Note {
-    /// Path relative to the workspace root, without `.md`, using `/` separators.
-    pub rel: String,
-    /// File stem, shown as the node label.
-    pub name: String,
-    pub path: PathBuf,
-    /// Raw link targets (already stripped of `#heading`, `|alias`, `.md`).
-    pub links: Vec<String>,
-    /// The same links with where they are: for backlinks.
-    pub refs: Vec<Ref>,
-    pub tags: Vec<String>,
-    /// Frontmatter `aliases:` (other names the quick switcher finds the note by).
-    pub aliases: Vec<String>,
-    /// The note's full text, for full-text search.
-    pub text: String,
-    /// How its links are written, counted as they are read.
-    pub links_written: crate::style::Links,
-    /// How it is written, for the workspace's style: counted the first time it is asked for
-    /// (`Workspace::style`), so a scan that writes nothing doesn't pay for it.
-    pub style: OnceLock<crate::style::Counts>,
-    /// Its items, read on first use (`Workspace::items`). A refreshed note is a new `Note`.
-    pub items: OnceLock<Vec<Item>>,
-}
-
-/// One link in a note, or in a file another owner reads.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Ref {
-    pub target: String,
-    /// 1-based line number: in the note, or in an owner's Markdown piece.
-    pub line: usize,
-    /// The line it's on, trimmed (for showing backlinks in context).
-    pub context: String,
-}
-
-/// A file of a kind an extension owns, with the items and links its owner gave
-/// (docs/extensions.md, "Owners and types").
-pub struct Owned {
-    /// Workspace-relative, with its extension.
-    pub rel: String,
-    pub path: PathBuf,
-    /// What owns its kind: an extension, or a built-in owner (`owner::BUILT_IN`).
-    pub owner: String,
-    /// The version its items and links were read from; `None` until the owner answers.
-    pub rev: Option<String>,
-    pub items: Vec<Item>,
-    /// The owner's place for each item (a row's key, a card's id), by id: `file/open` takes it.
-    pub places: HashMap<String, String>,
-    /// Its links, each with the owner's place for it.
-    pub links: Vec<(Ref, String)>,
-    /// What the owner gave for `rev`: its Markdown pieces' texts, typed items' fields and links,
-    /// which an edit or a rename changes and asks the owner to write (`file/edit`).
-    pub given: crate::owner::given::Given,
-    /// What didn't read in what the owner gave for `rev` (`given::Read::problems`): reported
-    /// wherever the file is read, a canvas read by the scan included.
-    pub problems: Vec<crate::problem::Problem>,
-    /// The version on disk that couldn't be read at all, once that was said
-    /// (`core::Event::OwnerTrouble`, `fails`). Reading a version clears it.
-    pub failed: Option<String>,
-}
-
-impl Owned {
-    /// The file at `rel` (`path` on disk), owned by `owner`, before its owner has read it.
-    pub fn new(rel: String, path: PathBuf, owner: &str) -> Owned {
-        Owned {
-            rel,
-            path,
-            owner: owner.to_string(),
-            rev: None,
-            items: Vec::new(),
-            places: HashMap::new(),
-            links: Vec::new(),
-            given: Default::default(),
-            problems: Vec::new(),
-            failed: None,
-        }
-    }
-
-    /// Take what its owner gave for version `rev`, and its items and links read from it
-    /// (`given::read`), with what didn't read. Returns the file as it was.
-    pub fn take(
-        &mut self,
-        rev: String,
-        given: crate::owner::given::Given,
-        read: crate::owner::given::Read,
-    ) -> Owned {
-        let now = Owned {
-            rev: Some(rev),
-            items: read.items,
-            places: read.places,
-            links: read.links,
-            given,
-            problems: read.problems,
-            ..Owned::new(self.rel.clone(), self.path.clone(), &self.owner)
-        };
-        std::mem::replace(self, now)
-    }
-
-    /// Whether it shows what its owner gave for version `rev`: it was read from that version,
-    /// and from `kept` when that is what is kept for the version now. An owner can give
-    /// another answer for a version a file already shows (`owner::cache::Owners::kept`).
-    pub fn shows(&self, rev: &str, kept: Option<&crate::owner::given::Given>) -> bool {
-        self.rev.as_deref() == Some(rev) && kept.is_none_or(|given| *given == self.given)
-    }
-
-    /// Version `rev` couldn't be read: whether that is news. True only the first time it
-    /// fails, so a rescan that reads the same bytes again says nothing (#303's rule).
-    pub fn fails(&mut self, rev: &str) -> bool {
-        if self.failed.as_deref() == Some(rev) {
-            return false;
-        }
-        self.failed = Some(rev.to_string());
-        true
-    }
-
-    /// What didn't read in what its owner gave, on one line, as it is reported
-    /// (`core::Event::OwnedLeavesOut`): `None` when all of it read.
-    pub fn trouble(&self) -> Option<String> {
-        (!self.problems.is_empty()).then(|| crate::problem::joined(&self.problems))
-    }
-}
-
 pub struct Workspace {
-    pub root: PathBuf,
-    pub name: String,
-    pub notes: Vec<Note>,
-    /// Files other owners read, by `rel`: canvases from the scan (the engine's own owner), the
-    /// extensions' kinds once the core knows them (`Core::set_owners`).
-    pub owned: Vec<Owned>,
-    /// What the frontend configured, which the item settings and the style are read with.
-    pub configured: Arc<Configured>,
-    /// What items depend on (flavour, Tasks and daily-note settings), read on first use.
-    pub item_settings: OnceLock<items::Settings>,
-}
-
-/// The files besides notes that links lead to, by extension, with what each is.
-const ATTACHMENTS: &[(&str, &[&str])] = &[
-    (
-        "image",
-        &["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "avif"],
-    ),
-    ("audio", &["mp3", "wav", "m4a", "ogg", "flac", "3gp"]),
-    ("video", &["mp4", "webm", "ogv", "mov", "mkv"]),
-    ("document", &["pdf"]),
-    ("whiteboard", &["canvas"]),
-    ("database", &["base"]),
-];
-
-/// What kind of file a link target names when it isn't a note (`photo.jpg` → `image`).
-/// `Mount St. Helens` is a note: only the extensions above make an attachment.
-pub fn attachment_kind(target: &str) -> Option<&'static str> {
-    let file = target.rsplit('/').next().unwrap_or(target);
-    let ext = file.rsplit_once('.')?.1.to_ascii_lowercase();
-    ATTACHMENTS
-        .iter()
-        .find(|(_, exts)| exts.contains(&ext.as_str()))
-        .map(|(kind, _)| *kind)
-}
-
-/// Whether the scan leaves out a file or folder by this name: a hidden one (`.obsidian`,
-/// `.trash`, `.git`, our own temporary files…) or `node_modules`. The one rule for it: the
-/// scan, the listing of files (`resolver::Files::rels_of_workspace`), tidy and the watcher
-/// (`core::watch::classify`) all ask it, so each sees the same files.
-pub fn is_skipped(name: &str) -> bool {
-    name.starts_with('.') || name == "node_modules"
-}
-
-/// Whether the scan reads what is at this workspace-relative path: no part of it is skipped
-/// (`is_skipped`).
-pub fn is_scanned(rel: &Path) -> bool {
-    !rel.components()
-        .any(|c| is_skipped(&c.as_os_str().to_string_lossy()))
-}
-
-/// Is this workspace-relative path a note cold-lava reads (a `.md` file the scan reads)?
-pub fn is_note_path(rel: &Path) -> bool {
-    rel.extension().is_some_and(|e| e == "md") && is_scanned(rel)
-}
-
-/// Read and parse one note. `None` if it isn't a note, is outside the workspace, or can't be read.
-pub fn read_note(root: &Path, path: &Path) -> Option<Note> {
-    let rel_path = path.strip_prefix(root).ok()?;
-    if !is_note_path(rel_path) {
-        return None;
-    }
-    let text = fs::read_to_string(path).ok()?;
-    let rel = rel_path
-        .with_extension("")
-        .to_string_lossy()
-        .replace('\\', "/");
-    let name = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let markdown::Read {
-        refs,
-        tags,
-        aliases,
-        written,
-    } = markdown::read(&text);
-    let links = refs.iter().map(|r| r.target.clone()).collect();
-    Some(Note {
-        rel,
-        name,
-        path: path.to_path_buf(),
-        links,
-        refs,
-        tags,
-        aliases,
-        links_written: written,
-        style: OnceLock::new(),
-        text,
-        items: OnceLock::new(),
-    })
-}
-
-/// The notes under `root`, outside hidden folders, in no particular order.
-pub fn note_paths(root: &Path) -> impl Iterator<Item = PathBuf> + '_ {
-    let walker = WalkDir::new(root)
-        .into_iter()
-        .filter_entry(|e| e.depth() == 0 || !is_skipped(&e.file_name().to_string_lossy()));
-    walker
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
-        .filter(move |e| e.path().strip_prefix(root).is_ok_and(is_note_path))
-        .map(|e| e.into_path())
-}
-
-/// The first part of `rel` under `root` that is a symlink: `rel` itself or a folder on the way
-/// to it, `rel` being parts joined by `/`. The scan reads no link (`note_paths`, which never
-/// follows one), and neither do the watcher's reads (`Workspace::refresh_path`, and
-/// `core::owned_bytes` for owned files and their owners' answers) nor the gateway
-/// (`files::resolve`). Below a part that isn't there, nothing is a link.
-pub fn first_link<'a>(root: &Path, rel: &'a str) -> std::io::Result<Option<&'a str>> {
-    let ends = rel.match_indices('/').map(|(end, _)| end);
-    for end in ends.chain([rel.len()]).filter(|&end| end > 0) {
-        let part = &rel[..end];
-        match fs::symlink_metadata(root.join(part)) {
-            Ok(meta) if meta.file_type().is_symlink() => return Ok(Some(part)),
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(None)
-}
-
-/// The workspace at `root`, read with what the frontend `configured`.
-pub fn scan(root: &Path, configured: Arc<Configured>) -> Result<Workspace> {
-    let root = root
-        .canonicalize()
-        .with_context(|| format!("workspace path not found: {}", root.display()))?;
-    let name = root
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "workspace".into());
-    let mut notes: Vec<Note> = note_paths(&root)
-        .filter_map(|p| read_note(&root, &p))
-        .collect();
-    notes.sort_by(|a, b| a.rel.cmp(&b.rel));
-    let mut workspace = Workspace {
-        root,
-        name,
-        notes,
-        owned: Vec::new(),
-        configured,
-        item_settings: OnceLock::new(),
-    };
-    workspace.owned = built_in_owned(&workspace);
-    Ok(workspace)
-}
-
-/// The files the engine's own owners read besides notes (`owner::BUILT_IN`: canvases), each
-/// with what its owner gave. One that doesn't read is there with nothing (`rev` `None`), and
-/// the core says why when it reads it again.
-fn built_in_owned(v: &Workspace) -> Vec<Owned> {
-    let walker = WalkDir::new(&v.root)
-        .into_iter()
-        .filter_entry(|e| e.depth() == 0 || !is_skipped(&e.file_name().to_string_lossy()));
-    let mut out: Vec<Owned> = (walker.filter_map(|e| e.ok()))
-        .filter(|e| e.file_type().is_file())
-        .filter_map(|e| {
-            let rel = e.path().strip_prefix(&v.root).ok()?;
-            let rel = rel.to_string_lossy().replace('\\', "/");
-            let owner = crate::owner::built_in(&rel)?;
-            let mut file = Owned::new(rel, e.path().to_path_buf(), owner);
-            let bytes = fs::read(e.path()).ok()?;
-            if let Some(Ok(given)) = crate::owner::give_bytes(owner, &file.rel, &bytes) {
-                let read = crate::owner::given::read(&file.rel, &given, v.item_settings());
-                file.take(crate::read::rev(&bytes), given, read);
-            }
-            Some(file)
-        })
-        .collect();
-    out.sort_by(|a, b| a.rel.cmp(&b.rel));
-    out
-}
-
-/// What happened to a note when the workspace was told a path changed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NoteChange {
-    Created(String),
-    Changed(String),
-    Removed(String),
+    root: PathBuf,
+    settings: Settings,
+    notes: BTreeMap<RelPath, Note>,
+    /// Every file a link can lead to: the notes, attachments, and `.md` files that aren't text.
+    files: BTreeSet<RelPath>,
+    /// Over `files`, made again whenever they change.
+    resolver: Resolver,
 }
 
 impl Workspace {
-    pub fn item_settings(&self) -> &items::Settings {
-        self.item_settings
-            .get_or_init(|| items::Settings::load(&self.root, &self.configured))
+    /// Scans `root`: every `.md` file is a note, every other file can be linked to. Hidden
+    /// folders, `node_modules` and symlinks are skipped.
+    pub fn open(root: &Path) -> io::Result<Self> {
+        let root = root.canonicalize()?;
+        // A file, or a folder that can't be listed, is an error rather than an empty workspace.
+        fs::read_dir(&root)?;
+        let settings = settings::load(&root);
+        let mut workspace = Workspace {
+            root,
+            settings,
+            notes: BTreeMap::new(),
+            files: BTreeSet::new(),
+            resolver: Resolver::new([]),
+        };
+        for path in walk(&workspace.root, &workspace.root) {
+            workspace.take(&path);
+        }
+        workspace.relink();
+        Ok(workspace)
     }
 
-    /// How the workspace is written: its notes' majority, then Obsidian's settings and the
-    /// overrides (`style::Style::of`). Added up again on each call, so it follows the notes; a
-    /// note is counted once, the first time.
-    pub fn style(&self) -> crate::style::Style {
-        let counts = (self.notes.iter())
-            .map(|n| (n.style).get_or_init(|| crate::style::count_with(&n.text, n.links_written)));
-        crate::style::Style::of(&self.root, &self.configured.style, counts)
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
-    /// The note's items, read the first time they're asked for.
-    pub fn items<'a>(&self, note: &'a Note) -> &'a [Item] {
-        note.items.get_or_init(|| self.read_items(note))
+    pub fn settings(&self) -> &Settings {
+        &self.settings
     }
 
-    /// The note's items for one look: kept ones if they were read, else read and not kept, for
-    /// a pass over every note that won't ask again (a large workspace's items are most of its
-    /// memory).
-    pub fn items_once<'a>(&self, note: &'a Note) -> Cow<'a, [Item]> {
-        match note.items.get() {
-            Some(items) => Cow::Borrowed(items),
-            None => Cow::Owned(self.read_items(note)),
+    /// Sorted by path.
+    pub fn notes(&self) -> Box<dyn Iterator<Item = &Note> + '_> {
+        Box::new(self.notes.values())
+    }
+
+    pub fn note(&self, path: &RelPath) -> Option<&Note> {
+        self.notes.get(path)
+    }
+
+    /// Every file a link can lead to, notes included, sorted by path.
+    pub fn files(&self) -> impl Iterator<Item = &RelPath> {
+        self.files.iter()
+    }
+
+    /// Every link in another note (or this one) that resolves to `path`, with the note it is in.
+    pub fn backlinks(&self, path: &RelPath) -> Vec<(RelPath, Link)> {
+        let to = Some(path);
+        let links = self.notes.values().flat_map(|note| {
+            let here = note
+                .links
+                .iter()
+                .filter(|link| link.resolved.as_ref() == to);
+            here.map(|link| (note.path.clone(), link.clone()))
+        });
+        links.collect()
+    }
+
+    /// The workspace counted, with its tags, folders and task statuses.
+    pub fn summary(&self) -> Summary {
+        let items = self.notes.values().flat_map(|note| &note.items);
+        let tasks: Vec<_> = items.filter(|i| i.kind == ItemKind::Task).collect();
+        let mut tagged: BTreeMap<&str, usize> = BTreeMap::new();
+        for tag in self.notes.values().flat_map(|note| &note.tags) {
+            *tagged.entry(tag).or_default() += 1;
+        }
+        let tags = tagged.into_iter().map(|(tag, notes)| TagCount {
+            tag: tag.to_string(),
+            notes,
+        });
+        let mut tags: Vec<TagCount> = tags.collect();
+        // Stable: tags on as many notes keep the map's order, by name.
+        tags.sort_by_key(|t| Reverse(t.notes));
+        let folders: BTreeSet<&str> = (self.notes.keys())
+            .flat_map(|path| {
+                let path = path.as_str();
+                path.match_indices('/').map(move |(i, _)| &path[..i])
+            })
+            .collect();
+        Summary {
+            notes: self.notes.len(),
+            tasks: tasks.len(),
+            open_tasks: tasks.iter().filter(|t| t.done == Some(false)).count(),
+            tags,
+            folders: folders.into_iter().map(String::from).collect(),
+            statuses: self.settings.statuses.clone(),
+            done_date: self.settings.done_date,
         }
     }
 
-    /// The note item with this `id`. The notes whose items are read already come first:
-    /// whoever names an item has read its note, and reading every note's items to find one
-    /// costs more than the edit that asks (#467).
-    pub fn find_item(&self, id: &str) -> Option<&Item> {
-        let read = (self.notes.iter()).filter_map(|n| n.items.get());
-        let mut every = (self.notes.iter()).flat_map(|n| self.items(n));
-        (read.flatten().find(|i| i.id == id)).or_else(|| every.find(|i| i.id == id))
-    }
-
-    fn read_items(&self, note: &Note) -> Vec<Item> {
-        let rel = format!("{}.md", note.rel);
-        markdown::items(&rel, &note.text, self.item_settings())
-    }
-
-    /// `path` spelled from the canonical root, as the notes' paths are. The root was
-    /// canonicalized when scanned, so a path through a symlink (macOS's `/var` is
-    /// `/private/var`) would otherwise match no note and be outside the workspace. A deleted
-    /// file can't be canonicalized, so its folder is.
-    fn under_root(&self, path: &Path) -> PathBuf {
-        if path.starts_with(&self.root) {
-            return path.to_path_buf();
+    /// The lines of notes that hold `text`, both folded by `search_key`, by path then line: at
+    /// most 200, and none for blank `text`. Each note is read from disk now, as the scan reads
+    /// it, since the workspace keeps no note's text; one that is gone or no longer a note is
+    /// passed over.
+    pub fn search(&self, text: &str) -> Vec<Hit> {
+        let key = search_key(text.trim());
+        let mut hits = Vec::new();
+        if key.is_empty() {
+            return hits;
         }
-        if let Ok(p) = path.canonicalize() {
-            return p;
-        }
-        match (path.parent().map(Path::canonicalize), path.file_name()) {
-            (Some(Ok(dir)), Some(name)) => dir.join(name),
-            _ => path.to_path_buf(),
-        }
-    }
-
-    /// Bring one path up to date with the disk: read it again, add it, or drop it.
-    /// Returns what changed, if anything did (rel paths without `.md`). A path that is a
-    /// symlink, or has one on the way to it, is no note, as the scan reads none (`first_link`).
-    pub fn refresh_path(&mut self, path: &Path) -> Option<NoteChange> {
-        let path = &self.under_root(path);
-        let pos = self.notes.iter().position(|n| n.path == *path);
-        let rel = path.strip_prefix(&self.root).map(|r| r.to_string_lossy());
-        let rel = rel.map(|r| r.replace('\\', "/")).unwrap_or_default();
-        let unlinked = matches!(first_link(&self.root, &rel), Ok(None));
-        let note = unlinked.then(|| read_note(&self.root, path)).flatten();
-        match (note, pos) {
-            (Some(note), Some(i)) => {
-                if self.notes[i].text == note.text {
-                    return None;
+        for path in self.notes.keys() {
+            let Found::Note(body) = found(&self.root, path) else {
+                continue;
+            };
+            for (n, line) in body.lines().enumerate() {
+                if search_key(line).contains(&key) {
+                    hits.push(Hit {
+                        path: path.clone(),
+                        line: n as u32,
+                        text: line.trim().chars().take(200).collect(),
+                    });
+                    if hits.len() == 200 {
+                        return hits;
+                    }
                 }
-                let rel = note.rel.clone();
-                self.notes[i] = note;
-                Some(NoteChange::Changed(rel))
             }
-            (Some(note), None) => {
-                let rel = note.rel.clone();
-                let at = self.notes.partition_point(|n| n.rel < note.rel);
-                self.notes.insert(at, note);
-                Some(NoteChange::Created(rel))
+        }
+        hits
+    }
+
+    /// Reads one file again from disk (added, changed or gone) and says what happened, or
+    /// `None` when nothing changed for a client. Links in other notes follow a file that came
+    /// or went, unnamed; `heard` names those notes.
+    pub fn reload(&mut self, path: &RelPath) -> Option<Event> {
+        let (event, listed) = self.take(path);
+        if listed {
+            self.relink();
+        }
+        event
+    }
+
+    /// Reads settings and every file again.
+    pub fn rescan(&mut self) -> io::Result<()> {
+        *self = Workspace::open(&self.root)?;
+        Ok(())
+    }
+
+    /// Applies what the watcher heard. A path is read again with everything under it, since a
+    /// folder moves in or out whole, and a note whose links lead elsewhere afterwards is
+    /// `NoteChanged`. A rescan that fails (the root is gone) changes nothing and says nothing.
+    pub fn heard(&mut self, news: News) -> Vec<Event> {
+        let path = match news {
+            News::Path(path) => path,
+            News::Rescan => {
+                return self
+                    .rescan()
+                    .map_or(Vec::new(), |()| vec![Event::Rescanned]);
             }
-            (None, Some(i)) => {
-                // Still on disk but unreadable (e.g. mid-write): keep the last good version.
-                if unlinked && path.exists() {
-                    return None;
+        };
+        let under = |file: &&RelPath| {
+            let rest = file.as_str().strip_prefix(path.as_str());
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        let known = self.files.iter().filter(under).cloned();
+        let paths: BTreeSet<RelPath> = known
+            .chain(walk(&self.root, &path.to_fs(&self.root)))
+            .collect();
+        let mut listed = false;
+        let mut told = BTreeSet::new();
+        let mut events = Vec::new();
+        for path in paths {
+            let (event, changed) = self.take(&path);
+            listed |= changed;
+            if let Some(event) = event {
+                told.insert(path);
+                events.push(event);
+            }
+        }
+        if listed {
+            let relinked = self.relink();
+            let relinked = relinked.difference(&told).cloned();
+            events.extend(relinked.map(|path| Event::NoteChanged { path }));
+        }
+        events
+    }
+
+    /// Reads the file at `path` again into the files and the notes: what happened to the note
+    /// there, and whether the set of files changed. A note read again has its links led by the
+    /// resolver as it is, so a change to the set of files needs `relink` after.
+    fn take(&mut self, path: &RelPath) -> (Option<Event>, bool) {
+        let (listed, new) = match found(&self.root, path) {
+            Found::Nothing => (self.files.remove(path), None),
+            Found::File => (self.files.insert(path.clone()), None),
+            Found::Note(text) => {
+                let note = parse::note(path, &text, &self.settings);
+                (self.files.insert(path.clone()), Some(note))
+            }
+        };
+        let old = self.notes.get(path).map(|note| note.rev.clone());
+        let path = path.clone();
+        let event = match (old, new) {
+            (Some(old), Some(new)) if old == new.rev => None,
+            (old, Some(mut new)) => {
+                for link in &mut new.links {
+                    link.resolved = self.resolver.resolve(&path, &link.target);
                 }
-                Some(NoteChange::Removed(self.notes.remove(i).rel))
+                self.notes.insert(path.clone(), new);
+                Some(match old {
+                    Some(_) => Event::NoteChanged { path },
+                    None => Event::NoteAdded { path },
+                })
+            }
+            (Some(_), None) => {
+                self.notes.remove(&path);
+                Some(Event::NoteRemoved { path })
             }
             (None, None) => None,
-        }
+        };
+        (event, listed)
     }
-}
 
-/// A link target as the file it names: `%XX` escapes decoded as UTF-8, the way Obsidian writes
-/// spaces and non-ASCII names in Markdown links (`P%C4%81hoehoe.md` is `Pāhoehoe.md`). A `%`
-/// not followed by two hex digits, or escapes that aren't valid UTF-8, stay as written.
-pub fn decode_target(t: &str) -> String {
-    let b = t.as_bytes();
-    let hex = |i: usize| {
-        b.get(i..i + 3)
-            .filter(|e| e[0] == b'%' && e[1].is_ascii_hexdigit() && e[2].is_ascii_hexdigit())
-            .and_then(|e| u8::from_str_radix(std::str::from_utf8(&e[1..]).ok()?, 16).ok())
-    };
-    let mut out = String::with_capacity(t.len());
-    let mut i = 0;
-    while i < b.len() {
-        let start = i;
-        let mut bytes = Vec::new();
-        while let Some(byte) = hex(i) {
-            bytes.push(byte);
-            i += 3;
-        }
-        if bytes.is_empty() {
-            let c = t[i..].chars().next().unwrap_or_default();
-            out.push(c);
-            i += c.len_utf8();
-        } else {
-            match String::from_utf8(bytes) {
-                Ok(s) => out.push_str(&s),
-                Err(_) => out.push_str(&t[start..i]),
-            }
-        }
-    }
-    out
-}
-
-/// `path` written as a Markdown link target in the style of `original`: spaces always as
-/// `%20` and `#` as `%23` (it would start a heading); non-ASCII characters (and `%`) as UTF-8
-/// escapes only if `original` wrote one that way.
-pub fn encode_target_like(path: &str, original: &str) -> String {
-    let escapes_non_ascii = original.is_ascii() && !decode_target(original).is_ascii();
-    let mut out = String::with_capacity(path.len());
-    for c in path.chars() {
-        match c {
-            '#' => out.push_str("%23"),
-            ' ' => out.push_str("%20"),
-            '%' if escapes_non_ascii => out.push_str("%25"),
-            c if escapes_non_ascii && !c.is_ascii() => {
-                let mut buf = [0; 4];
-                for byte in c.encode_utf8(&mut buf).bytes() {
-                    out.push_str(&format!("%{byte:02X}"));
+    /// Makes the resolver again over the files as they are now and leads every link with it:
+    /// the notes whose links lead elsewhere than before.
+    fn relink(&mut self) -> BTreeSet<RelPath> {
+        self.resolver = Resolver::new(&self.files);
+        let mut relinked = BTreeSet::new();
+        for (path, note) in &mut self.notes {
+            for link in &mut note.links {
+                let to = self.resolver.resolve(path, &link.target);
+                if link.resolved != to {
+                    link.resolved = to;
+                    relinked.insert(path.clone());
                 }
             }
-            c => out.push(c),
         }
-    }
-    out
-}
-
-pub(crate) fn clean_target(t: &str) -> Option<String> {
-    let t = decode_target(t.trim());
-    let t = t.strip_suffix(".md").unwrap_or(&t).trim().to_string();
-    if t.is_empty() || attachment_kind(&t).is_some() || t.contains("://") {
-        None
-    } else {
-        Some(t)
+        relinked
     }
 }
 
-/// How [`locate_workspace`] found the workspace a path is in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Found {
-    /// A folder above it has `.obsidian` or `.cold-lava`.
-    Marked,
-    /// It is inside a workspace the user has opened or Obsidian lists.
-    Known,
-    /// Neither: its own folder was taken. Ids from `items` on another folder won't match there,
-    /// so a caller says so when something isn't found.
-    Guessed,
+/// What the scan finds at a workspace path.
+enum Found {
+    /// Nothing, a folder, a symlink or something reached through one, or something skipped.
+    Nothing,
+    /// A file a link can lead to that isn't a note: an attachment, or a `.md` file that isn't
+    /// UTF-8.
+    File,
+    /// A note's text.
+    Note(String),
 }
 
-/// The workspace a path is in: the nearest folder above it (or itself) holding `.obsidian` or
-/// `.cold-lava`; else the deepest of `known` (the user's list of workspaces) that holds it;
-/// else the path's own folder.
-pub fn locate_workspace(p: &Path, known: &[PathBuf]) -> (PathBuf, Found) {
-    let abs = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    let start = if abs.is_dir() {
-        abs.clone()
-    } else {
-        abs.parent().map(Path::to_path_buf).unwrap_or(abs.clone())
-    };
-    let marked = |a: &Path| a.join(".obsidian").is_dir() || a.join(".cold-lava").is_dir();
-    if let Some(a) = start.ancestors().find(|a| marked(a)) {
-        return (a.to_path_buf(), Found::Marked);
+fn found(root: &Path, path: &RelPath) -> Found {
+    let abs = path.to_fs(root);
+    let is_file = fs::symlink_metadata(&abs).is_ok_and(|meta| meta.is_file());
+    let is_link = |at: &Path| fs::symlink_metadata(at).is_ok_and(|meta| meta.is_symlink());
+    let mut folders = abs.ancestors().skip(1).take_while(|at| *at != root);
+    if !is_file || path.as_str().split('/').any(skipped) || folders.any(is_link) {
+        return Found::Nothing;
     }
-    let known = known
-        .iter()
-        .filter_map(|k| k.canonicalize().ok())
-        .filter(|k| start.starts_with(k))
-        .max_by_key(|k| k.components().count());
-    match known {
-        Some(k) => (k, Found::Known),
-        None => (start, Found::Guessed),
+    if path.extension() != Some("md") {
+        return Found::File;
+    }
+    match fs::read(&abs).map(String::from_utf8) {
+        Ok(Ok(text)) => Found::Note(text),
+        _ => Found::File,
     }
 }
 
-/// The workspace a path is in, as [`locate_workspace`] finds it without a list of workspaces.
-pub fn find_workspace_root(p: &Path) -> PathBuf {
-    locate_workspace(p, &[]).0
+/// Hidden files and folders (`.obsidian`, `.git`, `.trash`) and `node_modules` are not in the
+/// workspace.
+fn skipped(name: &str) -> bool {
+    name.starts_with('.') || name == "node_modules"
+}
+
+/// The files at or under `start`, by their workspace paths. Goes into no symlink and no
+/// skipped folder.
+fn walk(root: &Path, start: &Path) -> Vec<RelPath> {
+    let walk = WalkDir::new(start)
+        .follow_links(false)
+        .follow_root_links(false);
+    let walk = walk.into_iter().filter_entry(|entry| {
+        entry.path() == root
+            || entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| !skipped(name))
+    });
+    let files = walk
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file());
+    files
+        .filter_map(|entry| RelPath::from_fs(root, entry.path()))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_workspace_is_found_by_its_marker_then_the_list_then_guessed() {
-        let dir = std::env::temp_dir().join(format!("locate-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let note = |ws: &str| {
-            let n = dir.join(ws).join("Notes/A.md");
-            std::fs::create_dir_all(n.parent().unwrap()).unwrap();
-            std::fs::write(&n, "x").unwrap();
-            n
-        };
-        let canon = |p: PathBuf| p.canonicalize().unwrap();
-        let obsidian = note("obsidian");
-        std::fs::create_dir_all(dir.join("obsidian/.obsidian")).unwrap();
-        let ours = note("ours");
-        std::fs::create_dir_all(dir.join("ours/.cold-lava")).unwrap();
-        let listed = note("listed");
-        let loose = note("loose");
-        let known = [dir.join("listed"), dir.join("elsewhere")];
-        assert_eq!(
-            locate_workspace(&obsidian, &known),
-            (canon(dir.join("obsidian")), Found::Marked)
-        );
-        assert_eq!(
-            locate_workspace(&ours, &known),
-            (canon(dir.join("ours")), Found::Marked)
-        );
-        assert_eq!(
-            locate_workspace(&listed, &known),
-            (canon(dir.join("listed")), Found::Known)
-        );
-        assert_eq!(
-            locate_workspace(&loose, &known),
-            (canon(dir.join("loose/Notes")), Found::Guessed)
-        );
-        let _ = std::fs::remove_dir_all(&dir);
+    fn rel(path: &str) -> RelPath {
+        RelPath::new(path).unwrap()
     }
 
-    #[test]
-    fn attachments_are_known_file_types_and_dotted_note_names_are_notes() {
-        assert_eq!(attachment_kind("kilauea-lava-lake.jpg"), Some("image"));
-        assert_eq!(attachment_kind("Maps/Hawaii.PDF"), Some("document"));
-        assert_eq!(attachment_kind("Welcome.canvas"), Some("whiteboard"));
-        assert_eq!(attachment_kind("Mount St. Helens"), None);
-        assert_eq!(attachment_kind("David A. Johnston"), None);
-        assert_eq!(attachment_kind("v1.2/notes"), None);
-        assert_eq!(attachment_kind("Lahar"), None);
-    }
-
-    #[test]
-    fn percent_decoding() {
-        assert_eq!(decode_target("P%C4%81hoehoe.md"), "Pāhoehoe.md");
-        assert_eq!(decode_target("%E2%9C%93%20done%f0%9f%8c%8b"), "✓ done🌋");
-        assert_eq!(decode_target("100%25.md"), "100%.md");
-        assert_eq!(decode_target("50% off%2"), "50% off%2", "not an escape");
-        assert_eq!(decode_target("%zz%C4"), "%zz%C4", "not UTF-8");
-        assert_eq!(decode_target("Kīlauea"), "Kīlauea");
-        assert_eq!(
-            encode_target_like("ʻAʻā 100%.md", "P%C4%81hoehoe.md"),
-            "%CA%BBA%CA%BB%C4%81%20100%25.md"
-        );
-        assert_eq!(
-            encode_target_like("ʻAʻā 100%.md", "Hot%20Rock.md"),
-            "ʻAʻā%20100%.md"
-        );
-        assert_eq!(
-            encode_target_like("ʻAʻā.md", "Pāhoehoe.md"),
-            "ʻAʻā.md",
-            "written unescaped"
-        );
-        assert_eq!(
-            encode_target_like("C# notes/Hash #2.md", "Hot%20Rock.md"),
-            "C%23%20notes/Hash%20%232.md",
-            "a `#` would start a heading"
-        );
-    }
-
-    #[test]
-    fn items_are_read_on_first_use_and_again_after_a_change() {
-        let dir = std::env::temp_dir().join(format!("cold-lava-items-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("Todo.md"), "- [ ] one\n").unwrap();
-        let mut v = scan(&dir, Default::default()).unwrap();
-        assert!(
-            v.item_settings.get().is_none() && v.notes[0].items.get().is_none(),
-            "scanning reads no items"
-        );
-        assert_eq!(v.items(&v.notes[0]).len(), 1);
-        assert!(v.notes[0].items.get().is_some(), "cached");
-        fs::write(dir.join("Todo.md"), "- [ ] one\n- [ ] two\n").unwrap();
-        let path = v.notes[0].path.clone();
-        v.refresh_path(&path);
-        assert_eq!(v.items(&v.notes[0]).len(), 2);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    /// The root is canonical, so a path through a symlink to it (as macOS's temp folder is)
-    /// still names the note: changed, created and deleted.
-    #[cfg(unix)]
-    #[test]
-    fn refreshes_a_path_given_through_a_symlink() {
-        let base = std::env::temp_dir().join(format!("cold-lava-link-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        let real = base.join("real");
-        fs::create_dir_all(&real).unwrap();
-        fs::write(real.join("A.md"), "one").unwrap();
-        let link = base.join("link");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-        let mut v = scan(&link, Default::default()).unwrap();
-        fs::write(link.join("A.md"), "two").unwrap();
-        assert_eq!(
-            v.refresh_path(&link.join("A.md")),
-            Some(NoteChange::Changed("A".into()))
-        );
-        assert_eq!(v.notes[0].text, "two");
-        fs::write(link.join("B.md"), "new").unwrap();
-        assert_eq!(
-            v.refresh_path(&link.join("B.md")),
-            Some(NoteChange::Created("B".into()))
-        );
-        fs::remove_file(link.join("B.md")).unwrap();
-        assert_eq!(
-            v.refresh_path(&link.join("B.md")),
-            Some(NoteChange::Removed("B".into()))
-        );
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn scans_example_workspace() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../example-workspace");
-        let v = scan(&root, Default::default()).unwrap();
-        assert_eq!(v.name, "example-workspace");
-        assert_eq!(v.notes.len(), 35);
-        // Hidden folders (.obsidian) are skipped; subfolders and non-ASCII names are included.
-        assert!(v.notes.iter().all(|n| !n.rel.starts_with('.')));
-        let kilauea = v
-            .notes
+    /// Each link in the note at `path`, by target, with the file it leads to.
+    fn leads(workspace: &Workspace, path: &str) -> Vec<(String, Option<String>)> {
+        let note = workspace.note(&rel(path)).unwrap();
+        let links = note
+            .links
             .iter()
-            .find(|n| n.rel == "Volcanoes/Kīlauea")
-            .unwrap();
-        assert_eq!(kilauea.tags, ["volcano/shield"]);
-        assert!(
-            !kilauea.links.iter().any(|l| l.ends_with(".jpg")),
-            "attachments are not links"
-        );
+            .map(|l| (l.target.clone(), l.resolved.as_ref().map(|r| r.to_string())));
+        let mut links: Vec<_> = links.collect();
+        links.sort();
+        links
     }
-}
 
-#[cfg(test)]
-mod search_tests {
+    fn linking(workspace: &Workspace, to: &str) -> Vec<String> {
+        workspace
+            .backlinks(&rel(to))
+            .into_iter()
+            .map(|(from, _)| from.to_string())
+            .collect()
+    }
+
     #[test]
-    fn search_ignores_accents_and_case() {
-        use super::search_key as k;
-        assert!(k("Volcanoes/Kīlauea.md").contains(&k("kil")));
-        assert!(k("Eyjafjallajökull").contains(&k("jokull")));
-        assert!(k("ʻAʻā").contains("aa"));
-        assert!(k("Café Notes").contains(&k("cafe")));
+    fn reads_the_files_resolves_links_and_follows_changes() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../target/tmp-tests/workspace-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let write = |path: &str, bytes: &[u8]| {
+            let at = dir.join(path);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, bytes).unwrap();
+        };
+        write("a.md", b"See [[b]], ![[pic.png]] and [[c]].\n");
+        write("sub/b.md", b"# B\n");
+        write("pic.png", b"");
+        write("bad.md", &[0xff, 0xfe]);
+        write(".trash/old.md", b"[[b]]\n");
+        write("node_modules/pkg/readme.md", b"[[b]]\n");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.join("a.md"), dir.join("link.md")).unwrap();
+
+        let mut ws = Workspace::open(&dir).unwrap();
+        let notes: Vec<String> = ws.notes().map(|note| note.path.to_string()).collect();
+        assert_eq!(notes, ["a.md", "sub/b.md"]);
+        let files: Vec<&str> = ws.files().map(RelPath::as_str).collect();
+        assert_eq!(files, ["a.md", "bad.md", "pic.png", "sub/b.md"]);
+        let to = |path: &str| Some(path.to_string());
+        let links = |b: &str, c: Option<String>| {
+            vec![
+                ("b".into(), to(b)),
+                ("c".into(), c),
+                ("pic.png".into(), to("pic.png")),
+            ]
+        };
+        assert_eq!(leads(&ws, "a.md"), links("sub/b.md", None));
+        assert_eq!(linking(&ws, "sub/b.md"), ["a.md"]);
+
+        let added = |path: &str| Event::NoteAdded { path: rel(path) };
+        let changed = |path: &str| Event::NoteChanged { path: rel(path) };
+        let removed = |path: &str| Event::NoteRemoved { path: rel(path) };
+        let news = |path: &str| News::Path(rel(path));
+
+        write("c.md", b"# C\n");
+        assert_eq!(ws.heard(news("c.md")), [added("c.md"), changed("a.md")]);
+        assert_eq!(leads(&ws, "a.md"), links("sub/b.md", to("c.md")));
+
+        write("sub/b.md", b"# B\n");
+        assert_eq!(
+            ws.heard(news("sub/b.md")),
+            Vec::<Event>::new(),
+            "the same bytes"
+        );
+
+        fs::rename(dir.join("sub"), dir.join("moved")).unwrap();
+        assert_eq!(
+            ws.heard(news("sub")),
+            [removed("sub/b.md"), changed("a.md")]
+        );
+        assert_eq!(
+            ws.heard(news("moved")),
+            [added("moved/b.md"), changed("a.md")]
+        );
+        assert_eq!(linking(&ws, "moved/b.md"), ["a.md"]);
+
+        fs::remove_file(dir.join("c.md")).unwrap();
+        assert_eq!(ws.heard(news("c.md")), [removed("c.md"), changed("a.md")]);
+        assert_eq!(leads(&ws, "a.md"), links("moved/b.md", None));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn workspace_of(name: &str, files: &[(&str, &str)]) -> Workspace {
+        let dir = crate::write::tests::folder(name);
+        for (path, text) in files {
+            let at = dir.join(path);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, text).unwrap();
+        }
+        Workspace::open(&dir).unwrap()
+    }
+
+    #[test]
+    fn a_summary_counts_notes_tasks_tags_and_folders() {
+        let ws = workspace_of(
+            "workspace-summary",
+            &[
+                (
+                    "a.md",
+                    "---\ntags: [trip]\n---\n- [ ] Pack #home\n- [x] Book #home\n- [-] Skip\n",
+                ),
+                ("Home/Deep/b.md", "- [ ] Call #work #home\n"),
+                ("c.md", "Plain #trip #home #inbox\n"),
+                ("Files/pic.png", ""),
+            ],
+        );
+        let summary = ws.summary();
+        let counts = (summary.notes, summary.tasks, summary.open_tasks);
+        assert_eq!(counts, (3, 4, 2));
+        let tags: Vec<(&str, usize)> = (summary.tags.iter())
+            .map(|t| (t.tag.as_str(), t.notes))
+            .collect();
+        assert_eq!(tags, [("home", 3), ("trip", 2), ("inbox", 1), ("work", 1)]);
+        assert_eq!(
+            serde_json::to_value(&summary.tags[0]).unwrap(),
+            serde_json::json!({ "tag": "home", "notes": 3 })
+        );
+        assert_eq!(summary.folders, ["Home", "Home/Deep"]);
+        assert_eq!(summary.statuses, Settings::default().statuses);
+    }
+
+    #[test]
+    fn search_finds_lines_with_case_and_accents_folded() {
+        let long = format!("kilauea {}", "x".repeat(300));
+        let ws = workspace_of(
+            "workspace-search",
+            &[
+                (
+                    "b.md",
+                    "# Kīlauea\n\n  Lava from KILAUEA reached the sea. \r\nAsh.\n",
+                ),
+                ("a.md", &long),
+                ("pic.png", "kilauea"),
+            ],
+        );
+        let hit = |path: &str, line, text: &str| Hit {
+            path: rel(path),
+            line,
+            text: text.into(),
+        };
+        assert_eq!(
+            ws.search("Kilauea"),
+            [
+                hit("a.md", 0, &long[..200]),
+                hit("b.md", 0, "# Kīlauea"),
+                hit("b.md", 2, "Lava from KILAUEA reached the sea."),
+            ]
+        );
+        assert_eq!(ws.search("Kīlauea").len(), 3);
+        assert!(ws.search(" ").is_empty());
     }
 }

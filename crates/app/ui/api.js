@@ -1,0 +1,32 @@
+// The app's commands (crates/app/src/main.rs), each by name. Payloads are lode-engine's types
+// as JSON: crates/engine/src/model.rs.
+
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+
+export const startup = () => invoke("startup");
+export const openWorkspace = (path) => invoke("open_workspace", { path });
+export const summary = () => invoke("summary");
+export const notes = (search) => invoke("notes", { search: search || null });
+export const search = (text) => invoke("search", { text });
+export const note = (path) => invoke("note", { path });
+export const query = (q) => invoke("query", { q });
+export const edit = (req) => invoke("edit", { req });
+export const openInObsidian = (path) => invoke("open_in_obsidian", { path });
+export const openInEditor = (path) => invoke("open_in_editor", { path });
+
+/** Calls `handler` whenever another program changes the workspace. */
+export const onChanged = (handler) => listen("workspace-changed", handler);
+
+/** Files dragged over the window: `enter`, `leave`, and `drop` with their paths. */
+export function onDrag({ enter, leave, drop }) {
+  listen("tauri://drag-enter", enter);
+  listen("tauri://drag-leave", leave);
+  listen("tauri://drag-drop", (e) => drop(e.payload.paths ?? []));
+}
+
+/** What went wrong, in words, from a rejected command. */
+export function problem(error) {
+  if (typeof error === "string") return error;
+  return error?.why ?? error?.what ?? error?.message ?? String(error);
+}

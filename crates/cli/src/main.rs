@@ -1,0 +1,267 @@
+//! `lode`: a workspace's notes and items as JSON, for scripts and extensions.
+
+use anyhow::{Context, Result, bail, ensure};
+use lode_engine::watch::Watcher;
+use lode_engine::{
+    Change, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note, Query, RelPath,
+    Workspace, edit, query,
+};
+use serde_json::{Map, Value, json};
+use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const USAGE: &str = "\
+lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` when left out.
+
+  lode notes [ROOT]               every note, without its items and links
+  lode note [ROOT] PATH           one note and the links to it
+  lode summary [ROOT]             counts, tags, folders and task statuses
+  lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
+  lode query [ROOT] [QUERY]       items matching a Query, as JSON
+      --tasks  --open  --tag T  --path P  --text T  --limit N
+      --due-before YYYY-MM-DD  --due-after YYYY-MM-DD
+      --done-before YYYY-MM-DD  --done-after YYYY-MM-DD
+      --text-output                one line per item, for people
+  lode edit [ROOT] EDIT           one change to one item (an EditRequest)
+  lode toggle [ROOT] ITEM_ID      tick or untick a task as it is now
+  lode watch [ROOT]               one JSON line per change, until stopped
+
+Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
+";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(code) => code,
+        Err(e) if broken_pipe(&e) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("lode: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: &[String]) -> Result<ExitCode> {
+    let Some((command, words)) = args.split_first() else {
+        return usage();
+    };
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        return usage();
+    }
+    match command.as_str() {
+        "help" => usage(),
+        "notes" => notes(&split(words, 0)?.0),
+        "note" => {
+            let (root, rest) = split(words, 1)?;
+            note(&root, &RelPath::new(rest[0].as_str())?)
+        }
+        "summary" => print(&json!(open(&split(words, 0)?.0)?.summary())),
+        "search" => {
+            let (root, rest) = split(words, 1)?;
+            print(&json!(open(&root)?.search(&rest[0])))
+        }
+        "query" => query_items(words),
+        "edit" => {
+            let (root, rest) = split(words, 1)?;
+            let req: EditRequest =
+                serde_json::from_str(&rest[0]).context("EDIT isn't an edit request")?;
+            edited(edit::apply(&mut open(&root)?, &req))
+        }
+        "toggle" => {
+            let (root, rest) = split(words, 1)?;
+            toggle(&root, ItemId(rest[0].clone()))
+        }
+        "watch" => watch(&split(words, 0)?.0),
+        other => bail!("no command {other:?}; see `lode help`"),
+    }
+}
+
+fn usage() -> Result<ExitCode> {
+    write!(io::stdout().lock(), "{USAGE}")?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The workspace root and the command's own words: the root is the first word when there is
+/// one more word than the command takes, else `.`.
+fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
+    if let Some(flag) = words.iter().find(|w| w.starts_with("--")) {
+        bail!("unknown flag {flag}; see `lode help`");
+    }
+    let (root, rest) = match words.split_first() {
+        Some((root, rest)) if words.len() == takes + 1 => (root.as_str(), rest),
+        _ if words.len() == takes => (".", words),
+        _ => bail!("wrong number of arguments; see `lode help`"),
+    };
+    let root = std::fs::canonicalize(root).with_context(|| format!("no workspace at {root}"))?;
+    Ok((root, rest))
+}
+
+fn open(root: &Path) -> Result<Workspace> {
+    Workspace::open(root).with_context(|| format!("can't read the workspace {}", root.display()))
+}
+
+fn notes(root: &Path) -> Result<ExitCode> {
+    let ws = open(root)?;
+    let notes: Vec<Note> = ws
+        .notes()
+        .map(|n| Note {
+            items: Vec::new(),
+            links: Vec::new(),
+            ..n.clone()
+        })
+        .collect();
+    print(&json!(notes))
+}
+
+fn note(root: &Path, path: &RelPath) -> Result<ExitCode> {
+    let ws = open(root)?;
+    let note = ws
+        .note(path)
+        .with_context(|| format!("no note {path} in the workspace"))?;
+    let backlinks: Vec<Value> = ws
+        .backlinks(path)
+        .into_iter()
+        .map(|(from, link)| json!({ "from": from, "link": link }))
+        .collect();
+    print(&json!({ "note": note, "backlinks": backlinks }))
+}
+
+/// `[ROOT] [QUERY] [FLAGS]`: the flags set their fields over the QUERY's.
+fn query_items(args: &[String]) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let mut flags = Map::new();
+    let mut text_output = false;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
+        let (field, set) = match arg.as_str() {
+            "--text-output" => {
+                text_output = true;
+                continue;
+            }
+            "--tasks" => ("kind", json!(ItemKind::Task)),
+            "--open" => ("done", json!(false)),
+            "--tag" => ("tag", json!(value()?)),
+            "--path" => ("path", json!(value()?)),
+            "--text" => ("text", json!(value()?)),
+            "--due-before" => ("due_before", json!(value()?)),
+            "--due-after" => ("due_after", json!(value()?)),
+            "--done-before" => ("done_before", json!(value()?)),
+            "--done-after" => ("done_after", json!(value()?)),
+            "--limit" => {
+                let n = value()?;
+                (
+                    "limit",
+                    json!(n.parse::<usize>().with_context(|| format!("--limit {n}"))?),
+                )
+            }
+            _ => {
+                words.push(arg.clone());
+                continue;
+            }
+        };
+        flags.insert(field.into(), set);
+    }
+    let given = words.last().is_some_and(|w| w.starts_with('{'));
+    let (root, rest) = split(&words, usize::from(given))?;
+    let mut fields: Map<String, Value> = match rest.first() {
+        Some(json) => serde_json::from_str(json).context("QUERY isn't a JSON object")?,
+        None => Map::new(),
+    };
+    fields.extend(flags);
+    let q: Query = serde_json::from_value(Value::Object(fields)).context("not a query")?;
+    let days = [&q.due_before, &q.due_after, &q.done_before, &q.done_after];
+    for day in days.into_iter().flatten() {
+        ensure!(
+            query::date(day) == Some(day.as_str()),
+            "{day} isn't a date (YYYY-MM-DD)"
+        );
+    }
+    let items = query::run(&open(&root)?, &q);
+    if !text_output {
+        return print(&json!(items));
+    }
+    let mut out = io::stdout().lock();
+    for item in &items {
+        writeln!(out, "{}", line(item))?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `path:line  [status] text  due DATE`, the line counted from 1 as editors do, with nothing a
+/// terminal would act on.
+fn line(item: &Item) -> String {
+    let mark = match item.kind {
+        ItemKind::Task => format!("[{}] ", item.status.unwrap_or(' ')),
+        ItemKind::Heading => format!("{} ", "#".repeat(item.level.unwrap_or(1).into())),
+        ItemKind::ListItem => "- ".into(),
+    };
+    let due = item
+        .fields
+        .get("due")
+        .map(|d| format!("  due {d}"))
+        .unwrap_or_default();
+    let line = format!("{}:{}  {mark}{}{due}", item.path, item.line + 1, item.text);
+    line.chars()
+        .filter(|&c| c == '\t' || !(c.is_control() || c == '\u{2028}' || c == '\u{2029}'))
+        .collect()
+}
+
+fn toggle(root: &Path, id: ItemId) -> Result<ExitCode> {
+    let mut ws = open(root)?;
+    let Some(item) = ws.notes().flat_map(|n| &n.items).find(|i| i.id == id) else {
+        return edited(Err(EditError::NotFound {
+            what: format!("item {}", id.0),
+        }));
+    };
+    let req = EditRequest {
+        path: item.path.clone(),
+        item: id,
+        rev: item.rev.clone(),
+        change: Change::Toggle,
+    };
+    edited(edit::apply(&mut ws, &req))
+}
+
+/// The result on stdout either way, so a script reads one JSON document and branches on the
+/// exit code.
+fn edited(result: Result<EditResult, EditError>) -> Result<ExitCode> {
+    match result {
+        Ok(done) => print(&json!(done)),
+        Err(refused) => print(&json!(refused)).map(|_| ExitCode::from(2)),
+    }
+}
+
+/// Starts watching before reading, so no change made during the scan is missed.
+fn watch(root: &Path) -> Result<ExitCode> {
+    let (_watcher, news) = Watcher::new(root).context("can't watch the workspace")?;
+    let mut ws = open(root)?;
+    let mut out = io::stdout().lock();
+    for heard in news {
+        for event in ws.heard(heard) {
+            writeln!(out, "{}", serde_json::to_string(&event)?)?;
+            out.flush()?;
+        }
+    }
+    bail!("the watcher stopped")
+}
+
+/// One JSON document: indented for a person at a terminal, on one line for a program.
+fn print(value: &Value) -> Result<ExitCode> {
+    let out = io::stdout();
+    let text = if out.is_terminal() {
+        serde_json::to_string_pretty(value)?
+    } else {
+        value.to_string()
+    };
+    writeln!(out.lock(), "{text}")?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// A reader that stops early (`lode query | head`) is not an error.
+fn broken_pipe(e: &anyhow::Error) -> bool {
+    e.chain()
+        .filter_map(|cause| cause.downcast_ref::<io::Error>())
+        .any(|io| io.kind() == io::ErrorKind::BrokenPipe)
+}
