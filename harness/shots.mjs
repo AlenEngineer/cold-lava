@@ -560,7 +560,7 @@ const SCENARIOS = {
     await keys(page, "x");
     await page.waitForSelector(".toast.warn");
     assert.deepEqual(await toastTitles(page), ["Not ticked: lode can't make this change"]);
-    assert.match(await page.textContent(".toast.warn .d"), /every week on Monday/);
+    assert.match(await page.textContent(".toast.warn .d"), /every 6 hours/);
     assert.equal(file(ASH), before, "a refusal writes nothing");
     await shot(page, "refused-recurring", theme);
     await keys(page, "o");
@@ -644,7 +644,7 @@ const SCENARIOS = {
     await checkOf(page, "Check the ash advisory").click();
     await page.waitForSelector(".toast.warn");
     assert.deepEqual(await toastTitles(page), ["Not ticked: lode can't make this change"]);
-    assert.match(await page.textContent(".toast.warn .d"), /every week on Monday/);
+    assert.match(await page.textContent(".toast.warn .d"), /every 6 hours/);
     assert.equal(file(ASH), before, "a refusal writes nothing");
     await shot(page, "render-refused", theme);
   },

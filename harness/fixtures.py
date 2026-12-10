@@ -122,7 +122,7 @@ def vei_scale(x, y):
 
 APPEND = {
     "People/Pliny the Younger.md": "\n## Reading\n\n- [/] Read both letters to Tacitus #reading\n- [x] Find a translation ✅ 2026-11-28\n",
-    "Volcanoes/Eyjafjallajökull.md": "\n- [ ] Add photos of the 2010 ash plume\n- [ ] Check the ash advisory 🔁 every week on Monday 📅 2026-12-14\n",
+    "Volcanoes/Eyjafjallajökull.md": "\n- [ ] Add photos of the 2010 ash plume\n- [ ] Check the ash advisory 🔁 every 6 hours 📅 2026-12-14\n",
     "Volcanoes/Krakatoa.md": "\n## To check\n\n- [ ] Read the Royal Society report on [[Krakatoa]] #source 🔼 📅 2026-11-20\n",
     "Volcanoes/Mount Fuji.md": "\n## Next\n\n- [ ] Compare [[Mount Fuji]] with [[Mount St. Helens]] before and after 1980 #reading 📅 2027-01-08\n",
     "Concepts/Subduction Zone.md": "\n- [x] Draw the cross-section #diagram ✅ 2026-12-07\n",
