@@ -168,6 +168,20 @@ pub struct Item {
     /// Tasks only: whether the workspace's statuses count `status` as done (or cancelled).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<bool>,
+    /// Tasks only: what kind of status `status` is, so done and cancelled can be told apart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<StatusKind>,
+    /// Tasks only: the day the task is planned for, `scheduled` when it has one, else `due`
+    /// (YYYY-MM-DD). The agenda, the Day view and `Query::dates["day"]` all go by it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub day: Option<String>,
+    /// Times of day from `[time:: 09:00]`, `[time:: 09:00-10:15]` or `[time:: 09:00, 21:00]`,
+    /// in the order written. A repeating task with several times recurs at each of them.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub times: Vec<Slot>,
+    /// Tasks only: a task its `⛔` names by `🆔` is still open somewhere in the workspace.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub blocked: bool,
     /// Fields written on the item: Dataview `[key:: value]` / `(key:: value)` and the Tasks
     /// plugin's emoji, read as `due`, `scheduled`, `start`, `created`, `done`, `cancelled`,
     /// `recurrence`, `priority` (`highest`, `high`, `medium`, `low`, `lowest`).
@@ -185,6 +199,14 @@ pub struct Item {
     /// The nearest heading above, at any level.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<ItemId>,
+}
+
+/// A time of day, or a span of one, as `HH:MM` (24 hours).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Slot {
+    pub start: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -279,6 +301,8 @@ pub struct Settings {
     /// Write the day a change completes a task (`✅ YYYY-MM-DD`) or cancels it
     /// (`❌ YYYY-MM-DD`). Reopening always takes either out, as the Tasks plugin does.
     pub done_date: bool,
+    /// Write `➕ YYYY-MM-DD` on a task lode creates (the Tasks plugin's `setCreatedDate`).
+    pub created_date: bool,
     /// From `.lode.toml`'s `inbox` (`"Inbox.md"`, or `"Journal/{date}.md"` for a daily note),
     /// else Obsidian's daily notes when they're set up, else `Inbox.md`.
     pub inbox: Inbox,
@@ -303,6 +327,7 @@ impl Default for Settings {
             ],
             global_filter: None,
             done_date: true,
+            created_date: false,
             inbox: Inbox::default(),
         }
     }
@@ -339,7 +364,24 @@ pub struct Query {
     pub done_before: Option<String>,
     /// `done` on or after this date.
     pub done_after: Option<String>,
+    /// Date conditions by field name (`due`, `scheduled`, `start`, `created`, `done`,
+    /// `cancelled`, or `day`, which is `Item::day`). Replaces `due_*` and `done_*`.
+    pub dates: BTreeMap<String, DateRange>,
+    pub state: Option<StatusKind>,
+    pub blocked: Option<bool>,
+    /// Tasks that have started by this date: no `start`, or `start` on or before it.
+    pub started: Option<String>,
     pub limit: Option<usize>,
+}
+
+/// Dates (YYYY-MM-DD), both ends included. With `missing`, an item without the field matches
+/// too; without it, such an item never does.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DateRange {
+    pub after: Option<String>,
+    pub before: Option<String>,
+    pub missing: bool,
 }
 
 /// A workspace counted, with what a client's pickers list: its tags, folders and statuses.

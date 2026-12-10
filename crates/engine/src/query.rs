@@ -87,6 +87,10 @@ mod tests {
             level: (kind == ItemKind::Heading).then_some(2),
             status: task.then_some(' '),
             done: task.then_some(false),
+            state: None,
+            day: None,
+            times: vec![],
+            blocked: false,
             fields: fields
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))

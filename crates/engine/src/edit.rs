@@ -1253,6 +1253,10 @@ mod tests {
             level: None,
             status: Some(status),
             done: Settings::default().status(status).map(|s| s.done),
+            state: None,
+            day: None,
+            times: vec![],
+            blocked: false,
             fields: fields
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))

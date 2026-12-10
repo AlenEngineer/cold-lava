@@ -94,6 +94,19 @@ fn step(n: u32, unit: &str) -> Option<Step> {
     })
 }
 
+/// The next `count` occurrences of a task repeating by `rule` with `times`, after `from`
+/// (YYYY-MM-DD): each `YYYY-MM-DD`, or `YYYY-MM-DD HH:MM` when the task has times. `Err` says
+/// why lode can't follow the rule. For a client to show before it writes a rule.
+pub fn preview(
+    rule: &str,
+    times: &[crate::model::Slot],
+    from: &str,
+    count: usize,
+) -> Result<Vec<String>, String> {
+    let _ = (rule, times, from, count);
+    Err("not built yet".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

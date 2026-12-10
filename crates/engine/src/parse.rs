@@ -726,6 +726,14 @@ fn items(
             done: parts
                 .task
                 .map(|c| settings.status(c).is_some_and(|s| s.done)),
+            state: parts.task.and_then(|c| settings.status(c).map(|s| s.kind)),
+            day: parts.task.and(
+                (parts.fields.get("scheduled"))
+                    .or(parts.fields.get("due"))
+                    .cloned(),
+            ),
+            times: Vec::new(),
+            blocked: false,
             fields: parts.fields,
             tags: f.tags,
             block_id: parts.block_id,

@@ -1,0 +1,789 @@
+// Test-only: drives crates/app/ui over the real CLI in headless Chromium, checks what it does,
+// and screenshots each view and state. node shots.mjs OUT_DIR [SCENARIO]
+import { chromium } from "/home/alen/.cache/mayordomo-shots/node_modules/playwright-core/index.mjs";
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+const HERE = new URL(".", import.meta.url).pathname;
+const OUT = process.argv[2] ?? `${HERE}shots`;
+const ONLY = process.argv[3];
+const PORT = Number(process.env.PORT ?? 8775);
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+const EX = `${HERE}ws/example-workspace`;
+const EMPTY = `${HERE}ws/empty`;
+const SHELL = `${process.env.HOME}/.cache/ms-playwright/chromium_headless_shell-1187/chrome-linux/headless_shell`;
+const STUB = readFileSync(`${HERE}stub.js`, "utf8");
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+mkdirSync(OUT, { recursive: true });
+const fixtures = () => execFileSync("python3", [`${HERE}fixtures.py`]);
+fixtures();
+const server = spawn("python3", [`${HERE}server.py`, String(PORT)], { stdio: "inherit" });
+for (let i = 0; i < 100; i++) {
+  try {
+    await fetch(`${ORIGIN}/index.html`);
+    break;
+  } catch {
+    await sleep(100);
+  }
+}
+
+const browser = await chromium.launch({ executablePath: SHELL });
+const problems = [];
+const calls = async () => (await fetch(`${ORIGIN}/harness/calls`)).json();
+
+async function open(theme, { startup = EX, width = 1280, height = 800 } = {}) {
+  const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  page.on("console", (m) => {
+    if (m.type() === "error" || m.type() === "warning") problems.push(`${theme}: console ${m.type()}: ${m.text()}`);
+  });
+  page.on("pageerror", (e) => problems.push(`${theme}: page error: ${e.message}`));
+  await page.addInitScript((startup) => {
+    window.__HARNESS = { startup };
+  }, startup);
+  await page.addInitScript(STUB);
+  await fetch(`${ORIGIN}/harness/reset`, { method: "POST", body: "{}" });
+  await page.goto(`${ORIGIN}/index.html`);
+  return page;
+}
+
+async function shot(page, name, theme) {
+  await sleep(450);
+  await page.screenshot({ path: `${OUT}/${name}-${theme}.png` });
+}
+
+const keys = async (page, ...list) => {
+  for (const key of list) await page.keyboard.press(key);
+};
+const pickRow = (page, text) =>
+  page.evaluate((text) => {
+    const row = [...document.querySelectorAll("#main .row, #main tbody tr")].find((r) => r.textContent.includes(text));
+    row.click();
+  }, text);
+const groups = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll(".group")].map((g) => [g.querySelector("h2").textContent, [...g.querySelectorAll(".row .text")].map((t) => t.textContent)]),
+  );
+const toastTitles = (page) => page.evaluate(() => [...document.querySelectorAll(".toast .t")].map((t) => t.textContent));
+const file = (path) => readFileSync(`${EX}/${path}`, "utf8");
+
+const JOURNAL = "Journal/2026-12-08.md";
+const ASH = "Volcanoes/Eyjafjallajökull.md";
+
+/** Opens the journal note, which has tasks, links, tags, a table and an image, from the agenda. */
+async function openJournal(page) {
+  await page.waitForSelector(".agenda .row");
+  await pickRow(page, "Finish the");
+  await keys(page, "Enter");
+  await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "2026-12-08");
+  await page.waitForSelector("#note .page li.task");
+}
+/** Opens the journal note from the Notes view's own list, not from the agenda. */
+async function journalInNotes(page) {
+  await page.waitForSelector(".agenda .row");
+  await keys(page, "g", "n", "/");
+  await page.waitForSelector("#search:focus");
+  await page.keyboard.type("2026-12-08");
+  await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "2026-12-08");
+  await page.waitForSelector("#note .page li.task");
+}
+async function pickTask(page, text) {
+  await page.locator("#note .page li.task > .own", { hasText: text }).click();
+  assert.match(await selectedTask(page), new RegExp(text));
+}
+const pageTasks = (page) =>
+  page.evaluate(() => [...document.querySelectorAll("#note .page li.task")].map((li) => [li.querySelector(".own").textContent.trim().slice(0, 16), li.classList.contains("done")]));
+const selectedTask = (page) => page.textContent("#note .page li.selected > .own");
+const checkOf = (page, text) => page.locator("#note .page li.task > .own", { hasText: text }).locator(".check");
+
+const SCENARIOS = {
+  async agenda(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    const g = await groups(page);
+    if (theme === "light") console.log(JSON.stringify(g, null, 1));
+    assert.deepEqual(
+      g.map(([name]) => name),
+      ["Overdue", "Today", "Next 7 days", "Later", "No date"],
+    );
+    assert.equal(await page.textContent('[data-count="agenda"]'), "8");
+    await shot(page, "agenda", theme);
+    await page.setViewportSize({ width: 900, height: 800 });
+    await shot(page, "agenda-900", theme);
+  },
+
+  async notes(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Book the flight");
+    await keys(page, "Enter");
+    await page.waitForSelector("#note h1");
+    assert.equal(await page.textContent("#note h1"), "Field Season");
+    assert.match(await page.textContent("#note .back"), /Back to Agenda/);
+    await shot(page, "notes", theme);
+    await keys(page, "Enter", "j");
+    assert.match(await page.textContent("#note .page li.selected > .own"), /Pack the gas masks/);
+    await page.setViewportSize({ width: 900, height: 800 });
+    await shot(page, "notes-900", theme);
+    await keys(page, "Escape", "Escape");
+    await page.waitForSelector(".agenda");
+  },
+
+  async search(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "/");
+    await page.waitForSelector("#search:focus");
+    await page.keyboard.type("krakatoa");
+    await page.waitForFunction(() => document.querySelector(".list-meta")?.textContent.includes("line"));
+    await page.waitForSelector("#note h1");
+    const labels = await page.evaluate(() => [...document.querySelectorAll(".folder-label")].map((l) => l.textContent));
+    assert.deepEqual(labels, ["In the text"]);
+    await shot(page, "notes-search", theme);
+    await page.fill("#search", "zzqx");
+    await page.waitForSelector(".notes-list .empty");
+    await shot(page, "notes-no-results", theme);
+    await keys(page, "Escape");
+    await page.waitForFunction(() => document.querySelectorAll("#nrows .nrow").length > 20);
+  },
+
+  async query(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "g", "q");
+    await page.waitForSelector(".results tbody tr");
+    await shot(page, "query", theme);
+    await page.setViewportSize({ width: 900, height: 800 });
+    await shot(page, "query-900", theme);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.click(".presets button:text-is('Done this week')");
+    await page.waitForFunction(() => document.querySelector(".qjson")?.textContent.includes("done_after"));
+    await page.waitForSelector(".results tbody tr");
+    const done = await page.evaluate(() => [...document.querySelectorAll(".results tbody .t-text")].map((t) => t.textContent));
+    assert.deepEqual(done.sort(), ["Check Krakatoa numbers", "Draw the cross-section #diagram", "Ring the rental place about the 4x4", "Sketch the Subduction Zone diagram #diagram"]);
+    await shot(page, "query-done-week", theme);
+    await page.click(".presets button:text-is('Open tasks')");
+    await keys(page, "/");
+    await page.keyboard.type("zzqx");
+    await page.waitForSelector(".table-wrap .empty");
+    await shot(page, "query-no-results", theme);
+  },
+
+  async keyboard(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "?");
+    await page.waitForSelector("#keys:not([hidden])");
+    assert.equal(await page.evaluate(() => document.querySelectorAll("#task-keys dt").length), 9);
+    await shot(page, "keyboard", theme);
+    await keys(page, "Escape");
+    assert.equal(await page.isHidden("#keys"), true);
+  },
+
+  async firstRun(theme) {
+    const page = await open(theme, { startup: null });
+    await page.waitForSelector("#firstrun:not([hidden])");
+    await shot(page, "first-run", theme);
+    await page.fill("#fr-path", "~/No such folder");
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.getElementById("fr-err").textContent.includes("no folder"));
+    await shot(page, "first-run-error", theme);
+    await page.fill("#fr-path", EMPTY);
+    await keys(page, "Enter");
+    await page.waitForSelector(".empty h2");
+    assert.equal(await page.textContent(".empty h2"), "No notes in this folder yet");
+    await shot(page, "empty-workspace", theme);
+  },
+
+  async tick(theme) {
+    fixtures();
+    const before = file("Inbox/Field Season.md");
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "x");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Ticked");
+    assert.match(file("Inbox/Field Season.md"), /- \[x\] Pack the gas masks #trip 📅 2026-12-12 ✅ 2026-12-09/);
+    await shot(page, "ticked", theme);
+    await page.waitForFunction(() => ![...document.querySelectorAll(".agenda .row")].some((r) => r.textContent.includes("Pack the gas masks")));
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    await page.waitForFunction(() => [...document.querySelectorAll(".agenda .row")].some((r) => r.textContent.includes("Pack the gas masks")));
+    assert.equal(file("Inbox/Field Season.md"), before);
+
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "Enter");
+    await page.waitForSelector("#note h1");
+    await keys(page, "Enter");
+    for (let i = 0; i < 6; i++) {
+      if ((await page.textContent("#note .page li.selected > .own")).includes("Pack the gas masks")) break;
+      await keys(page, "j");
+    }
+    await keys(page, "x");
+    await page.waitForFunction(() => document.querySelector("#note .page li.selected")?.classList.contains("done"));
+    await keys(page, "x");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Unticked");
+    assert.equal(file("Inbox/Field Season.md"), before);
+  },
+
+  async recurring(theme) {
+    fixtures();
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Review the eruption timeline board");
+    await keys(page, "x");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent.startsWith("Ticked"));
+    assert.deepEqual(await toastTitles(page), ["Ticked · next one scheduled Wed 16 Dec"]);
+    assert.match(await page.textContent(".toast .d"), /next one ⏳ 2026-12-16/);
+    assert.match(
+      file("Journal/2026-11-05.md"),
+      /- \[ \] Review the eruption timeline board 🔁 every week ⏳ 2026-12-16\n- \[x\] Review the eruption timeline board 🔁 every week ⏳ 2026-12-09 ✅ 2026-12-09\n/,
+    );
+    await shot(page, "recurring-tick", theme);
+  },
+
+  async escCloses(theme) {
+    fixtures();
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "n");
+    await page.waitForSelector("#new-text:focus");
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".compose"));
+    await keys(page, "n");
+    await page.waitForSelector("#new-text:focus");
+    await page.evaluate(() => document.activeElement.blur());
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".compose"));
+    await keys(page, "j");
+    await shot(page, "esc-closed", theme);
+  },
+
+  async newTask(theme) {
+    fixtures();
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "n");
+    await page.waitForSelector("#new-text:focus");
+    assert.match(await page.textContent(".dest"), /Inbox\.md/);
+    assert.match(await page.textContent(".dest"), /new note/);
+    await page.keyboard.type("Call the observatory about the permit 📅 2026-12-10 #trip");
+    await shot(page, "new-task", theme);
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Added");
+    assert.equal(file("Inbox.md"), "- [ ] Call the observatory about the permit 📅 2026-12-10 #trip\n");
+    await page.waitForFunction(() => document.querySelector(".agenda .row.selected")?.textContent.includes("about the permit"));
+    await shot(page, "new-task-added", theme);
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(existsSync(`${EX}/Inbox.md`), false, "undo takes out the inbox note it made");
+
+    await keys(page, "n");
+    await page.waitForSelector("#new-text:focus");
+    await page.keyboard.type("Buy spare filters");
+    await keys(page, "ArrowDown");
+    await page.waitForSelector("#pick-filter:focus");
+    await page.keyboard.type("field doing");
+    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
+    await shot(page, "new-task-picker", theme);
+    await keys(page, "ArrowDown", "Enter");
+    await page.waitForSelector("#new-text:focus");
+    assert.match(await page.textContent(".dest"), /Field Season › Doing/);
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Added");
+    assert.match(file("Inbox/Field Season.md"), /## Doing\n\n- \[\/\] Read up on .*\n- \[ \] Buy spare filters\n\n## Done/);
+
+    await keys(page, "n");
+    await page.waitForSelector("#new-text:focus");
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".compose"));
+    assert.equal(await page.evaluate(() => document.getElementById("app").inert), false);
+  },
+
+  async rewrite(theme) {
+    fixtures();
+    const before = file("Inbox/Field Season.md");
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "r");
+    await page.waitForSelector("#rewrite:focus");
+    assert.equal(await page.inputValue("#rewrite"), "Pack the gas masks #trip");
+    await page.fill("#rewrite", "Pack the gas masks and filters #trip");
+    await shot(page, "inline-edit", theme);
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Edited");
+    assert.match(file("Inbox/Field Season.md"), /- \[ \] Pack the gas masks and filters #trip 📅 2026-12-12\n/);
+    await page.waitForFunction(() => document.querySelector(".agenda .row.selected")?.textContent.includes("and filters"));
+    const edited = file("Inbox/Field Season.md");
+
+    await keys(page, "r");
+    await page.waitForSelector("#rewrite:focus");
+    await page.keyboard.type(" never mind");
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.getElementById("rewrite"));
+    assert.equal(file("Inbox/Field Season.md"), edited, "Esc writes nothing");
+
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(file("Inbox/Field Season.md"), before);
+
+    await keys(page, "g", "q");
+    await page.waitForSelector(".results tbody tr");
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "r");
+    await page.waitForSelector("#rewrite:focus");
+    await shot(page, "inline-edit-query", theme);
+    await page.fill("#rewrite", "Pack the gas masks, twice #trip");
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Edited");
+    assert.match(file("Inbox/Field Season.md"), /- \[ \] Pack the gas masks, twice #trip 📅 2026-12-12\n/);
+  },
+
+  async move(theme) {
+    fixtures();
+    const [season, journal] = [file("Inbox/Field Season.md"), file("Journal/2026-12-08.md")];
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Draft the VEI comparison table");
+    await keys(page, "m");
+    await page.waitForSelector("#pick-filter:focus");
+    const first = await page.evaluate(() => [...document.querySelectorAll(".places li")].slice(0, 4).map((li) => li.textContent));
+    assert.deepEqual(first, ["2026-12-08Journal/", "H1Tuesday 8 December", "H2Tasks", "H2Ideas"], "its own note comes first");
+    await shot(page, "move-picker", theme);
+    await page.keyboard.type("field to do");
+    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
+    await keys(page, "ArrowDown", "Enter");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Moved");
+    assert.match(await page.textContent(".toast .d"), /and the 2 items under it to Field Season › To do/);
+    assert.match(
+      file("Inbox/Field Season.md"),
+      /#trip 🔽 📅 2027-03-01\n- \[ \] Draft the VEI comparison table for the talk \[talk:: school visit\] 🔼 📅 2026-12-14\n    - \[ \] Pick three eruptions per step\n    - \[x\] Check \[\[Krakatoa\]\] numbers ✅ 2026-12-08\n\n## Doing/,
+    );
+    assert.doesNotMatch(file("Journal/2026-12-08.md"), /VEI comparison|Pick three|Check \[\[Krakatoa/);
+    await page.waitForFunction(() => document.querySelector(".agenda .row.flash")?.textContent.includes("Field Season"));
+    await shot(page, "moved", theme);
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(file("Inbox/Field Season.md"), season);
+    assert.equal(file("Journal/2026-12-08.md"), journal);
+
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "m");
+    await page.waitForSelector("#pick-filter:focus");
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".picker"));
+    assert.equal(file("Inbox/Field Season.md"), season, "closing the picker writes nothing");
+  },
+
+  async reorder(theme) {
+    fixtures();
+    const before = file("Inbox/Field Season.md");
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "Enter");
+    await page.waitForSelector("#note h1");
+    await keys(page, "Enter");
+    for (let i = 0; i < 6; i++) {
+      if ((await page.textContent("#note .page li.selected > .own")).includes("Pack the gas masks")) break;
+      await keys(page, "j");
+    }
+    await keys(page, "Alt+ArrowUp");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Moved up");
+    assert.match(file("Inbox/Field Season.md"), /## To do\n\n- \[ \] Pack the gas masks #trip 📅 2026-12-12\n- \[ \] Book the flight/);
+    await page.waitForFunction(() => document.querySelector("#note .page li.task > .own")?.textContent.includes("Pack the gas masks"));
+    assert.match(await page.textContent("#note .page li.selected > .own"), /Pack the gas masks/, "the pick stays on the moved task");
+    await shot(page, "reordered", theme);
+    const moved = file("Inbox/Field Season.md");
+    await keys(page, "Alt+ArrowUp");
+    await page.waitForFunction(() => document.querySelector("#note .page li.shake"));
+    assert.equal(file("Inbox/Field Season.md"), moved, "the first task of its section stays put");
+    await keys(page, "Alt+ArrowDown");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Moved down");
+    assert.equal(file("Inbox/Field Season.md"), before);
+  },
+
+  async cancel(theme) {
+    fixtures();
+    const before = file("Inbox/Field Season.md");
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "Delete");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Cancelled");
+    assert.match(file("Inbox/Field Season.md"), /- \[-\] Pack the gas masks #trip 📅 2026-12-12 ❌ 2026-12-09\n/);
+    await shot(page, "cancel-toast", theme);
+    await page.waitForFunction(() => ![...document.querySelectorAll(".agenda .row")].some((r) => r.textContent.includes("Pack the gas masks")));
+    await page.click(".toast button:has-text('Undo')");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(file("Inbox/Field Season.md"), before);
+    await page.waitForFunction(() => [...document.querySelectorAll(".agenda .row")].some((r) => r.textContent.includes("Pack the gas masks")));
+  },
+
+  async delete(theme) {
+    fixtures();
+    const before = file("Journal/2026-12-08.md");
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Draft the VEI comparison table");
+    await keys(page, "Shift+Delete");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Deleted");
+    assert.match(await page.textContent(".toast .d"), /and the 2 items under it taken out of Journal\/2026-12-08\.md/);
+    assert.doesNotMatch(file("Journal/2026-12-08.md"), /VEI comparison|Pick three|Check \[\[Krakatoa/);
+    await shot(page, "delete-toast", theme);
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(file("Journal/2026-12-08.md"), before);
+  },
+
+  async menu(theme) {
+    fixtures();
+    const before = file("Inbox/Field Season.md");
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await page.locator(".agenda .row", { hasText: "Pack the gas masks" }).click({ button: "right" });
+    await page.waitForSelector(".menu");
+    const labels = await page.evaluate(() => [...document.querySelectorAll(".menu button")].map((b) => b.textContent));
+    assert.deepEqual(labels, [
+      "Tickx",
+      "Edit the wordsr",
+      "Move to a note or headingm",
+      "Move up in its noteAlt↑",
+      "Move down in its noteAlt↓",
+      "Cancel, keeping the lineDel",
+      "Delete, with its subtasksShiftDel",
+    ]);
+    await shot(page, "row-menu", theme);
+    await page.click(".menu button:has-text('Cancel')");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Cancelled");
+    assert.match(file("Inbox/Field Season.md"), /- \[-\] Pack the gas masks/);
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(file("Inbox/Field Season.md"), before);
+    await page.locator(".agenda .row", { hasText: "Pack the gas masks" }).click({ button: "right" });
+    await page.waitForSelector(".menu");
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".menu"));
+  },
+
+  async refusedChanged(theme) {
+    fixtures();
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    const path = `${EX}/Inbox/Field Season.md`;
+    writeFileSync(path, file("Inbox/Field Season.md").replace("Pack the gas masks #trip 📅 2026-12-12", "Pack the gas masks #trip 📅 2026-12-10"));
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "x");
+    await page.waitForSelector(".toast.warn");
+    assert.deepEqual(await toastTitles(page), ["Not ticked: “Field Season” changed since lode read it"]);
+    await page.waitForFunction(() => document.querySelector(".row.flash")?.textContent.includes("Tomorrow"));
+    assert.match(file("Inbox/Field Season.md"), /- \[ \] Pack the gas masks #trip 📅 2026-12-10\n/);
+    await shot(page, "refused-changed", theme);
+
+    writeFileSync(path, file("Inbox/Field Season.md").replace("Pack the gas masks #trip", "Pack the gas masks and filters #trip"));
+    await keys(page, "x");
+    await page.waitForFunction(() => [...document.querySelectorAll(".toast.warn .t")].some((t) => t.textContent.includes("isn't in its note any more")));
+    await page.waitForFunction(() => [...document.querySelectorAll(".agenda .row")].some((r) => r.textContent.includes("Pack the gas masks and filters")));
+  },
+
+  async watch(theme) {
+    fixtures();
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    const path = `${EX}/Inbox/Loose thought.md`;
+    writeFileSync(path, `${file("Inbox/Loose thought.md")}\n- [ ] Call the observatory 📅 2026-12-09\n`);
+    await page.evaluate(() => window.__harnessEmit("workspace-changed", [{ kind: "note-changed" }]));
+    await page.waitForFunction(() => document.querySelector("#g-today")?.textContent.includes("Call the observatory"));
+    assert.equal(await page.textContent('[data-count="agenda"]'), "9");
+  },
+
+  async undoInProgress(theme) {
+    fixtures();
+    const before = file("Inbox/Field Season.md");
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Read up on");
+    await keys(page, "x");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Ticked");
+    assert.match(file("Inbox/Field Season.md"), /- \[x\] Read up on .* ✅ 2026-12-09/);
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(file("Inbox/Field Season.md"), before);
+    await page.waitForFunction(() => document.querySelector(".row.flash")?.textContent.includes("Read up on"));
+  },
+
+  async refusedRecurring(theme) {
+    fixtures();
+    const before = file(ASH);
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Check the ash advisory");
+    await keys(page, "x");
+    await page.waitForSelector(".toast.warn");
+    assert.deepEqual(await toastTitles(page), ["Not ticked: lode can't make this change"]);
+    assert.match(await page.textContent(".toast.warn .d"), /every week on Monday/);
+    assert.equal(file(ASH), before, "a refusal writes nothing");
+    await shot(page, "refused-recurring", theme);
+    await keys(page, "o");
+    await sleep(200);
+    assert.deepEqual((await calls()).filter(([c]) => c === "open_in_obsidian").at(-1), ["open_in_obsidian", { path: ASH }]);
+  },
+
+  async render(theme) {
+    fixtures();
+    const page = await open(theme, { height: 1000 });
+    await openJournal(page);
+    assert.deepEqual(await pageTasks(page), [
+      ["Finish the Katia", false],
+      ["Sketch the Subdu", true],
+      ["Draft the VEI co", false],
+      ["Pick three erupt", false],
+      ["Check Krakatoa n", true],
+      ["Find a source fo", false],
+    ]);
+    assert.equal(await page.locator("#note .page li.task > .own > .check").count(), 6);
+    assert.equal(await page.locator("#note .page input").count(), 0);
+    assert.equal(await page.locator("#note .page .wide table tbody tr").count(), 3);
+    assert.equal(await page.locator('#note .page a[data-path="Volcanoes/Krakatoa.md"]').count(), 2);
+    assert.equal(await page.textContent("#note .page a.unresolved"), "Tambora");
+    const tags = await page.evaluate(() => [...document.querySelectorAll("#note .page a.tag")].map((a) => a.dataset.tag));
+    assert.deepEqual(tags, ["talk", "reading", "diagram", "source"]);
+    await page.waitForFunction(() => document.querySelector('#note .page img[data-path="Volcanoes/vei-scale.png"]')?.naturalWidth === 488);
+    await shot(page, "render", theme);
+    await page.evaluate(() => document.getElementById("note").scrollTo(0, 1e6));
+    await shot(page, "render-end", theme);
+
+    await page.click("#note .page a.external");
+    await sleep(200);
+    assert.deepEqual((await calls()).filter(([c]) => c === "open_url"), [["open_url", { url: "https://www.usgs.gov/programs/VHP" }]]);
+    assert.match(page.url(), /index\.html$/);
+    await page.click("#note .page a.unresolved");
+    await page.click('#note .page a.tag[data-tag="talk"]');
+    await page.waitForFunction(() => document.querySelector(".qjson")?.textContent.includes("talk"));
+    await keys(page, "g", "n");
+    await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "2026-12-08");
+    await page.click('#note .page a[data-path="People/Katia and Maurice Krafft.md"]');
+    await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Katia and Maurice Krafft");
+  },
+
+  async renderTick(theme) {
+    fixtures();
+    const before = file(JOURNAL);
+    const page = await open(theme);
+    await openJournal(page);
+    await checkOf(page, "Find a source").click();
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Ticked");
+    assert.match(file(JOURNAL), /- \[x\] Find a source for the 1980 death toll #source ✅ 2026-12-09\n/);
+    await page.waitForFunction(() => document.querySelector("#note .page li.selected")?.classList.contains("done"));
+    assert.match(await selectedTask(page), /Find a source/);
+    await shot(page, "render-ticked", theme);
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(file(JOURNAL), before);
+    await page.waitForFunction(() => !document.querySelector("#note .page li.selected")?.classList.contains("done"));
+
+    await keys(page, "Escape", "Enter");
+    assert.match(await selectedTask(page), /Finish the/);
+    await keys(page, "j", "j", "k");
+    assert.match(await selectedTask(page), /Sketch the/);
+    await keys(page, "k", "x");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Ticked");
+    assert.match(file(JOURNAL), /- \[x\] Finish the .* ✅ 2026-12-09\n/);
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(file(JOURNAL), before);
+  },
+
+  async renderRefused(theme) {
+    fixtures();
+    const before = file(ASH);
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Check the ash advisory");
+    await keys(page, "Enter");
+    await page.waitForSelector("#note .page li.task");
+    await checkOf(page, "Check the ash advisory").click();
+    await page.waitForSelector(".toast.warn");
+    assert.deepEqual(await toastTitles(page), ["Not ticked: lode can't make this change"]);
+    assert.match(await page.textContent(".toast.warn .d"), /every week on Monday/);
+    assert.equal(file(ASH), before, "a refusal writes nothing");
+    await shot(page, "render-refused", theme);
+  },
+
+  async renderLive(theme) {
+    fixtures();
+    const page = await open(theme);
+    await openJournal(page);
+    writeFileSync(`${EX}/${JOURNAL}`, `${file(JOURNAL)}\nAdded while the note was open, with a [[Lava]] link.\n`);
+    await page.evaluate(() => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path: "Journal/2026-12-08.md" }]));
+    await page.waitForFunction(() => document.querySelector("#note .page")?.textContent.includes("Added while the note was open"));
+    assert.equal(await page.locator('#note .page a[data-path="Concepts/Lava.md"]').count(), 1);
+  },
+
+  async rawHtml(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "g", "n", "/");
+    await page.waitForSelector("#search:focus");
+    await page.keyboard.type("pasted");
+    await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Pasted page");
+    await page.waitForSelector("#note .page details");
+    const seen = await page.evaluate(() => {
+      const all = [...document.querySelectorAll("#note .page *")];
+      return {
+        pwned: window.__pwned ?? null,
+        tags: [...new Set(all.map((el) => el.tagName.toLowerCase()))].sort(),
+        attributes: [...new Set(all.flatMap((el) => [...el.attributes].map((a) => a.name)))].sort(),
+        hrefs: [...document.querySelectorAll("#note .page a[href]")].map((a) => a.getAttribute("href")),
+        outside: [...document.querySelectorAll("#note .page a[data-href]")].map((a) => a.dataset.href),
+      };
+    });
+    console.log(theme, JSON.stringify(seen));
+    assert.equal(seen.pwned, null);
+    assert.ok(!seen.tags.some((t) => ["script", "iframe", "style"].includes(t)), seen.tags);
+    assert.ok(!seen.attributes.some((a) => a.startsWith("on") || a === "style" || a === "src" || a === "id"), seen.attributes);
+    assert.deepEqual(seen.hrefs, []);
+    assert.deepEqual(seen.outside, ["https://example.com/vei"]);
+    await shot(page, "render-raw-html", theme);
+  },
+
+  async seamTick(theme) {
+    fixtures();
+    const before = file(JOURNAL);
+    const page = await open(theme);
+    await journalInNotes(page);
+    await pickTask(page, "Find a source");
+    await keys(page, "x");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Ticked");
+    assert.match(file(JOURNAL), /- \[x\] Find a source for the 1980 death toll #source ✅ 2026-12-09\n/);
+    await page.waitForFunction(() => document.querySelector("#note .page li.selected")?.classList.contains("done"));
+    assert.match(await selectedTask(page), /Find a source/);
+    await shot(page, "seam-ticked", theme);
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(file(JOURNAL), before);
+    await page.waitForFunction(() => document.querySelector("#note .page li.selected:not(.done) > .own")?.textContent.includes("Find a source"));
+  },
+
+  async seamCancel(theme) {
+    fixtures();
+    const before = file(JOURNAL);
+    const page = await open(theme);
+    await journalInNotes(page);
+    await pickTask(page, "Find a source");
+    await keys(page, "Delete");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Cancelled");
+    assert.match(file(JOURNAL), /- \[-\] Find a source for the 1980 death toll #source ❌ 2026-12-09\n/);
+    await page.waitForFunction(() => document.querySelector("#note .page li.selected")?.classList.contains("done"));
+    await shot(page, "seam-cancelled", theme);
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(file(JOURNAL), before);
+
+    await pickTask(page, "Draft the VEI");
+    await keys(page, "Shift+Delete");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Deleted");
+    assert.doesNotMatch(file(JOURNAL), /VEI comparison|Pick three|Check \[\[Krakatoa/);
+    await page.waitForFunction(() => !document.querySelector("#note .page")?.textContent.includes("Pick three"));
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(file(JOURNAL), before);
+    await page.waitForFunction(() => document.querySelector("#note .page")?.textContent.includes("Pick three"));
+  },
+
+  async seamRewrite(theme) {
+    fixtures();
+    const before = file(JOURNAL);
+    const page = await open(theme);
+    await journalInNotes(page);
+    await pickTask(page, "Find a source");
+    await keys(page, "r");
+    await shot(page, "seam-rewrite", theme);
+    await page.waitForSelector("#rewrite:focus", { timeout: 3000 });
+    assert.equal(await page.inputValue("#rewrite"), "Find a source for the 1980 death toll #source");
+    await page.fill("#rewrite", "Find two sources for the 1980 death toll #source");
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Edited");
+    assert.match(file(JOURNAL), /- \[ \] Find two sources for the 1980 death toll #source\n/);
+    await page.waitForFunction(() => document.querySelector("#note .page")?.textContent.includes("Find two sources"));
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(file(JOURNAL), before);
+  },
+
+  async seamMove(theme) {
+    fixtures();
+    const [season, journal] = [file("Inbox/Field Season.md"), file(JOURNAL)];
+    const page = await open(theme);
+    await journalInNotes(page);
+    await pickTask(page, "Draft the VEI");
+    await keys(page, "m");
+    await page.waitForSelector("#pick-filter:focus");
+    await page.keyboard.type("field to do");
+    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
+    await keys(page, "ArrowDown", "Enter");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Moved");
+    assert.match(await page.textContent(".toast .d"), /and the 2 items under it to Field Season › To do/);
+    assert.match(file("Inbox/Field Season.md"), /#trip 🔽 📅 2027-03-01\n- \[ \] Draft the VEI comparison table .*\n    - \[ \] Pick three eruptions per step\n    - \[x\] Check \[\[Krakatoa\]\] numbers ✅ 2026-12-08\n\n## Doing/);
+    assert.doesNotMatch(file(JOURNAL), /VEI comparison|Pick three|Check \[\[Krakatoa/);
+    await page.waitForFunction(() => !document.querySelector("#note .page")?.textContent.includes("Draft the VEI"));
+    await shot(page, "seam-moved", theme);
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(file("Inbox/Field Season.md"), season);
+    assert.equal(file(JOURNAL), journal);
+    await page.waitForFunction(() => document.querySelector("#note .page")?.textContent.includes("Draft the VEI"));
+  },
+
+  async seamMenu(theme) {
+    fixtures();
+    const page = await open(theme);
+    await journalInNotes(page);
+    await page.locator("#note .page li.task > .own", { hasText: "Find a source" }).click({ button: "right" });
+    await shot(page, "seam-menu", theme);
+    await page.waitForSelector(".menu", { timeout: 3000 });
+    const labels = await page.evaluate(() => [...document.querySelectorAll(".menu button")].map((b) => b.textContent));
+    assert.equal(labels[0], "Tickx");
+    await keys(page, "Escape");
+  },
+
+  async narrow(theme) {
+    const page = await open(theme, { width: 640, height: 720 });
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "g", "n");
+    await page.waitForSelector("#nrows .nrow");
+    assert.equal(await page.isVisible("#nrows"), true);
+    await shot(page, "notes-640-list", theme);
+    await page.click("#nrows .nrow >> nth=3");
+    await page.waitForSelector("#notes.has-note #note h1");
+    assert.equal(await page.isVisible("#nrows"), false);
+    await shot(page, "notes-640-note", theme);
+    await keys(page, "Escape");
+    assert.equal(await page.isVisible("#nrows"), true);
+  },
+};
+
+let failed = false;
+for (const [name, run] of Object.entries(SCENARIOS)) {
+  if (ONLY && !ONLY.split(",").includes(name)) continue;
+  for (const theme of ["light", "dark"]) {
+    try {
+      await run(theme);
+      console.log(`ok   ${name} ${theme}`);
+    } catch (error) {
+      failed = true;
+      console.log(`FAIL ${name} ${theme}: ${error.stack}`);
+    }
+  }
+}
+fixtures();
+if (problems.length) {
+  failed = true;
+  console.log(problems.join("\n"));
+}
+await browser.close();
+server.kill();
+process.exit(failed ? 1 : 0);

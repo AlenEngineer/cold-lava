@@ -192,6 +192,7 @@ impl Tasks {
             statuses,
             global_filter: self.global_filter.filter(|f| !f.is_empty()),
             done_date: self.set_done_date.unwrap_or(true),
+            created_date: false,
             inbox: Default::default(),
         }
     }

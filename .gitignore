@@ -1,2 +1,4 @@
 target/
 __pycache__/
+harness/ws/
+harness/shots/
