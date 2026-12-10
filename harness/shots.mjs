@@ -2,8 +2,17 @@
 // and screenshots each view and state. node shots.mjs OUT_DIR [SCENARIO]
 import { chromium } from "/home/alen/.cache/mayordomo-shots/node_modules/playwright-core/index.mjs";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+// One run at a time on this machine: each holds a headless Chromium of its own, and several at once
+// have run the laptop out of memory.
+if (!process.env.LODE_HARNESS_LOCKED) {
+  const lock = `${process.env.HOME}/.cache/lode-harness.lock`;
+  const env = { ...process.env, LODE_HARNESS_LOCKED: "1" };
+  const run = spawnSync("flock", [lock, process.execPath, ...process.argv.slice(1)], { stdio: "inherit", env });
+  process.exit(run.status ?? 1);
+}
 
 const HERE = new URL(".", import.meta.url).pathname;
 const OUT = process.argv[2] ?? `${HERE}shots`;
