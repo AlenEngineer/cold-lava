@@ -1261,6 +1261,7 @@ mod tests {
             state: None,
             day: None,
             times: vec![],
+            slot: None,
             blocked: false,
             fields: fields
                 .iter()

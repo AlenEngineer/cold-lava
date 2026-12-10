@@ -24,6 +24,17 @@ pub const PRIORITIES: [(&str, &str); 5] = [
     ("lowest", "⏬"),
 ];
 
+/// lode's own fields, for what the Tasks plugin has no emoji for. They are Dataview fields
+/// (`[time:: 09:00]`), which lode writes before the Tasks emoji: the Tasks plugin reads its emoji
+/// only at the end of a line.
+///
+/// The times of day a task is at: `09:00`, `09:00-10:15`, or several of those between commas.
+pub const TIME: &str = "time";
+/// Which of its times a task with several is at, when it isn't the first.
+pub const NEXT: &str = "next";
+/// The last day a repeating task recurs on, `YYYY-MM-DD`.
+pub const UNTIL: &str = "until";
+
 /// The emoji as a regex alternation, for a pattern that reads or finds them.
 pub fn any<'a>(emoji: impl IntoIterator<Item = &'a str>) -> String {
     let escaped: Vec<String> = emoji.into_iter().map(regex::escape).collect();

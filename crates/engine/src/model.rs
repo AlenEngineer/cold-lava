@@ -179,6 +179,10 @@ pub struct Item {
     /// in the order written. A repeating task with several times recurs at each of them.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub times: Vec<Slot>,
+    /// With `times`: the one this line is at, which `[next:: 21:00]` names when it isn't the
+    /// first. Completing a repeating task at one of several times writes the next one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot: Option<Slot>,
     /// Tasks only: a task its `⛔` names by `🆔` is still open somewhere in the workspace.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub blocked: bool,
@@ -207,6 +211,51 @@ pub struct Slot {
     pub start: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end: Option<String>,
+}
+
+impl Slot {
+    /// The times a `[time:: …]` field holds: `09:00`, `09:00-10:15`, or several of those between
+    /// commas. `None` when one isn't a time of day (`9:00` reads as `09:00`) or one is there twice.
+    pub fn list(value: &str) -> Option<Vec<Slot>> {
+        let mut slots: Vec<Slot> = Vec::new();
+        for part in value.split(',') {
+            let (start, end) = match part.split_once(['-', '–']) {
+                Some((start, end)) => (start, Some(hhmm(end)?)),
+                None => (part, None),
+            };
+            let slot = Slot {
+                start: hhmm(start)?,
+                end,
+            };
+            if slots.contains(&slot) {
+                return None;
+            }
+            slots.push(slot);
+        }
+        Some(slots)
+    }
+}
+
+/// `9:00` or `09:00`, 24 hours, as `09:00`.
+fn hhmm(s: &str) -> Option<String> {
+    let (h, m) = s.trim().split_once(':')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(h) || h.len() > 2 || !digits(m) || m.len() != 2 {
+        return None;
+    }
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then(|| format!("{h:02}:{m:02}"))
+}
+
+/// As `[time:: …]` writes it: `09:00`, or `09:00-10:15`.
+impl fmt::Display for Slot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.start)?;
+        match &self.end {
+            Some(end) => write!(f, "-{end}"),
+            None => Ok(()),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
