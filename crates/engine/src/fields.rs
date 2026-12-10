@@ -15,16 +15,17 @@ pub const DATES: [(&str, &[&str]); 6] = [
 /// Written before how a task recurs, which is read as `recurrence`: `🔁 every week`.
 pub const RECURRENCE: &str = "🔁";
 
-/// The fields that name tasks, each with the emoji written before its value and the pattern of
-/// that value: a task's own id (`🆔 abc123`), and the ids of the tasks it waits for, at commas
-/// (`⛔ abc123,def456`).
-pub const IDS: [(&str, &str, &str); 2] = [
+/// The fields written as an emoji and a word, each with the pattern of that word: a task's own
+/// id (`🆔 abc123`), the ids of the tasks it waits for, at commas (`⛔ abc123,def456`), and what
+/// becomes of it when it is done (`🏁 delete`).
+pub const IDS: [(&str, &str, &str); 3] = [
     ("id", "🆔", "[A-Za-z0-9_-]+"),
     (
         "dependsOn",
         "⛔",
-        "[A-Za-z0-9_-]+(?:[ \t]*,[ \t]*[A-Za-z0-9_-]+)*",
+        "[A-Za-z0-9_-]+(?: *, *[A-Za-z0-9_-]+ *)*",
     ),
+    ("onCompletion", "🏁", "[A-Za-z]+"),
 ];
 
 /// The values of `priority`, highest first, each written as its emoji alone.
@@ -34,6 +35,23 @@ pub const PRIORITIES: [(&str, &str); 5] = [
     ("medium", "🔼"),
     ("low", "🔽"),
     ("lowest", "⏬"),
+];
+
+/// The order the Tasks plugin tries its fields in, from the end of a line, `#` standing for a
+/// tag, which it steps over. Its emoji fields are read only there: after the text, between tags.
+pub const TRAILING: [&str; 12] = [
+    "priority",
+    "done",
+    "cancelled",
+    "due",
+    "scheduled",
+    "start",
+    "created",
+    "recurrence",
+    "onCompletion",
+    "#",
+    "id",
+    "dependsOn",
 ];
 
 /// lode's own fields, for what the Tasks plugin has no emoji for. They are Dataview fields
