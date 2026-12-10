@@ -27,15 +27,27 @@ function close(root) {
   else document.getElementById("app").inert = false;
 }
 
-/** Keys a dialog answers itself, so the window's own keys don't see them too. */
+const handlersOf = new WeakMap();
+
+/**
+ * Keys a dialog answers itself, so the window's own keys don't see them too. They reach the
+ * top dialog wherever focus is: after a click outside its fields, focus sits on the page.
+ */
 function keys(root, handlers) {
-  root.addEventListener("keydown", (e) => {
-    const handle = handlers[e.key];
+  handlersOf.set(root, handlers);
+}
+
+document.addEventListener(
+  "keydown",
+  (e) => {
+    const top = stack.at(-1);
+    const handle = top && handlersOf.get(top)?.[e.key];
     if (!handle || handle(e) === false) return;
     e.preventDefault();
     e.stopPropagation();
-  });
-}
+  },
+  true,
+);
 
 const head = (title, shut) =>
   h(
