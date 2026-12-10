@@ -41,7 +41,10 @@ impl Live {
         let (ws, watching) = catch(|| {
             // Watch first, so a file changed while the scan runs is read again after it.
             let watching = Watcher::new(root);
-            Workspace::open(root).map(|ws| (ws, watching))
+            Workspace::open(root).map(|mut ws| {
+                lode_engine::history::start(&mut ws);
+                (ws, watching)
+            })
         })?
         .map_err(|e| format!("Couldn't read {}: {e}", root.display()))?;
         let opened = Opened {
@@ -80,7 +83,7 @@ impl Live {
     fn heard(&self, id: u64, news: Vec<News>) -> Option<Vec<Event>> {
         let mut open = self.lock();
         let open = open.as_mut().filter(|open| open.id == id)?;
-        let events = catch(|| news.into_iter().flat_map(|n| open.ws.heard(n)).collect());
+        let events = catch(|| open.ws.heard(news));
         Some(events.unwrap_or_default())
     }
 

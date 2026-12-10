@@ -6,6 +6,7 @@
 pub mod backfill;
 pub mod edit;
 pub mod fields;
+pub mod history;
 pub mod model;
 pub mod parse;
 pub mod query;

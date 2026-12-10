@@ -7,8 +7,8 @@ mod live;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use live::{Live, Opened, folder_name};
 use lode_engine::{
-    CreateRequest, EditError, EditRequest, EditResult, Hit, Item, Link, Note, Query, RelPath,
-    Rendered, Slot, Summary, Undo, Workspace, search_key,
+    Activity, CreateRequest, EditError, EditRequest, EditResult, Hit, Item, Link, Note, Query,
+    RelPath, Rendered, Slot, Summary, Undo, Workspace, history, search_key,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
@@ -35,6 +35,8 @@ fn main() {
             edit,
             create,
             undo,
+            history,
+            opened,
             preview_repeat,
             open_in_obsidian,
             open_in_editor,
@@ -172,6 +174,19 @@ async fn create(live: State<'_, Live>, req: CreateRequest) -> Result<EditResult,
 async fn undo(live: State<'_, Live>, undo: Undo) -> Result<(), EditError> {
     live.with(|ws| lode_engine::edit::undo(ws, &undo))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+/// What happened to the notes: each day's counts, and when each note was last changed and
+/// opened.
+#[tauri::command]
+async fn history(live: State<'_, Live>) -> Result<Activity, String> {
+    live.with(|ws| history::activity(ws))
+}
+
+/// The note at `path` was opened in the app.
+#[tauri::command]
+async fn opened(live: State<'_, Live>, path: RelPath) -> Result<(), String> {
+    live.with(|ws| history::opened(ws, &path))
 }
 
 /// The next `count` days, with their times, a task repeating by `rule` at `times` happens on

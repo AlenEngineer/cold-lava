@@ -97,6 +97,7 @@ pub fn run(root: &Path) -> io::Result<Backfilled> {
                 at: commit.at.clone(),
                 note: key.clone(),
                 source: Source::Git,
+                file: None,
                 what,
             }));
         }

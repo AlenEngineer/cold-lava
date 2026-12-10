@@ -6,7 +6,8 @@
 //! A text that can't go back is kept beside the file, never deleted.
 //!
 //! A new file appears whole, and never over one that is there. The only file removed is one a
-//! change made, while it still holds what the change wrote.
+//! change made, while it still holds what the change wrote. lode's own files under `.lode/` are
+//! only ever appended to.
 
 use crate::model::RelPath;
 use std::fs::{self, File};
@@ -95,6 +96,51 @@ pub fn remove(root: &Path, path: &RelPath, expected: &[u8]) -> Result<(), WriteE
         Ok(()) => Err(WriteError::Changed),
         Err(_) => Err(WriteError::Kept(staged)),
     }
+}
+
+/// Adds `bytes` to the end of one of lode's own files under `.lode/` (the history log), made
+/// with its folders when missing. Each call is one write, so lines appended by two processes
+/// don't interleave.
+pub(crate) fn append(root: &Path, path: &str, bytes: &[u8]) -> Result<(), WriteError> {
+    let mut at = root.to_path_buf();
+    let mut parts = path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        at.push(part);
+        match fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => return Err(WriteError::Link),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound && parts.peek().is_some() => {
+                match fs::create_dir(&at) {
+                    Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
+                        return Err(WriteError::Io(e));
+                    }
+                    _ => {}
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(WriteError::Io(e)),
+        }
+    }
+    appending(&at)
+        .and_then(|mut f| f.write_all(bytes))
+        .map_err(|e| match e.raw_os_error() {
+            #[cfg(unix)]
+            Some(code) if code == rustix::io::Errno::LOOP.raw_os_error() => WriteError::Link,
+            _ => WriteError::Io(e),
+        })
+}
+
+#[cfg(unix)]
+fn appending(path: &Path) -> io::Result<File> {
+    use rustix::fs::{Mode, OFlags, open};
+    let flags =
+        OFlags::WRONLY | OFlags::APPEND | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(File::from(open(path, flags, Mode::from_raw_mode(0o644))?))
+}
+
+#[cfg(not(unix))]
+fn appending(path: &Path) -> io::Result<File> {
+    fs::OpenOptions::new().append(true).create(true).open(path)
 }
 
 /// The path when nothing is there and no folder it is in is a symlink.
@@ -375,5 +421,28 @@ pub(crate) mod tests {
         }
         assert_eq!(fs::read(root.join("real/n.md")).unwrap(), b"old");
         assert_eq!(names(&root.join("real")), ["n.md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn appending_adds_to_the_end_and_never_through_a_symlink() {
+        let root = folder("write-append");
+        let log = ".lode/history/m.jsonl";
+        append(&root, log, b"one\n").unwrap();
+        append(&root, log, b"two\n").unwrap();
+        assert_eq!(fs::read(root.join(log)).unwrap(), b"one\ntwo\n");
+
+        fs::create_dir(root.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink("elsewhere", root.join(".linked")).unwrap();
+        std::os::unix::fs::symlink("m.jsonl", root.join(".lode/history/n.jsonl")).unwrap();
+        for path in [".linked/m.jsonl", ".lode/history/n.jsonl"] {
+            let refused = append(&root, path, b"three\n");
+            assert!(
+                matches!(refused, Err(WriteError::Link)),
+                "{path}: {refused:?}"
+            );
+        }
+        assert_eq!(fs::read(root.join(log)).unwrap(), b"one\ntwo\n");
+        assert!(names(&root.join("elsewhere")).is_empty());
     }
 }
