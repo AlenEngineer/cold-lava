@@ -413,7 +413,7 @@ function table(found) {
 function row(item, mixed) {
   const goNote = (e) => {
     e.stopPropagation();
-    openNote(item.path);
+    openNote(item.path, item.id);
   };
   const tr = h(
     "tr",
@@ -434,7 +434,7 @@ function row(item, mixed) {
     mixed ? h("td", { class: "k" }, h("span", { class: "kindtag", text: item.kind })) : null,
   );
   tr.addEventListener("click", () => select(tr));
-  tr.addEventListener("dblclick", () => openNote(item.path));
+  tr.addEventListener("dblclick", () => openNote(item.path, item.id));
   tr.addEventListener("contextmenu", (e) => menu(e, item));
   return tr;
 }

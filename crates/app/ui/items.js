@@ -165,17 +165,27 @@ async function follow(item, target) {
   toast({ kind: "warn", glyph: "alert", title, timeout: 5000 });
 }
 
+/** A task's checkbox, named after its words; a status besides to do and done is said after them. */
 export function checkbox(item) {
   const status = statusOf(item.status);
-  const label = `${status?.name ?? `Status [${item.status}]`}. ${item.done ? "Untick" : "Tick"} (x)`;
+  const name = status?.name ?? `Status [${item.status}]`;
   const look = LOOK[status?.kind] ?? (item.done ? "on" : "");
+  const plainStatus = !status || status.kind === "todo" || status.kind === "done";
   const go = (e) => {
     e.stopPropagation();
     act("tick", item.id);
   };
   return h(
     "button",
-    { class: `check ${look}`, type: "button", title: label, "aria-label": label, onclick: go },
+    {
+      class: `check ${look}`,
+      type: "button",
+      role: "checkbox",
+      "aria-checked": item.done ? "true" : status?.kind === "in-progress" ? "mixed" : "false",
+      "aria-label": plainStatus ? plain(item) : `${plain(item)} (${name})`,
+      title: `${name}. ${item.done ? "Untick" : "Tick"} (x)`,
+      onclick: go,
+    },
     icon(status?.kind === "cancelled" ? "x" : "check"),
   );
 }
@@ -247,7 +257,7 @@ export function taskRow(item, { where, group, unstarted } = {}) {
     h("div", { class: "meta" }, priorityIcon(item), dateCell(item, group)),
   );
   row.addEventListener("click", () => select(row));
-  row.addEventListener("dblclick", () => openNote(item.path));
+  row.addEventListener("dblclick", () => openNote(item.path, item.id));
   row.addEventListener("contextmenu", (e) => menu(e, item));
   return row;
 }
@@ -262,7 +272,7 @@ function noteLink(item) {
   const title = titleOf(item.path);
   const go = (e) => {
     e.stopPropagation();
-    openNote(item.path);
+    openNote(item.path, item.id);
   };
   return h(
     "button",
