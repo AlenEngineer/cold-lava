@@ -1,25 +1,27 @@
 // The window's dialogs: the place picker (the end of a note, or last under one of its headings),
-// the new-task dialog and the row menu. While one is open the window behind it is inert and the
-// keys are the dialog's; the picker opens over the new-task dialog, which waits hidden.
+// the new-task dialog and the row menu, and the stack every dialog opens on (when.js's too). While
+// one is open the window behind it is inert and the keys are the dialog's; a picker opens over the
+// new-task dialog, which waits hidden.
 
 import { add } from "./actions.js";
 import * as api from "./api.js";
 import { S, picked } from "./app.js";
 import { combo, fold, h, icon, kbd, mono } from "./dom.js";
 import { failed } from "./items.js";
+import { NONE, pickWhen, summary } from "./when.js";
 
 const stack = [];
 
 export const dialogOpen = () => stack.length > 0;
 
-function open(root) {
+export function open(root) {
   stack.at(-1)?.setAttribute("hidden", "");
   stack.push(root);
   document.body.append(root);
   document.getElementById("app").inert = true;
 }
 
-function close(root) {
+export function close(root) {
   root.remove();
   stack.splice(stack.indexOf(root), 1);
   const under = stack.at(-1);
@@ -33,7 +35,7 @@ const handlersOf = new WeakMap();
  * Keys a dialog answers itself, so the window's own keys don't see them too. They reach the
  * top dialog wherever focus is: after a click outside its fields, focus sits on the page.
  */
-function keys(root, handlers) {
+export function keys(root, handlers) {
   handlersOf.set(root, handlers);
 }
 
@@ -49,7 +51,7 @@ document.addEventListener(
   true,
 );
 
-const head = (title, shut) =>
+export const head = (title, shut) =>
   h(
     "h2",
     {},
@@ -216,13 +218,17 @@ export async function pickPlace({ title, near, inbox = null }) {
 /** The note the person is looking at: the one open in Notes, else the picked row's. */
 const here = () => (S.view === "notes" ? S.page?.note.path : picked()?.dataset.path);
 
-/** Asks for a new task's words and where it goes (today's inbox unless another place is picked), and adds it. */
+/**
+ * Asks for a new task's words, when it happens (no day unless one is picked) and where it goes
+ * (today's inbox unless another place is picked), and adds it.
+ */
 export async function newTask() {
   if (dialogOpen() || !S.summary) return;
   const inbox = S.summary.inbox;
   const fresh = !(await api.note(inbox).catch(() => null));
   if (dialogOpen()) return;
   let place = null;
+  let when = NONE;
   const text = h("input", {
     class: "input",
     id: "new-text",
@@ -231,6 +237,7 @@ export async function newTask() {
     autocomplete: "off",
     "aria-label": "The new task",
   });
+  const dates = h("button", { class: "when-btn", type: "button", title: "Dates, times and repeat (↑)", onclick: () => date() });
   const dest = h("button", { class: "dest", type: "button", title: "Put it somewhere else (↓)", onclick: () => choose() });
   const err = h("div", { class: "err", role: "alert" });
   const shut = () => close(root);
@@ -239,13 +246,24 @@ export async function newTask() {
     { class: "dialog compose", role: "dialog", "aria-modal": "true", "aria-label": "New task", autocomplete: "off" },
     head("New task", shut),
     text,
-    h("p", { class: "tip", text: "As in Obsidian: 📅 2026-12-24 for a due date, ⏫ high priority, #tags, [[links]]." }),
-    h("div", { class: "to" }, h("span", { class: "muted", text: "Goes to" }), dest, h("span", { class: "muted" }, kbd("↓"), " somewhere else")),
+    h("p", { class: "tip", text: "As in Obsidian: ⏫ high priority, #tags, [[links]]." }),
+    h(
+      "div",
+      { class: "opts" },
+      h("span", { class: "muted", text: "When" }),
+      dates,
+      h("span", { class: "muted" }, kbd("↑"), " dates and repeat"),
+      h("span", { class: "muted", text: "Goes to" }),
+      dest,
+      h("span", { class: "muted" }, kbd("↓"), " somewhere else"),
+    ),
     err,
     h("div", { class: "foot" }, h("button", { class: "btn primary", type: "submit" }, "Add task", kbd("Enter"))),
   );
   const root = h("div", { class: "overlay top" }, form);
-  const paint = () =>
+  const paint = () => {
+    const said = summary(when);
+    dates.replaceChildren(icon("cal", "sm"), h("span", { class: said ? "t" : "t none", text: said || "No date" }), icon("p-down", "sm"));
     dest.replaceChildren(
       ...[
         icon(place ? "notes" : "inbox", "sm"),
@@ -255,6 +273,13 @@ export async function newTask() {
         icon("p-down", "sm"),
       ].filter(Boolean),
     );
+  };
+  const date = async () => {
+    const picked = await pickWhen(when, { words: text.value.trim() }).catch(failed);
+    if (picked) when = picked;
+    paint();
+    text.focus();
+  };
   const choose = async () => {
     const picked = await pickPlace({ title: "Add the task to", near: here(), inbox }).catch(failed);
     if (picked) place = picked.to ? picked : null;
@@ -266,7 +291,7 @@ export async function newTask() {
     const words = text.value.trim();
     if (!words) return text.focus();
     err.replaceChildren();
-    const problem = await add(words, place?.to ?? null, place ? place.label : "the inbox");
+    const problem = await add(words, place?.to ?? null, place ? place.label : "the inbox", when);
     if (!problem) return shut();
     err.replaceChildren(icon("alert", "sm"), h("span", {}, h("b", { text: `Not added: ${problem.reason}.` }), " ", problem.detail ?? ""));
     text.focus();
@@ -274,6 +299,7 @@ export async function newTask() {
   keys(root, {
     Escape: shut,
     ArrowDown: (e) => (e.target === text ? void choose() : false),
+    ArrowUp: (e) => (e.target === text ? void date() : false),
   });
   root.addEventListener("mousedown", (e) => {
     if (e.target === root) shut();

@@ -8,7 +8,7 @@ use base64::prelude::{BASE64_STANDARD, Engine as _};
 use live::{Live, Opened, folder_name};
 use lode_engine::{
     CreateRequest, EditError, EditRequest, EditResult, Hit, Item, Link, Note, Query, RelPath,
-    Rendered, Summary, Undo, Workspace, search_key,
+    Rendered, Slot, Summary, Undo, Workspace, search_key,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
@@ -35,6 +35,7 @@ fn main() {
             edit,
             create,
             undo,
+            preview_repeat,
             open_in_obsidian,
             open_in_editor,
             open_url,
@@ -171,6 +172,18 @@ async fn create(live: State<'_, Live>, req: CreateRequest) -> Result<EditResult,
 async fn undo(live: State<'_, Live>, undo: Undo) -> Result<(), EditError> {
     live.with(|ws| lode_engine::edit::undo(ws, &undo))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+/// The next `count` days, with their times, a task repeating by `rule` at `times` happens on
+/// after `from` (YYYY-MM-DD); `Err` says why lode can't follow the rule.
+#[tauri::command]
+async fn preview_repeat(
+    rule: String,
+    times: Vec<Slot>,
+    from: String,
+    count: usize,
+) -> Result<Vec<String>, String> {
+    lode_engine::recur::preview(&rule, &times, &from, count)
 }
 
 #[tauri::command]

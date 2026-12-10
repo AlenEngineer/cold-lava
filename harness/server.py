@@ -112,6 +112,16 @@ def undo(undo):
     lode("undo", root(), json.dumps(undo))
 
 
+def preview_repeat(rule, times, count, **args):
+    """As main.rs's preview_repeat, through `lode repeat`. A refusal rejects with the engine's
+    reason alone, as main.rs's `Err(String)` does."""
+    spans = ", ".join(t["start"] + (f"-{t['end']}" if t.get("end") else "") for t in times)
+    try:
+        return lode("repeat", rule, *(["--times", spans] if spans else []), "--from", args["from"], "-n", str(count))
+    except Refused as e:
+        raise Refused(e.error["why"] if isinstance(e.error, dict) else e.error) from None
+
+
 def open_url(url):
     scheme = url.split(":", 1)[0].lower() if ":" in url else ""
     if scheme not in ("http", "https", "mailto"):
@@ -131,6 +141,7 @@ COMMANDS = {
     "edit": lambda req: lode("edit", root(), json.dumps(req)),
     "create": lambda req: lode("create", root(), json.dumps(req)),
     "undo": undo,
+    "preview_repeat": preview_repeat,
     "open_in_obsidian": lambda path: None,
     "open_in_editor": lambda path: None,
     "open_url": open_url,

@@ -1,5 +1,5 @@
 // What a person can do to a task, in one table: the keys that do it, what the keymap and the row
-// menu call it, what it asks for first, and the Change it sends (model.rs). Then running one, or a
+// menu call it, what it asks for first, and the Changes it sends (model.rs). Then running one, or a
 // view's own change (Day moving a task's time): saying what it wrote, offering to undo it, and
 // saying why the engine refused it.
 
@@ -8,8 +8,12 @@ import { S, flash, hold, openNote, picked, refresh, render, renamed, rowOf, sele
 import { newTask, pickPlace, popup } from "./dialogs.js";
 import { h, kbd, mono, plural, toast } from "./dom.js";
 import { dateOf, failed, plain, shortDate, titleOf } from "./items.js";
+import { NONE, edits, pickWhen, summary, texts, token, whenOf } from "./when.js";
 
 const quoted = (item) => `“${plain(item)}”`;
+
+/** The SetField Changes (model.rs) that write the fields `edits` gives. */
+const setting = (writes) => writes.map(({ name, value }) => ({ op: "set-field", name, value }));
 
 /** Moving a task a step among its siblings, up (-1) or down (1). */
 const step = (by, word, side) => ({
@@ -28,7 +32,8 @@ const step = (by, word, side) => ({
 /**
  * Every action, in the order the keymap and the row menu list them. One with `run` stands alone;
  * the others act on a task: `ask` (when there is one) gets what the change needs, or null to drop
- * it; `change` makes the `Change`; `said` is the toast and what Undo calls the change.
+ * it; `change` makes the `Change`, or several sent one after another; `said` is the toast and what
+ * Undo calls the change.
  */
 export const ACTIONS = {
   new: { keys: ["n"], label: "New task", run: () => newTask() },
@@ -55,6 +60,32 @@ export const ACTIONS = {
       detail: [quoted(item), ", was ", quoted(before), " in ", mono(item.path)],
       undid: "editing",
     }),
+  },
+  dates: {
+    keys: ["d"],
+    label: "Dates and repeat",
+    verb: "changed",
+    async ask(item) {
+      const was = whenOf(item);
+      const now = await pickWhen(was, { item, words: plain(item) });
+      const writes = now ? edits(item, was, now) : [];
+      return writes.length ? writes : null;
+    },
+    change: setting,
+    said: (before, { item }, writes) => {
+      const { set, out } = texts(writes);
+      return {
+        title: summary(whenOf(item)) || "No date, time or repeat",
+        detail: [
+          quoted(item),
+          set.length ? [" · wrote ", mono(set.join(" "))] : null,
+          out.length ? [" · took out ", mono(out.join(" "))] : null,
+          " in ",
+          mono(item.path),
+        ],
+        undid: "changing the dates of",
+      };
+    },
   },
   move: {
     keys: ["m"],
@@ -108,11 +139,9 @@ function when(created) {
   return date ? `${date.word.toLowerCase()} ${shortDate(date.iso)}` : "written";
 }
 
-const EMOJI = { due: "📅", scheduled: "⏳", start: "🛫" };
-
 function next(created) {
   const date = created && dateOf(created);
-  return date ? [" · next one ", mono(`${EMOJI[date.field]} ${date.iso}`)] : null;
+  return date ? [" · next one ", mono(token(date.field, date.iso))] : null;
 }
 
 /** The done and cancelled dates a change wrote or took out. */
@@ -194,20 +223,52 @@ export async function act(name, id = picked()?.dataset.item) {
 }
 
 /**
- * Makes `change` to the task `before`: `said(result)` is the toast and what Undo calls the change,
+ * Makes `change` (or several, one after another) to the task `before`: `said(result)` is the toast and what Undo calls the change,
  * `verb` what a refusal says wasn't done.
  */
 export async function edit(before, change, said, verb) {
   if (busy) return;
   busy = true;
   try {
-    const result = await api.edit({ path: before.path, item: before.id, rev: before.rev, change });
-    done(said(result), before, result, change.op);
+    const changes = [change].flat();
+    const result = await chain(before, changes);
+    done(said(result), before, result, changes[0].op);
   } catch (error) {
     refused(error, before, verb);
   } finally {
     busy = false;
   }
+}
+
+/**
+ * Sends `changes` one after another, each to `item` as the write before left it, after the writes
+ * already in `results`. When the engine refuses one, puts back everything written and throws the
+ * refusal. Resolves the last write's EditResult, with one Undo for them all.
+ */
+async function chain(item, changes, results = []) {
+  for (const change of changes) {
+    const at = results.at(-1)?.item ?? item;
+    try {
+      results.push(await api.edit({ path: at.path, item: at.id, rev: at.rev, change }));
+    } catch (error) {
+      if (results.length) await api.undo(joined(results)).catch(failed);
+      throw error;
+    }
+  }
+  return { ...results.at(-1), undo: joined(results) };
+}
+
+/**
+ * One Undo for changes written one after another. It puts each file back as it was before the
+ * first of them, and only while the file still holds what the last of them wrote.
+ */
+function joined(results) {
+  const files = new Map();
+  for (const file of results.flatMap((result) => result.undo.files)) {
+    const first = files.get(file.path);
+    files.set(file.path, { ...file, before: first ? first.before : file.before });
+  }
+  return { files: [...files.values()] };
 }
 
 /** Says what a change wrote, offers to undo it, and shows the view as it is now. */
@@ -216,23 +277,25 @@ function done(said, before, { item: after, undo }, op) {
   toast({ title: said.title, detail: h("span", {}, said.detail), actions: [UNDO] });
   if (op !== "delete") renamed(before.id, after.id);
   if (op !== "delete" && op !== "move") patch(before.id, after);
-  if (op === "move" || op === "set-text") flash(after.id);
+  if (op === "move" || op === "set-text" || op === "set-field") flash(after.id);
   render();
   const row = rowOf(op === "delete" ? before.id : after.id);
   if (S.view === "agenda" && row && (op === "delete" || (after.done && !before.done))) leave(row);
-  refresh();
+  refresh().then(() => op === "set-field" && rowOf(after.id)?.scrollIntoView({ block: "nearest" }));
 }
 
 /**
- * Writes a new task at `place` (today's inbox when null), says so and offers to undo it.
- * Resolves null, or when it couldn't, what to tell the person.
+ * Writes a new task of `text` at `place` (today's inbox when null), then the fields of `when` on it
+ * as the dates action does, says so and offers to undo it all. Resolves null, or when it couldn't,
+ * what to tell the person.
  */
-export async function add(text, place, label) {
+export async function add(text, place, label, when = NONE) {
   if (busy) return { reason: "lode is still writing the last change", detail: "Try again in a moment." };
   busy = true;
   try {
-    const result = await api.create({ place, text });
-    const item = result.created ?? result.item;
+    const made = await api.create({ place, text });
+    const result = await chain(made.item, setting(edits(made.item, NONE, when)), [made]);
+    const item = result.item;
     S.undo = { undo: result.undo, undid: "adding", text: quoted(item), from: item.id, back: null, path: item.path };
     toast({ title: "Added", detail: h("span", {}, quoted(item), " to ", label, " · ", mono(item.path)), actions: [UNDO] });
     flash(item.id);
