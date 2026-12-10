@@ -19,7 +19,17 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 mkdirSync(OUT, { recursive: true });
 const fixtures = () => execFileSync("python3", [`${HERE}fixtures.py`]);
 fixtures();
+if (await fetch(`${ORIGIN}/index.html`).then(() => true, () => false)) {
+  console.error(`Another server answers on port ${PORT}, and its answers would be checked instead: set PORT to a free one.`);
+  process.exit(1);
+}
+let finished = false;
 const server = spawn("python3", [`${HERE}server.py`, String(PORT)], { stdio: "inherit" });
+server.on("exit", (code) => {
+  if (finished) return;
+  console.error(`The harness server on port ${PORT} stopped (exit ${code}).`);
+  process.exit(1);
+});
 for (let i = 0; i < 100; i++) {
   try {
     await fetch(`${ORIGIN}/index.html`);
@@ -1051,5 +1061,6 @@ if (problems.length) {
   console.log(problems.join("\n"));
 }
 await browser.close();
+finished = true;
 server.kill();
 process.exit(failed ? 1 : 0);
