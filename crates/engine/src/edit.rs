@@ -3,7 +3,7 @@
 
 use crate::fields;
 use crate::model::{
-    At, Change, CreateRequest, EditError, EditRequest, EditResult, FileBefore, Item, ItemId,
+    self, At, Change, CreateRequest, EditError, EditRequest, EditResult, FileBefore, Item, ItemId,
     ItemKind, Note, Place, RelPath, Rev, Settings, Status, StatusKind, Undo,
 };
 use crate::parse::{self, Layout};
@@ -1008,7 +1008,8 @@ fn first_line(text: &str) -> &str {
 }
 
 /// Set where the item already writes the field, else added at the end of its first line,
-/// before a block id that ends it. `None` takes it out.
+/// before a block id that ends it. A Dataview field is added before the Tasks emoji there,
+/// which the Tasks plugin reads only at the end of a line. `None` takes it out.
 fn with_field(text: &str, name: &str, value: Option<&str>) -> Result<String, EditError> {
     let form = Form::of(name);
     if let Some(v) = value {
@@ -1019,7 +1020,13 @@ fn with_field(text: &str, name: &str, value: Option<&str>) -> Result<String, Edi
         ([], Some(v)) => {
             let line = first_line(text).trim_end_matches([' ', '\t']);
             let at = BLOCK_ID.find(line).map_or(line.len(), |m| m.start());
-            (at..at, format!(" {}", form.written(name, v)))
+            let field = form.written(name, v);
+            match parse::EMOJI.find(&line[..at]) {
+                Some(emoji) if matches!(form, Form::Inline) => {
+                    (emoji.start()..emoji.start(), format!("{field} "))
+                }
+                _ => (at..at, format!(" {field}")),
+            }
         }
         ([found], Some(v)) => (found.value.clone(), form.in_place(found, v)),
         ([found], None) => (cut(text, found.whole.clone()), String::new()),
@@ -1079,6 +1086,17 @@ impl Form {
             {
                 format!(
                     "{name:?} can't name a field, which holds no brackets, colons or line breaks"
+                )
+            }
+            Form::Inline if name == fields::UNTIL && !DATE.is_match(value) => {
+                "until is a date, YYYY-MM-DD".into()
+            }
+            Form::Inline
+                if [fields::TIME, fields::NEXT].contains(&name)
+                    && model::Slot::list(value).is_none() =>
+            {
+                format!(
+                    "{name} is a time of day like 09:00, a span like 09:00-10:15, or several between commas"
                 )
             }
             _ => return Ok(()),
@@ -1363,6 +1381,13 @@ mod tests {
             edited(&high, &any, set("priority", Some("low"))).unwrap(),
             "- [ ] Call Ana #home 🔽 ^call\n"
         );
+
+        let dated = "- [ ] Call Ana 🔁 every week 📅 2026-12-10 ^call\n";
+        let at = edited(dated, &any, set("time", Some("09:00-09:30"))).unwrap();
+        assert_eq!(
+            at, "- [ ] Call Ana [time:: 09:00-09:30] 🔁 every week 📅 2026-12-10 ^call\n",
+            "before the Tasks emoji, which the Tasks plugin reads only at the end of a line"
+        );
     }
 
     #[test]
@@ -1374,6 +1399,8 @@ mod tests {
             Mark::Status('x'),
         );
         assert!(matches!(water, Err(EditError::Refused { .. })), "{water:?}");
+        let at = edited("- [ ] a\n", &task(' ', &[]), set("time", Some("9am")));
+        assert!(matches!(at, Err(EditError::Refused { .. })), "{at:?}");
         let unknown = edited("- [ ] Odd\n", &task(' ', &[]), Mark::Status('?'));
         assert!(
             matches!(unknown, Err(EditError::Refused { .. })),

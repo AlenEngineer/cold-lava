@@ -849,7 +849,8 @@ static CHECKBOX: LazyLock<Regex> =
 static BLOCK_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|\s)\^([A-Za-z0-9-]+)\s*$").expect("the block id pattern"));
 
-static EMOJI: LazyLock<Regex> = LazyLock::new(|| {
+/// A Tasks emoji field: a date, a rule or a priority.
+pub(crate) static EMOJI: LazyLock<Regex> = LazyLock::new(|| {
     let dated = fields::DATES
         .iter()
         .flat_map(|(_, emoji)| emoji.iter().copied());
