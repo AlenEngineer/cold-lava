@@ -46,6 +46,20 @@ Set by the operator on 2026-12-10, in substance: grow the tower with the blocks 
 - No patches in other materials: no client-side copy of an engine rule, no parallel store or
   format, no workaround that routes around the engine.
 
+## Errors and green checks
+
+Set by the operator on 2026-12-10, in substance: green has to mean it works.
+
+- Decide what every failure does before testing the happy path: where it surfaces, what the
+  person is told, what is left as it was. A test that passes on code with unhandled failures
+  proves little.
+- No error handling that can hide or crash: no `unwrap`/`expect` outside tests unless the
+  invariant is proven right there, no `let _ =` or `.ok()` that drops an error a person needed,
+  no empty `catch`. If dropping one is right, say why beside it.
+- No `#[allow(...)]` to quiet a lint, `dead_code` above all: delete the code or use it.
+- Never change a test, a fixture or a check just to make it pass. Fix the code, or show the
+  expectation was wrong and say so in the commit.
+
 ## Rules
 
 - Workspace files change only through `write.rs` (`replace`, `create`, and `remove` for a file

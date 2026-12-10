@@ -11,6 +11,12 @@ next thing from what got in the way: a stale abstraction to reshape, a behaviour
 feature to extend. New work grows out of what exists (see "Build on what's there" in
 CLAUDE.md).
 
+## Error handling sweep
+
+Measured on 2026-12-10 against the "Errors and green checks" rule in CLAUDE.md: 23 `unwrap`/
+`expect` outside tests, 21 `let _ =`, and 5 `.catch(() => …)` in the app UI that drop an error.
+Each one either gets handled, gets a reason written beside it, or goes. No `#[allow]` found.
+
 ## The weekly review (the next client)
 
 One screen, weekly or on demand, each item with its action inline (plan it, re-date it, break
