@@ -3,3 +3,4 @@ __pycache__/
 harness/ws/
 harness/shots/
 .bin/
+example-workspace/.lode/
