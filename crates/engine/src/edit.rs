@@ -1232,7 +1232,12 @@ fn refused(why: impl Into<String>) -> EditError {
 }
 
 /// The local date, as the person ticking the task sees it.
+/// `LODE_TODAY` (YYYY-MM-DD) stands in for the clock, so a script or a test sees one day.
 pub(crate) fn today() -> String {
+    let set = std::env::var("LODE_TODAY").ok();
+    if let Some(day) = set.filter(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()) {
+        return day;
+    }
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 

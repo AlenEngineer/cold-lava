@@ -45,6 +45,7 @@ async function open(theme, { startup = EX, width = 1280, height = 800 } = {}) {
   }, startup);
   await page.addInitScript(STUB);
   await fetch(`${ORIGIN}/harness/reset`, { method: "POST", body: "{}" });
+  await page.clock.install({ time: new Date("2026-12-09T10:00:00") });
   await page.goto(`${ORIGIN}/index.html`);
   return page;
 }

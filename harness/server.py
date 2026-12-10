@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 UI = REPO / "crates/app/ui"
 LODE = Path(os.environ.get("LODE", REPO / "target/debug/lode"))
+TODAY = "2026-12-09"
 CSP = json.loads((REPO / "crates/app/tauri.conf.json").read_text())["app"]["security"]["csp"]
 IMAGES = {"avif": "image/avif", "bmp": "image/bmp", "gif": "image/gif", "jpeg": "image/jpeg", "jpg": "image/jpeg",
           "png": "image/png", "svg": "image/svg+xml", "webp": "image/webp"}
@@ -31,7 +32,8 @@ class Refused(Exception):
 
 
 def lode(*args):
-    p = subprocess.run([str(LODE), *args], capture_output=True, text=True)
+    env = {**os.environ, "LODE_TODAY": TODAY}
+    p = subprocess.run([str(LODE), *args], capture_output=True, text=True, env=env)
     if p.returncode == 0:
         return json.loads(p.stdout)
     if p.returncode == 2:

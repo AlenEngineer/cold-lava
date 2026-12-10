@@ -39,6 +39,7 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
 The inbox is `.lode.toml`'s `inbox` (`inbox = \"Inbox.md\"`, or `\"Journal/{date}.md\"` for a
 note a day), else Obsidian's daily note when that is set up, else Inbox.md.
 Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
+LODE_TODAY=YYYY-MM-DD makes lode take that day as today.
 ";
 
 fn main() -> ExitCode {
