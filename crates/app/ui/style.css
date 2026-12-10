@@ -263,6 +263,7 @@ button.pill:hover { border-color: var(--border-strong); }
 .gap { position: absolute; left: 0; right: 4px; top: calc(var(--at) * var(--px) + 3px); height: calc(var(--len) * var(--px) - 6px);
   display: grid; place-items: center; border: 1px dashed var(--border-strong); border-radius: var(--radius);
   color: var(--text-3); font-size: 12px; }
+.gap span { position: relative; z-index: 5; padding: 0 6px; background: var(--surface); }
 .gap.thin span { display: none; }
 .now { position: absolute; left: -8px; right: 0; top: calc(var(--at) * var(--px) - 1px); height: 2px; background: var(--accent);
   z-index: 4; pointer-events: none; }

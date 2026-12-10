@@ -200,7 +200,7 @@ export function dateCell(item, group) {
 }
 
 /** Fields a row shows in its own place, or that say what its checkbox says. */
-const SHOWN = new Set(["due", "scheduled", "start", "priority", "recurrence", "repeat", "created", "time"]);
+const SHOWN = new Set(["due", "scheduled", "start", "priority", "recurrence", "repeat", "created", "time", "id"]);
 
 /** What a row says besides the task's words: its status, what holds it back, when, how it repeats, its other fields. */
 function about(item, { where, group, unstarted }) {
@@ -222,6 +222,10 @@ function about(item, { where, group, unstarted }) {
   for (const [k, v] of Object.entries(item.fields ?? {})) {
     const dated = k === "done" || k === "cancelled";
     if (SHOWN.has(k) || (dated && where)) continue;
+    if (k === "dependsOn") {
+      sub.push(h("span", { class: "field", title: "Waits for these tasks (⛔)" }, h("span", { class: "k", text: "waits for" }), v));
+      continue;
+    }
     sub.push(h("span", { class: "field" }, h("span", { class: "k", text: k }), dated ? mono(v) : v));
   }
   return sub;
