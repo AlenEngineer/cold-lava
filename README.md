@@ -8,6 +8,11 @@ query them and make small, safe edits like ticking a task.
 lode query example-workspace '{"kind":"task","done":false}'
 ```
 
+## Install
+
+`./install.sh` builds a release and installs the `lode` CLI and the `lode-app` desktop app to
+`~/.local/bin`, with a launcher entry. Run it again to update.
+
 ## Writing an extension
 
 An extension is any program that runs `lode` and reads its JSON. `lode help` lists the
