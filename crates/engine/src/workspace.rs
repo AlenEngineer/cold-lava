@@ -1,5 +1,6 @@
 //! A workspace in memory: every note parsed, links resolved, backlinks known.
 
+use crate::history::History;
 use crate::model::{
     Event, Hit, Item, ItemKind, Link, Note, RelPath, Settings, Summary, TagCount, search_key,
 };
@@ -24,6 +25,8 @@ pub struct Workspace {
     /// The notes with a task id or a `dependsOn` in them: those that block a task or hold one
     /// that is blocked.
     tied: BTreeSet<RelPath>,
+    /// Set by `history::start`: the changes the workspace reads are logged.
+    pub(crate) history: Option<History>,
 }
 
 impl Workspace {
@@ -41,6 +44,7 @@ impl Workspace {
             files: BTreeSet::new(),
             resolver: Resolver::new([]),
             tied: BTreeSet::new(),
+            history: None,
         };
         for path in walk(&workspace.root, &workspace.root) {
             workspace.take(&path);
@@ -167,7 +171,11 @@ impl Workspace {
     /// `heard` names those notes.
     pub fn reload(&mut self, path: &RelPath) -> Option<Event> {
         let tied = self.tied.contains(path);
+        let before = self.before(path);
         let (event, listed) = self.take(path);
+        if event.is_some() {
+            self.noted(before.into_iter().collect());
+        }
         if listed {
             self.relink();
         }
@@ -177,46 +185,56 @@ impl Workspace {
         event
     }
 
-    /// Reads settings and every file again.
+    /// Reads settings and every file again. A workspace that records catches up on its history.
     pub fn rescan(&mut self) -> io::Result<()> {
+        let recording = self.history.is_some();
         *self = Workspace::open(&self.root)?;
+        if recording {
+            crate::history::start(self);
+        }
         Ok(())
     }
 
-    /// Applies what the watcher heard. A path is read again with everything under it, since a
-    /// folder moves in or out whole, and a note whose links lead elsewhere afterwards, or whose
-    /// tasks are blocked or unblocked, is `NoteChanged`. A rescan that fails (the root is gone)
-    /// changes nothing and says nothing.
-    pub fn heard(&mut self, news: News) -> Vec<Event> {
-        let path = match news {
-            News::Path(path) => path,
-            News::Rescan => {
-                return self
-                    .rescan()
-                    .map_or(Vec::new(), |()| vec![Event::Rescanned]);
-            }
-        };
-        let under = |file: &&RelPath| {
-            let rest = file.as_str().strip_prefix(path.as_str());
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        };
-        let known = self.files.iter().filter(under).cloned();
-        let paths: BTreeSet<RelPath> = known
-            .chain(walk(&self.root, &path.to_fs(&self.root)))
-            .collect();
+    /// Applies what the watcher heard, a batch at a time, so a rename's two paths are read
+    /// together. A path is read again with everything under it, since a folder moves in or out
+    /// whole, and a note whose links lead elsewhere afterwards, or whose tasks are blocked or
+    /// unblocked, is `NoteChanged`. A rescan that fails (the root is gone) changes nothing and
+    /// says nothing.
+    pub fn heard(&mut self, news: impl IntoIterator<Item = News>) -> Vec<Event> {
+        let mut paths = BTreeSet::new();
+        for news in news {
+            let path = match news {
+                News::Path(path) => path,
+                News::Rescan => {
+                    return self
+                        .rescan()
+                        .map_or(Vec::new(), |()| vec![Event::Rescanned]);
+                }
+            };
+            let under = |file: &&RelPath| {
+                let rest = file.as_str().strip_prefix(path.as_str());
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            };
+            paths.extend(self.files.iter().filter(under).cloned());
+            paths.extend(walk(&self.root, &path.to_fs(&self.root)));
+        }
         let (mut listed, mut tied) = (false, false);
         let mut told = BTreeSet::new();
         let mut events = Vec::new();
+        let mut before = Vec::new();
         for path in paths {
             let was = self.tied.contains(&path);
+            let old = self.before(&path);
             let (event, changed) = self.take(&path);
             listed |= changed;
             if let Some(event) = event {
                 tied |= was || self.tied.contains(&path);
+                before.extend(old);
                 told.insert(path);
                 events.push(event);
             }
         }
+        self.noted(before);
         let mut others = BTreeSet::new();
         if listed {
             others.extend(self.relink());
@@ -227,6 +245,19 @@ impl Workspace {
         let others = others.difference(&told).cloned();
         events.extend(others.map(|path| Event::NoteChanged { path }));
         events
+    }
+
+    /// The note at `path` as it is before it is read again, for the history; `None` when the
+    /// workspace doesn't record.
+    fn before(&self, path: &RelPath) -> Option<(RelPath, Option<Note>)> {
+        self.history.as_ref()?;
+        Some((path.clone(), self.notes.get(path).cloned()))
+    }
+
+    fn noted(&mut self, before: Vec<(RelPath, Option<Note>)>) {
+        if let Some(history) = &mut self.history {
+            history.noted(&self.root, &self.notes, before);
+        }
     }
 
     /// Reads the file at `path` again into the files and the notes: what happened to the note
@@ -447,29 +478,29 @@ mod tests {
         let news = |path: &str| News::Path(rel(path));
 
         write("c.md", b"# C\n");
-        assert_eq!(ws.heard(news("c.md")), [added("c.md"), changed("a.md")]);
+        assert_eq!(ws.heard([news("c.md")]), [added("c.md"), changed("a.md")]);
         assert_eq!(leads(&ws, "a.md"), links("sub/b.md", to("c.md")));
 
         write("sub/b.md", b"# B\n");
         assert_eq!(
-            ws.heard(news("sub/b.md")),
+            ws.heard([news("sub/b.md")]),
             Vec::<Event>::new(),
             "the same bytes"
         );
 
         fs::rename(dir.join("sub"), dir.join("moved")).unwrap();
         assert_eq!(
-            ws.heard(news("sub")),
+            ws.heard([news("sub")]),
             [removed("sub/b.md"), changed("a.md")]
         );
         assert_eq!(
-            ws.heard(news("moved")),
+            ws.heard([news("moved")]),
             [added("moved/b.md"), changed("a.md")]
         );
         assert_eq!(linking(&ws, "moved/b.md"), ["a.md"]);
 
         fs::remove_file(dir.join("c.md")).unwrap();
-        assert_eq!(ws.heard(news("c.md")), [removed("c.md"), changed("a.md")]);
+        assert_eq!(ws.heard([news("c.md")]), [removed("c.md"), changed("a.md")]);
         assert_eq!(leads(&ws, "a.md"), links("moved/b.md", None));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -520,7 +551,7 @@ mod tests {
         fs::write(ws.root().join("Base.md"), base).unwrap();
         let changed = |path: &str| Event::NoteChanged { path: rel(path) };
         assert_eq!(
-            ws.heard(News::Path(rel("Base.md"))),
+            ws.heard([News::Path(rel("Base.md"))]),
             [changed("Base.md"), changed("Walls.md")]
         );
         assert_eq!(blocked(&ws), [false, false], "the base is poured");

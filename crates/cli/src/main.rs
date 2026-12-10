@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note,
-    Place, Query, RelPath, Slot, Undo, Workspace, edit, query, recur, render,
+    Place, Query, RelPath, Slot, Undo, Workspace, edit, history, query, recur, render,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -49,9 +49,12 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
       --from YYYY-MM-DD            the day the task is on now, today when left out
       -n N                         how many, 5 when left out
   lode watch [ROOT]               one JSON line per change, until stopped
+  lode history [ROOT]             what happened to the notes: each day's counts, and when each
+                                  note was first seen, last changed and last opened in lode
 
 The inbox is `.lode.toml`'s `inbox` (`inbox = \"Inbox.md\"`, or `\"Journal/{date}.md\"` for a
 note a day), else Obsidian's daily note when that is set up, else Inbox.md.
+Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
 Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
 LODE_TODAY=YYYY-MM-DD makes lode take that day as today.
 ";
@@ -99,7 +102,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
             let (root, rest) = split(words, 1)?;
             let req: EditRequest =
                 serde_json::from_str(&rest[0]).context("EDIT isn't an edit request")?;
-            edited(edit::apply(&mut open(&root)?, &req))
+            edited(edit::apply(&mut recording(&root)?, &req))
         }
         "toggle" | "cancel" | "delete" => {
             let (root, rest) = split(words, 1)?;
@@ -115,13 +118,13 @@ fn run(args: &[String]) -> Result<ExitCode> {
             let (root, rest) = split(words, 1)?;
             let req: CreateRequest =
                 serde_json::from_str(&rest[0]).context("CREATE isn't a create request")?;
-            edited(edit::create(&mut open(&root)?, &req))
+            edited(edit::create(&mut recording(&root)?, &req))
         }
         "undo" => {
             let (root, rest) = split(words, 1)?;
             let undo: Undo = serde_json::from_str(&rest[0])
                 .context("UNDO isn't an undo, the `undo` of an edit's result")?;
-            match edit::undo(&mut open(&root)?, &undo) {
+            match edit::undo(&mut recording(&root)?, &undo) {
                 Ok(()) => {
                     let paths: Vec<&RelPath> = undo.files.iter().map(|f| &f.path).collect();
                     print(&json!({ "undone": paths }))
@@ -130,6 +133,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
             }
         }
         "watch" => watch(&split(words, 0)?.0),
+        "history" => print(&json!(history::activity(&recording(&split(words, 0)?.0)?))),
         "repeat" => repeat(words),
         other => bail!("no command {other:?}; see `lode help`"),
     }
@@ -157,6 +161,14 @@ fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
 
 fn open(root: &Path) -> Result<Workspace> {
     Workspace::open(root).with_context(|| format!("can't read the workspace {}", root.display()))
+}
+
+/// The workspace, logging what happened to its notes: what changed since lode last saw it, and
+/// what this command changes.
+fn recording(root: &Path) -> Result<Workspace> {
+    let mut ws = open(root)?;
+    history::start(&mut ws);
+    Ok(ws)
 }
 
 fn notes(root: &Path) -> Result<ExitCode> {
@@ -302,7 +314,7 @@ fn line(item: &Item) -> String {
 
 /// The change to the item with this id, as it is now.
 fn by_id(root: &Path, id: ItemId, change: Change) -> Result<ExitCode> {
-    let mut ws = open(root)?;
+    let mut ws = recording(root)?;
     let Some(item) = ws.notes().flat_map(|n| &n.items).find(|i| i.id == id) else {
         return edited(Err(EditError::NotFound {
             what: format!("item {}", id.0),
@@ -332,7 +344,7 @@ fn add(args: &[String]) -> Result<ExitCode> {
         }
     }
     let (root, rest) = split(&words, 1)?;
-    let mut ws = open(&root)?;
+    let mut ws = recording(&root)?;
     let place = match (to, under) {
         (to, Some(id)) => {
             let notes = ws
@@ -409,10 +421,11 @@ fn edited(result: Result<EditResult, EditError>) -> Result<ExitCode> {
 /// Starts watching before reading, so no change made during the scan is missed.
 fn watch(root: &Path) -> Result<ExitCode> {
     let (_watcher, news) = Watcher::new(root).context("can't watch the workspace")?;
-    let mut ws = open(root)?;
+    let mut ws = recording(root)?;
     let mut out = io::stdout().lock();
-    for heard in news {
-        for event in ws.heard(heard) {
+    while let Ok(first) = news.recv() {
+        let burst: Vec<_> = std::iter::once(first).chain(news.try_iter()).collect();
+        for event in ws.heard(burst) {
             writeln!(out, "{}", serde_json::to_string(&event)?)?;
             out.flush()?;
         }
