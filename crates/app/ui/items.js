@@ -13,9 +13,9 @@ const LONG_WD = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday
 const LONG_MO = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 const pad = (n) => String(n).padStart(2, "0");
-const isoOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const isoOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-function dayOf(iso) {
+export function dayOf(iso) {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(y, m - 1, d);
 }
@@ -29,7 +29,7 @@ export function addDays(iso, n) {
 }
 
 export const weekStart = (iso) => addDays(iso, -((dayOf(iso).getDay() + 6) % 7));
-const daysFrom = (a, b) => Math.round((dayOf(b) - dayOf(a)) / 864e5);
+export const daysFrom = (a, b) => Math.round((dayOf(b) - dayOf(a)) / 864e5);
 
 /** The day a field starts with, as the engine's date conditions read it. */
 const isoDate = (value) => (/^\d{4}-\d{2}-\d{2}/.test(value ?? "") ? value.slice(0, 10) : null);
@@ -44,6 +44,8 @@ export function longDate(iso) {
   const d = dayOf(iso);
   return `${LONG_WD[d.getDay()]} ${d.getDate()} ${LONG_MO[d.getMonth()]} ${d.getFullYear()}`;
 }
+
+export const monthOf = (iso) => `${LONG_MO[dayOf(iso).getMonth()]} ${iso.slice(0, 4)}`;
 
 const DAYS = [
   ["due", "Due"],

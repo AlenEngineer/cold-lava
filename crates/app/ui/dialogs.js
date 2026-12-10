@@ -1,6 +1,7 @@
 // The window's dialogs: the place picker (the end of a note, or last under one of its headings),
-// the new-task dialog and the row menu. While one is open the window behind it is inert and the
-// keys are the dialog's; the picker opens over the new-task dialog, which waits hidden.
+// the new-task dialog and the row menu, and the stack every dialog opens on (when.js's too). While
+// one is open the window behind it is inert and the keys are the dialog's; a picker opens over the
+// new-task dialog, which waits hidden.
 
 import { add } from "./actions.js";
 import * as api from "./api.js";
@@ -12,14 +13,14 @@ const stack = [];
 
 export const dialogOpen = () => stack.length > 0;
 
-function open(root) {
+export function open(root) {
   stack.at(-1)?.setAttribute("hidden", "");
   stack.push(root);
   document.body.append(root);
   document.getElementById("app").inert = true;
 }
 
-function close(root) {
+export function close(root) {
   root.remove();
   stack.splice(stack.indexOf(root), 1);
   const under = stack.at(-1);
@@ -33,7 +34,7 @@ const handlersOf = new WeakMap();
  * Keys a dialog answers itself, so the window's own keys don't see them too. They reach the
  * top dialog wherever focus is: after a click outside its fields, focus sits on the page.
  */
-function keys(root, handlers) {
+export function keys(root, handlers) {
   handlersOf.set(root, handlers);
 }
 
@@ -49,7 +50,7 @@ document.addEventListener(
   true,
 );
 
-const head = (title, shut) =>
+export const head = (title, shut) =>
   h(
     "h2",
     {},

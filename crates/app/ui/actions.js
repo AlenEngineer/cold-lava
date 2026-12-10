@@ -1,5 +1,5 @@
 // What a person can do to a task, in one table: the keys that do it, what the keymap and the row
-// menu call it, what it asks for first, and the Change it sends (model.rs). Then running one:
+// menu call it, what it asks for first, and the Changes it sends (model.rs). Then running one:
 // saying what it wrote, offering to undo it, and saying why the engine refused it.
 
 import * as api from "./api.js";
@@ -7,6 +7,7 @@ import { S, flash, hold, openNote, picked, refresh, render, renamed, rowOf, sele
 import { newTask, pickPlace, popup } from "./dialogs.js";
 import { h, kbd, mono, plural, toast } from "./dom.js";
 import { dateOf, failed, plain, shortDate, titleOf } from "./items.js";
+import { edits, pickWhen, summary, texts, token, whenOf } from "./when.js";
 
 const quoted = (item) => `“${plain(item)}”`;
 
@@ -27,7 +28,8 @@ const step = (by, word, side) => ({
 /**
  * Every action, in the order the keymap and the row menu list them. One with `run` stands alone;
  * the others act on a task: `ask` (when there is one) gets what the change needs, or null to drop
- * it; `change` makes the `Change`; `said` is the toast and what Undo calls the change.
+ * it; `change` makes the `Change`, or several sent one after another; `said` is the toast and what
+ * Undo calls the change.
  */
 export const ACTIONS = {
   new: { keys: ["n"], label: "New task", run: () => newTask() },
@@ -54,6 +56,32 @@ export const ACTIONS = {
       detail: [quoted(item), ", was ", quoted(before), " in ", mono(item.path)],
       undid: "editing",
     }),
+  },
+  dates: {
+    keys: ["d"],
+    label: "Dates and repeat",
+    verb: "changed",
+    async ask(item) {
+      const was = whenOf(item);
+      const now = await pickWhen(was, { item, words: plain(item) });
+      const writes = now ? edits(item, was, now) : [];
+      return writes.length ? writes : null;
+    },
+    change: (writes) => writes.map(({ name, value }) => ({ op: "set-field", name, value })),
+    said: (before, { item }, writes) => {
+      const { set, out } = texts(writes);
+      return {
+        title: summary(whenOf(item)) || "No date, time or repeat",
+        detail: [
+          quoted(item),
+          set.length ? [" · wrote ", mono(set.join(" "))] : null,
+          out.length ? [" · took out ", mono(out.join(" "))] : null,
+          " in ",
+          mono(item.path),
+        ],
+        undid: "changing the dates of",
+      };
+    },
   },
   move: {
     keys: ["m"],
@@ -107,11 +135,9 @@ function when(created) {
   return date ? `${date.word.toLowerCase()} ${shortDate(date.iso)}` : "written";
 }
 
-const EMOJI = { due: "📅", scheduled: "⏳", start: "🛫" };
-
 function next(created) {
   const date = created && dateOf(created);
-  return date ? [" · next one ", mono(`${EMOJI[date.field]} ${date.iso}`)] : null;
+  return date ? [" · next one ", mono(token(date.field, date.iso))] : null;
 }
 
 /** The done and cancelled dates a change wrote or took out. */
@@ -191,14 +217,37 @@ export async function act(name, id = picked()?.dataset.key) {
   }
   busy = true;
   try {
-    const change = action.change(asked);
-    const result = await api.edit({ path: before.path, item: before.id, rev: before.rev, change });
-    done(action.said(before, result, asked), before, result, change.op);
+    const changes = [action.change(asked)].flat();
+    const results = [];
+    for (const change of changes) {
+      const at = results.at(-1)?.item ?? before;
+      try {
+        results.push(await api.edit({ path: at.path, item: at.id, rev: at.rev, change }));
+      } catch (error) {
+        if (results.length) await api.undo(joined(results)).catch(failed);
+        throw error;
+      }
+    }
+    const result = { ...results.at(-1), undo: joined(results) };
+    done(action.said(before, result, asked), before, result, changes[0].op);
   } catch (error) {
     refused(error, before, action.verb);
   } finally {
     busy = false;
   }
+}
+
+/**
+ * One Undo for changes written one after another. It puts each file back as it was before the
+ * first of them, and only while the file still holds what the last of them wrote.
+ */
+function joined(results) {
+  const files = new Map();
+  for (const file of results.flatMap((result) => result.undo.files)) {
+    const first = files.get(file.path);
+    files.set(file.path, { ...file, before: first ? first.before : file.before });
+  }
+  return { files: [...files.values()] };
 }
 
 /** Says what a change wrote, offers to undo it, and shows the view as it is now. */
@@ -207,11 +256,11 @@ function done(said, before, { item: after, undo }, op) {
   toast({ title: said.title, detail: h("span", {}, said.detail), actions: [UNDO] });
   if (op !== "delete") renamed(before.id, after.id);
   if (op !== "delete" && op !== "move") patch(before.id, after);
-  if (op === "move" || op === "set-text") flash(after.id);
+  if (op === "move" || op === "set-text" || op === "set-field") flash(after.id);
   render();
   const row = rowOf(op === "delete" ? before.id : after.id);
   if (S.view === "agenda" && row && (op === "delete" || (after.done && !before.done))) leave(row);
-  refresh();
+  refresh().then(() => op === "set-field" && rowOf(after.id)?.scrollIntoView({ block: "nearest" }));
 }
 
 /**
