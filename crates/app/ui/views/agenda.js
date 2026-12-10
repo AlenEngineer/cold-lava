@@ -3,17 +3,12 @@
 
 import { S, emptyWorkspace, render } from "../app.js";
 import { emptyState, h, hints, plural, viewHead } from "../dom.js";
-import { BUCKETS, UNDATED, bucketOf, longDate, planned, priorityRank, readSections, showAll, someOf, startedIds, tally, taskRow, today } from "../items.js";
-
-const byDay = (a, b) => planned(a).iso.localeCompare(planned(b).iso) || priorityRank(a) - priorityRank(b);
-const byPriority = (a, b) => priorityRank(a) - priorityRank(b);
-const ORDER = { overdue: byDay, today: byPriority, week: byDay, later: byDay, none: byPriority };
-const last = (yes) => (yes ? 1 : 0);
+import { GROUPS, longDate, readSections, showAll, someOf, taskRow } from "../items.js";
 
 export const load = readSections;
 
 export function draw(main) {
-  const now = today();
+  const now = S.agenda.today;
   const head = viewHead(
     "Agenda",
     longDate(now),
@@ -21,11 +16,10 @@ export function draw(main) {
   );
   main.append(head);
   if (!S.summary.notes) return main.append(h("div", { class: "scroll" }, emptyWorkspace()));
-  const started = startedIds();
-  const n = tally(S.open, started, now);
-  const shown = S.showUnstarted ? S.open : S.started;
-  const groups = new Map([...BUCKETS, UNDATED].map((bucket) => [bucket, []]));
-  for (const task of shown) groups.get(bucketOf(task, now)).push(task);
+  const n = S.agenda.tally;
+  const waiting = new Set(S.agenda.waiting ?? []);
+  const waits = (task) => waiting.has(task.id);
+  const shownOf = (items) => (S.showUnstarted ? items : items.filter((task) => !waits(task)));
 
   const body = h("div", { class: "agenda" });
   // The chips go to a group and mark it for a moment, so the jump is seen even when it barely scrolls.
@@ -70,12 +64,12 @@ export function draw(main) {
     );
 
   if (!S.open.length) body.append(nothingOpen(now));
-  else if (!shown.length) body.append(nothingStarted(n.waiting, reveal));
-  for (const [bucket, tasks] of groups) {
+  else if (!n.open && !S.showUnstarted) body.append(nothingStarted(n.waiting, reveal));
+  for (const { group, items } of S.agenda.groups) {
+    const tasks = shownOf(items);
     if (!tasks.length) continue;
-    const waits = (task) => !started.has(task.id);
+    const bucket = GROUPS.find((g) => g.key === group);
     const later = tasks.filter(waits).length;
-    tasks.sort((a, b) => last(waits(a)) - last(waits(b)) || last(a.blocked) - last(b.blocked) || ORDER[bucket.key](a, b));
     body.append(
       h(
         "section",

@@ -80,7 +80,8 @@ first-run preview and undo. After the review works: a wrong rule writes for the 
 
 ## Open decisions from earlier rounds
 
-- **amane bar.** Open the exact note a task is in (lode-app needs a note argument and to reuse
+- **amane bar.** It still has its own copy of the agenda's overdue/today rule and priority
+  order (`src/data/lode.rs`); `lode agenda` now gives both, grouped and ordered. Open the exact note a task is in (lode-app needs a note argument and to reuse
   its window). A `lode` command that names the last workspace, instead of the bar reading the
   app's own file. Whether quick add dates new tasks today, so they show under Today. Clear the
   bar's Undo line when its tab closes.

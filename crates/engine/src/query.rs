@@ -48,10 +48,6 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
         }
     };
     let task = item.kind == ItemKind::Task;
-    let started = |by: &str| {
-        let start = item.fields.get("start").and_then(|start| date(start));
-        task && start.is_none_or(|start| start <= by)
-    };
     q.kind.is_none_or(|kind| item.kind == kind)
         && q.done.is_none_or(|done| item.done == Some(done))
         && q.tag.as_deref().is_none_or(tagged)
@@ -63,7 +59,14 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
         && q.state.is_none_or(|state| item.state == Some(state))
         && q.blocked
             .is_none_or(|blocked| task && item.blocked == blocked)
-        && q.started.as_deref().is_none_or(started)
+        && q.started.as_deref().is_none_or(|by| started(item, by))
+}
+
+/// Whether `item` is a task that has started by `by` (YYYY-MM-DD): it has no start date (`🛫`),
+/// or one on or before `by`.
+pub fn started(item: &Item, by: &str) -> bool {
+    let start = item.fields.get("start").and_then(|start| date(start));
+    item.kind == ItemKind::Task && start.is_none_or(|start| start <= by)
 }
 
 /// The `YYYY-MM-DD` that `s` starts with: what date conditions compare, as strings.

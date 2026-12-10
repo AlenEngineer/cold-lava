@@ -6,6 +6,7 @@ mod live;
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use live::{Live, Opened, folder_name};
+use lode_engine::agenda::Agenda;
 use lode_engine::{
     Activity, CreateRequest, EditError, EditRequest, EditResult, Hit, Item, Link, Note, Query,
     RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, search_key,
@@ -34,6 +35,7 @@ fn main() {
             render,
             image,
             query,
+            agenda,
             edit,
             create,
             undo,
@@ -172,6 +174,13 @@ fn read_image(file: &Path) -> io::Result<Vec<u8>> {
 #[tauri::command]
 async fn query(live: State<'_, Live>, q: Query) -> Result<Vec<Item>, String> {
     live.with(|ws| lode_engine::query::run(ws, &q))
+}
+
+/// The open tasks `q` finds, in the agenda's groups as of `today` (YYYY-MM-DD): the window's
+/// today, so the groups and the dates beside them agree.
+#[tauri::command]
+async fn agenda(live: State<'_, Live>, q: Query, today: String) -> Result<Agenda, String> {
+    live.with(|ws| lode_engine::agenda::agenda(ws, &q, &today))?
 }
 
 #[tauri::command]

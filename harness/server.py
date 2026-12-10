@@ -31,8 +31,8 @@ class Refused(Exception):
         self.error = error
 
 
-def lode(*args):
-    env = {**os.environ, "LODE_TODAY": TODAY}
+def lode(*args, today=TODAY):
+    env = {**os.environ, "LODE_TODAY": today}
     p = subprocess.run([str(LODE), *args], capture_output=True, text=True, env=env)
     if p.returncode == 0:
         return json.loads(p.stdout)
@@ -151,6 +151,7 @@ COMMANDS = {
     "render": render,
     "image": image,
     "query": lambda q: lode("query", root(), json.dumps(q)),
+    "agenda": lambda q, today: lode("agenda", root(), json.dumps(q), today=today),
     "edit": lambda req: lode("edit", root(), json.dumps(req)),
     "create": lambda req: lode("create", root(), json.dumps(req)),
     "undo": undo,

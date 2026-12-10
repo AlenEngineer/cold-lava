@@ -173,7 +173,8 @@ async function neighbour(item, by) {
 }
 
 /** Every loaded list that holds items. */
-const lists = () => [S.open, S.started, S.day?.items, S.page?.note.items, S.found].filter(Boolean);
+const lists = () =>
+  [S.open, ...(S.agenda?.groups.map((g) => g.items) ?? []), S.day?.items, S.page?.note.items, S.found, ...(S.foundAgenda?.groups.map((g) => g.items) ?? [])].filter(Boolean);
 const findItem = (id) =>
   lists()
     .flat()

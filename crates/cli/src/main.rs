@@ -4,7 +4,8 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note,
-    Place, Query, RelPath, Slot, Undo, Workspace, backfill, edit, history, query, recur, render,
+    Place, Query, RelPath, Slot, Undo, Workspace, agenda, backfill, edit, history, query, recur,
+    render,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -33,6 +34,10 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
       --blocked  --unblocked       tasks waiting, or not, for an open task their ⛔ names
       --started DAY                tasks with no start date, or one on or before DAY
       --text-output                one line per item, for people
+  lode agenda [ROOT] [QUERY]      the open tasks a query finds (all when left out), as the
+                                  agenda groups them as of today: overdue, today, the next 7
+                                  days, later, undated, each in its order, with the tasks that
+                                  start after today and the counts; takes the query's flags
   lode add [ROOT] TEXT            a new task at the end of today's inbox note
       --to PATH                    at the end of the note at PATH instead, made when missing
       --under ID                   last in that heading's section, or nested under that item
@@ -106,6 +111,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
             print(&json!(open(&root)?.search(&rest[0])))
         }
         "query" => query_items(words),
+        "agenda" => agenda_items(words),
         "edit" => {
             let (root, rest) = split(words, 1)?;
             let req: EditRequest =
@@ -232,6 +238,43 @@ fn note(root: &Path, path: &RelPath) -> Result<ExitCode> {
 /// `[ROOT] [QUERY] [FLAGS]`: each flag sets its conditions over the QUERY's and the flags'
 /// before it, a date range's ends one by one.
 fn query_items(args: &[String]) -> Result<ExitCode> {
+    let (root, q, text_output) = parsed_query(args)?;
+    let items = query::run(&open(&root)?, &q);
+    if !text_output {
+        return print(&json!(items));
+    }
+    let mut out = io::stdout().lock();
+    for item in &items {
+        writeln!(out, "{}", line(item))?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The open tasks a query finds, in the agenda's groups as of today.
+fn agenda_items(args: &[String]) -> Result<ExitCode> {
+    let (root, q, text_output) = parsed_query(args)?;
+    let agenda = agenda::agenda(&open(&root)?, &q, &edit::today()).map_err(|e| anyhow!(e))?;
+    if !text_output {
+        return print(&json!(agenda));
+    }
+    let mut out = io::stdout().lock();
+    for grouped in agenda.groups.iter().filter(|g| !g.items.is_empty()) {
+        writeln!(out, "{:?}", grouped.group)?;
+        for item in &grouped.items {
+            let waits = agenda.waiting.contains(&item.id);
+            writeln!(
+                out,
+                "  {}{}",
+                line(item),
+                if waits { "  (not started)" } else { "" }
+            )?;
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The workspace, the Query and `--text-output` that a query's words give.
+fn parsed_query(args: &[String]) -> Result<(PathBuf, Query, bool)> {
     let mut words = Vec::new();
     let mut flags = json!({});
     let mut text_output = false;
@@ -302,15 +345,7 @@ fn query_items(args: &[String]) -> Result<ExitCode> {
             "{day} isn't a date (YYYY-MM-DD)"
         );
     }
-    let items = query::run(&open(&root)?, &q);
-    if !text_output {
-        return print(&json!(items));
-    }
-    let mut out = io::stdout().lock();
-    for item in &items {
-        writeln!(out, "{}", line(item))?;
-    }
-    Ok(ExitCode::SUCCESS)
+    Ok((root, q, text_output))
 }
 
 /// `over` set into `base`: an object key by key, anything else whole.

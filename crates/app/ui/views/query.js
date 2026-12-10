@@ -5,8 +5,7 @@ import * as api from "../api.js";
 import { CANCELLED, FIRST_QUERY, S, emptyWorkspace, openNote, refresh, render, select } from "../app.js";
 import { emptyState, h, hints, icon, mono, plural, toast, viewHead } from "../dom.js";
 import {
-  BUCKETS,
-  UNDATED,
+  GROUPS,
   addDays,
   checkbox,
   dateCell,
@@ -17,7 +16,6 @@ import {
   showAll,
   someOf,
   statusOf,
-  tally,
   titleOf,
   today,
   weekStart,
@@ -34,7 +32,8 @@ const wire = (q) =>
   );
 
 export async function load() {
-  S.found = await api.query(wire(S.q));
+  const q = wire(S.q);
+  [S.found, S.foundAgenda] = await Promise.all([api.query(q), api.agenda(q, today())]);
 }
 
 function replace(q) {
@@ -297,7 +296,7 @@ function metrics(found) {
       ),
       split,
       legend,
-      dueLine(found),
+      dueLine(),
     ),
     h(
       "div",
@@ -318,14 +317,13 @@ function metrics(found) {
   );
 }
 
-/** Open tasks among the items, counted into the agenda's groups as the agenda counts them. */
-function dueLine(found) {
-  const open = found.filter((item) => item.kind === "task" && !item.done);
-  if (!open.length) return null;
-  const n = tally(open);
-  const span = (b) => h("span", { class: b.key === "overdue" && n[b.key] ? "late" : null }, h("b", { text: n[b.key] }), b.name.toLowerCase());
+/** Open tasks among the items, counted into the agenda's groups by the engine, as the agenda counts them. */
+function dueLine() {
+  const n = S.foundAgenda?.tally;
+  if (!n || !(n.open + n.waiting)) return null;
+  const span = (g) => h("span", { class: g.key === "overdue" && n[g.key] ? "late" : null }, h("b", { text: n[g.key] }), g.name.toLowerCase());
   const waiting = n.waiting ? h("span", { title: "Tasks that start after today" }, h("b", { text: n.waiting }), "not started yet") : null;
-  return h("div", { class: "dueline" }, [...BUCKETS, UNDATED].map(span), waiting);
+  return h("div", { class: "dueline" }, GROUPS.map(span), waiting);
 }
 
 function bars(rows, pick, label) {

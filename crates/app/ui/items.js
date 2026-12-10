@@ -72,39 +72,17 @@ export function planned(item) {
 /** A time of day as people read it: `09:00–10:15`. */
 export const slotText = (slot) => (slot.end ? `${slot.start}–${slot.end}` : slot.start);
 
-/** The agenda's groups, in order: a task with a planned day is in the first that holds it. */
-export const BUCKETS = [
-  { key: "overdue", name: "Overdue", holds: (n) => n < 0, range: () => "oldest first" },
-  { key: "today", name: "Today", holds: (n) => n === 0, range: (t) => shortDate(t) },
-  { key: "week", name: "Next 7 days", holds: (n) => n <= 7, range: (t) => `to ${shortDate(addDays(t, 7))}` },
-  { key: "later", name: "Later", holds: () => true, range: () => "" },
+/** The agenda's groups (agenda.rs), in its order, as people read them: a name and the days it spans. */
+export const GROUPS = [
+  { key: "overdue", name: "Overdue", range: () => "oldest first" },
+  { key: "today", name: "Today", range: (t) => shortDate(t) },
+  { key: "week", name: "Next 7 days", range: (t) => `to ${shortDate(addDays(t, 7))}` },
+  { key: "later", name: "Later", range: () => "" },
+  { key: "undated", name: "No date", range: () => "" },
 ];
-export const UNDATED = { key: "none", name: "No date", range: () => "" };
 
-export function bucketOf(item, now) {
-  const day = planned(item);
-  return day ? BUCKETS.find((b) => b.holds(daysFrom(now, day.iso))) : UNDATED;
-}
-
-/** The ids of the open tasks that have started, as the engine read them on the last refresh. */
-export const startedIds = () => new Set(S.started.map((task) => task.id));
-
-/**
- * The one rule every view counts open tasks by: one that has started (its id in `started`) counts
- * in the agenda group of its planned day, and `open` is how many those are; one that starts after
- * today counts only as `waiting`.
- */
-export function tally(tasks, started = startedIds(), now = today()) {
-  const n = { overdue: 0, today: 0, week: 0, later: 0, none: 0, open: 0, waiting: 0 };
-  for (const task of tasks) {
-    if (!started.has(task.id)) n.waiting += 1;
-    else {
-      n[bucketOf(task, now).key] += 1;
-      n.open += 1;
-    }
-  }
-  return n;
-}
+/** Every open task in an agenda (agenda.rs), in its groups' order. */
+export const tasksOf = (agenda) => agenda.groups.flatMap((g) => g.items);
 
 /** The Tasks plugin's priorities: their icon and where they sort, none between medium and low. */
 const PRIORITY = { highest: ["p-up2", 0], high: ["p-up2", 1], medium: ["p-up", 2], low: ["p-down", 4], lowest: ["p-down2", 5] };

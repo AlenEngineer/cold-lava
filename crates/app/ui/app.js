@@ -6,7 +6,7 @@ import { ACTIONS, act, noRedo, settleRewrite } from "./actions.js";
 import * as api from "./api.js";
 import { dialogOpen } from "./dialogs.js";
 import { combo, dismissNotices, dismissWarnings, emptyState, h, icon, mono, plural, toast } from "./dom.js";
-import { failed, tally, titleOf, today } from "./items.js";
+import { failed, tasksOf, titleOf, today } from "./items.js";
 import * as agenda from "./views/agenda.js";
 import * as day from "./views/day.js";
 import * as history from "./views/history.js";
@@ -27,7 +27,9 @@ const START = () => ({
   view: "agenda",
   back: null,
   sections: new Map(),
-  started: [],
+  /** The open tasks in the agenda's groups (agenda.rs), and `open`, all of them in its order. */
+  agenda: null,
+  open: [],
   showUnstarted: false,
   date: null,
   day: null,
@@ -39,6 +41,8 @@ const START = () => ({
   inNote: false,
   q: { ...FIRST_QUERY },
   found: [],
+  /** The open tasks among `found`, as an agenda: what Query counts by the agenda's groups. */
+  foundAgenda: null,
   sort: { key: "due", dir: 1 },
   /** The long lists shown whole, by `someOf` key. */
   allRows: new Set(),
@@ -96,15 +100,10 @@ export function refresh() {
 }
 
 async function load() {
-  const [summary, open, started] = await Promise.all([
-    api.summary(),
-    api.query(FIRST_QUERY),
-    api.query({ ...FIRST_QUERY, started: today() }),
-    VIEWS[S.view].load(),
-  ]);
+  const [summary, agenda] = await Promise.all([api.summary(), api.agenda(FIRST_QUERY, today()), VIEWS[S.view].load()]);
   S.summary = summary;
-  S.open = open;
-  S.started = started;
+  S.agenda = agenda;
+  S.open = tasksOf(agenda);
 }
 
 const SCROLLERS = ".scroll, .nrows, .note";
@@ -151,7 +150,7 @@ function shell() {
   $("ws").title = `${ws.root}\nOpen another folder`;
   for (const button of document.querySelectorAll("#nav button"))
     button.setAttribute("aria-current", button.dataset.view === S.view ? "page" : "false");
-  const { overdue: late, today: due } = tally(S.open);
+  const { overdue: late, today: due } = S.agenda.tally;
   const badge = document.querySelector('[data-count="agenda"]');
   badge.textContent = late + due ? String(late + due) : "";
   badge.classList.toggle("alert", late > 0);
