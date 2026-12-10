@@ -5,9 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ammonia = "4.2"
 chrono.workspace = true
 notify.workspace = true
-pulldown-cmark.workspace = true
+pulldown-cmark = { workspace = true, features = ["html"] }
 regex.workspace = true
 rustix.workspace = true
 serde.workspace = true

@@ -67,6 +67,19 @@ impl Workspace {
         self.files.iter()
     }
 
+    /// The text of the note at `path` as it is on disk now, read the way the scan reads it.
+    pub(crate) fn text(&self, path: &RelPath) -> Option<String> {
+        match found(&self.root, path) {
+            Found::Note(text) => Some(text),
+            Found::Nothing | Found::File => None,
+        }
+    }
+
+    /// The file a link written in `from` with this target leads to, as the notes' links are led.
+    pub(crate) fn resolve(&self, from: &RelPath, target: &str) -> Option<RelPath> {
+        self.resolver.resolve(from, target)
+    }
+
     /// Every link in another note (or this one) that resolves to `path`, with the note it is in.
     pub fn backlinks(&self, path: &RelPath) -> Vec<(RelPath, Link)> {
         let to = Some(path);

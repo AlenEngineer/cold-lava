@@ -8,6 +8,7 @@ pub mod fields;
 pub mod model;
 pub mod parse;
 pub mod query;
+pub mod render;
 pub mod resolve;
 pub mod settings;
 pub mod watch;
