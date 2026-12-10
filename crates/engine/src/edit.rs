@@ -502,6 +502,12 @@ struct Next {
 /// format writes it.
 const RECURRING: [&str; 2] = ["recurrence", "repeat"];
 
+/// The rule a recurring task's field holds, refused when lode can't follow it.
+fn recurrence(rule: &str) -> Result<Recurrence, EditError> {
+    Recurrence::parse(rule)
+        .map_err(|why| refused(format!("lode can't follow the recurrence {rule:?}: {why}")))
+}
+
 fn plan(item: &Item, mark: &Mark, settings: &Settings, today: &str) -> Result<Plan, EditError> {
     let symbol = match mark {
         Mark::Field(name, value) => {
@@ -556,8 +562,7 @@ fn recurs(
     settings: &Settings,
     today: &str,
 ) -> Result<(Fields, Option<Next>), EditError> {
-    let rule = Recurrence::parse(rule)
-        .map_err(|why| refused(format!("lode can't follow the recurrence {rule:?}: {why}")))?;
+    let rule = recurrence(rule)?;
     let day = |what: &str, value: &str| {
         NaiveDate::parse_from_str(value, "%Y-%m-%d")
             .map_err(|_| refused(format!("{what}, {value:?}, isn't a day")))
@@ -1038,6 +1043,9 @@ fn with_field(text: &str, name: &str, value: Option<&str>) -> Result<String, Edi
     let form = Form::of(name);
     if let Some(v) = value {
         form.check(name, v)?;
+        if RECURRING.contains(&name) {
+            recurrence(v)?;
+        }
     }
     let (range, with) = match (form.find(text, name).as_slice(), value) {
         ([], None) => return Ok(text.to_string()),
@@ -1425,6 +1433,9 @@ mod tests {
         assert!(matches!(water, Err(EditError::Refused { .. })), "{water:?}");
         let at = edited("- [ ] a\n", &task(' ', &[]), set("time", Some("9am")));
         assert!(matches!(at, Err(EditError::Refused { .. })), "{at:?}");
+        let till = set("recurrence", Some("every day until 2027-01-01"));
+        let till = edited("- [ ] a\n", &task(' ', &[]), till);
+        assert!(matches!(till, Err(EditError::Refused { .. })), "{till:?}");
         let unknown = edited("- [ ] Odd\n", &task(' ', &[]), Mark::Status('?'));
         assert!(
             matches!(unknown, Err(EditError::Refused { .. })),
