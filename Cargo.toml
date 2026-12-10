@@ -10,6 +10,7 @@ license = "MIT"
 [workspace.dependencies]
 tally-engine = { path = "crates/engine" }
 anyhow = "1.0"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 notify = "8.2"
 pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1.11"

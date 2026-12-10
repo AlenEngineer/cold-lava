@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+chrono.workspace = true
 notify.workspace = true
 pulldown-cmark.workspace = true
 regex.workspace = true

@@ -12,7 +12,6 @@ use std::fmt::Debug;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::LazyLock;
-use std::time::{SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
 pub fn apply(ws: &mut Workspace, req: &EditRequest) -> Result<EditResult, EditError> {
@@ -419,27 +418,9 @@ fn refused(why: impl Into<String>) -> EditError {
     EditError::Refused { why: why.into() }
 }
 
-/// UTC: tally reads no time zone, so a done date written between local and UTC midnight is a
-/// day off.
+/// The local date, as the person ticking the task sees it.
 fn today() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let (y, m, d) = civil(secs / 86_400);
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
-/// The date `days` after 1970-01-01: Howard Hinnant's `civil_from_days`.
-fn civil(days: u64) -> (u64, u64, u64) {
-    let z = days + 719_468;
-    let era = z / 146_097;
-    let doe = z % 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + u64::from(m <= 2), m, d)
+    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 #[cfg(test)]
@@ -555,22 +536,6 @@ mod tests {
     }
 
     #[test]
-    fn days_since_1970_are_dates() {
-        let known = [
-            (0, (1970, 1, 1)),
-            (11_016, (2000, 2, 29)),
-            (11_017, (2000, 3, 1)),
-            (19_782, (2024, 2, 29)),
-            (20_796, (2026, 12, 9)),
-            (47_541, (2100, 3, 1)),
-        ];
-        for (days, date) in known {
-            assert_eq!(civil(days), date, "{days}");
-        }
-    }
-
-    #[test]
-    #[ignore = "needs parse and workspace"]
     fn a_tick_is_written_and_read_back_and_a_stale_one_is_refused() {
         let root = crate::write::tests::folder("edit-tick");
         let text = "# Rent\n- [ ] Pay rent 📅 2026-12-10 ^rent\r\n- [ ] Other\n";

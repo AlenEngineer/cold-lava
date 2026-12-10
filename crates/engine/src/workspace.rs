@@ -270,7 +270,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs parse"]
     fn reads_the_files_resolves_links_and_follows_changes() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
             "../../target/tmp-tests/workspace-{}",

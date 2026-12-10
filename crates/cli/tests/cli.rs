@@ -36,7 +36,6 @@ fn a_mistake_exits_1_with_its_reason_on_stderr_only() {
 }
 
 #[test]
-#[ignore = "needs parse and workspace"]
 fn queries_and_refusals_come_back_as_json() {
     let tasks = tally(&["query", EXAMPLE, "--tasks"]);
     assert_eq!(tasks.status.code(), Some(0));
