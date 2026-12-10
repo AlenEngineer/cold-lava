@@ -3,8 +3,8 @@
 use anyhow::{Context, Result, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
-    Change, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note, Query, RelPath,
-    Workspace, edit, query,
+    At, Change, CreateRequest, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note,
+    Place, Query, RelPath, Undo, Workspace, edit, query,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -16,17 +16,27 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
 
   lode notes [ROOT]               every note, without its items and links
   lode note [ROOT] PATH           one note and the links to it
-  lode summary [ROOT]             counts, tags, folders and task statuses
+  lode summary [ROOT]             counts, tags, folders, task statuses and today's inbox note
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
   lode query [ROOT] [QUERY]       items matching a Query, as JSON
       --tasks  --open  --tag T  --path P  --text T  --limit N
       --due-before YYYY-MM-DD  --due-after YYYY-MM-DD
       --done-before YYYY-MM-DD  --done-after YYYY-MM-DD
       --text-output                one line per item, for people
-  lode edit [ROOT] EDIT           one change to one item (an EditRequest)
+  lode add [ROOT] TEXT            a new task at the end of today's inbox note
+      --to PATH                    at the end of the note at PATH instead, made when missing
+      --under ID                   last in that heading's section, or nested under that item
+  lode create [ROOT] CREATE       a new task where a CreateRequest puts it
+  lode edit [ROOT] EDIT           one change to one item (an EditRequest): toggle, set-status,
+                                  set-field, set-text, cancel, delete or move
   lode toggle [ROOT] ITEM_ID      tick or untick a task as it is now
+  lode cancel [ROOT] ITEM_ID      cancel a task as it is now
+  lode delete [ROOT] ITEM_ID      take out an item and everything nested under it
+  lode undo [ROOT] UNDO           put back the files an edit wrote (its result's `undo`)
   lode watch [ROOT]               one JSON line per change, until stopped
 
+The inbox is `.lode.toml`'s `inbox` (`inbox = \"Inbox.md\"`, or `\"Journal/{date}.md\"` for a
+note a day), else Obsidian's daily note when that is set up, else Inbox.md.
 Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
 ";
 
@@ -68,9 +78,33 @@ fn run(args: &[String]) -> Result<ExitCode> {
                 serde_json::from_str(&rest[0]).context("EDIT isn't an edit request")?;
             edited(edit::apply(&mut open(&root)?, &req))
         }
-        "toggle" => {
+        "toggle" | "cancel" | "delete" => {
             let (root, rest) = split(words, 1)?;
-            toggle(&root, ItemId(rest[0].clone()))
+            let change = match command.as_str() {
+                "toggle" => Change::Toggle,
+                "cancel" => Change::Cancel,
+                _ => Change::Delete,
+            };
+            by_id(&root, ItemId(rest[0].clone()), change)
+        }
+        "add" => add(words),
+        "create" => {
+            let (root, rest) = split(words, 1)?;
+            let req: CreateRequest =
+                serde_json::from_str(&rest[0]).context("CREATE isn't a create request")?;
+            edited(edit::create(&mut open(&root)?, &req))
+        }
+        "undo" => {
+            let (root, rest) = split(words, 1)?;
+            let undo: Undo = serde_json::from_str(&rest[0])
+                .context("UNDO isn't an undo, the `undo` of an edit's result")?;
+            match edit::undo(&mut open(&root)?, &undo) {
+                Ok(()) => {
+                    let paths: Vec<&RelPath> = undo.files.iter().map(|f| &f.path).collect();
+                    print(&json!({ "undone": paths }))
+                }
+                Err(refused) => print(&json!(refused)).map(|_| ExitCode::from(2)),
+            }
         }
         "watch" => watch(&split(words, 0)?.0),
         other => bail!("no command {other:?}; see `lode help`"),
@@ -208,7 +242,8 @@ fn line(item: &Item) -> String {
         .collect()
 }
 
-fn toggle(root: &Path, id: ItemId) -> Result<ExitCode> {
+/// The change to the item with this id, as it is now.
+fn by_id(root: &Path, id: ItemId, change: Change) -> Result<ExitCode> {
     let mut ws = open(root)?;
     let Some(item) = ws.notes().flat_map(|n| &n.items).find(|i| i.id == id) else {
         return edited(Err(EditError::NotFound {
@@ -219,9 +254,54 @@ fn toggle(root: &Path, id: ItemId) -> Result<ExitCode> {
         path: item.path.clone(),
         item: id,
         rev: item.rev.clone(),
-        change: Change::Toggle,
+        change,
     };
     edited(edit::apply(&mut ws, &req))
+}
+
+/// `[ROOT] TEXT [--to PATH] [--under ID]`: `--under` a heading is last in its section, under
+/// any other item last among those nested under it.
+fn add(args: &[String]) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let (mut to, mut under) = (None, None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--to" => to = Some(RelPath::new(value()?.as_str())?),
+            "--under" => under = Some(ItemId(value()?.clone())),
+            _ => words.push(arg.clone()),
+        }
+    }
+    let (root, rest) = split(&words, 1)?;
+    let mut ws = open(&root)?;
+    let place = match (to, under) {
+        (to, Some(id)) => {
+            let notes = ws
+                .notes()
+                .filter(|n| to.as_ref().is_none_or(|to| &n.path == to));
+            let Some(item) = notes.flat_map(|n| &n.items).find(|i| i.id == id) else {
+                return edited(Err(EditError::NotFound {
+                    what: format!("item {}", id.0),
+                }));
+            };
+            let at = match item.kind {
+                ItemKind::Heading => At::InSection { heading: id },
+                _ => At::Under { item: id },
+            };
+            Some(Place {
+                path: item.path.clone(),
+                at,
+            })
+        }
+        (Some(path), None) => Some(Place { path, at: At::End }),
+        (None, None) => None,
+    };
+    let req = CreateRequest {
+        place,
+        text: rest[0].clone(),
+    };
+    edited(edit::create(&mut ws, &req))
 }
 
 /// The result on stdout either way, so a script reads one JSON document and branches on the

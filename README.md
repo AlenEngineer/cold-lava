@@ -37,7 +37,24 @@ if tasks:
 ```
 
 With the `rev`, lode refuses the edit if the task's line changed after the query.
-`lode toggle ITEM_ID` does the same without that check. `lode watch` prints one JSON line per
-change, for a program that keeps running. `lode summary` counts the notes, tasks and tags and
-lists the folders and task statuses; `lode search TEXT` finds the lines of notes that hold
+`lode toggle ITEM_ID` does the same without that check, and `lode cancel ITEM_ID` and
+`lode delete ITEM_ID` cancel or take out an item that way. `lode watch` prints one JSON line
+per change, for a program that keeps running. `lode summary` counts the notes, tasks and tags
+and lists the folders and task statuses; `lode search TEXT` finds the lines of notes that hold
 TEXT, case and accents aside.
+
+Besides `toggle`, an edit can `set-status`, `set-field`, `set-text`, `cancel` or `delete` an
+item, or `move` it with everything nested under it:
+
+```json
+{"op": "move", "to": {"path": "Projects/Trip.md", "at": {"at": "under", "item": "ITEM_ID"}}}
+```
+
+`at` is also `before`, `after`, `end`, or `in-section` with a `heading`. Each edit's result
+holds an `undo`. `lode undo UNDO` puts every file back, and refuses when one changed since.
+
+`lode add "Call Ana 📅 2026-12-24"` writes a new task at the end of today's inbox note. The
+inbox is `inbox = "Inbox.md"` in a `.lode.toml` at the workspace root, or a note a day with
+`inbox = "Journal/{date}.md"`. Without one, it is Obsidian's daily note when that core plugin is
+set up, else `Inbox.md`. `--to PATH` and `--under ID` put the task elsewhere, and
+`lode create` takes a whole `CreateRequest`.
