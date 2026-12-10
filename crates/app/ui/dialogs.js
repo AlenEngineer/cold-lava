@@ -235,11 +235,13 @@ export async function newTask() {
   const root = h("div", { class: "overlay top" }, form);
   const paint = () =>
     dest.replaceChildren(
-      icon(place ? "notes" : "inbox", "sm"),
-      h("span", { class: "t", text: place ? place.label : "Inbox" }),
-      mono(place ? place.to.path : inbox),
-      !place && fresh ? h("span", { class: "chip", text: "new note" }) : null,
-      icon("p-down", "sm"),
+      ...[
+        icon(place ? "notes" : "inbox", "sm"),
+        h("span", { class: "t", text: place ? place.label : "Inbox" }),
+        mono(place ? place.to.path : inbox),
+        !place && fresh && h("span", { class: "chip", text: "new note" }),
+        icon("p-down", "sm"),
+      ].filter(Boolean),
     );
   const choose = async () => {
     const picked = await pickPlace({ title: "Add the task to", near: here(), inbox }).catch(failed);
