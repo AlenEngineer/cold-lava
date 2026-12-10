@@ -141,7 +141,7 @@ function shell() {
 const ZONES = {
   agenda: "#main .agenda .row",
   notes: "#nrows .nrow",
-  task: "#note .rows .row",
+  task: "#note .page li[data-key]",
   query: "#main .results tbody tr",
 };
 

@@ -1,9 +1,10 @@
-// Notes: every note, found by its title, path, aliases, tags and words, and the note picked.
+// Notes: every note, found by its title, path, aliases, tags and words, and the note picked,
+// shown as a page to read.
 
 import * as api from "../api.js";
 import { S, back, emptyWorkspace, external, keep, openNote, openPath, paintSel, queryTag, refresh, select } from "../app.js";
 import { emptyState, h, hints, icon, kbd, mono, plural, viewHead } from "../dom.js";
-import { failed, itemText, taskRow, titleOf } from "../items.js";
+import { checkbox, failed, titleOf } from "../items.js";
 
 const VIEW_NAMES = { agenda: "Agenda", query: "Query" };
 
@@ -18,13 +19,17 @@ const picked = () => rows().find((row) => row.key === S.sel.notes?.key);
 
 let asked = 0;
 
-/** Reads the picked row's note; false when a later read started meanwhile. */
+/** The open note's images, each read once: its `data:` URL, or the read while it runs. */
+const images = new Map();
+
+/** Reads the picked row's note and its page; false when a later read started meanwhile. */
 async function loadPage() {
   const mine = ++asked;
   const path = picked()?.path;
-  const page = path ? await api.note(path) : null;
+  const [page, rendered] = path ? await Promise.all([api.note(path), api.render(path)]) : [];
   if (mine !== asked) return false;
-  S.page = page;
+  if (path !== S.page?.note.path) images.clear();
+  S.page = page ? { ...page, rendered } : null;
   return true;
 }
 
@@ -181,7 +186,7 @@ function drawPage() {
   paintSel();
 }
 
-function page({ note, backlinks }) {
+function page({ note, backlinks, rendered }) {
   const items = note.items ?? [];
   const headings = items.filter((i) => i.kind === "heading");
   const action = (glyph, label, key, where) =>
@@ -201,19 +206,127 @@ function page({ note, backlinks }) {
     ),
     h("div", { class: "acts" }, action("out", "Open in Obsidian", "o", "obsidian"), action("edit", "Open in editor", "e", "editor")),
   );
-  const main = h(
-    "div",
-    { class: "main-col" },
-    properties(note),
-    tasks(
-      items.filter((i) => i.kind === "task"),
-      new Map(headings.map((i) => [i.id, i.text])),
-    ),
-    bullets(items.filter((i) => i.kind === "listitem")),
-  );
-  const side = h("div", { class: "side-col" }, outline(note, headings), linksOut(note), linksIn(backlinks));
+  const main = h("div", { class: "main-col" }, properties(note), article(items, rendered));
+  const side = h("div", { class: "side-col" }, outline(headings), linksOut(note), linksIn(backlinks));
   return [head, h("div", { class: "note-body" }, main, side)];
 }
+
+/** Elements that start a block: a task's own line is what its `<li>` holds before the first. */
+const BLOCK = /^(BLOCKQUOTE|DETAILS|DIV|DL|FIGURE|H[1-6]|HR|OL|P|PRE|TABLE|UL)$/;
+
+/**
+ * The note as the engine wrote it for reading (render.rs), made live: a task's checkbox ticks it
+ * as a row's does, and its links, tags and images work as they do everywhere else.
+ */
+function article(items, rendered) {
+  if (!rendered?.html.trim()) return quiet("Nothing is written in this note.");
+  const parsed = document.createElement("template");
+  // The one place HTML is parsed: the engine cleaned it, so no script, handler, style or frame is left.
+  parsed.innerHTML = rendered.html;
+  const page = h("article", { class: "page" }, parsed.content);
+  const byId = new Map(items.map((item) => [item.id, item]));
+  for (const box of page.querySelectorAll("input[data-item]")) {
+    const task = byId.get(box.dataset.item);
+    const li = box.closest("li");
+    if (task?.kind !== "task" || li?.dataset.item !== task.id) continue;
+    ownLine(li);
+    box.replaceWith(checkbox(task));
+    li.classList.add("task");
+    li.classList.toggle("done", Boolean(task.done));
+    Object.assign(li.dataset, { key: task.id, path: task.path });
+  }
+  for (const box of page.querySelectorAll("input")) box.disabled = true;
+  for (const a of page.querySelectorAll("a")) linked(a);
+  for (const img of page.querySelectorAll("img[data-path]")) show(img);
+  for (const img of page.querySelectorAll("img:not([data-path])")) img.replaceWith(img.alt);
+  for (const table of page.querySelectorAll("table")) {
+    const wide = h("div", { class: "wide" });
+    table.replaceWith(wide);
+    wide.append(table);
+  }
+  page.addEventListener("click", clicked);
+  page.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || !e.target.closest("a")) return;
+    e.stopPropagation();
+    clicked(e);
+  });
+  return page;
+}
+
+/** Puts what a task's `<li>` holds before its first block (its children, say) in `.own`. */
+function ownLine(li) {
+  const line = [];
+  for (const node of li.childNodes) {
+    if (node.nodeType === Node.ELEMENT_NODE && BLOCK.test(node.tagName)) break;
+    line.push(node);
+  }
+  if (line.some((node) => node.nodeType === Node.ELEMENT_NODE || node.textContent.trim())) li.prepend(h("span", { class: "own" }, line));
+  else li.querySelector(":scope > p")?.classList.add("own");
+}
+
+/**
+ * Says where a link leads, and makes one that leads nowhere (its address was cleaned out) plain
+ * text. An address moves to `data-href`, so only `clicked` follows it: a link the webview followed
+ * itself would take the window away from lode.
+ */
+function linked(a) {
+  const { path, subpath, tag } = a.dataset;
+  const href = a.getAttribute("href");
+  a.removeAttribute("href");
+  if (a.classList.contains("unresolved")) a.title = "No note by this name yet";
+  else if (tag) a.title = `Query #${tag}`;
+  else if (path) a.title = subpath ? `${path} › ${subpath}` : path;
+  else if (href) {
+    a.dataset.href = href;
+    a.classList.add("external");
+    a.title = href;
+  } else a.replaceWith(...a.childNodes);
+  if (tag || path || href) a.tabIndex = 0;
+}
+
+/** A click in the page: a link goes where it leads, a tag to its tasks, and a task's line picks it. */
+function clicked(e) {
+  const a = e.target.closest("a");
+  const line = e.target.closest("li[data-key] > .own");
+  if (!a) return line && select(line.parentElement);
+  e.preventDefault();
+  const { path, subpath, tag } = a.dataset;
+  if (tag) queryTag(tag);
+  else if (path) openPath(path).then(() => subpath && S.page?.note.path === path && reveal(target(subpath)));
+  else if (a.dataset.href) api.openUrl(a.dataset.href).catch(failed);
+}
+
+/** The heading (or the item with the block id) a link's subpath names in the open note. */
+function target(subpath) {
+  const name = subpath.split("#").at(-1).trim().toLowerCase();
+  const block = name.startsWith("^") ? name.slice(1) : null;
+  const named = (item) => (block ? item.block_id?.toLowerCase() === block : item.kind === "heading" && item.text.trim().toLowerCase() === name);
+  return S.page.note.items?.find(named);
+}
+
+/** Scrolls the page to a heading or a task of the open note. */
+const reveal = (item) => item && document.querySelector(`#note .page [data-item="${CSS.escape(item.id)}"]`)?.scrollIntoView({ block: "start" });
+
+/**
+ * Shows an image of the workspace the page holds. One read before is shown at once, so a page
+ * drawn again keeps its height and its scroll.
+ */
+function show(img) {
+  const path = img.dataset.path;
+  if (!images.has(path)) {
+    const reading = api.image(path).then((url) => {
+      images.set(path, url);
+      return url;
+    });
+    images.set(path, reading);
+  }
+  const known = images.get(path);
+  if (typeof known === "string") img.src = known;
+  else known.then((url) => (img.src = url), (error) => missing(img, error));
+}
+
+const missing = (img, error) =>
+  img.replaceWith(h("span", { class: "no-image", title: api.problem(error) }, icon("alert", "sm"), img.alt || img.dataset.path));
 
 const sect = (title, n, ...content) =>
   h("section", { class: "sect" }, h("h3", {}, title, n == null ? null : h("span", { class: "n", text: n })), content);
@@ -238,44 +351,16 @@ function properties(note) {
   return sect("Properties", null, h("table", { class: "props" }, h("tbody", {}, rows)));
 }
 
-function tasks(list, headingText) {
-  if (!list.length) return sect("Tasks", null, quiet("No tasks in this note."));
-  const open = list.filter((task) => !task.done).length;
-  const ul = h("ul", { class: "rows" });
-  let section;
-  for (const task of list) {
-    if (task.section !== section && headingText.get(task.section))
-      ul.append(h("li", { class: "sec-label", "aria-hidden": "true", text: headingText.get(task.section) }));
-    section = task.section;
-    ul.append(taskRow(task));
-  }
-  return sect("Tasks", `${open} open · ${list.length - open} done`, ul);
-}
-
-const bullets = (list) =>
-  list.length
-    ? sect(
-        "List items",
-        list.length,
-        h(
-          "ul",
-          { class: "plain" },
-          list.map((item) => h("li", {}, itemText(item))),
-        ),
-      )
-    : null;
-
-function outline(note, headings) {
+function outline(headings) {
   if (!headings.length) return null;
   const top = Math.min(...headings.map((x) => x.level));
-  const edit = () => api.openInEditor(note.path).catch(failed);
   const li = (x) =>
     h(
       "li",
       { class: `l${x.level - top + 1}` },
       h(
         "button",
-        { type: "button", title: `Line ${x.line + 1}. Open in your editor`, onclick: edit },
+        { type: "button", title: `Go to line ${x.line + 1}`, onclick: () => reveal(x) },
         h("span", { class: "lvl", text: `H${x.level}` }),
         h("span", { text: x.text }),
         h("span", { class: "ln", text: `line ${x.line + 1}` }),
