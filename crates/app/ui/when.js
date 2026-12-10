@@ -73,7 +73,7 @@ export function whenOf(item) {
     due: day("due"),
     scheduled: day("scheduled"),
     start: day("start"),
-    times: item.times?.length ? item.times : (slotsOf(fields.time ?? "") ?? []),
+    times: item.times ?? [],
     rule,
     whenDone,
     until: day("until"),
@@ -167,23 +167,27 @@ function clock(typed) {
   return hour < 24 && minute < 60 ? `${pad(hour)}:${pad(minute)}` : null;
 }
 
-/** Times typed as `9`, `9-10:15` or `9, 21`, as model.rs's Slots; [] for none, null when they aren't times. */
+/**
+ * Times typed as `9`, `9-10:15`, `22-6` or `9, 21`, as model.rs's Slots, each once as the engine
+ * takes them; [] for none, null when they aren't times.
+ */
 function slotsOf(typed) {
   const slots = [];
   for (const part of typed.split(",")) {
     if (!part.trim()) continue;
     const ends = part.split(/[-–]/).map(clock);
     const [start, end] = ends;
-    if (ends.length > 2 || !start || (ends.length === 2 && !(end > start))) return null;
-    slots.push(end ? { start, end } : { start });
+    if (ends.length > 2 || !start || (ends.length === 2 && (!end || end === start))) return null;
+    if (!slots.some((s) => s.start === start && s.end === end)) slots.push(end ? { start, end } : { start });
   }
   return slots;
 }
 
 const minutes = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
 
+/** How long a span lasts, such as `1 h 15 min`; one that ends before it starts ends the next day. */
 function lasting(slot) {
-  const n = minutes(slot.end) - minutes(slot.start);
+  const n = (minutes(slot.end) - minutes(slot.start) + 1440) % 1440;
   return [Math.floor(n / 60) && `${Math.floor(n / 60)} h`, n % 60 && `${n % 60} min`].filter(Boolean).join(" ");
 }
 
@@ -479,7 +483,8 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
       const times = when.times;
       if (!times.length) return ["No time of day"];
       const one = times[0];
-      if (times.length === 1) return [one.end ? `From ${one.start} to ${one.end} · ${lasting(one)}` : `At ${one.start}`];
+      const overnight = one.end < one.start ? " the next day" : "";
+      if (times.length === 1) return [one.end ? `From ${one.start} to ${one.end}${overnight} · ${lasting(one)}` : `At ${one.start}`];
       return [`${MANY[times.length] ?? `${times.length} times`} a day: ${and(times.map((t) => (t.end ? `${t.start}–${t.end}` : t.start)))}`];
     };
 

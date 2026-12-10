@@ -414,6 +414,14 @@ const SCENARIOS = {
     assert.deepEqual(await tokens(page), ["🔁 every 2 weeks"]);
     const fortnightly = ["Wed 23 Dec", "Wed 6 Jan 2027", "Wed 20 Jan 2027", "Wed 3 Feb 2027"];
     assert.deepEqual(await nextOnes(page, fortnightly), fortnightly);
+    for (const [typed, line] of [
+      ["22-6", "From 22:00 to 06:00 the next day · 8 h"],
+      ["9, 9", "At 09:00"],
+      ["9-9", "Not a time: type 9, 9:30, 9-10:15 or 9, 21"],
+    ]) {
+      await page.fill("#when-time", typed);
+      assert.equal(await said(page, ".parts"), line, typed);
+    }
     await keys(page, "Escape");
     await page.waitForFunction(() => !document.querySelector(".dialog.when"));
 
