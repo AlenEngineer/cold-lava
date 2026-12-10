@@ -508,14 +508,19 @@ button.chip:hover { background: var(--sel); color: var(--text); }
 .places .lvl { font: 11px var(--mono); color: var(--text-3); width: 18px; flex: none; }
 .compose #new-text { height: 38px; font-size: 15px; }
 .compose .tip { margin: 6px 2px 0; color: var(--text-3); font-size: 12px; }
-.compose .to { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 12.5px; flex-wrap: wrap; }
-.dest { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px 0 10px; max-width: 100%; min-width: 0;
+.compose .opts { display: grid; grid-template-columns: auto minmax(0, auto) 1fr; align-items: center; gap: 8px; margin-top: 14px;
+  font-size: 12.5px; }
+.compose .opts > button { justify-self: start; }
+.compose .opts > .muted:nth-child(3n) { white-space: nowrap; }
+.dest, .when-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px 0 10px; max-width: 100%; min-width: 0;
   border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); font-size: 13px; }
-.dest:hover { border-color: var(--accent); }
-.dest:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -1px; border-color: var(--accent); }
-.dest > .icon:first-child { color: var(--accent); }
-.dest > .icon:last-child { color: var(--text-3); }
-.dest .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dest:hover, .when-btn:hover { border-color: var(--accent); }
+.dest:focus-visible, .when-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -1px;
+  border-color: var(--accent); }
+.dest > .icon:first-child, .when-btn > .icon:first-child { color: var(--accent); }
+.dest > .icon:last-child, .when-btn > .icon:last-child { color: var(--text-3); }
+.dest .t, .when-btn .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.when-btn .t.none { font-weight: 400; color: var(--text-2); }
 .dest .mono { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .dest .chip { margin: 0; }
 .compose .err { display: flex; gap: 6px; align-items: flex-start; margin-top: 12px; color: var(--danger); font-size: 12.5px; }
