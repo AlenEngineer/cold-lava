@@ -72,6 +72,14 @@ const file = (path) => readFileSync(`${EX}/${path}`, "utf8");
 const focused = (page) => page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.id);
 const said = (page, part) => page.textContent(`.when ${part} .said`);
 const tokens = (page) => page.evaluate(() => [...document.querySelectorAll(".when .writes .tok")].map((t) => t.textContent));
+const pressed = (page) => page.evaluate(() => [...document.querySelectorAll('.weekdays [aria-pressed="true"]')].map((b) => b.title));
+/** The next ones the picker shows, once they are `want` or the engine's preview has had two seconds. */
+async function nextOnes(page, want) {
+  const shown = () => [...document.querySelectorAll(".when .next > span")].map((s) => s.textContent);
+  const same = (want) => JSON.stringify([...document.querySelectorAll(".when .next > span")].map((s) => s.textContent)) === want;
+  await page.waitForFunction(same, JSON.stringify(want), { timeout: 2000 }).catch(() => {});
+  return page.evaluate(shown);
+}
 
 const JOURNAL = "Journal/2026-12-08.md";
 const ASH = "Volcanoes/Eyjafjallajökull.md";
@@ -309,7 +317,7 @@ const SCENARIOS = {
   async dates(theme) {
     fixtures();
     const SEASON = "Inbox/Field Season.md";
-    const [before, ash] = [file(SEASON), file(ASH)];
+    const before = file(SEASON);
     const page = await open(theme);
     await page.waitForSelector(".agenda .row");
     await pickRow(page, "Pack the gas masks");
@@ -343,13 +351,18 @@ const SCENARIOS = {
     await keys(page, "Tab");
     assert.equal(await focused(page), "Thursday");
     await keys(page, "ArrowLeft", "ArrowLeft", "ArrowLeft", "Space");
-    const pressed = () => page.evaluate(() => [...document.querySelectorAll('.weekdays [aria-pressed="true"]')].map((b) => b.title));
-    assert.deepEqual(await pressed(), ["Monday", "Thursday"]);
+    assert.deepEqual(await pressed(page), ["Monday", "Thursday"]);
     await keys(page, "Tab", "Tab");
     assert.equal(await focused(page), "Repeats until");
     await page.keyboard.type("2027-01-31");
     assert.deepEqual(await tokens(page), ["[time:: 09:00-10:15]", "[until:: 2027-01-31]", "🔁 every week on Monday, Thursday", "📅 2026-12-10"]);
-    await page.waitForFunction(() => document.querySelector(".when .next")?.textContent.includes("not built yet"));
+    const weekly = ["Mon 14 Dec 09:00", "Thu 17 Dec 09:00", "Mon 21 Dec 09:00", "Thu 24 Dec 09:00", "until Sun 31 Jan 2027"];
+    assert.deepEqual(await nextOnes(page, weekly), weekly);
+    await page.fill("#when-until", "2026-12-20");
+    const ending = ["Mon 14 Dec 09:00", "Thu 17 Dec 09:00", "then no more"];
+    assert.deepEqual(await nextOnes(page, ending), ending);
+    await page.fill("#when-until", "2027-01-31");
+    assert.deepEqual(await nextOnes(page, weekly), weekly);
     await shot(page, "dates-picker", theme);
     await page.setViewportSize({ width: 640, height: 720 });
     await shot(page, "dates-picker-640", theme);
@@ -357,20 +370,64 @@ const SCENARIOS = {
     await keys(page, "Enter");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent.startsWith("Due Thu 10 Dec"));
     assert.equal(await page.textContent(".toast .t"), "Due Thu 10 Dec · 09:00–10:15 · every week on Monday, Thursday until Sun 31 Jan 2027");
-    assert.match(file(SEASON), /\n- \[ \] Pack the gas masks #trip 📅 2026-12-10 \[time:: 09:00-10:15\] \[until:: 2027-01-31\] 🔁 every week on Monday, Thursday\n/);
+    assert.match(
+      file(SEASON),
+      /\n- \[ \] Pack the gas masks #trip \[time:: 09:00-10:15\] \[until:: 2027-01-31\] 📅 2026-12-10 🔁 every week on Monday, Thursday\n/,
+      "lode's own fields before the Tasks emoji, which the Tasks plugin reads only at the end of the line",
+    );
     await shot(page, "dates-saved", theme);
     await keys(page, "u");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
     assert.equal(file(SEASON), before, "one undo puts back every field the picker wrote");
+  },
+
+  async datesRules(theme) {
+    fixtures();
+    const ash = file(ASH);
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Review the eruption timeline board");
+    await keys(page, "d");
+    await page.waitForSelector("#when-day:focus");
+    assert.equal(await page.textContent('.when .targets [aria-checked="true"]'), "ScheduledWed 9 Dec");
+    assert.equal(await page.textContent('.when .units [aria-checked="true"]'), "Weekly");
+    assert.deepEqual(await pressed(page), ["Wednesday"]);
+    const weekly = ["Wed 16 Dec", "Wed 23 Dec", "Wed 30 Dec", "Wed 6 Jan 2027"];
+    assert.deepEqual(await nextOnes(page, weekly), weekly);
+    for (const [unit, rule, next] of [
+      ["Daily", "🔁 every day", ["Thu 10 Dec", "Fri 11 Dec", "Sat 12 Dec", "Sun 13 Dec"]],
+      ["Weekdays", "🔁 every weekday", ["Thu 10 Dec", "Fri 11 Dec", "Mon 14 Dec", "Tue 15 Dec"]],
+      ["Monthly", "🔁 every month", ["Sat 9 Jan 2027", "Tue 9 Feb 2027", "Tue 9 Mar 2027", "Fri 9 Apr 2027"]],
+      ["Yearly", "🔁 every year", ["Thu 9 Dec 2027", "Sat 9 Dec 2028", "Sun 9 Dec 2029", "Mon 9 Dec 2030"]],
+    ]) {
+      await page.click(`.when .units button:text-is("${unit}")`);
+      assert.deepEqual(await tokens(page), [rule], unit);
+      assert.deepEqual(await nextOnes(page, next), next, unit);
+    }
+    await page.click('.when .units button:text-is("Monthly")');
+    await page.click('.when .months button:text-is("the 2nd Wednesday")');
+    assert.deepEqual(await tokens(page), ["🔁 every month on the 2nd Wednesday"]);
+    const monthly = ["Wed 13 Jan 2027", "Wed 10 Feb 2027", "Wed 10 Mar 2027", "Wed 14 Apr 2027"];
+    assert.deepEqual(await nextOnes(page, monthly), monthly);
+    await page.click('.when .units button:text-is("Weekly")');
+    await page.fill("#when-every", "2");
+    assert.deepEqual(await tokens(page), ["🔁 every 2 weeks"]);
+    const fortnightly = ["Wed 23 Dec", "Wed 6 Jan 2027", "Wed 20 Jan 2027", "Wed 3 Feb 2027"];
+    assert.deepEqual(await nextOnes(page, fortnightly), fortnightly);
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".dialog.when"));
 
     await pickRow(page, "Check the ash advisory");
     await keys(page, "d");
     await page.waitForSelector("#when-day:focus");
-    assert.equal(await page.textContent('.when .units [aria-checked="true"]'), "Weekly");
-    assert.deepEqual(await pressed(), ["Monday"]);
+    assert.equal(await page.$('.when .units [aria-checked="true"]'), null, "a rule the picker can't build picks no unit");
+    assert.equal(await page.textContent(".when .raw"), "Repeats “every fortnight on Monday”, as written. Pick how it repeats to change it.");
+    await page.waitForSelector(".when .next.warn");
+    assert.equal(await page.textContent(".when .next.warn"), `Can't show the next ones: lode doesn't read "fortnight" there`);
     assert.match(await page.textContent(".when .writes"), /Nothing yet/);
     await page.keyboard.type("+3");
-    assert.deepEqual(await tokens(page), ["📅 2026-12-12"]);
+    assert.deepEqual(await tokens(page), ["📅 2026-12-12"], "a rule kept as written isn't written again");
+    await shot(page, "dates-raw-rule", theme);
     await keys(page, "Escape");
     await page.waitForFunction(() => !document.querySelector(".dialog.when"));
     assert.equal(file(ASH), ash, "Esc writes nothing");
@@ -717,7 +774,7 @@ const SCENARIOS = {
     await keys(page, "x");
     await page.waitForSelector(".toast.warn");
     assert.deepEqual(await toastTitles(page), ["Not ticked: lode can't make this change"]);
-    assert.match(await page.textContent(".toast.warn .d"), /every week on Monday/);
+    assert.match(await page.textContent(".toast.warn .d"), /every fortnight on Monday/);
     assert.equal(file(ASH), before, "a refusal writes nothing");
     await shot(page, "refused-recurring", theme);
     await keys(page, "o");
@@ -801,7 +858,7 @@ const SCENARIOS = {
     await checkOf(page, "Check the ash advisory").click();
     await page.waitForSelector(".toast.warn");
     assert.deepEqual(await toastTitles(page), ["Not ticked: lode can't make this change"]);
-    assert.match(await page.textContent(".toast.warn .d"), /every week on Monday/);
+    assert.match(await page.textContent(".toast.warn .d"), /every fortnight on Monday/);
     assert.equal(file(ASH), before, "a refusal writes nothing");
     await shot(page, "render-refused", theme);
   },

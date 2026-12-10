@@ -113,15 +113,13 @@ def undo(undo):
 
 
 def preview_repeat(rule, times, count, **args):
-    """As main.rs's preview_repeat, through `lode repeat`; with a CLI that has no such command yet,
-    what the engine's own stub says."""
+    """As main.rs's preview_repeat, through `lode repeat`: a refusal rejects with the engine's
+    reason alone, as main.rs's `Err(String)` does."""
     spans = ", ".join(t["start"] + (f"-{t['end']}" if t.get("end") else "") for t in times)
     try:
         return lode("repeat", rule, *(["--times", spans] if spans else []), "--from", args["from"], "-n", str(count))
     except Refused as e:
-        if isinstance(e.error, str) and e.error.startswith('no command "repeat"'):
-            raise Refused("not built yet") from None
-        raise
+        raise Refused(e.error["why"] if isinstance(e.error, dict) else e.error) from None
 
 
 def open_url(url):
