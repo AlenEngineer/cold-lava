@@ -34,6 +34,18 @@ focus in implementation, I tell you when you're drifting, you tell me when I'm d
 Discussing a product idea is not a go to build it; wait for one. Say so when a request widens
 the scope or when shipped work hasn't been used yet.
 
+## Build on what's there
+
+Set by the operator on 2026-12-10, in substance: grow the tower with the blocks it's made of.
+
+- New work extends what exists: a new judgment is another engine module reading the same facts,
+  a new client goes through the same CLI, a new field goes in the same history log. Build on
+  top of the engine or under it, never beside it.
+- When the existing shape no longer fits, reshape it, migrate its callers and delete the old
+  one. Don't add a second way of doing the same thing next to the first.
+- No patches in other materials: no client-side copy of an engine rule, no parallel store or
+  format, no workaround that routes around the engine.
+
 ## Rules
 
 - Workspace files change only through `write.rs` (`replace`, `create`, and `remove` for a file

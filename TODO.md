@@ -7,7 +7,9 @@ live in the engine so every client agrees.
 ## First: use what's built
 
 Rounds 3 and 4 are on `dev` and unused. Use them for a while, merge to `main`, then pick the
-next thing from what got in the way.
+next thing from what got in the way: a stale abstraction to reshape, a behaviour to fix, a
+feature to extend. New work grows out of what exists (see "Build on what's there" in
+CLAUDE.md).
 
 ## The weekly review (the next client)
 
