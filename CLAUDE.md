@@ -4,8 +4,9 @@ Notes as data. People write Markdown in Obsidian or an editor; lode reads the wo
 notes and items (tasks, headings, list items) with stable ids, answers queries, and makes small
 safe edits (tick a task, set a field). Every client goes through the engine.
 
-Read `LESSONS.md` before touching the engine. `main` holds the old project (cold-lava) for
-reference; nothing from it comes back without a reason a user would notice.
+Read `LESSONS.md` before touching the engine. The old project (cold-lava) is in git
+history, last at commit `baa45eb`; nothing from it comes back without a reason a user would
+notice.
 
 ## Crates
 
