@@ -235,16 +235,35 @@ impl<'r> Words<'r> {
         }
     }
 
-    /// Days of a month: `the 1st and 24th`, `the last`, `the 2nd last Friday`.
+    /// Days of a month: `the 1st and 24th`, `the last`, `the 2nd last Friday`, `the 2nd Tuesday
+    /// and 4th Tuesday`. Two lists the rrule library the Tasks plugin hands rules to reads
+    /// otherwise than they say are refused: in `the 2nd and 4th Tuesday` it takes the 2nd for a
+    /// day of the month that must also be the 4th Tuesday, and in `the 2nd Tuesday and the 4th
+    /// Tuesday` it stops reading at the second `the`.
     fn days(&mut self) -> Result<Vec<MonthDay>, String> {
+        let as_in = "as in \"the 2nd Tuesday and 4th Tuesday\"";
+        self.eat("the");
         let mut days = Vec::new();
         loop {
-            self.eat("the");
             days.push(self.day()?);
             if !self.and() {
-                return Ok(days);
+                break;
+            }
+            if self.peek() == Some("the") {
+                return Err(format!(
+                    "the Tasks plugin stops reading the days at a second \"the\": write it once, {as_in}"
+                ));
             }
         }
+        let weekdays = days.iter().filter(|d| matches!(d, MonthDay::Weekday(..)));
+        if (1..days.len()).contains(&weekdays.count()) {
+            return Err(format!(
+                "the Tasks plugin reads a number with no weekday after it as a day of the month, \
+                 and here that day would also have to be the weekday named, which it almost \
+                 never is: name the weekday each time, {as_in}"
+            ));
+        }
+        Ok(days)
     }
 
     fn day(&mut self) -> Result<MonthDay, String> {
@@ -436,6 +455,11 @@ mod tests {
             ("every month on the last", "2027-01-31", "2027-02-28"),
             ("every month on the last Friday", "2026-12-09", "2026-12-25"),
             (
+                "every month on the 2nd Tuesday and 4th Tuesday",
+                "2026-12-08",
+                "2026-12-22",
+            ),
+            (
                 "every month on the 2nd last Friday",
                 "2026-12-25",
                 "2027-01-22",
@@ -523,6 +547,9 @@ mod tests {
             "every week on the 1st",
             "every month on the 6th Friday",
             "every February on the 32nd",
+            "every month on the 2nd and 4th Tuesday",
+            "every month on the 1st and last Friday",
+            "every month on the 2nd Tuesday and the 4th Tuesday",
         ] {
             assert!(Recurrence::parse(rule).is_err(), "{rule}");
         }
