@@ -3,11 +3,9 @@
 
 import { menu, rewriting } from "../actions.js";
 import * as api from "../api.js";
-import { S, back, emptyWorkspace, external, keep, openNote, openPath, paintSel, queryTag, refresh, select } from "../app.js";
+import { S, emptyWorkspace, external, keep, openNote, openPath, paintSel, placeAt, placeName, queryTag, refresh, select, travel } from "../app.js";
 import { emptyState, fold, h, hints, icon, kbd, mono, plural, viewHead } from "../dom.js";
 import { checkbox, failed, titleOf } from "../items.js";
-
-const VIEW_NAMES = { agenda: "Agenda", day: "Day", query: "Query" };
 
 /** The list's rows in order: every note, or when searching, the notes found by name, then the lines found by their words. */
 export function rows() {
@@ -186,14 +184,15 @@ function page({ note, backlinks, rendered }) {
   const headings = items.filter((i) => i.kind === "heading");
   const action = (glyph, label, key, where) =>
     h("button", { class: "btn", type: "button", onclick: () => external(where) }, icon(glyph, "sm"), label, kbd(key));
+  const before = placeAt(-1);
   const head = h(
     "div",
     { class: "note-head" },
     h(
       "div",
       { class: "grow" },
-      S.back
-        ? h("button", { class: "back", type: "button", onclick: back }, icon("back", "sm"), `Back to ${VIEW_NAMES[S.back]}`, kbd("Esc"))
+      before
+        ? h("button", { class: "back", type: "button", onclick: () => travel(-1) }, icon("back", "sm"), `Back to ${placeName(before)}`, kbd("Alt", "←"))
         : null,
       h("h1", { text: note.title }),
       h("div", { class: "path mono", text: note.path }),

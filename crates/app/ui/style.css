@@ -76,7 +76,9 @@ body {
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 [hidden] { display: none !important; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+/* A picked row holds the focus too, and its own look marks it. */
+:focus-visible:not([data-key]) { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+[data-key]:focus { outline: none; }
 .mono { font-family: var(--mono); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .muted { color: var(--text-3); }
 .icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6;
