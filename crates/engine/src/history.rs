@@ -9,7 +9,7 @@ use crate::model::{
     Activity, DayActivity, FileSeen, Happened, ItemKind, Moment, Note, NoteActivity, NoteKey,
     RelPath, Source, StatusKind, fnv,
 };
-use crate::workspace::Workspace;
+use crate::workspace::{Workspace, par_map};
 use crate::write;
 use chrono::{DateTime, Local, SecondsFormat, TimeZone};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -69,9 +69,19 @@ pub fn activity(ws: &Workspace) -> Activity {
             *born = (*born).min(*secs);
         }
     }
+    // Offsets, and the moments they change, fall on whole quarter hours: a quarter hour's
+    // moments are all on one local day.
+    let mut quarter: Option<(i64, String)> = None;
     for (secs, moment) in &moments {
         let key = state.find(&moment.note);
-        let date = local(*secs).format("%Y-%m-%d").to_string();
+        let date = match &quarter {
+            Some((q, date)) if *q == secs.div_euclid(900) => date.clone(),
+            _ => {
+                let date = local(*secs).format("%Y-%m-%d").to_string();
+                quarter = Some((secs.div_euclid(900), date.clone()));
+                date
+            }
+        };
         let day = days.entry(date.clone()).or_default();
         let life = lives.entry(key.clone()).or_default();
         life.first = Some(life.first.map_or(*secs, |first| first.min(*secs)));
@@ -506,7 +516,7 @@ impl State {
 /// may be before moments already in it; `git.jsonl` by time. The logs go together by time.
 fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>) {
     let own = format!("{machine}.jsonl");
-    let mut logs: Vec<(String, Vec<(i64, Moment)>)> = Vec::new();
+    let mut logs: Vec<(bool, Vec<(i64, Moment)>)> = Vec::new();
     let folder = root.join(FOLDER);
     let mut names: Vec<String> = fs::read_dir(&folder)
         .into_iter()
@@ -519,30 +529,40 @@ fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>) {
     names.sort();
     for name in names {
         let text = fs::read_to_string(folder.join(&name)).unwrap_or_default();
-        // A line cut short by a crash or a sync in progress is passed over.
-        let mut moments: Vec<(i64, Moment)> = (text.lines())
-            .filter_map(|line| serde_json::from_str::<Moment>(line).ok())
-            .filter_map(|moment| Some((secs(&moment.at)?, moment)))
-            .collect();
+        let lines: Vec<&str> = text.lines().collect();
+        let some: Vec<&[&str]> = lines.chunks(256).collect();
+        let read = par_map(&some, |lines| {
+            // A line cut short by a crash or a sync in progress is passed over.
+            let moment = |line: &&str| serde_json::from_str::<Moment>(line).ok();
+            let at = |moment: Moment| Some((secs(&moment.at)?, moment));
+            lines
+                .iter()
+                .filter_map(moment)
+                .filter_map(at)
+                .collect::<Vec<_>>()
+        });
+        let mut moments: Vec<(i64, Moment)> = read.concat();
         if name == "git.jsonl" {
             moments.sort_by_key(|(secs, _)| *secs);
         }
-        logs.push((name, moments));
+        logs.push((name == own, moments));
     }
     let mut state = State::default();
-    let mut played = Vec::new();
-    let mut next = vec![0; logs.len()];
+    let mut played = Vec::with_capacity(logs.iter().map(|(_, log)| log.len()).sum());
+    let mut logs: Vec<_> = (logs.into_iter())
+        .map(|(own, log)| (own, log.into_iter().peekable()))
+        .collect();
     loop {
-        let heads = logs
-            .iter()
-            .enumerate()
-            .filter_map(|(i, (_, moments))| moments.get(next[i]).map(|(secs, _)| (*secs, i)));
+        let heads = (logs.iter_mut().enumerate())
+            .filter_map(|(i, (_, log))| log.peek().map(|(secs, _)| (*secs, i)));
         let Some((_, i)) = heads.min() else {
             break;
         };
-        let (secs, moment) = logs[i].1[next[i]].clone();
-        next[i] += 1;
-        state.apply(&moment, secs, logs[i].0 == own);
+        let (own, log) = &mut logs[i];
+        let Some((secs, moment)) = log.next() else {
+            break;
+        };
+        state.apply(&moment, secs, *own);
         played.push((secs, moment));
     }
     (state, played)
