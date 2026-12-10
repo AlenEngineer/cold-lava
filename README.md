@@ -58,3 +58,29 @@ inbox is `inbox = "Inbox.md"` in a `.lode.toml` at the workspace root, or a note
 `inbox = "Journal/{date}.md"`. Without one, it is Obsidian's daily note when that core plugin is
 set up, else `Inbox.md`. `--to PATH` and `--under ID` put the task elsewhere, and
 `lode create` takes a whole `CreateRequest`.
+
+## lode's own fields
+
+lode reads and writes the Tasks plugin's emoji (`📅` due, `⏳` scheduled, `🔁` how a task
+repeats), so Obsidian keeps working. Where they stop, lode writes Dataview fields,
+`[name:: value]`: plain text in any editor, and text Obsidian leaves alone.
+
+- `[time:: 09:00]` is the time of day a task is at; `[time:: 09:00-10:15]` is a span.
+- `[until:: 2027-03-01]` is the last day a repeating task comes back. The Tasks plugin's rules
+  can't end on a day, so the end is a field of its own.
+- Several times a day are a daily (or coarser) rule with several times:
+
+  ```markdown
+  - [ ] Take the pills [time:: 09:00, 21:00] 🔁 every day ⏳ 2026-12-09
+  ```
+
+  Ticking it leaves a done line for the time it was done at, `[time:: 09:00]`, and above it the
+  task again with `[next:: 21:00]`, the time it is at now. Ticking that one moves the task to
+  09:00 the next day. Obsidian knows no times: ticking there moves the task a day.
+
+lode writes its fields before the Tasks emoji, because the Tasks plugin reads its fields only at
+the end of a line. lode follows the Tasks plugin's rules: `every 3 days`, `every weekday`,
+`every week on Tuesday, Friday`, `every 2 weeks`, `every month on the last Friday`,
+`every January on the 15th`, `every year`, each with or without `when done`.
+`lode repeat "every month on the 1st" --times 09:00` prints the next days a rule lands on, or
+why lode can't follow it.

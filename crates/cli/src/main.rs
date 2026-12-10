@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note,
-    Place, Query, RelPath, Undo, Workspace, edit, query, render,
+    Place, Query, RelPath, Slot, Undo, Workspace, edit, query, recur, render,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -34,6 +34,12 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
   lode cancel [ROOT] ITEM_ID      cancel a task as it is now
   lode delete [ROOT] ITEM_ID      take out an item and everything nested under it
   lode undo [ROOT] UNDO           put back the files an edit wrote (its result's `undo`)
+  lode repeat RULE                the next days a task repeating by RULE (`every week on Monday`)
+                                  is on, as ticking it would write them; a rule lode can't follow
+                                  prints its refusal and exits with 2
+      --times \"09:00, 21:00\"       at these times of day
+      --from YYYY-MM-DD            the day the task is on now, today when left out
+      -n N                         how many, 5 when left out
   lode watch [ROOT]               one JSON line per change, until stopped
 
 The inbox is `.lode.toml`'s `inbox` (`inbox = \"Inbox.md\"`, or `\"Journal/{date}.md\"` for a
@@ -116,6 +122,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
             }
         }
         "watch" => watch(&split(words, 0)?.0),
+        "repeat" => repeat(words),
         other => bail!("no command {other:?}; see `lode help`"),
     }
 }
@@ -311,6 +318,41 @@ fn add(args: &[String]) -> Result<ExitCode> {
         text: rest[0].clone(),
     };
     edited(edit::create(&mut ws, &req))
+}
+
+/// `RULE [--times T] [--from DAY] [-n N]`: the rule's words may come unquoted.
+fn repeat(args: &[String]) -> Result<ExitCode> {
+    let mut rule = Vec::new();
+    let (mut times, mut from, mut count) = (Vec::new(), edit::today(), 5);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--times" => {
+                let value = value()?;
+                times = Slot::list(value).with_context(|| {
+                    format!(
+                        "--times {value:?}: times of day like 09:00 or 09:00-10:15, between commas"
+                    )
+                })?;
+            }
+            "--from" => from = value()?.clone(),
+            "-n" => {
+                let n = value()?;
+                count = n.parse().with_context(|| format!("-n {n}"))?;
+            }
+            flag if flag.starts_with("--") => bail!("unknown flag {flag}; see `lode help`"),
+            word => rule.push(word),
+        }
+    }
+    ensure!(
+        !rule.is_empty(),
+        "lode repeat needs a RULE; see `lode help`"
+    );
+    match recur::preview(&rule.join(" "), &times, &from, count) {
+        Ok(days) => print(&json!(days)),
+        Err(why) => print(&json!(EditError::Refused { why })).map(|_| ExitCode::from(2)),
+    }
 }
 
 /// The result on stdout either way, so a script reads one JSON document and branches on the
