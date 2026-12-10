@@ -2043,6 +2043,7 @@ dependencies = [
 name = "lode-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "lode-engine",
  "percent-encoding",
  "serde",
