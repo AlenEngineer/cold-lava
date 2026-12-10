@@ -449,11 +449,13 @@ const SCENARIOS = {
     await keys(page, "n");
     await page.waitForSelector("#new-text:focus");
     assert.equal(await page.textContent(".when-btn"), "No date");
-    await page.keyboard.type("Call the observatory about the permit");
+    await page.keyboard.type("Call the observatory about the permit ⏫");
     await keys(page, "ArrowUp");
     await page.waitForSelector("#when-day:focus");
+    assert.equal(await page.textContent(".when .lead"), "“Call the observatory about the permit ⏫”");
     assert.equal(await page.inputValue("#when-day"), "");
     assert.equal(await said(page, ".typed"), "No due date");
+    assert.equal(await page.textContent(".when .writes"), "WritesNothing yet: pick a day, a time or a repeat");
     await page.click(".when .quick button:has-text('This weekend')");
     assert.equal(await said(page, ".typed"), "Saturday 12 December 2026 · in 3 days");
     await page.click(".cal-head button[aria-label='Month after']");
@@ -482,7 +484,9 @@ const SCENARIOS = {
     assert.equal(await said(page, ".parts"), "Twice a day: 09:00 and 21:00");
     await keys(page, "Tab", "ArrowRight");
     assert.equal(await page.textContent('.when .units [aria-checked="true"]'), "Daily");
-    assert.deepEqual(await tokens(page), ["- [ ] Call the observatory about the permit [time:: 09:00, 21:00] 🔁 every day 📅 2026-12-11"]);
+    assert.deepEqual(await tokens(page), ["[time:: 09:00, 21:00]", "🔁 every day", "📅 2026-12-11"]);
+    const twice = ["Fri 11 Dec 21:00", "Sat 12 Dec 09:00", "Sat 12 Dec 21:00", "Sun 13 Dec 09:00"];
+    assert.deepEqual(await nextOnes(page, twice), twice);
     await shot(page, "dates-new-task", theme);
     await keys(page, "Enter");
     await page.waitForSelector("#new-text:focus");
@@ -498,7 +502,11 @@ const SCENARIOS = {
     await shot(page, "dates-new-task-compose", theme);
     await keys(page, "Enter");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Added");
-    assert.equal(file("Inbox.md"), "- [ ] Call the observatory about the permit [time:: 09:00, 21:00] 🔁 every day 📅 2026-12-11\n");
+    assert.equal(
+      file("Inbox.md"),
+      "- [ ] Call the observatory about the permit [time:: 09:00, 21:00] ⏫ 🔁 every day 📅 2026-12-11\n",
+      "the time goes before the Tasks emoji typed in the words, which the Tasks plugin reads only at the end of the line",
+    );
     await keys(page, "u");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
     assert.equal(existsSync(`${EX}/Inbox.md`), false, "undo takes out the inbox note it made");
@@ -547,16 +555,16 @@ const SCENARIOS = {
       "🔁 every fortnight",
     ];
     const back = await page.evaluate(async (lines) => {
-      const { whenOf, written } = await import("./when.js");
+      const { NONE, edits, texts, whenOf } = await import("./when.js");
       const { create } = await import("./api.js");
       const out = [];
       for (const [i, fields] of lines.entries()) {
-        const result = await create({ place: null, text: `Round trip ${i} ${fields}` });
-        out.push(written(whenOf(result.created ?? result.item)));
+        const { item } = await create({ place: null, text: `Round trip ${i} ${fields}` });
+        out.push(texts(edits(item, NONE, whenOf(item))).set.join(" "));
       }
       return out;
     }, lines);
-    assert.deepEqual(back, lines, "each line as the engine reads it back, written again, is the line");
+    assert.deepEqual(back, lines, "each line's fields as the engine reads them back, written again, are the fields");
   },
 
   async rewrite(theme) {

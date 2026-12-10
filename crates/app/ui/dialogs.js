@@ -8,7 +8,7 @@ import * as api from "./api.js";
 import { S, picked } from "./app.js";
 import { combo, fold, h, icon, kbd, mono } from "./dom.js";
 import { failed } from "./items.js";
-import { NONE, pickWhen, summary, written } from "./when.js";
+import { NONE, pickWhen, summary } from "./when.js";
 
 const stack = [];
 
@@ -291,7 +291,7 @@ export async function newTask() {
     const words = text.value.trim();
     if (!words) return text.focus();
     err.replaceChildren();
-    const problem = await add([words, written(when)].filter(Boolean).join(" "), place?.to ?? null, place ? place.label : "the inbox");
+    const problem = await add(words, place?.to ?? null, place ? place.label : "the inbox", when);
     if (!problem) return shut();
     err.replaceChildren(icon("alert", "sm"), h("span", {}, h("b", { text: `Not added: ${problem.reason}.` }), " ", problem.detail ?? ""));
     text.focus();

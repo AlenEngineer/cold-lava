@@ -1,6 +1,6 @@
 // When a task happens, as one value of its days, times and repeat. It is read from an item's
-// fields and written back as fields, whose text FIELDS and `token` make. The picker edits it, for a
-// new task or on one.
+// fields and written back as fields, one SetField each, whose text FIELDS and `token` make. The
+// picker edits it, for a new task or on one.
 
 import * as api from "./api.js";
 import { close, head, keys, open } from "./dialogs.js";
@@ -36,9 +36,9 @@ const SIGNS = { recurrence: "🔁", start: "🛫", scheduled: "⏳", due: "📅"
 export const token = (name, value) => (SIGNS[name] ? `${SIGNS[name]} ${value}` : `[${name}:: ${value}]`);
 
 /**
- * Every field a When writes, with its value or null for none, in the order a new task's line holds
- * them. Lode's own come first, since the Tasks plugin reads its emoji only from the end of a line.
- * The Tasks plugin's follow, in the order it writes them.
+ * Every field a When writes, with its value or null for none, in the order they are sent. The
+ * engine adds a new emoji field at the end of the line, so the Tasks plugin's go last, in the order
+ * it writes them, and lode's own (Dataview's form) before them.
  */
 const FIELDS = [
   ["time", (w) => (w.times.length ? spans(w.times) : null)],
@@ -50,19 +50,12 @@ const FIELDS = [
 ];
 
 /** Each field `when` writes, as `[name, value]`, value null where it writes none. */
-export const fieldsOf = (when) => FIELDS.map(([name, of]) => [name, of(when) ?? null]);
-
-/** The text `when` adds to a new task's line, such as `[time:: 09:00] 🔁 every day 📅 2026-12-10`. */
-export const written = (when) =>
-  fieldsOf(when)
-    .filter(([, value]) => value)
-    .map(([name, value]) => token(name, value))
-    .join(" ");
+const fieldsOf = (when) => FIELDS.map(([name, of]) => [name, of(when) ?? null]);
 
 const isDay = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value ?? "");
 
 /** The field `item` writes its rule in, `🔁` or else `[repeat:: ]` as the Tasks plugin's Dataview format has it. */
-const ruleField = (item) => (item.fields?.recurrence == null && item.fields?.repeat != null ? "repeat" : "recurrence");
+const ruleField = (item) => (item?.fields?.recurrence == null && item?.fields?.repeat != null ? "repeat" : "recurrence");
 
 /** When `item` (model.rs) happens, as its fields say. */
 export function whenOf(item) {
@@ -81,8 +74,9 @@ export function whenOf(item) {
 }
 
 /**
- * What saving `now` over `was` writes to `item`, in the order it is sent. Each field whose text
- * changes is `{ name, value, was }`, with `value` null to take the field out.
+ * What saving `now` over `was` writes to `item` (null for a task not written yet), in the order it
+ * is sent. Each field whose text changes is `{ name, value, was }`, with `value` null to take the
+ * field out.
  */
 export function edits(item, was, now) {
   const before = new Map(fieldsOf(was));
@@ -259,9 +253,9 @@ const MANY = { 2: "Twice", 3: "Three times", 4: "Four times" };
 const and = (words) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words[0]);
 
 /**
- * Asks when a task happens, starting from `was`. With `item`, the task being changed, the foot says
- * which fields saving writes to it and takes out of it; without, it shows the new task's line with
- * its `words`. Resolves the When, or null when the person closes it.
+ * Asks when a task happens, starting from `was`. The foot says which fields saving writes and takes
+ * out: to `item`, the task being changed, or else all of them, to a new task of the `words`.
+ * Resolves the When, or null when the person closes it.
  */
 export function pickWhen(was, { item = null, words = "" } = {}) {
   return new Promise((resolve) => {
@@ -625,14 +619,11 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
       );
     const drawWrites = () => {
       const lines = [];
-      if (item) {
-        const { set, out } = texts(edits(item, was, when));
-        if (set.length) lines.push(part("Writes", tokens(set)));
-        if (out.length) lines.push(part("Takes out", tokens(out, "gone")));
-        if (!set.length && !out.length) lines.push(part("Writes", h("span", { class: "muted", text: "Nothing yet: change a day, a time or the repeat" })));
-      } else {
-        lines.push(part("Writes", tokens([`- [ ] ${[words, written(when)].filter(Boolean).join(" ")}`])));
-      }
+      const { set, out } = texts(edits(item, item ? was : NONE, when));
+      if (set.length) lines.push(part("Writes", tokens(set)));
+      if (out.length) lines.push(part("Takes out", tokens(out, "gone")));
+      const nothing = item ? "Nothing yet: change a day, a time or the repeat" : "Nothing yet: pick a day, a time or a repeat";
+      if (!set.length && !out.length) lines.push(part("Writes", h("span", { class: "muted", text: nothing })));
       if (when.rule) lines.push(part("Next", next));
       return lines;
     };

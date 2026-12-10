@@ -7,9 +7,12 @@ import { S, flash, hold, openNote, picked, refresh, render, renamed, rowOf, sele
 import { newTask, pickPlace, popup } from "./dialogs.js";
 import { h, kbd, mono, plural, toast } from "./dom.js";
 import { dateOf, failed, plain, shortDate, titleOf } from "./items.js";
-import { edits, pickWhen, summary, texts, token, whenOf } from "./when.js";
+import { NONE, edits, pickWhen, summary, texts, token, whenOf } from "./when.js";
 
 const quoted = (item) => `“${plain(item)}”`;
+
+/** The SetField Changes (model.rs) that write the fields `edits` gives. */
+const setting = (writes) => writes.map(({ name, value }) => ({ op: "set-field", name, value }));
 
 /** Moving a task a step among its siblings, up (-1) or down (1). */
 const step = (by, word, side) => ({
@@ -67,7 +70,7 @@ export const ACTIONS = {
       const writes = now ? edits(item, was, now) : [];
       return writes.length ? writes : null;
     },
-    change: (writes) => writes.map(({ name, value }) => ({ op: "set-field", name, value })),
+    change: setting,
     said: (before, { item }, writes) => {
       const { set, out } = texts(writes);
       return {
@@ -218,23 +221,31 @@ export async function act(name, id = picked()?.dataset.key) {
   busy = true;
   try {
     const changes = [action.change(asked)].flat();
-    const results = [];
-    for (const change of changes) {
-      const at = results.at(-1)?.item ?? before;
-      try {
-        results.push(await api.edit({ path: at.path, item: at.id, rev: at.rev, change }));
-      } catch (error) {
-        if (results.length) await api.undo(joined(results)).catch(failed);
-        throw error;
-      }
-    }
-    const result = { ...results.at(-1), undo: joined(results) };
+    const result = await chain(before, changes);
     done(action.said(before, result, asked), before, result, changes[0].op);
   } catch (error) {
     refused(error, before, action.verb);
   } finally {
     busy = false;
   }
+}
+
+/**
+ * Sends `changes` one after another, each to `item` as the write before left it, after the writes
+ * already in `results`. When the engine refuses one, puts back everything written and throws the
+ * refusal. Resolves the last write's EditResult, with one Undo for them all.
+ */
+async function chain(item, changes, results = []) {
+  for (const change of changes) {
+    const at = results.at(-1)?.item ?? item;
+    try {
+      results.push(await api.edit({ path: at.path, item: at.id, rev: at.rev, change }));
+    } catch (error) {
+      if (results.length) await api.undo(joined(results)).catch(failed);
+      throw error;
+    }
+  }
+  return { ...results.at(-1), undo: joined(results) };
 }
 
 /**
@@ -264,15 +275,17 @@ function done(said, before, { item: after, undo }, op) {
 }
 
 /**
- * Writes a new task at `place` (today's inbox when null), says so and offers to undo it.
- * Resolves null, or when it couldn't, what to tell the person.
+ * Writes a new task of `text` at `place` (today's inbox when null), then the fields of `when` on it
+ * as the dates action does, says so and offers to undo it all. Resolves null, or when it couldn't,
+ * what to tell the person.
  */
-export async function add(text, place, label) {
+export async function add(text, place, label, when = NONE) {
   if (busy) return { reason: "lode is still writing the last change", detail: "Try again in a moment." };
   busy = true;
   try {
-    const result = await api.create({ place, text });
-    const item = result.created ?? result.item;
+    const made = await api.create({ place, text });
+    const result = await chain(made.item, setting(edits(made.item, NONE, when)), [made]);
+    const item = result.item;
     S.undo = { undo: result.undo, undid: "adding", text: quoted(item), from: item.id, back: null, path: item.path };
     toast({ title: "Added", detail: h("span", {}, quoted(item), " to ", label, " · ", mono(item.path)), actions: [UNDO] });
     flash(item.id);
