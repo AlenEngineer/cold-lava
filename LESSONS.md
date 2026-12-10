@@ -11,7 +11,7 @@ on `main` (`git show main:crates/engine/src/<file>`); read it for the rule, port
   swapped atomically (`renameat2(RENAME_EXCHANGE)` on Linux, `renameatx_np(RENAME_SWAP)` on
   macOS), compared what came out, and swapped back if it wasn't what it read
   (`main:crates/engine/src/write/replace.rs`, `write/os_rename.rs`). Staged files are
-  `.Name.tally-PID-N.tmp` beside the target, so the rename stays on one file system.
+  `.Name.lode-PID-N.tmp` beside the target, so the rename stays on one file system.
 - Never `std::fs::write` a workspace file. Never follow a symlink when writing: a link at
   the path is refused. The scan skips symlinks too, so nothing read came through one.
 - Read back after every write: parse the file again and check the item holds what was

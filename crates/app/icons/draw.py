@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws icon.png beside this file: four tally strokes crossed by a fifth.
+"""Draws icon.png beside this file: four lode strokes crossed by a fifth.
 
 The same marks as the brand in ui/index.html. Run it again after changing either.
 """

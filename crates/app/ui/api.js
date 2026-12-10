@@ -1,4 +1,4 @@
-// The app's commands (crates/app/src/main.rs), each by name. Payloads are tally-engine's types
+// The app's commands (crates/app/src/main.rs), each by name. Payloads are lode-engine's types
 // as JSON: crates/engine/src/model.rs.
 
 const { invoke } = window.__TAURI__.core;

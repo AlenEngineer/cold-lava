@@ -1,16 +1,16 @@
-//! tally's desktop app: one window onto one workspace. Every read and write goes through the
+//! lode's desktop app: one window onto one workspace. Every read and write goes through the
 //! engine; the UI in `ui/` calls the commands below.
 
 mod live;
 
 use live::{Live, Opened, folder_name};
+use lode_engine::{
+    EditError, EditRequest, EditResult, Item, Link, Note, Query, RelPath, Workspace, search_key,
+};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use tally_engine::{
-    EditError, EditRequest, EditResult, Item, Link, Note, Query, RelPath, Workspace, search_key,
-};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -29,7 +29,7 @@ fn main() {
             open_in_editor,
         ])
         .run(tauri::generate_context!())
-        .expect("tally couldn't start");
+        .expect("lode couldn't start");
 }
 
 /// The folder to open first: the one named on the command line, else the last one opened.
@@ -51,7 +51,7 @@ async fn open_workspace(
     let opened = live.open(&app, &root)?;
     remember(&app, &root);
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_title(&format!("{} – tally", opened.name));
+        let _ = window.set_title(&format!("{} – lode", opened.name));
     }
     Ok(opened)
 }
@@ -90,12 +90,12 @@ async fn note(live: State<'_, Live>, path: RelPath) -> Result<Option<NotePage>, 
 
 #[tauri::command]
 async fn query(live: State<'_, Live>, q: Query) -> Result<Vec<Item>, String> {
-    live.with(|ws| tally_engine::query::run(ws, &q))
+    live.with(|ws| lode_engine::query::run(ws, &q))
 }
 
 #[tauri::command]
 async fn edit(live: State<'_, Live>, req: EditRequest) -> Result<EditResult, EditError> {
-    live.with(|ws| tally_engine::edit::apply(ws, &req))
+    live.with(|ws| lode_engine::edit::apply(ws, &req))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 

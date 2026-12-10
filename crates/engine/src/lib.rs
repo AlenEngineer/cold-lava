@@ -1,4 +1,4 @@
-//! The tally engine: a workspace of Markdown notes read as data.
+//! The lode engine: a workspace of Markdown notes read as data.
 //!
 //! Every client (the CLI, the app, any script) goes through these functions and the types in
 //! `model`. Nothing else writes to a workspace.

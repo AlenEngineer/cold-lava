@@ -13,7 +13,7 @@ pub fn load(root: &Path) -> Settings {
     tasks.map_or_else(Settings::default, Tasks::settings)
 }
 
-/// The Tasks plugin's `data.json`, as far as tally reads it.
+/// The Tasks plugin's `data.json`, as far as lode reads it.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Tasks {

@@ -33,7 +33,7 @@ impl Watcher {
         let mut notify = RecommendedWatcher::new(heard, config)?;
         notify.watch(&root, RecursiveMode::Recursive)?;
         let (tell, news) = mpsc::channel();
-        let forwarder = thread::Builder::new().name("tally-watch".into());
+        let forwarder = thread::Builder::new().name("lode-watch".into());
         forwarder.spawn(move || forward(&root, &raw, &tell))?;
         Ok((Watcher { _notify: notify }, news))
     }
@@ -50,7 +50,7 @@ fn forward(root: &Path, raw: &Receiver<notify::Result<notify::Event>>, tell: &Se
             match heard {
                 Err(_) => batch.push(News::Rescan),
                 Ok(event) if event.need_rescan() => batch.push(News::Rescan),
-                // Opening and reading files (tally's own reads among them) change nothing.
+                // Opening and reading files (lode's own reads among them) change nothing.
                 Ok(event) if matches!(event.kind, EventKind::Access(_)) => {}
                 Ok(event) => {
                     for path in &event.paths {

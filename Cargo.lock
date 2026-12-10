@@ -2019,6 +2019,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "lode"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "lode-engine",
+ "serde_json",
+]
+
+[[package]]
+name = "lode-app"
+version = "0.1.0"
+dependencies = [
+ "lode-engine",
+ "percent-encoding",
+ "serde",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-opener",
+]
+
+[[package]]
+name = "lode-engine"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "notify",
+ "pulldown-cmark",
+ "regex",
+ "rustix",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "walkdir",
+]
+
+[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3353,42 +3389,6 @@ dependencies = [
  "pkg-config",
  "toml",
  "version-compare",
-]
-
-[[package]]
-name = "tally"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "serde_json",
- "tally-engine",
-]
-
-[[package]]
-name = "tally-app"
-version = "0.1.0"
-dependencies = [
- "percent-encoding",
- "serde",
- "tally-engine",
- "tauri",
- "tauri-build",
- "tauri-plugin-opener",
-]
-
-[[package]]
-name = "tally-engine"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "notify",
- "pulldown-cmark",
- "regex",
- "rustix",
- "serde",
- "serde_json",
- "serde_yaml",
- "walkdir",
 ]
 
 [[package]]

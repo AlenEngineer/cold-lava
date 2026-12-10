@@ -1,7 +1,7 @@
 //! The Tasks plugin's emoji: which field each one writes. Reading a task and editing one both
 //! go by this table.
 
-/// The date fields, each with the emoji written before its date. The first is the one tally
+/// The date fields, each with the emoji written before its date. The first is the one lode
 /// writes; all of them are read.
 pub const DATES: [(&str, &[&str]); 6] = [
     ("due", &["📅", "📆", "🗓"]),

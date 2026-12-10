@@ -1,5 +1,5 @@
 [package]
-name = "tally-app"
+name = "lode-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,7 @@ publish = false
 tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
-tally-engine.workspace = true
+lode-engine.workspace = true
 percent-encoding = "2.3"
 serde.workspace = true
 tauri = { version = "2.12", features = [] }

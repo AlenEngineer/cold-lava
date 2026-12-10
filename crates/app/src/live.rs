@@ -1,13 +1,13 @@
 //! The open workspace, and the thread that keeps it in step with its files.
 
+use lode_engine::watch::{News, Watcher};
+use lode_engine::{Event, Settings, Workspace};
 use serde::Serialize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
-use tally_engine::watch::{News, Watcher};
-use tally_engine::{Event, Settings, Workspace};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Sent to the UI with the `Event`s the watcher's news made.
@@ -119,6 +119,6 @@ fn catch<T>(f: impl FnOnce() -> T) -> Result<T, String> {
             .map(|s| s.to_string())
             .or_else(|| panic.downcast_ref::<String>().cloned())
             .unwrap_or_default();
-        format!("tally hit a bug: {why}")
+        format!("lode hit a bug: {why}")
     })
 }

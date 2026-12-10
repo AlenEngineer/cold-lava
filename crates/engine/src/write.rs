@@ -77,14 +77,14 @@ fn stage(file: &Path, new: &[u8]) -> Result<PathBuf, WriteError> {
     }
 }
 
-/// `.Name.tally-PID-N.tmp`: hidden, so the scan and watchers pass it by, and in the file's own
+/// `.Name.lode-PID-N.tmp`: hidden, so the scan and watchers pass it by, and in the file's own
 /// folder, so the swap stays on one file system.
 fn staged_file(file: &Path) -> io::Result<(PathBuf, File)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     loop {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let at = file.with_file_name(format!(".{name}.tally-{}-{n}.tmp", std::process::id()));
+        let at = file.with_file_name(format!(".{name}.lode-{}-{n}.tmp", std::process::id()));
         match File::create_new(&at) {
             Ok(f) => return Ok((at, f)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}

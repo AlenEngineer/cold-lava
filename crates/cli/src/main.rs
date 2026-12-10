@@ -1,31 +1,31 @@
-//! `tally`: a workspace's notes and items as JSON, for scripts and extensions.
+//! `lode`: a workspace's notes and items as JSON, for scripts and extensions.
 
 use anyhow::{Context, Result, bail, ensure};
+use lode_engine::watch::Watcher;
+use lode_engine::{
+    Change, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note, Query, RelPath,
+    Workspace, edit, query,
+};
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use tally_engine::watch::Watcher;
-use tally_engine::{
-    Change, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note, Query, RelPath,
-    Workspace, edit, query,
-};
 
 const USAGE: &str = "\
-tally: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` when left out.
+lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` when left out.
 
-  tally notes [ROOT]               every note, without its items and links
-  tally note [ROOT] PATH           one note and the links to it
-  tally summary [ROOT]             counts, tags, folders and task statuses
-  tally search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
-  tally query [ROOT] [QUERY]       items matching a Query, as JSON
+  lode notes [ROOT]               every note, without its items and links
+  lode note [ROOT] PATH           one note and the links to it
+  lode summary [ROOT]             counts, tags, folders and task statuses
+  lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
+  lode query [ROOT] [QUERY]       items matching a Query, as JSON
       --tasks  --open  --tag T  --path P  --text T  --limit N
       --due-before YYYY-MM-DD  --due-after YYYY-MM-DD
       --done-before YYYY-MM-DD  --done-after YYYY-MM-DD
       --text-output                one line per item, for people
-  tally edit [ROOT] EDIT           one change to one item (an EditRequest)
-  tally toggle [ROOT] ITEM_ID      tick or untick a task as it is now
-  tally watch [ROOT]               one JSON line per change, until stopped
+  lode edit [ROOT] EDIT           one change to one item (an EditRequest)
+  lode toggle [ROOT] ITEM_ID      tick or untick a task as it is now
+  lode watch [ROOT]               one JSON line per change, until stopped
 
 Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
 ";
@@ -36,7 +36,7 @@ fn main() -> ExitCode {
         Ok(code) => code,
         Err(e) if broken_pipe(&e) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("tally: {e:#}");
+            eprintln!("lode: {e:#}");
             ExitCode::FAILURE
         }
     }
@@ -73,7 +73,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
             toggle(&root, ItemId(rest[0].clone()))
         }
         "watch" => watch(&split(words, 0)?.0),
-        other => bail!("no command {other:?}; see `tally help`"),
+        other => bail!("no command {other:?}; see `lode help`"),
     }
 }
 
@@ -86,12 +86,12 @@ fn usage() -> Result<ExitCode> {
 /// one more word than the command takes, else `.`.
 fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
     if let Some(flag) = words.iter().find(|w| w.starts_with("--")) {
-        bail!("unknown flag {flag}; see `tally help`");
+        bail!("unknown flag {flag}; see `lode help`");
     }
     let (root, rest) = match words.split_first() {
         Some((root, rest)) if words.len() == takes + 1 => (root.as_str(), rest),
         _ if words.len() == takes => (".", words),
-        _ => bail!("wrong number of arguments; see `tally help`"),
+        _ => bail!("wrong number of arguments; see `lode help`"),
     };
     let root = std::fs::canonicalize(root).with_context(|| format!("no workspace at {root}"))?;
     Ok((root, rest))
@@ -259,7 +259,7 @@ fn print(value: &Value) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// A reader that stops early (`tally query | head`) is not an error.
+/// A reader that stops early (`lode query | head`) is not an error.
 fn broken_pipe(e: &anyhow::Error) -> bool {
     e.chain()
         .filter_map(|cause| cause.downcast_ref::<io::Error>())

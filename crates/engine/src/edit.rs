@@ -59,7 +59,7 @@ struct Plan {
 }
 
 /// Fields that make a task recurring. Obsidian writes the next occurrence when one is done,
-/// which tally doesn't do yet, so such a task is refused rather than half done. `repeat` is how
+/// which lode doesn't do yet, so such a task is refused rather than half done. `repeat` is how
 /// the Tasks plugin's Dataview format writes it.
 const RECURRING: [&str; 2] = ["recurrence", "repeat"];
 
@@ -80,7 +80,7 @@ fn plan(item: &Item, change: &Change, settings: &Settings, today: &str) -> Resul
     let was_done = from.is_some_and(|s| s.done);
     if to.done && !was_done && RECURRING.iter().any(|k| item.fields.contains_key(*k)) {
         return Err(refused(
-            "this task recurs, and Obsidian adds its next occurrence when one is done, which tally doesn't do yet",
+            "this task recurs, and Obsidian adds its next occurrence when one is done, which lode doesn't do yet",
         ));
     }
     // As the Tasks plugin dates a task: the day it became done, or cancelled, written as it
@@ -405,7 +405,7 @@ fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
         },
         WriteError::Kept(at) => EditError::Changed {
             what: format!(
-                "{path} (another program wrote it while tally saved, and that text is kept at {})",
+                "{path} (another program wrote it while lode saved, and that text is kept at {})",
                 at.strip_prefix(root).unwrap_or(&at).display()
             ),
         },
@@ -545,7 +545,7 @@ mod tests {
     }
 
     #[test]
-    fn what_tally_cant_do_right_is_refused() {
+    fn what_lode_cant_do_right_is_refused() {
         let recurring = task(' ', &[("recurrence", "every week")]);
         let water = edited("- [ ] Water 🔁 every week\n", &recurring, Change::Toggle);
         assert!(matches!(water, Err(EditError::Refused { .. })), "{water:?}");

@@ -1,6 +1,6 @@
-# tally — notes for Claude
+# lode — notes for Claude
 
-Notes as data. People write Markdown in Obsidian or an editor; tally reads the workspace into
+Notes as data. People write Markdown in Obsidian or an editor; lode reads the workspace into
 notes and items (tasks, headings, list items) with stable ids, answers queries, and makes small
 safe edits (tick a task, set a field). Every client goes through the engine.
 
@@ -9,13 +9,13 @@ reference; nothing from it comes back without a reason a user would notice.
 
 ## Crates
 
-- `crates/engine` (`tally-engine`): `model.rs` is the contract every client sees as JSON;
+- `crates/engine` (`lode-engine`): `model.rs` is the contract every client sees as JSON;
   `parse` (text → `Note`), `fields` (the Tasks plugin's emoji, which `parse` and `edit` both
   go by), `resolve` (Obsidian link rules), `workspace` (scan, backlinks, reload, summary,
   full-text search), `watch`, `settings` (`.obsidian/`), `write` (the only write), `edit`
   (one change to one item, read back), `query`. No UI dependencies.
-- `crates/cli` (`tally`): JSON in and out, for scripts and extensions.
-- `crates/app` (`tally-app`): the Tauri desktop app, a client of the engine.
+- `crates/cli` (`lode`): JSON in and out, for scripts and extensions.
+- `crates/app` (`lode-app`): the Tauri desktop app, a client of the engine.
 
 ## Commands
 
@@ -23,7 +23,7 @@ reference; nothing from it comes back without a reason a user would notice.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo run -p tally -- query example-workspace --tasks --open --text-output
+cargo run -p lode -- query example-workspace --tasks --open --text-output
 ```
 
 ## Rules
