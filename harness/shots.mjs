@@ -28,6 +28,11 @@ for (let i = 0; i < 100; i++) {
     await sleep(100);
   }
 }
+if ((await fetch(`${ORIGIN}/harness/pid`).then((r) => r.json()).catch(() => null)) !== server.pid) {
+  console.log(`FAIL another server answers on port ${PORT}: run with PORT set to a free one`);
+  server.kill();
+  process.exit(1);
+}
 
 const browser = await chromium.launch({ executablePath: SHELL });
 const problems = [];
@@ -68,10 +73,40 @@ const groups = (page) =>
     [...document.querySelectorAll(".group")].map((g) => [g.querySelector("h2").textContent, [...g.querySelectorAll(".row .text")].map((t) => t.textContent)]),
   );
 const toastTitles = (page) => page.evaluate(() => [...document.querySelectorAll(".toast .t")].map((t) => t.textContent));
+const toast = (page, title) => page.waitForFunction((title) => document.querySelector(".toast .t")?.textContent === title, title);
 const file = (path) => readFileSync(`${EX}/${path}`, "utf8");
 
 const JOURNAL = "Journal/2026-12-08.md";
 const ASH = "Volcanoes/Eyjafjallajökull.md";
+const PLAN = "Journal/2026-12-09.md";
+
+/** The Day view's blocks, in the order j moves through them: their time, words and task, and where they stand. */
+const blocks = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("#main .dayview .block")].map((b) => {
+      const { left, top, width, height } = b.getBoundingClientRect();
+      return { at: `${b.querySelector(".when .mono").textContent} ${b.querySelector(".text").textContent}`, item: b.dataset.item, left, top, width, height };
+    }),
+  );
+const dayPicked = (page) => page.evaluate(() => document.querySelector("#main .dayview .selected .text")?.textContent);
+const dayHead = (page) =>
+  page.evaluate(() => [document.querySelector(".view-head h1").textContent, document.querySelector(".view-head .sub").textContent]);
+async function openDay(page) {
+  await page.waitForSelector(".agenda .row");
+  await keys(page, "g", "d");
+  await page.waitForSelector(".dayview .block");
+}
+const DAY_BLOCKS = [
+  "08:00 Call the assay office",
+  "09:00 Log the weather",
+  "10:30–12:00 Sort the sample bags",
+  "13:00–14:00 Video call with the assay lab",
+  "13:30–14:30 Load the truck",
+  "16:00–16:30 Test the camp stove",
+  "21:00 Log the weather",
+];
+const ANYTIME = ["Book the rental truck", "Book the flight", "Email the observatory", "Review the eruption timeline board", "Buy fuel for the camp stove", "Draft the claim application"];
+const starts = (seen, wanted) => assert.ok(seen.length === wanted.length && seen.every((s, i) => s.startsWith(wanted[i])), `${JSON.stringify(seen)} doesn't start ${JSON.stringify(wanted)}`);
 
 /** Opens the journal note, which has tasks, links, tags, a table and an image, from the agenda. */
 async function openJournal(page) {
@@ -109,7 +144,7 @@ const SCENARIOS = {
       g.map(([name]) => name),
       ["Overdue", "Today", "Next 7 days", "Later", "No date"],
     );
-    assert.equal(await page.textContent('[data-count="agenda"]'), "8");
+    assert.equal(await page.textContent('[data-count="agenda"]'), "16", "4 overdue, 12 planned for today");
     await shot(page, "agenda", theme);
     await page.setViewportSize({ width: 900, height: 800 });
     await shot(page, "agenda-900", theme);
@@ -498,7 +533,7 @@ const SCENARIOS = {
     writeFileSync(path, `${file("Inbox/Loose thought.md")}\n- [ ] Call the observatory 📅 2026-12-09\n`);
     await page.evaluate(() => window.__harnessEmit("workspace-changed", [{ kind: "note-changed" }]));
     await page.waitForFunction(() => document.querySelector("#g-today")?.textContent.includes("Call the observatory"));
-    assert.equal(await page.textContent('[data-count="agenda"]'), "9");
+    assert.equal(await page.textContent('[data-count="agenda"]'), "17");
   },
 
   async undoInProgress(theme) {
@@ -764,6 +799,156 @@ const SCENARIOS = {
     await shot(page, "notes-640-note", theme);
     await keys(page, "Escape");
     assert.equal(await page.isVisible("#nrows"), true);
+  },
+
+  async agendaRules(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    const texts = (sel) => page.evaluate((sel) => [...document.querySelectorAll(sel)].map((t) => t.textContent), sel);
+    const today = await texts("#g-today .row .text");
+    assert.ok(today.some((t) => t.startsWith("Draft the claim application")), "planned for today by ⏳, though due on the 11th");
+    assert.match(await page.locator("#g-today .row", { hasText: "Draft the claim application" }).textContent(), /due\s*Fri 11 Dec/);
+    assert.match(today.at(-1), /^Test the camp stove/, "the blocked task comes after the others of its day");
+    assert.equal(await page.locator("#g-today .row.blocked .field.blocked").count(), 1);
+    assert.match(await page.locator("#g-week .row", { hasText: "Check the weather in Virginia City" }).textContent(), /due\s*Mon 14 Dec.*Sun 13/s);
+    const all = await texts(".agenda .row .text");
+    assert.ok(!all.some((t) => t.startsWith("Book the motel") || t.startsWith("Walk the old Ophir")), "tasks that start after today wait");
+    assert.equal(await page.textContent(".pill.quiet"), "2not started yet");
+    await shot(page, "agenda-rules", theme);
+    await page.click(".pill.quiet");
+    await page.waitForSelector(".agenda .row.unstarted");
+    const waiting = await texts(".agenda .row.unstarted .text");
+    starts(waiting.sort(), ["Book the motel in Virginia City", "Walk the old Ophir workings"]);
+    assert.match(await page.locator(".row.unstarted", { hasText: "Book the motel" }).textContent(), /Starts Sat 12 Dec/);
+    await page.locator("#g-week").scrollIntoViewIfNeeded();
+    await shot(page, "agenda-unstarted", theme);
+    await page.click(".pill.quiet");
+    await page.waitForFunction(() => !document.querySelector(".agenda .row.unstarted"));
+  },
+
+  async day(theme) {
+    const page = await open(theme);
+    await openDay(page);
+    assert.deepEqual(await dayHead(page), ["Wednesday 9 December 2026", "Today"]);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".view-head .pill")].map((p) => p.textContent)), ["12planned", "0done"]);
+    const b = await blocks(page);
+    starts(
+      b.map((x) => x.at),
+      DAY_BLOCKS,
+    );
+    assert.equal(b[1].item, b[6].item, "a task with two times stands twice");
+    assert.equal(b[2].height, 88, "a span is as long as it lasts, a minute to a pixel");
+    assert.equal(b[0].height, 28, "a time without an end is a short block");
+    assert.ok(b[3].width === b[4].width && b[3].left < b[4].left && b[3].width < b[2].width / 1.8, "overlapping blocks stand side by side");
+    assert.equal(await page.locator(".dayview .block.blocked").count(), 1);
+    const gaps = await page.evaluate(() => [...document.querySelectorAll(".dayview .gap")].map((g) => g.textContent));
+    assert.deepEqual(gaps, ["30 min free", "1 h free", "1 h free", "1 h 30 min free", "4 h 30 min free"]);
+    starts(await page.evaluate(() => [...document.querySelectorAll(".dayview .anytime .row .text")].map((t) => t.textContent)), ANYTIME);
+    const [now, first] = await page.evaluate(() => [".now", ".hours li"].map((s) => document.querySelector(`.dayview ${s}`).getBoundingClientRect().top));
+    assert.equal(Math.round(now - first), 4 * 60 - 1, "the now line stands at 10:00");
+    await shot(page, "day", theme);
+    await page.setViewportSize({ width: 900, height: 800 });
+    await shot(page, "day-900", theme);
+    await page.setViewportSize({ width: 640, height: 720 });
+    await shot(page, "day-640", theme);
+  },
+
+  async dayKeys(theme) {
+    const page = await open(theme);
+    await openDay(page);
+    const seen = [await dayPicked(page)];
+    for (let i = 0; i < 9; i++) {
+      await keys(page, "j");
+      seen.push(await dayPicked(page));
+    }
+    starts(seen, [...DAY_BLOCKS.map((b) => b.replace(/^\S+ /, "")), ...ANYTIME.slice(0, 3)]);
+    await keys(page, "k", "k", "k");
+    assert.match(await dayPicked(page), /^Log the weather/, "k goes back from the Anytime list to the last block");
+    await keys(page, "]");
+    await page.waitForFunction(() => document.querySelector(".view-head .sub")?.textContent === "Tomorrow");
+    assert.deepEqual(await dayHead(page), ["Thursday 10 December 2026", "Tomorrow"]);
+    assert.match(await page.textContent(".dayview .tip"), /Nothing is planned for this day/);
+    await shot(page, "day-empty", theme);
+    await keys(page, "[", "[");
+    await page.waitForFunction(() => document.querySelector(".view-head .sub")?.textContent === "Yesterday");
+    assert.deepEqual(await dayHead(page), ["Tuesday 8 December 2026", "Yesterday"]);
+    await keys(page, "t");
+    await page.waitForFunction(() => document.querySelector(".view-head .sub")?.textContent === "Today");
+    await page.waitForSelector(".dayview .block.selected");
+    assert.match(await dayPicked(page), /^Call the assay office/);
+  },
+
+  async dayMove(theme) {
+    fixtures();
+    const before = file(PLAN);
+    const page = await open(theme);
+    await openDay(page);
+    await keys(page, "j");
+    assert.match(await dayPicked(page), /^Log the weather/);
+    await keys(page, "Alt+ArrowDown");
+    await toast(page, "Moved to 09:15");
+    assert.match(file(PLAN), /- \[ \] Log the weather 🔁 every day ⏳ 2026-12-09 \[time:: 09:15, 21:00\]\n/);
+    await page.waitForFunction(() => document.querySelector(".dayview .block.selected .when .mono")?.textContent === "09:15");
+    await shot(page, "day-moved", theme);
+    await keys(page, "u");
+    await toast(page, "Put back");
+    assert.equal(file(PLAN), before);
+    await page.waitForFunction(() => document.querySelector(".dayview .block.selected .when .mono")?.textContent === "09:00");
+
+    await keys(page, "k", "Alt+ArrowUp");
+    await toast(page, "Moved to 07:45");
+    assert.match(file(PLAN), /- \[ \] Call the assay office about the sample fees ⏳ 2026-12-09 \[time:: 07:45\]\n/);
+    await keys(page, "u");
+    await toast(page, "Put back");
+    assert.equal(file(PLAN), before);
+
+    await page.locator(".dayview .anytime .row", { hasText: "Buy fuel for the camp stove" }).click();
+    await keys(page, "Alt+ArrowDown");
+    await toast(page, "Moved down");
+    assert.match(file(PLAN), /Test the camp stove .*\n- \[ \] Buy fuel for the camp stove/, "on a row without a time, Alt+↓ moves it in its note");
+    await keys(page, "u");
+    await toast(page, "Put back");
+    assert.equal(file(PLAN), before);
+  },
+
+  async dayDrag(theme) {
+    fixtures();
+    const before = file(PLAN);
+    const page = await open(theme);
+    await openDay(page);
+    const box = await page.locator(".dayview .block", { hasText: "Sort the sample bags" }).boundingBox();
+    const [x, y] = [box.x + box.width / 2, box.y + 50];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 33, { steps: 4 });
+    assert.equal(await page.textContent(".dayview .block.dragging .when .mono"), "11:00–12:30", "33 minutes down snaps to 30");
+    await page.mouse.move(x, y + 62, { steps: 4 });
+    await shot(page, "day-dragging", theme);
+    await page.mouse.up();
+    await toast(page, "Moved to 11:30–13:00");
+    assert.match(file(PLAN), /- \[ \] Sort the sample bags ⏳ 2026-12-09 \[time:: 11:30-13:00\]\n/);
+    await page.waitForFunction(() => document.querySelector(".dayview .block.selected .when .mono")?.textContent === "11:30–13:00");
+    await keys(page, "u");
+    await toast(page, "Put back");
+    assert.equal(file(PLAN), before);
+  },
+
+  async dayTick(theme) {
+    fixtures();
+    const before = file(PLAN);
+    const page = await open(theme);
+    await openDay(page);
+    await page.locator(".dayview .block", { hasText: "Sort the sample bags" }).click();
+    await keys(page, "x");
+    await toast(page, "Ticked");
+    assert.match(file(PLAN), /- \[x\] Sort the sample bags ⏳ 2026-12-09 \[time:: 10:30-12:00\] ✅ 2026-12-09\n/);
+    await page.waitForFunction(() => document.querySelector(".dayview .block.selected")?.classList.contains("done"));
+    await page.waitForFunction(() => document.querySelectorAll(".view-head .pill")[1]?.textContent === "1done");
+    await shot(page, "day-ticked", theme);
+    await keys(page, "u");
+    await toast(page, "Put back");
+    assert.equal(file(PLAN), before);
+    await page.waitForFunction(() => !document.querySelector(".dayview .block.selected")?.classList.contains("done"));
   },
 };
 

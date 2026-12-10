@@ -7,6 +7,7 @@ POST /invoke/<command> with the command's arguments as JSON answers {"ok": value
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import unicodedata
@@ -39,6 +40,56 @@ def lode(*args):
     if p.returncode == 2:
         raise Refused(json.loads(p.stdout))
     raise Refused(p.stderr.strip().removeprefix("lode: "))
+
+
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+SLOT = re.compile(r"(\d{1,2}:\d{2})(?:\s*-\s*(\d{1,2}:\d{2}))?")
+
+
+def contract_standin(items, q=None):
+    """Delete once the engine merges E1 and E2. Does what model.rs promises and this engine reads
+    but doesn't do yet: fills Item::times from `[time:: ...]` and Item::blocked from 🆔/⛔ in the
+    task's words, and applies Query::dates (with `day`, Item::day), started, state and blocked."""
+    if any("⛔" in item["text"] for item in items):
+        tasks = lode("query", root(), json.dumps({"kind": "task"}))
+        open_ids = {i for t in tasks if not t.get("done") for i in re.findall(r"🆔\s*([\w-]+)", t["text"])}
+        for item in items:
+            waits = [i for ids in re.findall(r"⛔\s*([\w,-]+)", item["text"]) for i in ids.split(",")]
+            if any(i in open_ids for i in waits):
+                item["blocked"] = True
+    for item in items:
+        time = item.get("fields", {}).get("time")
+        if time:
+            item["times"] = [{"start": s, **({"end": e} if e else {})} for s, e in SLOT.findall(time)]
+    if not q:
+        return items
+
+    def day_of(item, name):
+        value = item.get("day") if name == "day" else item.get("fields", {}).get(name)
+        return value[:10] if value and DATE.match(value) else None
+
+    def holds(item):
+        for name, r in q.get("dates", {}).items():
+            day = day_of(item, name)
+            if day is None:
+                if not r.get("missing"):
+                    return False
+            elif (r.get("after") and day < r["after"]) or (r.get("before") and day > r["before"]):
+                return False
+        start = day_of(item, "start")
+        return (
+            (not q.get("started") or start is None or start <= q["started"])
+            and (q.get("state") is None or item.get("state") == q["state"])
+            and (q.get("blocked") is None or bool(item.get("blocked")) == q["blocked"])
+        )
+
+    return [item for item in items if holds(item)]
+
+
+def edited(result):
+    """An edit's result, its items as contract_standin fills them."""
+    contract_standin([result["item"], *([result["created"]] if result.get("created") else [])])
+    return result
 
 
 def fold(s):
@@ -127,9 +178,9 @@ COMMANDS = {
     "note": note,
     "render": render,
     "image": image,
-    "query": lambda q: lode("query", root(), json.dumps(q)),
-    "edit": lambda req: lode("edit", root(), json.dumps(req)),
-    "create": lambda req: lode("create", root(), json.dumps(req)),
+    "query": lambda q: contract_standin(lode("query", root(), json.dumps(q)), q),
+    "edit": lambda req: edited(lode("edit", root(), json.dumps(req))),
+    "create": lambda req: edited(lode("create", root(), json.dumps(req))),
     "undo": undo,
     "open_in_obsidian": lambda path: None,
     "open_in_editor": lambda path: None,
@@ -160,6 +211,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/harness/calls":
             return self.answer(state["calls"])
+        if self.path == "/harness/pid":
+            return self.answer(os.getpid())
         return super().do_GET()
 
     def do_POST(self):
@@ -178,4 +231,6 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8775
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"server {os.getpid()} answers on port {port}", flush=True)
+    server.serve_forever()

@@ -417,7 +417,7 @@ function row(item, mixed) {
   };
   const tr = h(
     "tr",
-    { data: { key: item.id, path: item.path } },
+    { data: { key: item.id, item: item.id, path: item.path } },
     h(
       "td",
       { class: "c" },

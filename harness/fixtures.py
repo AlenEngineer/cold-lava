@@ -1,6 +1,6 @@
 """Test-only: a copy of example-workspace with the design's sample tasks, a note to render with
 a table and an image, a note of pasted HTML, a task that repeats by a rule the engine can't
-follow, an inbox at Inbox.md, and an empty folder.
+follow, a day planned by the hour (9 December), an inbox at Inbox.md, and an empty folder.
 
 Run from anywhere; writes harness/ws/{example-workspace,empty}.
 """
@@ -126,6 +126,19 @@ APPEND = {
     "Volcanoes/Krakatoa.md": "\n## To check\n\n- [ ] Read the Royal Society report on [[Krakatoa]] #source 🔼 📅 2026-11-20\n",
     "Volcanoes/Mount Fuji.md": "\n## Next\n\n- [ ] Compare [[Mount Fuji]] with [[Mount St. Helens]] before and after 1980 #reading 📅 2027-01-08\n",
     "Concepts/Subduction Zone.md": "\n- [x] Draw the cross-section #diagram ✅ 2026-12-07\n",
+    "Journal/2026-12-09.md": """
+## Plan
+
+- [ ] Call the assay office about the sample fees ⏳ 2026-12-09 [time:: 08:00]
+- [ ] Log the weather 🔁 every day ⏳ 2026-12-09 [time:: 09:00, 21:00]
+- [ ] Sort the sample bags ⏳ 2026-12-09 [time:: 10:30-12:00]
+- [ ] Video call with the assay lab ⏳ 2026-12-09 [time:: 13:00-14:00]
+- [ ] Load the truck ⏳ 2026-12-09 [time:: 13:30-14:30]
+- [ ] Buy fuel for the camp stove 🆔 fuel ⏳ 2026-12-09
+- [ ] Test the camp stove ⛔ fuel ⏳ 2026-12-09 [time:: 16:00-16:30]
+- [ ] Draft the claim application ⏳ 2026-12-09 📅 2026-12-11
+- [ ] Book the motel in Virginia City 🛫 2026-12-12 📅 2026-12-14
+""",
 }
 
 

@@ -1,6 +1,7 @@
 // What a person can do to a task, in one table: the keys that do it, what the keymap and the row
-// menu call it, what it asks for first, and the Change it sends (model.rs). Then running one:
-// saying what it wrote, offering to undo it, and saying why the engine refused it.
+// menu call it, what it asks for first, and the Change it sends (model.rs). Then running one, or a
+// view's own change (Day moving a task's time): saying what it wrote, offering to undo it, and
+// saying why the engine refused it.
 
 import * as api from "./api.js";
 import { S, flash, hold, openNote, picked, refresh, render, renamed, rowOf, select } from "./app.js";
@@ -155,7 +156,7 @@ async function neighbour(item, by) {
 }
 
 /** Every loaded list that holds items. */
-const lists = () => [S.open, S.page?.note.items, S.found].filter(Boolean);
+const lists = () => [S.open, S.started, S.day?.items, S.page?.note.items, S.found].filter(Boolean);
 const findItem = (id) =>
   lists()
     .flat()
@@ -172,7 +173,7 @@ function patch(id, item) {
 let busy = false;
 
 /** Does the action `name`: to the task `id` (the picked row's when not given), unless it stands alone. */
-export async function act(name, id = picked()?.dataset.key) {
+export async function act(name, id = picked()?.dataset.item) {
   const action = ACTIONS[name];
   if (action.run) return action.run();
   const before = findItem(id);
@@ -189,13 +190,21 @@ export async function act(name, id = picked()?.dataset.key) {
     }
     if (asked == null || busy) return;
   }
+  await edit(before, action.change(asked), (result) => action.said(before, result, asked), action.verb);
+}
+
+/**
+ * Makes `change` to the task `before`: `said(result)` is the toast and what Undo calls the change,
+ * `verb` what a refusal says wasn't done.
+ */
+export async function edit(before, change, said, verb) {
+  if (busy) return;
   busy = true;
   try {
-    const change = action.change(asked);
     const result = await api.edit({ path: before.path, item: before.id, rev: before.rev, change });
-    done(action.said(before, result, asked), before, result, change.op);
+    done(said(result), before, result, change.op);
   } catch (error) {
-    refused(error, before, action.verb);
+    refused(error, before, verb);
   } finally {
     busy = false;
   }
@@ -277,7 +286,7 @@ function leave(row) {
 }
 
 /** Shakes the task's row: nothing was written. */
-function nudge(id) {
+export function nudge(id) {
   const row = rowOf(id);
   row?.classList.remove("shake");
   void row?.offsetWidth;

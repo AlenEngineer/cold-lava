@@ -7,7 +7,7 @@ import { S, back, emptyWorkspace, external, keep, openNote, openPath, paintSel, 
 import { emptyState, fold, h, hints, icon, kbd, mono, plural, viewHead } from "../dom.js";
 import { checkbox, failed, titleOf } from "../items.js";
 
-const VIEW_NAMES = { agenda: "Agenda", query: "Query" };
+const VIEW_NAMES = { agenda: "Agenda", day: "Day", query: "Query" };
 
 /** The list's rows in order: every note, or when searching, the notes found by name, then the lines found by their words. */
 export function rows() {
