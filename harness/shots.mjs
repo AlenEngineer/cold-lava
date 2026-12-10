@@ -48,7 +48,8 @@ const browser = await chromium.launch({ executablePath: SHELL });
 const problems = [];
 const calls = async () => (await fetch(`${ORIGIN}/harness/calls`)).json();
 
-async function open(theme, { startup = EX, width = 1280, height = 800 } = {}) {
+/** `clock: false` leaves the page its own time and animation frames, to measure them; `init` runs in the page before the app. */
+async function open(theme, { startup = EX, width = 1280, height = 800, clock = true, init = null } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, deviceScaleFactor: 1 });
   const page = await context.newPage();
   page.on("console", (m) => {
@@ -59,8 +60,9 @@ async function open(theme, { startup = EX, width = 1280, height = 800 } = {}) {
     window.__HARNESS = { startup };
   }, startup);
   await page.addInitScript(STUB);
+  if (init) await page.addInitScript(init);
   await fetch(`${ORIGIN}/harness/reset`, { method: "POST", body: "{}" });
-  await page.clock.install({ time: new Date("2026-12-09T10:00:00") });
+  if (clock) await page.clock.install({ time: new Date("2026-12-09T10:00:00") });
   await page.goto(`${ORIGIN}/index.html`);
   return page;
 }
@@ -1225,7 +1227,243 @@ const SCENARIOS = {
     assert.equal(file(PLAN), before);
     await page.waitForFunction(() => !document.querySelector(".dayview .block.selected")?.classList.contains("done"));
   },
+
+  async history(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "g", "h");
+    await page.waitForSelector("#main .cal .cell");
+    assert.equal(await page.locator("#main .cal .cell").count(), 367, "53 weeks, Monday 8 December 2025 to today");
+    const today = standinDay("2026-12-09");
+    assert.equal(await detail(page), `Today, Wed 9 Dec · ${dayWords(today)} · New: 2026-12-09`);
+    await keys(page, "ArrowLeft");
+    assert.match(await detail(page), /^Wednesday 2 December 2026 · /);
+    await keys(page, "ArrowUp", "ArrowUp");
+    assert.match(await detail(page), /^Monday 30 November 2026 · /);
+    assert.equal(await page.getAttribute("#main .cal .cell.picked", "data-date"), "2026-11-30");
+    const august = await page.$$eval('#main .cal .cell[data-date^="2026-08-0"], #main .cal .cell[data-date^="2026-08-1"]', (cells) => cells.map((c) => c.className));
+    assert.ok(august.filter((c) => c.includes("lv0")).length >= 12, "the August fortnight away is blank");
+    await page.hover('#main .cal .cell[data-date="2026-12-08"]');
+    assert.match(await detail(page), /^Tuesday 8 December 2026 · .*New: 2026-12-08/);
+    await keys(page, "t");
+    assert.match(await detail(page), /^Today/);
+    const stats = await page.$$eval("#main .stats .card", (cards) => cards.map((c) => c.textContent));
+    assert.equal(stats.length, 5);
+    assert.match(stats[4], /^Streak\d+ days?longest \d+$/);
+    await shot(page, "history", theme);
+    await page.setViewportSize({ width: 640, height: 900 });
+    await shot(page, "history-640", theme);
+    const wide = await page.$eval("#main .scroll", (el) => el.scrollWidth - el.clientWidth);
+    assert.equal(wide, 0, "the calendar fits 640 wide without scrolling sideways");
+  },
+
+  async historyQuiet(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "g", "h");
+    await page.waitForSelector("#main .qrow");
+    const quiet = await page.$$eval('#main [aria-label="Gone quiet"] .qrow', (rows) => rows.map((r) => [r.dataset.path, r.querySelector(".ago").textContent]));
+    assert.equal(quiet[0][0], oldestStandin(), "the note left alone longest comes first");
+    const months = quiet.map(([, ago]) => ago.match(/(\d+) (month|year)/)).map((m) => (m[2] === "year" ? 12 * m[1] : Number(m[1])));
+    assert.deepEqual(months, [...months].sort((a, b) => b - a), "oldest first");
+    assert.ok(months.every((m) => m >= 3), "only notes three months quiet or more");
+    await page.locator("#main .scroll").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await shot(page, "history-quiet", theme);
+    assert.equal(await page.getAttribute("#main .qrow.selected", "data-path"), quiet[0][0], "the list starts picked on its first note");
+    await keys(page, "j", "k");
+    assert.equal(await page.getAttribute("#main .qrow.selected", "data-path"), quiet[0][0]);
+    await keys(page, "Enter");
+    await page.waitForFunction((path) => document.querySelector("#note .path")?.textContent === path, quiet[0][0]);
+    assert.match(await page.textContent("#note .back"), /Back to History/);
+    for (let i = 0; i < 40 && !(await calls()).some(([cmd]) => cmd === "opened"); i++) await sleep(100);
+    const opened = (await calls()).filter(([cmd]) => cmd === "opened");
+    assert.deepEqual(opened, [["opened", { path: quiet[0][0] }]], "opening a note logs it once");
+    await keys(page, "Escape");
+    await page.waitForSelector("#main .qrow.selected");
+  },
+
+  async historyEmpty(theme) {
+    const page = await open(theme, { startup: FRESH });
+    await page.waitForSelector(".agenda");
+    await keys(page, "g", "h");
+    await page.waitForSelector("#main .early");
+    assert.match(await page.textContent("#main .early b"), /No history yet/);
+    const lit = await page.$$eval("#main .cal .cell:not(.lv0)", (cells) => cells.map((c) => c.dataset.date).sort());
+    assert.deepEqual(lit, ["2026-07-02", "2026-08-01", "2026-09-25", "2026-10-29", "2026-10-30", "2026-11-24", "2026-11-30", "2026-12-07"], "each note's file date");
+    assert.equal(await page.isVisible("#backfill"), true, "a git repository is offered its history");
+    await shot(page, "history-empty", theme);
+    await page.setViewportSize({ width: 640, height: 900 });
+    await shot(page, "history-empty-640", theme);
+    await keys(page, "b");
+    await toast(page, "Read the git history");
+    await page.waitForFunction(() => !document.querySelector("#main .early"));
+    assert.ok((await page.locator("#main .cal .cell:not(.lv0)").count()) > 100, "the commits fill the calendar");
+    assert.ok((await calls()).some(([cmd]) => cmd === "history_backfill"));
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await shot(page, "history-backfilled", theme);
+  },
+
+  async historyNoRepo(theme) {
+    const page = await open(theme, { startup: EX });
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "g", "h");
+    await page.waitForSelector("#main .cal");
+    assert.equal(await page.isVisible("#backfill"), false, "a folder that isn't a git repository has no history to read");
+    await keys(page, "b");
+    assert.ok(!(await calls()).some(([cmd]) => cmd === "history_backfill"));
+  },
+
+  async map(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "g", "m");
+    await page.waitForSelector("#main .mapcanvas");
+    const counts = await page.$$eval("#main .maplegend b", (bs) => bs.map((b) => Number(b.textContent)));
+    const listed = await page.evaluate(() => fetch("/invoke/notes", { method: "POST", body: "{}" }).then((r) => r.json()).then((b) => b.ok.length));
+    assert.equal(counts.reduce((a, b) => a + b, 0), listed, "the legend counts every note once");
+    await sleep(4500);
+    await shot(page, "map", theme);
+    await keys(page, "ArrowRight");
+    const first = await page.textContent("#main .mapstatus b");
+    await keys(page, "ArrowLeft");
+    assert.ok(await page.textContent("#main .mapstatus b"));
+    await keys(page, "+", "+", "+");
+    await shot(page, "map-zoomed", theme);
+    await keys(page, "0", "Enter");
+    await page.waitForSelector("#note h1");
+    const opened = await page.textContent("#note h1");
+    assert.match(await page.textContent("#note .back"), /Back to Map/);
+    await keys(page, "Escape");
+    await page.waitForSelector("#main .mapcanvas");
+    assert.equal(await page.textContent("#main .mapstatus b"), opened, "back on the map, the note opened is still picked");
+    assert.ok(first);
+    const point = await dotAt(page);
+    assert.ok(point, "pointing at a dot names its note");
+    const named = await page.textContent("#main .mapstatus b");
+    await page.mouse.click(point.x, point.y);
+    await page.waitForFunction((t) => document.querySelector("#note h1")?.textContent === t, named);
+    await keys(page, "Escape");
+    await page.waitForSelector("#main .mapcanvas");
+    await page.setViewportSize({ width: 640, height: 800 });
+    await shot(page, "map-640", theme);
+  },
+
+  async mapBig(theme) {
+    if (theme !== "light") return;
+    const links = JSON.parse(readFileSync(`${HERE}ws/history-standin/big.links.json`, "utf8"));
+    const timed = () => {
+      window.__frameWork = [];
+      const raf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (run) =>
+        raf((now) => {
+          const t = performance.now();
+          run(now);
+          window.__frameWork.push(performance.now() - t);
+        });
+    };
+    const page = await open(theme, { startup: BIG, clock: false, init: timed });
+    // `lode note` takes a third of a second on 1,000 notes, run a thousand times: this scenario
+    // measures drawing, so each note's links come from the fixture's own list.
+    await page.route("**/invoke/note", (route) => {
+      const { path } = JSON.parse(route.request().postData());
+      const note = { path, links: (links[path] ?? []).map((resolved) => ({ resolved })) };
+      route.fulfill({ json: { ok: { note, backlinks: [] } } });
+    });
+    await page.waitForSelector(".agenda");
+    await keys(page, "g", "m");
+    await page.waitForSelector("#main .mapcanvas", { timeout: 240000 });
+    const legend = await page.$$eval("#main .maplegend b", (bs) => bs.reduce((n, b) => n + Number(b.textContent), 0));
+    assert.equal(legend, 1000);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Profiler.enable");
+    const work = async (ms, during = async () => {}) => {
+      await page.evaluate(() => (window.__frameWork = []));
+      await Promise.all([sleep(ms), during()]);
+      return page.evaluate(() => window.__frameWork.filter((t) => t > 0.05));
+    };
+    const stats = (list) => {
+      const s = [...list].sort((a, b) => a - b);
+      const q = (p) => s[Math.min(s.length - 1, Math.floor(p * s.length))].toFixed(2);
+      return `${list.length} frames, p50 ${q(0.5)} ms, p95 ${q(0.95)} ms, max ${s.at(-1).toFixed(2)} ms`;
+    };
+    const reference = () =>
+      page.evaluate(() => {
+        const t = performance.now();
+        let s = 0;
+        for (let i = 0; i < 5e6; i++) s += i * 0.5;
+        return performance.now() - t + (s < 0 ? 1 : 0);
+      });
+    const before = await reference();
+    await cdp.send("Profiler.start");
+    const settling = await work(2500);
+    const { profile } = await cdp.send("Profiler.stop");
+    const self = new Map();
+    const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+    profile.samples.forEach((id, i) => {
+      const name = byId.get(id).callFrame.functionName || "(other)";
+      self.set(name, (self.get(name) ?? 0) + (profile.timeDeltas[i] ?? 0) / 1000);
+    });
+    const top = [...self].filter(([name]) => !name.startsWith("(")).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    await sleep(4000);
+    const box = await page.locator("#main .mapcanvas").boundingBox();
+    const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
+    const panning = await work(2000, async () => {
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      for (let i = 0; i < 40; i++) await page.mouse.move(cx + 5 * i, cy + 3 * i);
+      await page.mouse.up();
+      for (let i = 0; i < 20; i++) await page.mouse.wheel(0, i < 10 ? -100 : 100);
+    });
+    const after = await reference();
+    console.log(`  map at 1,000 notes, the app's work in each animation frame:`);
+    console.log(`    while the layout settles: ${stats(settling)}; most time in ${top.map(([n, ms]) => `${n} ${ms.toFixed(0)} ms`).join(", ")}`);
+    console.log(`    panning and zooming: ${stats(panning)}`);
+    console.log(`    reference: 5M additions in the page took ${before.toFixed(0)} ms before and ${after.toFixed(0)} ms after, for how busy the machine was`);
+    const p95 = [...panning].sort((a, b) => a - b)[Math.floor(0.95 * panning.length)];
+    assert.ok(p95 < 16, `panning 1,000 notes fits a 60 Hz frame (p95 ${p95.toFixed(2)} ms)`);
+    await keys(page, "0");
+    await sleep(1500);
+    await shot(page, "map-big", theme);
+    await keys(page, "+", "+", "+", "+");
+    await shot(page, "map-big-zoomed", theme);
+  },
 };
+
+const FRESH = `${HERE}ws/fresh`;
+const BIG = `${HERE}ws/big`;
+const standin = () => JSON.parse(readFileSync(`${HERE}ws/history-standin/example-workspace.json`, "utf8"));
+const standinDay = (date) => standin().days.find((d) => d.date === date);
+/** What the History view says of a day, as its detail line reads. */
+const detail = (page) => page.$$eval("#day-detail > *", (parts) => parts.map((p) => p.textContent).join(" · "));
+const dayWords = (d) =>
+  [
+    [d.changed, "note", "changed"],
+    [d.created, "note", "made"],
+    [d.tasks_done, "task", "done"],
+    [d.tasks_added, "task", "added"],
+    [d.opened, "note", "opened"],
+  ]
+    .filter(([n]) => n)
+    .map(([n, one, what]) => `${n} ${n === 1 ? one : `${one}s`} ${what}`)
+    .join(", ");
+/** The note of the standin history last changed or opened longest ago. */
+const oldestStandin = () => {
+  const last = (n) => (n.opened && new Date(n.opened) > new Date(n.changed) ? n.opened : n.changed);
+  return standin().notes.sort((a, b) => new Date(last(a)) - new Date(last(b)))[0].path;
+};
+/** A point on the map over a dot: where the pointer turns to a hand, to click. */
+const dotAt = (page) =>
+  page.evaluate(() => {
+    const canvas = document.querySelector("#main .mapcanvas");
+    const box = canvas.getBoundingClientRect();
+    for (let y = box.top + 60; y < box.bottom - 60; y += 4)
+      for (let x = box.left + 200; x < box.right - 20; x += 4) {
+        if (document.elementFromPoint(x, y) !== canvas) continue;
+        canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: y, bubbles: true }));
+        if (canvas.classList.contains("over")) return { x, y };
+      }
+    return null;
+  });
 
 let failed = false;
 for (const [name, run] of Object.entries(SCENARIOS)) {

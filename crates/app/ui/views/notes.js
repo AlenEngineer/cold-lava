@@ -7,7 +7,7 @@ import { S, back, emptyWorkspace, external, keep, openNote, openPath, paintSel, 
 import { emptyState, fold, h, hints, icon, kbd, mono, plural, viewHead } from "../dom.js";
 import { checkbox, failed, titleOf } from "../items.js";
 
-const VIEW_NAMES = { agenda: "Agenda", day: "Day", query: "Query" };
+const VIEW_NAMES = { agenda: "Agenda", day: "Day", query: "Query", history: "History", map: "Map" };
 
 /** The list's rows in order: every note, or when searching, the notes found by name, then the lines found by their words. */
 export function rows() {
@@ -29,9 +29,25 @@ async function loadPage() {
   const path = picked()?.path;
   const [page, rendered] = path ? await Promise.all([api.note(path), api.render(path)]) : [];
   if (mine !== asked) return false;
-  if (path !== S.page?.note.path) images.clear();
+  if (path !== S.page?.note.path) {
+    images.clear();
+    if (page) opening(path);
+  }
   S.page = page ? { ...page, rendered } : null;
   return true;
+}
+
+/** How long a note stays on screen before it counts as opened: passing it on the way down the list doesn't. */
+const OPENED_AFTER = 1000;
+let dwell = 0;
+
+/** Tells the history the note was opened, once it has stayed on screen a moment. */
+function opening(path) {
+  clearTimeout(dwell);
+  dwell = setTimeout(() => {
+    // The history is a side record: failing to write it must not get in the way of reading.
+    if (S.view === "notes" && S.page?.note.path === path) api.opened(path).catch(() => {});
+  }, OPENED_AFTER);
 }
 
 export async function load() {

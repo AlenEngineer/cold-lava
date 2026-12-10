@@ -11,6 +11,7 @@ import subprocess
 import sys
 import unicodedata
 from collections import Counter
+from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -23,7 +24,7 @@ CSP = json.loads((REPO / "crates/app/tauri.conf.json").read_text())["app"]["secu
 IMAGES = {"avif": "image/avif", "bmp": "image/bmp", "gif": "image/gif", "jpeg": "image/jpeg", "jpg": "image/jpeg",
           "png": "image/png", "svg": "image/svg+xml", "webp": "image/webp"}
 
-state = {"root": None, "calls": []}
+state = {"root": None, "calls": [], "backfilled": set()}
 
 
 class Refused(Exception):
@@ -63,7 +64,41 @@ def open_workspace(path):
     state["root"] = str(p)
     s = lode("summary", str(p))
     settings = {"statuses": s["statuses"], "global_filter": None, "done_date": s["done_date"]}
-    return {"root": str(p), "name": p.name, "settings": settings, "unwatched": None}
+    return {"root": str(p), "name": p.name, "settings": settings, "unwatched": None, "git": git_standin(p)}
+
+
+def git_standin(p):
+    """Standin for `Opened.git` until the app says whether the folder is a git repository."""
+    return (p / ".git").is_dir()
+
+
+def history_standin():
+    """Standin for `lode history` until it lands: the Activity fixtures.py wrote for the workspace,
+    or, for one with no history yet, every note with its file's modified time as `first` and
+    `changed` and no days."""
+    ws = Path(root())
+    name = f"{ws.name}.backfilled" if str(ws) in state["backfilled"] else ws.name
+    written = HERE / "ws/history-standin" / f"{name}.json"
+    if written.exists():
+        return json.loads(written.read_text())
+    notes = []
+    for n in lode("notes", str(ws)):
+        at = datetime.fromtimestamp((ws / n["path"]).stat().st_mtime).astimezone().isoformat()
+        notes.append({"key": f"standin-{n['path']}", "path": n["path"], "first": at, "changed": at, "days_changed": 1})
+    return {"days": [], "notes": notes}
+
+
+def opened_standin(path):
+    """Standin for the app's `opened` until it lands: the call is only listed in /harness/calls."""
+
+
+def history_backfill_standin():
+    """Standin for the app's `history_backfill` until it lands: from then on `history` answers
+    what fixtures.py wrote as the workspace's git history."""
+    ws = Path(root())
+    if not git_standin(ws):
+        raise Refused(f"{ws} isn't a git repository.")
+    state["backfilled"].add(str(ws))
 
 
 def notes(search=None):
@@ -145,6 +180,9 @@ COMMANDS = {
     "open_in_obsidian": lambda path: None,
     "open_in_editor": lambda path: None,
     "open_url": open_url,
+    "history": history_standin,
+    "opened": opened_standin,
+    "history_backfill": history_backfill_standin,
 }
 
 
@@ -179,7 +217,7 @@ class Handler(SimpleHTTPRequestHandler):
         size = int(self.headers.get("Content-Length", 0))
         args = json.loads(self.rfile.read(size) or b"{}")
         if self.path == "/harness/reset":
-            state.update(root=None, calls=[])
+            state.update(root=None, calls=[], backfilled=set())
             return self.answer({"ok": None})
         command = self.path.removeprefix("/invoke/")
         state["calls"].append([command, args])

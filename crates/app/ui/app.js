@@ -9,10 +9,12 @@ import { combo, dismissWarnings, emptyState, h, icon, mono, plural, toast } from
 import { bucketOf, failed, titleOf, today } from "./items.js";
 import * as agenda from "./views/agenda.js";
 import * as day from "./views/day.js";
+import * as history from "./views/history.js";
+import * as map from "./views/map.js";
 import * as notes from "./views/notes.js";
 import * as query from "./views/query.js";
 
-const VIEWS = { agenda, day, notes, query };
+const VIEWS = { agenda, day, notes, query, history, map };
 const $ = (id) => document.getElementById(id);
 
 /** Every open task: what the agenda and the sidebar show, and where the Query view starts. */
@@ -40,6 +42,11 @@ const START = () => ({
   undo: null,
   rewrite: null,
   flash: null,
+  history: null,
+  histDay: null,
+  quietAll: false,
+  backfilled: false,
+  graph: null,
 });
 
 /**
@@ -158,6 +165,7 @@ const ZONES = {
   notes: "#nrows .nrow",
   task: "#note .page li[data-key]",
   query: "#main .results tbody tr",
+  history: "#main .history .qrow",
 };
 
 const zone = () => (S.view !== "notes" ? S.view : S.inNote ? "task" : "notes");
@@ -372,7 +380,7 @@ function onKey(e) {
   if (e.target.matches("input, select, textarea")) return inField(e);
   if (!$("gpending").hidden) {
     gPending(false);
-    const view = { a: "agenda", d: "day", n: "notes", q: "query" }[e.key];
+    const view = { a: "agenda", d: "day", n: "notes", q: "query", h: "history", m: "map" }[e.key];
     if (view) {
       e.preventDefault();
       go(view);

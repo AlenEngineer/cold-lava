@@ -27,6 +27,7 @@
   --shadow: 0 1px 2px rgb(28 27 25 / 6%), 0 8px 24px rgb(28 27 25 / 10%);
   --bar: #d9b9a6;
   --scrim: rgb(20 19 18 / 38%);
+  --quiet: #bdb8ae;
 
   --font: system-ui, -apple-system, "Segoe UI", "Inter", "Cantarell", Roboto, "Helvetica Neue", sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", "Fira Code", Menlo, Consolas, monospace;
@@ -60,6 +61,7 @@
     --link: #eb9a6e;
     --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 10px 28px rgb(0 0 0 / 45%);
     --bar: #7a4a32;
+    --quiet: #5c5852;
     --scrim: rgb(0 0 0 / 62%);
   }
 }
@@ -760,3 +762,100 @@ code { font: 0.92em var(--mono); background: var(--chip); border-radius: 4px; pa
 }
 .fr .input[aria-invalid="true"] { border-color: var(--danger); }
 .pick { color: var(--text-3); text-align: center; margin-top: 80px; }
+
+/* ---------- history: a calendar of the year, then the notes gone quiet and those written in most ---------- */
+.history { padding: 18px 28px 64px; display: flex; flex-direction: column; gap: 16px; max-width: 1100px; }
+.stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.stat .big { font-size: 24px; }
+.calcard { padding: 14px 16px 12px; }
+.cal { display: grid; grid-template-columns: 30px repeat(53, minmax(0, 1fr)); grid-template-rows: 16px; gap: 3px; }
+.cal .cell { aspect-ratio: 1; border-radius: 2px; }
+.cal .wd, .cal .mo { font-size: 10.5px; line-height: 1; color: var(--text-3); white-space: nowrap; align-self: center; }
+.cal .mo { align-self: end; padding-bottom: 2px; }
+.cal .cell.picked { outline: 2px solid var(--text); outline-offset: 1px; }
+.lv0 { background: var(--chip); }
+.lv1 { background: color-mix(in oklab, var(--accent) 30%, var(--chip)); }
+.lv2 { background: color-mix(in oklab, var(--accent) 52%, var(--chip)); }
+.lv3 { background: color-mix(in oklab, var(--accent) 76%, var(--chip)); }
+.lv4 { background: var(--accent); }
+.calfoot { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-top: 12px; font-size: 12.5px; color: var(--text-2); }
+.detail { display: flex; flex-wrap: wrap; gap: 2px 10px; min-height: 20px; min-width: 0; }
+.detail b { color: var(--text); font-weight: 600; }
+.detail .made { color: var(--text-3); }
+.scale { display: inline-flex; align-items: center; gap: 3px; flex: none; color: var(--text-3); font-size: 11.5px; }
+.scale .cell { display: inline-block; width: 11px; height: 11px; border-radius: 2px; }
+.scale .cell:first-of-type { margin-left: 3px; }
+.scale .cell:last-of-type { margin-right: 3px; }
+.early { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--surface); }
+.early > .icon { color: var(--accent); margin-top: 2px; }
+.early p { margin: 2px 0 0; color: var(--text-2); font-size: 13px; }
+.early .btn { align-self: center; }
+.hcols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.chead { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+.chead h3 { margin: 0; display: flex; align-items: baseline; gap: 6px; }
+.chead h3 .n { font: 11.5px var(--mono); letter-spacing: 0; color: var(--text-3); }
+.chead .btn { height: 26px; gap: 5px; }
+.card .hint { margin: 0 0 8px; color: var(--text-3); font-size: 12.5px; }
+.qrows { list-style: none; margin: 0 -8px; padding: 0; }
+.qrow { position: relative; display: grid; grid-template-columns: 9px minmax(0, max-content) minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  padding: 5px 8px; border-radius: var(--radius); cursor: pointer; }
+.qrow:hover { background: var(--hover); }
+.qrow.selected { background: var(--sel); }
+.qrow.selected::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: 2px; background: var(--accent); }
+.qrow .title { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qrow .folder { color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qrow .ago { color: var(--text-2); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.card .btn.more { margin: 6px 0 0 -4px; }
+/* How recently a note was touched, warm to grey: the map's dots and the legend use the same. */
+.band { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.b0 { background: var(--accent); }
+.b1 { background: color-mix(in oklab, var(--accent) 72%, var(--quiet)); }
+.b2 { background: color-mix(in oklab, var(--accent) 45%, var(--quiet)); }
+.b3 { background: color-mix(in oklab, var(--accent) 18%, var(--quiet)); }
+.b4 { background: var(--quiet); }
+
+/* ---------- map ---------- */
+.map { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--surface); }
+.mapcanvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.mapcanvas.over { cursor: pointer; }
+.mapcanvas.panning { cursor: grabbing; }
+.maplegend, .mapstatus { border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--raised) 94%, transparent);
+  box-shadow: var(--shadow); font-size: 12px; color: var(--text-2); }
+.maplegend { position: absolute; top: 12px; left: 12px; display: grid; grid-template-columns: 9px auto auto; align-items: center;
+  gap: 4px 8px; padding: 10px 12px; }
+.maplegend .lh { grid-column: 1 / -1; margin-bottom: 2px; font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em;
+  color: var(--text-3); }
+.maplegend .li { display: contents; }
+.maplegend b { font: 11.5px var(--mono); color: var(--text-3); text-align: right; }
+.maplegend .lf { grid-column: 1 / -1; display: flex; align-items: center; gap: 4px; margin-top: 4px; padding-top: 6px;
+  border-top: 1px solid var(--border); color: var(--text-3); }
+.maplegend .lf i { display: inline-block; border-radius: 50%; background: var(--text-3); }
+.maplegend .dot-s { width: 5px; height: 5px; }
+.maplegend .dot-l { width: 10px; height: 10px; margin-right: 4px; }
+.mapzoom { position: absolute; top: 12px; right: 12px; display: flex; gap: 4px; }
+.mapzoom .btn { height: 28px; padding: 0 10px; box-shadow: var(--shadow); }
+.mapstatus { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  padding: 8px 12px; font-size: 12.5px; pointer-events: none; }
+.mapstatus b { color: var(--text); font-weight: 600; }
+.mapstatus .folder { color: var(--text-3); font-size: 12px; }
+.mapstatus .open { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); }
+
+@media (max-width: 1100px) {
+  .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 980px) {
+  .history { padding-left: 20px; padding-right: 20px; }
+}
+@media (max-width: 720px) {
+  .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stat .big { font-size: 20px; }
+  .hcols { grid-template-columns: minmax(0, 1fr); }
+  .cal { grid-template-columns: 22px repeat(53, minmax(0, 1fr)); gap: 2px; }
+  .cal .wd, .cal .mo { font-size: 9px; }
+  .calfoot { flex-direction: column; gap: 8px; }
+  .early { flex-wrap: wrap; }
+  .maplegend { padding: 8px 10px; }
+  .maplegend .lf { display: none; }
+  .mapstatus .open { display: none; }
+}

@@ -20,6 +20,9 @@ export const previewRepeat = (rule, times, from, count) => invoke("preview_repea
 export const openInObsidian = (path) => invoke("open_in_obsidian", { path });
 export const openInEditor = (path) => invoke("open_in_editor", { path });
 export const openUrl = (url) => invoke("open_url", { url });
+export const history = () => invoke("history");
+export const opened = (path) => invoke("opened", { path });
+export const historyBackfill = () => invoke("history_backfill");
 
 /** Calls `handler` whenever another program changes the workspace. */
 export const onChanged = (handler) => listen("workspace-changed", handler);
