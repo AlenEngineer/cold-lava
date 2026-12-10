@@ -934,6 +934,30 @@ fn fields(
     cuts: &mut Vec<Range<usize>>,
 ) -> BTreeMap<String, String> {
     let mut found = dataview(written, mask, range.clone());
+    found.extend(trailing(mask, range.start, tail));
+    found.sort_by_key(|f| f.at.start);
+    let mut fields = BTreeMap::new();
+    for f in found {
+        cuts.push(f.at);
+        fields.entry(f.name).or_insert(f.value);
+    }
+    fields
+}
+
+/// Where the Tasks emoji fields the Tasks plugin reads are in `line`, the first line of a task
+/// as written, so that an edit changes only those, and a field written mid-line stays words.
+pub(crate) fn read_emoji(line: &str) -> Vec<Range<usize>> {
+    let id = BLOCK_ID.find(line).map(|m| m.start());
+    let tail = id.filter(|&at| line[at..].starts_with(' '));
+    let found = trailing(line, 0, tail.unwrap_or(line.len()));
+    found.into_iter().map(|f| f.at).collect()
+}
+
+/// The Tasks emoji fields ending `mask[start..tail]`, read from the end as the Tasks plugin
+/// reads them.
+fn trailing(mask: &str, start: usize, tail: usize) -> Vec<Field> {
+    let range = start..tail;
+    let mut found = Vec::new();
     let mut end = tail;
     // The Tasks plugin gives up after 21 passes.
     for _ in 0..21 {
@@ -964,13 +988,7 @@ fn fields(
             break;
         }
     }
-    found.sort_by_key(|f| f.at.start);
-    let mut fields = BTreeMap::new();
-    for f in found {
-        cuts.push(f.at);
-        fields.entry(f.name).or_insert(f.value);
-    }
-    fields
+    found
 }
 
 /// `[name:: value]` and `(name:: value)` in `range`, found in the mask so that brackets in

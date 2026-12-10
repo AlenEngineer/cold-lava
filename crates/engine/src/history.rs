@@ -718,7 +718,7 @@ mod tests {
             path: rel("a.md"),
             item: pack.id,
             rev: pack.rev,
-            change: Change::Toggle,
+            changes: vec![Change::Toggle],
         };
         crate::edit::apply(&mut ws, &tick).unwrap();
         fs::rename(dir.join("a.md"), dir.join("b.md")).unwrap();

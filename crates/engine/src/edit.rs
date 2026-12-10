@@ -1211,7 +1211,14 @@ impl Form {
             Form::Ids(_, ids)
                 if !Regex::new(&format!("^(?:{ids})$")).is_ok_and(|re| re.is_match(value)) =>
             {
-                format!("{value:?} isn't a task id: letters, digits, - and _, several at commas")
+                match name {
+                    "onCompletion" => format!(
+                        "{value:?} isn't what becomes of a done task: one word, keep or delete"
+                    ),
+                    _ => format!(
+                        "{value:?} isn't a task id: letters, digits, - and _, several at commas"
+                    ),
+                }
             }
             Form::Inline
                 if name.is_empty() || name.contains(['[', ']', '(', ')', ':', '\n', '\r']) =>
@@ -1254,7 +1261,12 @@ impl Form {
             Form::Inline => return inline(text, name),
         };
         let re = Regex::new(&pattern).expect("a field's emoji pattern");
-        let emoji = re.captures_iter(text).map(|c| {
+        let read = parse::read_emoji(first_line(text));
+        let read = |c: &regex::Captures| {
+            read.iter()
+                .any(|r| c.get(0).is_some_and(|m| m.start() == r.start))
+        };
+        let emoji = re.captures_iter(text).filter(read).map(|c| {
             let whole = c.get(0).expect("a match");
             let value = c.get(1).unwrap_or(whole).range();
             Found {
@@ -1490,17 +1502,27 @@ mod tests {
         let due = edited(line, &any, set("due", Some("2026-12-10"))).unwrap();
         assert_eq!(due, "- [ ] Call Ana #home 📅 2026-12-10 ^call\n");
         let moved = edited(
-            "- [ ] Call 📅 2026-12-10 Ana\n",
+            "- [ ] Call Ana 📅 2026-12-10 #home\n",
             &any,
             set("due", Some("2026-12-11")),
         );
-        assert_eq!(moved.unwrap(), "- [ ] Call 📅 2026-12-11 Ana\n");
+        assert_eq!(moved.unwrap(), "- [ ] Call Ana 📅 2026-12-11 #home\n");
         let other_emoji = edited(
             "- [ ] Call 📆 2026-12-10\n",
             &any,
             set("due", Some("2026-12-11")),
         );
         assert_eq!(other_emoji.unwrap(), "- [ ] Call 📆 2026-12-11\n");
+        let words = edited(
+            "- [ ] Pay 📅 2025-12-01 early\n",
+            &any,
+            set("due", Some("2026-01-01")),
+        );
+        assert_eq!(
+            words.unwrap(),
+            "- [ ] Pay 📅 2025-12-01 early 📅 2026-01-01\n",
+            "an emoji the Tasks plugin doesn't read, mid-line, is words"
+        );
         assert_eq!(edited(&due, &any, set("due", None)).unwrap(), line);
 
         let owner = edited(line, &any, set("owner", Some("[[Ana]]"))).unwrap();
@@ -1545,6 +1567,15 @@ mod tests {
         );
         let soon = edited("- [ ] a\n", &task(' ', &[]), set("due", Some("soon")));
         assert!(matches!(soon, Err(EditError::Refused { .. })), "{soon:?}");
+        let then = edited(
+            "- [ ] a\n",
+            &task(' ', &[]),
+            set("onCompletion", Some("bin it")),
+        );
+        assert!(
+            matches!(&then, Err(EditError::Refused { why }) if why.contains("keep or delete")),
+            "{then:?}"
+        );
     }
 
     fn workspace(name: &str, files: &[(&str, &str)]) -> Workspace {
