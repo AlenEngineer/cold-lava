@@ -112,6 +112,18 @@ def undo(undo):
     lode("undo", root(), json.dumps(undo))
 
 
+def preview_repeat(rule, times, count, **args):
+    """As main.rs's preview_repeat, through `lode repeat`; with a CLI that has no such command yet,
+    what the engine's own stub says."""
+    spans = ", ".join(t["start"] + (f"-{t['end']}" if t.get("end") else "") for t in times)
+    try:
+        return lode("repeat", rule, *(["--times", spans] if spans else []), "--from", args["from"], "-n", str(count))
+    except Refused as e:
+        if isinstance(e.error, str) and e.error.startswith('no command "repeat"'):
+            raise Refused("not built yet") from None
+        raise
+
+
 def open_url(url):
     scheme = url.split(":", 1)[0].lower() if ":" in url else ""
     if scheme not in ("http", "https", "mailto"):
@@ -131,6 +143,7 @@ COMMANDS = {
     "edit": lambda req: lode("edit", root(), json.dumps(req)),
     "create": lambda req: lode("create", root(), json.dumps(req)),
     "undo": undo,
+    "preview_repeat": preview_repeat,
     "open_in_obsidian": lambda path: None,
     "open_in_editor": lambda path: None,
     "open_url": open_url,
