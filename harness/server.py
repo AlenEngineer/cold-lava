@@ -113,7 +113,7 @@ def undo(undo):
 
 
 def preview_repeat(rule, times, count, **args):
-    """As main.rs's preview_repeat, through `lode repeat`: a refusal rejects with the engine's
+    """As main.rs's preview_repeat, through `lode repeat`. A refusal rejects with the engine's
     reason alone, as main.rs's `Err(String)` does."""
     spans = ", ".join(t["start"] + (f"-{t['end']}" if t.get("end") else "") for t in times)
     try:

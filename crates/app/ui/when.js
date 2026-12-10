@@ -29,7 +29,7 @@ export const NONE = Object.freeze({ due: null, scheduled: null, start: null, tim
 /** How each day reads, in the order the picker offers them. */
 const DAY_WORDS = { due: "Due", scheduled: "Scheduled", start: "Starts" };
 
-/** Written before a Tasks plugin field's value (engine: fields.rs). Any other field is `[name:: value]`. */
+/** Written before a Tasks plugin field's value, as the engine's fields.rs has them. Any other field is `[name:: value]`. */
 const SIGNS = { recurrence: "🔁", start: "🛫", scheduled: "⏳", due: "📅" };
 
 /** A field as the engine writes it. */
@@ -253,9 +253,9 @@ const MANY = { 2: "Twice", 3: "Three times", 4: "Four times" };
 const and = (words) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words[0]);
 
 /**
- * Asks when a task happens, starting from `was`. The foot says which fields saving writes and takes
- * out: to `item`, the task being changed, or else all of them, to a new task of the `words`.
- * Resolves the When, or null when the person closes it.
+ * Asks when a task happens, starting from `was`. The foot lists the fields saving writes to `item`,
+ * the task being changed, and those it takes out. Without `item` it lists them all, for a new task
+ * of the `words`. Resolves the When, or null when the person closes it.
  */
 export function pickWhen(was, { item = null, words = "" } = {}) {
   return new Promise((resolve) => {
