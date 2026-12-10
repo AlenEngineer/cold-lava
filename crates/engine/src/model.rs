@@ -702,6 +702,7 @@ pub struct NoteKey(pub String);
 /// `.lode/history/git.jsonl` for what the git history says. Each machine appends only to its own
 /// file, so syncing the vault never merges two writers into one file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Line")]
 pub struct Moment {
     /// RFC 3339 with the offset where it happened.
     pub at: String,
@@ -713,6 +714,87 @@ pub struct Moment {
     pub file: Option<FileSeen>,
     #[serde(flatten)]
     pub what: Happened,
+}
+
+/// A `Moment` as its line holds it, read in one pass: serde's `flatten` would read each line
+/// twice, and a year of history is hundreds of thousands of lines.
+#[derive(Deserialize)]
+struct Line {
+    at: String,
+    note: NoteKey,
+    source: Source,
+    #[serde(default)]
+    file: Option<FileSeen>,
+    what: What,
+    path: Option<RelPath>,
+    from: Option<RelPath>,
+    to: Option<RelPath>,
+    text: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum What {
+    Created,
+    Changed,
+    Renamed,
+    Removed,
+    Opened,
+    TaskDone,
+    TaskAdded,
+}
+
+impl TryFrom<Line> for Moment {
+    type Error = String;
+
+    fn try_from(line: Line) -> Result<Self, String> {
+        let Line {
+            at,
+            note,
+            source,
+            file,
+            what,
+            path,
+            from,
+            to,
+            text,
+        } = line;
+        let need = |field: Option<RelPath>, name: &str| field.ok_or(format!("no `{name}`"));
+        let text = || text.ok_or("no `text`");
+        let what = match what {
+            What::Created => Happened::Created {
+                path: need(path, "path")?,
+            },
+            What::Changed => Happened::Changed {
+                path: need(path, "path")?,
+            },
+            What::Removed => Happened::Removed {
+                path: need(path, "path")?,
+            },
+            What::Opened => Happened::Opened {
+                path: need(path, "path")?,
+            },
+            What::Renamed => Happened::Renamed {
+                from: need(from, "from")?,
+                to: need(to, "to")?,
+            },
+            What::TaskDone => Happened::TaskDone {
+                path: need(path, "path")?,
+                text: text()?,
+            },
+            What::TaskAdded => Happened::TaskAdded {
+                path: need(path, "path")?,
+                text: text()?,
+            },
+        };
+        Ok(Moment {
+            at,
+            note,
+            source,
+            file,
+            what,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -813,7 +895,6 @@ pub struct NoteActivity {
 
 /// Lowercase with accents and ʻokina taken out. Every user-facing search folds both sides with it.
 pub fn search_key(s: &str) -> String {
-    use std::fmt::Write;
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         let base = match c {
@@ -827,7 +908,7 @@ pub fn search_key(s: &str) -> String {
             'ʻ' | '\u{0301}' | '\u{0300}' | '\u{0304}' => continue,
             c => c,
         };
-        let _ = write!(out, "{}", base.to_lowercase());
+        out.extend(base.to_lowercase());
     }
     out
 }

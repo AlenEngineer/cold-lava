@@ -18,6 +18,8 @@ import {
   priorityIcon,
   readSections,
   slotText,
+  showAll,
+  someOf,
   taskRow,
   titleOf,
   today,
@@ -236,7 +238,8 @@ function anytime(p, late) {
       : null;
   const group = (name, cls, tasks, rowGroup) => [
     h("div", { class: `group-head ${cls}` }, h("h2", { text: name }), h("span", { class: "n", text: tasks.length })),
-    tasks.length ? h("ul", { class: `rows ${cls}` }, tasks.map((item) => taskRow(item, { where: true, group: rowGroup }))) : null,
+    tasks.length ? h("ul", { class: `rows ${cls}` }, someOf(`day ${rowGroup}`, tasks).map((item) => taskRow(item, { where: true, group: rowGroup }))) : null,
+    showAll(`day ${rowGroup}`, tasks, "task"),
   ];
   return h(
     "aside",

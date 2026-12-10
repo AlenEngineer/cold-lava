@@ -186,6 +186,8 @@ button.pill:hover { border-color: var(--border-strong); }
 .row.selected::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px;
   border-radius: 2px; background: var(--accent); }
 .row + .row { margin-top: 1px; }
+/* A row off screen is not laid out until it scrolls near: a list of thousands costs what shows. */
+.row, .nrows > li { content-visibility: auto; contain-intrinsic-size: auto 34px; }
 .row > .check { grid-area: c; }
 .row .body { min-width: 0; grid-area: body; }
 .row > .where { grid-area: where; justify-self: start; padding-top: 1px; }

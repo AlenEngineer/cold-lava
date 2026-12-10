@@ -1687,18 +1687,13 @@ const SCENARIOS = {
         });
     };
     const page = await open(theme, { startup: BIG, clock: false, init: timed });
-    // `lode note` takes a third of a second on 1,000 notes, run a thousand times: this scenario
-    // measures drawing, so each note's links come from the fixture's own list.
-    await page.route("**/invoke/note", (route) => {
-      const { path } = JSON.parse(route.request().postData());
-      const note = { path, links: (links[path] ?? []).map((resolved) => ({ resolved })) };
-      route.fulfill({ json: { ok: { note, backlinks: [] } } });
-    });
     await page.waitForSelector(".agenda");
     await keys(page, "g", "m");
     await page.waitForSelector("#main .mapcanvas", { timeout: 240000 });
     const legend = await page.$$eval("#main .maplegend b", (bs) => bs.reduce((n, b) => n + Number(b.textContent), 0));
     assert.equal(legend, 1000);
+    const pairs = new Set(Object.entries(links).flatMap(([a, to]) => to.filter((b) => b !== a).map((b) => [a, b].sort().join("\n"))));
+    assert.equal(await page.textContent(".view-head .sub"), `1,000 notes, ${pairs.size.toLocaleString("en")} links`, "a line for every pair of notes the fixture links");
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Profiler.enable");
     const work = async (ms, during = async () => {}) => {

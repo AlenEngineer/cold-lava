@@ -1,7 +1,8 @@
-// Map: every note a dot and every link between two notes a line, laid out by force.js and drawn
-// on a canvas. A dot's colour says how recently the note was changed or opened (warm this week,
-// greying over the year after), its size how many links it has. The layout, the view and the
-// pick live here across redraws, so coming back to the map finds it as it was left.
+// Map: every note a dot (the 2,000 touched last, in a bigger workspace) and every link between two
+// notes a line, laid out by force.js and drawn on a canvas. A dot's colour says how recently the
+// note was changed or opened (warm this week, greying over the year after), its size how many
+// links it has. The layout, the view and the pick live here across redraws, so coming back to the
+// map finds it as it was left.
 
 import { BANDS, ago, bandOf, lastTouch } from "../activity.js";
 import * as api from "../api.js";
@@ -10,42 +11,29 @@ import { h, hints, icon, plural, viewHead } from "../dom.js";
 import { REST, simulation, tick } from "../force.js";
 import { titleOf } from "../items.js";
 
-/** How many notes' links are read at a time. */
-const READS = 8;
 const MIN_ZOOM = 0.04;
 const MAX_ZOOM = 6;
 /** Names drawn at most, each where it covers no other. */
 const MAX_NAMES = 120;
-
 /**
- * Each note's links as last read, by path. A note changed is read again; a note added or removed
- * can change where other notes' links lead, so then every note is.
+ * Notes drawn at most: those last changed or opened most recently. Past a couple of thousand the
+ * layout and the drawing fall far behind the screen, and a map of every note is a tangle.
  */
-const read = new Map();
-let readIn = null;
-api.onChanged(({ payload }) => {
-  for (const e of payload ?? []) {
-    if (e.event === "note-changed" && e.path) read.delete(e.path);
-    else read.clear();
-  }
-});
+const MAX_NOTES = 2000;
 
 export async function load() {
-  if (readIn !== S.ws.root) read.clear();
-  readIn = S.ws.root;
-  const [list, history] = await Promise.all([api.notes(), api.history()]);
-  const unread = list.filter((row) => !read.has(row.path));
-  let next = 0;
-  const reader = async () => {
-    while (next < unread.length) {
-      const { path } = unread[next++];
-      const page = await api.note(path).catch(() => null);
-      read.set(path, (page?.note.links ?? []).map((link) => link.resolved).filter(Boolean));
-    }
-  };
-  await Promise.all(Array.from({ length: READS }, reader));
+  const [list, history, links] = await Promise.all([api.notes(), api.history(), api.links()]);
   S.history = history;
-  S.graph = { list, links: list.map((row) => read.get(row.path) ?? []) };
+  S.graph = { list: latest(list, history), notes: list.length, links };
+}
+
+/** The MAX_NOTES notes of `list` touched last, in the list's order. */
+function latest(list, history) {
+  if (list.length <= MAX_NOTES) return list;
+  const at = new Map(history.notes.map((note) => [note.path, new Date(lastTouch(note).at).getTime()]));
+  const when = (row) => at.get(row.path) ?? -Infinity;
+  const kept = new Set([...list].sort((a, b) => when(b) - when(a)).slice(0, MAX_NOTES).map((row) => row.path));
+  return list.filter((row) => kept.has(row.path));
 }
 
 const M = {
@@ -87,7 +75,8 @@ export function draw(main) {
   if (!S.summary.notes || !n) return main.append(viewHead("Map", "No notes", keys), h("div", { class: "scroll" }, emptyWorkspace()));
   M.wrap ??= scaffold();
   build();
-  const sub = `${plural(n, "note")}, ${plural(M.edges.length, "link")}`;
+  const notes = n < S.graph.notes ? `${n.toLocaleString()} of ${plural(S.graph.notes, "note")}, the latest touched` : plural(n, "note");
+  const sub = `${notes}, ${plural(M.edges.length, "link")}`;
   M.canvas.setAttribute("aria-label", `Map of ${sub}, coloured by when each was last changed or opened`);
   main.append(viewHead("Map", sub, keys), M.wrap);
   M.colours = colours();
@@ -115,7 +104,8 @@ function scaffold() {
 
 /** Nodes and edges from the notes read; a note already on the map keeps its place. */
 function build() {
-  const { list, links } = S.graph;
+  const { list } = S.graph;
+  const links = list.map((row) => S.graph.links[row.path] ?? []);
   const was = new Map(M.nodes.map((node) => [node.path, node]));
   const index = new Map(list.map((row, i) => [row.path, i]));
   const activity = new Map((S.history?.notes ?? []).map((note) => [note.path, note]));

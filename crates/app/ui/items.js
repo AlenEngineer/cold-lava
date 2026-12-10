@@ -3,7 +3,7 @@
 
 import { act, menu, rewriting } from "./actions.js";
 import * as api from "./api.js";
-import { S, openNote, openPath, queryTag, select } from "./app.js";
+import { S, openNote, openPath, queryTag, render, select } from "./app.js";
 import { h, icon, mono, plural, toast } from "./dom.js";
 
 // Dates are the YYYY-MM-DD strings notes hold, read in the computer's own time zone.
@@ -275,6 +275,23 @@ export function fieldChips(item) {
     return [h("span", { class: `field${late ? " late" : ""}`, title: `${word} ${iso}` }, h("span", { class: "k", text: word.toLowerCase() }), when)];
   });
   return [...days, ...about(item, { where: false }), priorityIcon(item)].filter(Boolean);
+}
+
+/** Rows a long list shows until asked for all: thousands take seconds to draw. */
+const SOME_ROWS = 200;
+
+/** The rows of `list` to draw: its first SOME_ROWS, or all once its button was pressed. `key`
+ * names the list among those on screen. */
+export const someOf = (key, list) => (S.allRows.has(key) ? list : list.slice(0, SOME_ROWS));
+
+/** The button under a list cut short by `someOf` that shows the rest; null when nothing is cut. */
+export function showAll(key, list, noun) {
+  if (list.length <= SOME_ROWS || S.allRows.has(key)) return null;
+  const all = () => {
+    S.allRows.add(key);
+    render();
+  };
+  return h("button", { class: "btn more-rows", type: "button", onclick: all }, `Show all ${plural(list.length, noun)}`);
 }
 
 /**

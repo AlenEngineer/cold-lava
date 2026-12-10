@@ -3,7 +3,7 @@
 
 import { S, emptyWorkspace, render } from "../app.js";
 import { emptyState, h, hints, plural, viewHead } from "../dom.js";
-import { BUCKETS, UNDATED, bucketOf, longDate, planned, priorityRank, readSections, startedIds, tally, taskRow, today } from "../items.js";
+import { BUCKETS, UNDATED, bucketOf, longDate, planned, priorityRank, readSections, showAll, someOf, startedIds, tally, taskRow, today } from "../items.js";
 
 const byDay = (a, b) => planned(a).iso.localeCompare(planned(b).iso) || priorityRank(a) - priorityRank(b);
 const byPriority = (a, b) => priorityRank(a) - priorityRank(b);
@@ -91,8 +91,9 @@ export function draw(main) {
         h(
           "ul",
           { class: "rows" },
-          tasks.map((task) => taskRow(task, { where: true, group: bucket.key, unstarted: waits(task) })),
+          someOf(`agenda ${bucket.key}`, tasks).map((task) => taskRow(task, { where: true, group: bucket.key, unstarted: waits(task) })),
         ),
+        showAll(`agenda ${bucket.key}`, tasks, "task"),
       ),
     );
   }

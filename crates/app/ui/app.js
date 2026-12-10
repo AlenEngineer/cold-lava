@@ -40,7 +40,8 @@ const START = () => ({
   q: { ...FIRST_QUERY },
   found: [],
   sort: { key: "due", dir: 1 },
-  allRows: false,
+  /** The long lists shown whole, by `someOf` key. */
+  allRows: new Set(),
   sel: {},
   undos: [],
   past: [],
@@ -368,7 +369,7 @@ export async function openPath(path) {
 export function showQuery(q) {
   navigate(() => {
     S.q = { ...q };
-    S.allRows = false;
+    S.allRows.delete("query");
     S.sel.query = undefined;
     S.view = "query";
     S.back = null;

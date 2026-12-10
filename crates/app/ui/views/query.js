@@ -14,6 +14,8 @@ import {
   itemText,
   priorityIcon,
   priorityRank,
+  showAll,
+  someOf,
   statusOf,
   tally,
   titleOf,
@@ -37,7 +39,7 @@ export async function load() {
 
 function replace(q) {
   S.q = { ...q };
-  S.allRows = false;
+  S.allRows.delete("query");
   S.sel.query = undefined;
   refresh();
 }
@@ -72,7 +74,6 @@ const STATUSES = [
   ["Cancelled", { state: "cancelled" }],
 ];
 
-const SOME_ROWS = 200;
 const NO_TAG = "(no tag)";
 let typing = 0;
 
@@ -356,7 +357,7 @@ function bars(rows, pick, label) {
 function table(found) {
   const sort = SORTS[S.sort.key];
   const sorted = [...found].sort((a, b) => S.sort.dir * sort.cmp(a, b));
-  const shown = S.allRows ? sorted : sorted.slice(0, SOME_ROWS);
+  const shown = someOf("query", sorted);
   const mixed = !S.q.kind;
   const th = (key, label) => {
     const on = S.sort.key === key;
@@ -369,10 +370,6 @@ function table(found) {
       { "aria-sort": on ? (S.sort.dir > 0 ? "ascending" : "descending") : null },
       h("button", { type: "button", onclick: flip }, label, on ? icon("sort", "sm") : null),
     );
-  };
-  const showAll = () => {
-    S.allRows = true;
-    render();
   };
   return [
     h(
@@ -418,9 +415,7 @@ function table(found) {
         ),
       ),
     ),
-    found.length > shown.length
-      ? h("button", { class: "btn more-rows", type: "button", onclick: showAll }, `Show all ${plural(found.length, "item")}`)
-      : null,
+    showAll("query", sorted, "item"),
   ];
 }
 
