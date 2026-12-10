@@ -214,6 +214,7 @@ const SCENARIOS = {
     await page.waitForSelector("#note h1");
     const labels = await page.evaluate(() => [...document.querySelectorAll(".folder-label")].map((l) => l.textContent));
     assert.deepEqual(labels, ["In the text"]);
+    assert.equal(await page.textContent(".list-meta > span"), "1 by name · 7 lines in 4 notes");
     await shot(page, "notes-search", theme);
     await page.fill("#search", "zzqx");
     await page.waitForSelector(".notes-list .empty");
@@ -309,11 +310,12 @@ const SCENARIOS = {
     await keys(page, "x");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent.startsWith("Ticked"));
     assert.deepEqual(await toastTitles(page), ["Ticked · next one scheduled Wed 16 Dec"]);
-    assert.match(await page.textContent(".toast .d"), /next one ⏳ 2026-12-16/);
+    assert.match(await page.textContent(".toast .d"), /marked done today · the next one is a new line above it/);
     assert.match(
       file("Journal/2026-11-05.md"),
       /- \[ \] Review the eruption timeline board 🔁 every week ⏳ 2026-12-16\n- \[x\] Review the eruption timeline board 🔁 every week ⏳ 2026-12-09 ✅ 2026-12-09\n/,
     );
+    await page.waitForFunction(() => document.querySelector("#g-week .row.flash")?.textContent.includes("Review the eruption timeline board"));
     await shot(page, "recurring-tick", theme);
   },
 
@@ -385,13 +387,13 @@ const SCENARIOS = {
     await keys(page, "d");
     await page.waitForSelector("#when-day:focus");
     assert.equal(await page.inputValue("#when-day"), "2026-12-12");
-    assert.equal(await page.textContent('.when .targets [aria-checked="true"]'), "DueSat 12 Dec");
+    assert.equal(await page.textContent('.when .targets [aria-checked="true"] .day'), "DueSat 12 Dec");
     assert.equal(await page.textContent('.cal-days [aria-selected="true"]'), "12");
-    assert.match(await page.textContent(".when .writes"), /Nothing yet/);
+    assert.match(await page.textContent(".when .writes"), /No change yet/);
     await page.keyboard.type("tom");
     assert.equal(await said(page, ".typed"), "Thursday 10 December 2026 · tomorrow");
     assert.equal(await page.textContent('.cal-days [aria-selected="true"]'), "10");
-    await keys(page, "Tab");
+    await keys(page, "Alt+ArrowDown");
     assert.equal(await focused(page), "Thursday 10 December 2026");
     await keys(page, "ArrowDown", "PageDown");
     assert.equal(await page.textContent(".cal-head .t"), "January 2027");
@@ -416,6 +418,8 @@ const SCENARIOS = {
     await keys(page, "Tab", "Tab");
     assert.equal(await focused(page), "Repeats until");
     await page.keyboard.type("2027-01-31");
+    assert.equal(await page.textContent(".when .writes .plain"), "Due Thu 10 Dec · 09:00–10:15 · every week on Monday, Thursday until Sun 31 Jan 2027");
+    assert.equal(await page.isVisible(".when .writes .tok"), false, "the fields as written wait folded until asked for");
     assert.deepEqual(await tokens(page), ["[time:: 09:00-10:15]", "[until:: 2027-01-31]", "🔁 every week on Monday, Thursday", "📅 2026-12-10"]);
     const weekly = ["Mon 14 Dec 09:00", "Thu 17 Dec 09:00", "Mon 21 Dec 09:00", "Thu 24 Dec 09:00", "until Sun 31 Jan 2027"];
     assert.deepEqual(await nextOnes(page, weekly), weekly);
@@ -450,7 +454,7 @@ const SCENARIOS = {
     await pickRow(page, "Review the eruption timeline board");
     await keys(page, "d");
     await page.waitForSelector("#when-day:focus");
-    assert.equal(await page.textContent('.when .targets [aria-checked="true"]'), "ScheduledWed 9 Dec");
+    assert.equal(await page.textContent('.when .targets [aria-checked="true"] .day'), "ScheduledWed 9 Dec");
     assert.equal(await page.textContent('.when .units [aria-checked="true"]'), "Weekly");
     assert.deepEqual(await pressed(page), ["Wednesday"]);
     const weekly = ["Wed 16 Dec", "Wed 23 Dec", "Wed 30 Dec", "Wed 6 Jan 2027"];
@@ -493,7 +497,7 @@ const SCENARIOS = {
     assert.equal(await page.textContent(".when .raw"), "Repeats “every fortnight on Monday”, as written. Pick how it repeats to change it.");
     await page.waitForSelector(".when .next.warn");
     assert.equal(await page.textContent(".when .next.warn"), `Can't show the next ones: lode doesn't read "fortnight" there`);
-    assert.match(await page.textContent(".when .writes"), /Nothing yet/);
+    assert.match(await page.textContent(".when .writes"), /No change yet/);
     await page.keyboard.type("+3");
     assert.deepEqual(await tokens(page), ["📅 2026-12-12"], "a rule kept as written isn't written again");
     await shot(page, "dates-raw-rule", theme);
@@ -516,7 +520,7 @@ const SCENARIOS = {
     assert.equal(await page.textContent(".when .lead"), "“Call the observatory about the permit ⏫”");
     assert.equal(await page.inputValue("#when-day"), "");
     assert.equal(await said(page, ".typed"), "No due date");
-    assert.equal(await page.textContent(".when .writes"), "WritesNothing yet: pick a day, a time or a repeat");
+    assert.equal(await page.textContent(".when .writes"), "SavesNothing yet: pick a day, a time or a repeat");
     await page.click(".when .quick button:has-text('This weekend')");
     assert.equal(await said(page, ".typed"), "Saturday 12 December 2026 · in 3 days");
     await page.click(".cal-head button[aria-label='Month after']");
@@ -539,7 +543,7 @@ const SCENARIOS = {
       await page.fill("#when-day", typed);
       assert.equal(await said(page, ".typed"), day, typed);
     }
-    await keys(page, "Tab", "Tab");
+    await keys(page, "Tab");
     assert.equal(await focused(page), "Time of day");
     await page.keyboard.type("9, 21");
     assert.equal(await said(page, ".parts"), "Twice a day: 09:00 and 21:00");
@@ -739,14 +743,52 @@ const SCENARIOS = {
     await page.waitForSelector(".agenda .row");
     await pickRow(page, "Pack the gas masks");
     await keys(page, "Delete");
-    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Cancelled");
+    await toast(page, "Task cancelled");
     assert.match(file("Inbox/Field Season.md"), /- \[-\] Pack the gas masks #trip 📅 2026-12-12 ❌ 2026-12-09\n/);
+    assert.match(await page.textContent(".toast .d"), /stays in Inbox\/Field Season\.md, struck through/);
     await shot(page, "cancel-toast", theme);
     await page.waitForFunction(() => ![...document.querySelectorAll(".agenda .row")].some((r) => r.textContent.includes("Pack the gas masks")));
     await page.click(".toast button:has-text('Undo')");
-    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    await toast(page, "Put back");
     assert.equal(file("Inbox/Field Season.md"), before);
     await page.waitForFunction(() => [...document.querySelectorAll(".agenda .row")].some((r) => r.textContent.includes("Pack the gas masks")));
+  },
+
+  async cancelFound(theme) {
+    fixtures();
+    const before = file("Inbox/Field Season.md");
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "Delete");
+    await toast(page, "Task cancelled");
+    await page.click(".toast button:has-text('Show cancelled')");
+    await page.waitForFunction(() => document.querySelector(".qjson")?.textContent.includes('"cancelled"'));
+    await page.waitForSelector(".results tbody tr");
+    const found = await page.evaluate(() => [...document.querySelectorAll(".results tbody .t-text")].map((t) => t.textContent));
+    assert.deepEqual(found.sort(), ["Buy a second tripod", "Pack the gas masks #trip", "Visit a working mine", "Watch the Super Pit's daily blast live"]);
+    assert.equal(await page.textContent('.builder .seg button[aria-pressed="true"] >> nth=1'), "Cancelled");
+    await shot(page, "cancelled-in-query", theme);
+    await keys(page, "u");
+    await toast(page, "Put back");
+    assert.equal(file("Inbox/Field Season.md"), before, "undo works by its key once its notice is gone");
+    await page.waitForFunction(() => document.querySelectorAll(".results tbody tr").length === 3);
+  },
+
+  async noticesStay(theme) {
+    fixtures();
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "x");
+    await toast(page, "Ticked");
+    await keys(page, "g", "n");
+    await page.waitForSelector("#nrows .nrow");
+    await page.waitForFunction(() => !document.querySelector(".toast"));
+    await shot(page, "notice-gone", theme);
+    await keys(page, "u");
+    await toast(page, "Put back");
+    assert.doesNotMatch(file("Inbox/Field Season.md"), /\[x\] Pack the gas masks/);
   },
 
   async delete(theme) {
@@ -780,12 +822,12 @@ const SCENARIOS = {
       "Move to a note or headingm",
       "Move up in its noteAlt↑",
       "Move down in its noteAlt↓",
-      "Cancel, keeping the lineDel",
-      "Delete, with its subtasksShiftDel",
+      "Cancel taskDel",
+      "Delete task and its subtasksShiftDel",
     ]);
     await shot(page, "row-menu", theme);
     await page.click(".menu button:has-text('Cancel')");
-    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Cancelled");
+    await toast(page, "Task cancelled");
     assert.match(file("Inbox/Field Season.md"), /- \[-\] Pack the gas masks/);
     await keys(page, "u");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
@@ -1003,7 +1045,7 @@ const SCENARIOS = {
     await journalInNotes(page);
     await pickTask(page, "Find a source");
     await keys(page, "Delete");
-    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Cancelled");
+    await toast(page, "Task cancelled");
     assert.match(file(JOURNAL), /- \[-\] Find a source for the 1980 death toll #source ❌ 2026-12-09\n/);
     await page.waitForFunction(() => document.querySelector("#note .page li.selected")?.classList.contains("done"));
     await shot(page, "seam-cancelled", theme);
@@ -1105,7 +1147,7 @@ const SCENARIOS = {
     assert.match(await page.locator("#g-week .row", { hasText: "Check the weather in Virginia City" }).textContent(), /due\s*Mon 14 Dec.*Sun 13/s);
     const all = await texts(".agenda .row .text");
     assert.ok(!all.some((t) => t.startsWith("Book the motel") || t.startsWith("Walk the old Ophir")), "tasks that start after today wait");
-    assert.equal(await page.textContent(".pill.quiet"), "2not started yet");
+    assert.equal(await page.textContent(".pill.quiet"), "2more not started yet");
     await shot(page, "agenda-rules", theme);
     await page.click(".pill.quiet");
     await page.waitForSelector(".agenda .row.unstarted");
@@ -1135,7 +1177,9 @@ const SCENARIOS = {
     assert.equal(await page.locator(".dayview .block.blocked").count(), 1);
     const gaps = await page.evaluate(() => [...document.querySelectorAll(".dayview .gap")].map((g) => g.textContent));
     assert.deepEqual(gaps, ["30 min free", "1 h free", "1 h free", "1 h 30 min free", "4 h 30 min free"]);
-    starts(await page.evaluate(() => [...document.querySelectorAll(".dayview .anytime .row .text")].map((t) => t.textContent)), ANYTIME);
+    starts(await page.evaluate(() => [...document.querySelectorAll(".dayview .anytime .rows:not(.late) .row .text")].map((t) => t.textContent)), ANYTIME);
+    const late = await page.evaluate(() => [...document.querySelectorAll(".dayview .anytime .rows.late .row .text")].map((t) => t.textContent));
+    starts(late.sort(), ["Learn to tell quartz", "Look up the 2022 eruption", "Read the Royal Society report", "Renew the travel insurance"]);
     const [now, first] = await page.evaluate(() => [".now", ".hours li"].map((s) => document.querySelector(`.dayview ${s}`).getBoundingClientRect().top));
     assert.equal(Math.round(now - first), 4 * 60 - 1, "the now line stands at 10:00");
     await shot(page, "day", theme);
@@ -1194,13 +1238,120 @@ const SCENARIOS = {
     await toast(page, "Put back");
     assert.equal(file(PLAN), before);
 
+  },
+
+  async dayUntimed(theme) {
+    fixtures();
+    const before = file(PLAN);
+    const page = await open(theme);
+    await openDay(page);
     await page.locator(".dayview .anytime .row", { hasText: "Buy fuel for the camp stove" }).click();
-    await keys(page, "Alt+ArrowDown");
-    await toast(page, "Moved down");
-    assert.match(file(PLAN), /Test the camp stove .*\n- \[ \] Buy fuel for the camp stove/, "on a row without a time, Alt+↓ moves it in its note");
+    for (const key of ["Alt+ArrowDown", "Alt+ArrowUp"]) {
+      await keys(page, key);
+      await toast(page, "This task has no time of day");
+      assert.equal(file(PLAN), before, `${key} on a task without a time moves nothing in its note`);
+    }
+    assert.match(await dayPicked(page), /^Buy fuel for the camp stove/);
+    await shot(page, "day-untimed", theme);
+    await page.click(".toast button:has-text('Set a time')");
+    await page.waitForSelector("#when-day:focus");
+    await keys(page, "Tab");
+    await page.keyboard.type("9");
+    assert.equal(await said(page, ".parts"), "At 09:00");
+    await keys(page, "Enter");
+    await toast(page, "Scheduled Wed 9 Dec · 09:00");
+    assert.match(file(PLAN), /- \[ \] Buy fuel for the camp stove .*\[time:: 09:00\]/);
+    await page.waitForFunction(() => [...document.querySelectorAll(".dayview .block")].some((b) => b.textContent.includes("Buy fuel")));
     await keys(page, "u");
     await toast(page, "Put back");
     assert.equal(file(PLAN), before);
+  },
+
+  async datesTab(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "d");
+    await page.waitForSelector("#when-day:focus");
+    const means = await page.evaluate(() => [...document.querySelectorAll(".when .targets .means")].map((m) => m.textContent));
+    assert.deepEqual(means, ["the day it must be done by", "the day you'll do it, at a time", "hidden until this day"]);
+    assert.equal(await page.getAttribute("#when-time", "placeholder"), "9:30 or 9-10:15");
+    await page.keyboard.type("tom");
+    await keys(page, "Tab");
+    await page.keyboard.type("9");
+    assert.equal(await page.inputValue("#when-time"), "9", "Tab goes from the day to the time, so the 9 lands there");
+    assert.equal(await said(page, ".parts"), "At 09:00");
+    await keys(page, "Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Never");
+    await keys(page, "ArrowRight", "ArrowRight", "Tab");
+    assert.equal(await focused(page), "when-done");
+    await keys(page, "Tab");
+    assert.equal(await focused(page), "Repeats until");
+    await keys(page, "Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "As written in the note");
+    await keys(page, "Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "SaveEnter");
+    await page.focus("#when-day");
+    await keys(page, "Alt+ArrowDown");
+    assert.equal(await focused(page), "Thursday 10 December 2026", "the calendar is a key away from the day");
+    await keys(page, "ArrowRight");
+    assert.equal(await page.inputValue("#when-day"), "2026-12-11");
+    await keys(page, "Tab");
+    assert.equal(await focused(page), "Time of day");
+    await page.click(".as-written summary");
+    assert.deepEqual(await tokens(page), ["[time:: 09:00]", "🔁 every weekday", "📅 2026-12-11"]);
+    await shot(page, "dates-tab", theme);
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".dialog.when"));
+  },
+
+  async counts(theme) {
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    const chips = await page.evaluate(() =>
+      Object.fromEntries([...document.querySelectorAll(".view-head .summary .pill")].map((p) => [p.textContent.replace(/^\d+/, ""), Number(p.querySelector("b").textContent)])),
+    );
+    const groups = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll(".group")].map((g) => [g.id, g.querySelectorAll(".row").length])));
+    assert.equal(Object.values(groups).reduce((a, b) => a + b), chips.open, "the groups add up to the open chip");
+    assert.equal(chips.overdue, groups["g-overdue"]);
+    assert.equal(chips.today, groups["g-today"]);
+    assert.equal(chips["in the next 7 days"], groups["g-week"]);
+    assert.equal(await page.textContent('[data-count="agenda"]'), String(chips.overdue + chips.today));
+    await keys(page, "g", "q");
+    await page.waitForSelector(".results tbody tr");
+    const line = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll(".dueline > span")].map((s) => [s.textContent.replace(/^\d+/, ""), Number(s.querySelector("b").textContent)])));
+    assert.deepEqual(
+      [line.overdue, line.today, line["next 7 days"], line["not started yet"]],
+      [chips.overdue, chips.today, chips["in the next 7 days"], chips["more not started yet"]],
+      "Query counts the open tasks as the agenda does",
+    );
+    const matching = Number((await page.textContent(".metrics .big")).match(/^\d+/)[0]);
+    assert.equal(Object.values(line).reduce((a, b) => a + b), matching, "the line adds up to what Query found");
+    assert.equal(matching, chips.open + chips["more not started yet"]);
+    await shot(page, "counts-query", theme);
+    await page.click(".presets button:text-is('Overdue')");
+    await page.waitForFunction((n) => document.querySelectorAll(".results tbody tr").length === n, chips.overdue);
+  },
+
+  async renderChips(theme) {
+    fixtures();
+    const before = file(PLAN);
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "g", "n", "/");
+    await page.waitForSelector("#search:focus");
+    await page.keyboard.type("2026-12-09");
+    await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "2026-12-09");
+    await page.waitForSelector("#note .page li.task .chips");
+    const lines = await page.evaluate(() => [...document.querySelectorAll("#note .page li.task > .own")].map((own) => own.textContent));
+    assert.ok(!lines.some((l) => /\[time::|⏳|📅|🔁|🆔|⛔|✅|🛫/u.test(l)), `no field as written:\n${lines.join("\n")}`);
+    const line = (words) => lines.find((l) => l.includes(words));
+    assert.match(line("Sort the sample bags"), /Sort the sample bags\s*scheduledtoday10:30–12:00$/);
+    assert.match(line("Log the weather"), /09:00, 21:00.*every day/);
+    assert.match(line("Ring the rental place"), /donetoday|doneWed 9 Dec/);
+    assert.match(line("Book the motel"), /dueMon 14 Dec.*startsSat 12 Dec/);
+    assert.equal(file(PLAN), before, "the note's file keeps its fields");
+    await shot(page, "render-chips", theme);
   },
 
   async dayDrag(theme) {

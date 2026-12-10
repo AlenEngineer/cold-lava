@@ -4,11 +4,11 @@
 // saying why the engine refused it.
 
 import * as api from "./api.js";
-import { S, flash, hold, openNote, picked, refresh, render, renamed, rowOf, select } from "./app.js";
+import { CANCELLED, S, flash, hold, openNote, picked, refresh, render, renamed, rowOf, select, showQuery } from "./app.js";
 import { newTask, pickPlace, popup } from "./dialogs.js";
 import { h, kbd, mono, plural, toast } from "./dom.js";
-import { dateOf, failed, plain, shortDate, titleOf } from "./items.js";
-import { NONE, edits, pickWhen, summary, texts, token, whenOf } from "./when.js";
+import { dateOf, failed, plain, shortDate, titleOf, today } from "./items.js";
+import { NONE, edits, pickWhen, summary, whenOf } from "./when.js";
 
 const quoted = (item) => `“${plain(item)}”`;
 
@@ -45,8 +45,9 @@ export const ACTIONS = {
     change: () => ({ op: "toggle" }),
     said: (before, { item, created }) => ({
       title: created ? `Ticked · next one ${when(created)}` : item.done ? "Ticked" : "Unticked",
-      detail: [quoted(item), written(before, item), next(created), " in ", mono(item.path)],
+      detail: [quoted(item), written(before, item), created ? " · the next one is a new line above it" : null, " in ", mono(item.path)],
       undid: item.done ? "ticking" : "unticking",
+      flash: created?.id,
     }),
   },
   rewrite: {
@@ -72,20 +73,11 @@ export const ACTIONS = {
       return writes.length ? writes : null;
     },
     change: setting,
-    said: (before, { item }, writes) => {
-      const { set, out } = texts(writes);
-      return {
-        title: summary(whenOf(item)) || "No date, time or repeat",
-        detail: [
-          quoted(item),
-          set.length ? [" · wrote ", mono(set.join(" "))] : null,
-          out.length ? [" · took out ", mono(out.join(" "))] : null,
-          " in ",
-          mono(item.path),
-        ],
-        undid: "changing the dates of",
-      };
-    },
+    said: (before, { item }) => ({
+      title: summary(whenOf(item)) || "No date, time or repeat",
+      detail: [quoted(item), " · was ", summary(whenOf(before)) || "no date, time or repeat", " · in ", mono(item.path)],
+      undid: "changing the dates of",
+    }),
   },
   move: {
     keys: ["m"],
@@ -106,18 +98,20 @@ export const ACTIONS = {
   down: step(1, "down", "below"),
   cancel: {
     keys: ["Delete", "Backspace"],
-    label: "Cancel, keeping the line",
+    label: "Cancel task",
     verb: "cancelled",
     change: () => ({ op: "cancel" }),
     said: (before, { item }) => ({
-      title: "Cancelled",
-      detail: [quoted(item), written(before, item), " in ", mono(item.path)],
+      title: "Task cancelled",
+      glyph: "x",
+      detail: [quoted(item), " stays in ", mono(item.path), ", struck through. Query lists every cancelled task."],
       undid: "cancelling",
+      actions: [{ label: "Show cancelled", run: () => showQuery(CANCELLED) }],
     }),
   },
   delete: {
     keys: ["Shift+Delete", "Shift+Backspace"],
-    label: "Delete, with its subtasks",
+    label: "Delete task and its subtasks",
     danger: true,
     verb: "deleted",
     ask: async (item) => ({ nested: await nestedIn(item) }),
@@ -139,21 +133,15 @@ function when(created) {
   return date ? `${date.word.toLowerCase()} ${shortDate(date.iso)}` : "written";
 }
 
-function next(created) {
-  const date = created && dateOf(created);
-  return date ? [" · next one ", mono(token(date.field, date.iso))] : null;
-}
+const day = (iso) => (iso === today() ? "today" : shortDate(iso));
 
-/** The done and cancelled dates a change wrote or took out. */
+/** The done and cancelled dates a change wrote or took out, in words. */
 function written(before, after) {
   const marks = [];
-  for (const [field, emoji] of [
-    ["done", "✅"],
-    ["cancelled", "❌"],
-  ]) {
+  for (const field of ["done", "cancelled"]) {
     const [was, now] = [before.fields?.[field], after.fields?.[field]];
-    if (now && now !== was) marks.push([" · wrote ", mono(`${emoji} ${now}`)]);
-    else if (was && !now) marks.push([" · took out ", mono(`${emoji} ${was}`)]);
+    if (now && now !== was) marks.push(` · marked ${field} ${day(now)}`);
+    else if (was && !now) marks.push(` · no longer marked ${field}`);
   }
   return marks;
 }
@@ -274,7 +262,8 @@ function joined(results) {
 /** Says what a change wrote, offers to undo it, and shows the view as it is now. */
 function done(said, before, { item: after, undo }, op) {
   remember({ undo, undid: said.undid, text: quoted(after), from: after.id, back: before.id });
-  toast({ title: said.title, detail: h("span", {}, said.detail), actions: [UNDO] });
+  toast({ glyph: said.glyph, title: said.title, detail: h("span", {}, said.detail), actions: [UNDO, ...(said.actions ?? [])] });
+  if (said.flash) flash(said.flash);
   if (op !== "delete") renamed(before.id, after.id);
   if (op !== "delete" && op !== "move") patch(before.id, after);
   if (op === "move" || op === "set-text" || op === "set-field") flash(after.id);

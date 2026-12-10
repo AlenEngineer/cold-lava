@@ -1,12 +1,13 @@
 // Day: one day planned by the hour. The tasks planned for it with a time stand on a timeline, side
 // by side where they overlap, with the free time between them; the others are listed beside it.
 // plan.js works out where everything goes and this draws it. Moving a block, with Alt+↑/↓ or the
-// mouse, rewrites the task's [time::] field.
+// mouse, rewrites the task's [time::] field; those keys never move a task in its note here. Today
+// also lists the open tasks planned for days gone by, since today is the first day they can be done.
 
 import { act, edit, menu, nudge, rewriting } from "../actions.js";
 import * as api from "../api.js";
-import { S, emptyWorkspace, openNote, picked, refresh, render, select } from "../app.js";
-import { h, hints, icon, mono, viewHead } from "../dom.js";
+import { FIRST_QUERY, S, emptyWorkspace, openNote, picked, refresh, render, select } from "../app.js";
+import { h, hints, icon, kbd, mono, toast, viewHead } from "../dom.js";
 import {
   addDays,
   checkbox,
@@ -29,21 +30,23 @@ const PX = 1;
 export async function load() {
   const date = S.date ?? today();
   const dates = { day: { after: date, before: date } };
-  const [, open, done] = await Promise.all([
+  const overdue = { ...FIRST_QUERY, started: date, dates: { day: { before: addDays(date, -1) } } };
+  const [, open, done, late] = await Promise.all([
     readSections(),
     api.query({ kind: "task", done: false, dates }),
     api.query({ kind: "task", state: "done", dates }),
+    date === today() ? api.query(overdue) : [],
   ]);
-  S.day = { date, items: [...open, ...done] };
+  S.day = { date, items: [...open, ...done], late };
 }
 
 export function draw(main) {
-  const day = S.day ?? { date: S.date ?? today(), items: [] };
+  const day = S.day ?? { date: S.date ?? today(), items: [], late: [] };
   const p = plan(day.items, day.date);
   main.append(head(p));
   if (!S.summary.notes) return main.append(h("div", { class: "scroll" }, emptyWorkspace()));
   const hours = h("div", { class: "hours-scroll" }, timeline(p));
-  main.append(h("div", { class: "dayview" }, hours, anytime(p)));
+  main.append(h("div", { class: "dayview" }, hours, anytime(p, day.late)));
   hours.scrollTop = scrolled(p, hours.clientHeight);
   hours.addEventListener("scroll", () => (seen.top = hours.scrollTop));
 }
@@ -52,8 +55,8 @@ export const keys = {
   "[": () => step(-1),
   "]": () => step(1),
   t: () => step(0),
-  "Alt+ArrowUp": () => shift(-STEP, "up"),
-  "Alt+ArrowDown": () => shift(STEP, "down"),
+  "Alt+ArrowUp": () => shift(-STEP),
+  "Alt+ArrowDown": () => shift(STEP),
 };
 
 /** Shows the day `by` days from the one shown, or today when `by` is 0. */
@@ -64,12 +67,24 @@ function step(by) {
   refresh();
 }
 
-/** Moves the picked block `by` minutes. On a row of the Anytime list, the key does what it does in any list. */
-function shift(by, otherwise) {
-  const key = picked()?.dataset.key;
-  const block = S.day && plan(S.day.items, S.day.date).blocks.find((b) => b.key === key);
-  if (block) retime(block, by);
-  else act(otherwise);
+/**
+ * Moves the picked block `by` minutes. A task with no time has none to move: it stays where it is
+ * in its note and on the day, and the notice offers to give it one.
+ */
+function shift(by) {
+  const row = picked();
+  const block = S.day && plan(S.day.items, S.day.date).blocks.find((b) => b.key === row?.dataset.key);
+  if (block) return retime(block, by);
+  if (!row) return;
+  const id = row.dataset.item;
+  nudge(id);
+  toast({
+    glyph: "clock",
+    title: "This task has no time of day",
+    detail: h("span", {}, kbd("Alt", "↑"), " and ", kbd("Alt", "↓"), " move a time on the timeline by 15 minutes. Give it a time first."),
+    actions: [{ label: "Set a time", key: "d", glyph: "clock", run: () => act("dates", id) }],
+    timeout: 5000,
+  });
 }
 
 function retime(block, by) {
@@ -122,7 +137,7 @@ function head(p) {
     h("button", { class: "btn", type: "button", title: "Today (t)", disabled: n === 0, onclick: () => step(0) }, "Today"),
     h("button", { class: "btn ghost", type: "button", title: "Next day (])", "aria-label": "Next day", onclick: () => step(1) }, icon("next")),
   );
-  const view = viewHead(longDate(p.date), when, nav, hints([["[", "]"], "day"], [["t"], "today"], [["j", "k"], "move"], [["Alt", "↑", "↓"], "15 min"]));
+  const view = viewHead(longDate(p.date), when, nav, hints([["[", "]"], "day"], [["t"], "today"], [["j", "k"], "move"], [["Alt", "↑", "↓"], "time ±15 min"]));
   const count = (n, label) => h("span", { class: "pill" }, h("b", { text: n }), label);
   view.querySelector(".grow").append(h("div", { class: "summary" }, count(p.planned, "planned"), count(p.done, "done")));
   return view;
@@ -212,17 +227,22 @@ function drag(e, el, b, p) {
   el.addEventListener("pointercancel", end);
 }
 
-function anytime(p) {
+function anytime(p, late) {
+  const press = (...words) => h("p", { class: "tip" }, words);
   const tip = !p.planned
-    ? "Nothing is planned for this day. A task is planned for the day of its scheduled date (⏳), else its due date (📅)."
+    ? press("Nothing is planned for this day. A task shows here on the day it is scheduled for, else on its due day: press ", kbd("d"), " on one to plan it.")
     : !p.blocks.length
-      ? "Give a task a time of day, like [time:: 09:00] or [time:: 09:00-10:30], and it stands on the timeline."
+      ? press("Press ", kbd("d"), " on a task and type a time, like 9 or 9-10:30, to put it on the timeline.")
       : null;
+  const group = (name, cls, tasks, rowGroup) => [
+    h("div", { class: `group-head ${cls}` }, h("h2", { text: name }), h("span", { class: "n", text: tasks.length })),
+    tasks.length ? h("ul", { class: `rows ${cls}` }, tasks.map((item) => taskRow(item, { where: true, group: rowGroup }))) : null,
+  ];
   return h(
     "aside",
     { class: "anytime scroll", "aria-label": "Anytime" },
-    h("div", { class: "group-head" }, h("h2", { text: "Anytime" }), h("span", { class: "n", text: p.anytime.length })),
-    p.anytime.length ? h("ul", { class: "rows" }, p.anytime.map((item) => taskRow(item, { where: true, group: "day" }))) : null,
-    tip ? h("p", { class: "tip", text: tip }) : null,
+    group("Anytime", "", p.anytime, "day"),
+    tip,
+    late.length ? group("Overdue", "late", late, "overdue") : null,
   );
 }

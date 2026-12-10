@@ -29,6 +29,9 @@ export const NONE = Object.freeze({ due: null, scheduled: null, start: null, tim
 /** How each day reads, in the order the picker offers them. */
 const DAY_WORDS = { due: "Due", scheduled: "Scheduled", start: "Starts" };
 
+/** What each day means, in the line under its name: the one to pick for “do it at 9:00” is Scheduled. */
+const DAY_MEANS = { due: "the day it must be done by", scheduled: "the day you'll do it, at a time", start: "hidden until this day" };
+
 /** Written before a Tasks plugin field's value, as the engine's fields.rs has them. Any other field is `[name:: value]`. */
 const SIGNS = { recurrence: "🔁", start: "🛫", scheduled: "⏳", due: "📅" };
 
@@ -250,6 +253,9 @@ const UNITS = [
 const NO_DAY = { due: "No due date", scheduled: "Not scheduled", start: "No start date" };
 const MANY = { 2: "Twice", 3: "Three times", 4: "Four times" };
 
+/** Whether the picker shows the fields as written: kept open once someone opens it. */
+let showWritten = false;
+
 const and = (words) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words[0]);
 
 /**
@@ -291,7 +297,7 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
       h("input", { class: "input mono", id: `when-${k}`, "aria-label": label, spellcheck: "false", autocomplete: "off", ...props });
     const inputs = {
       day: field("day", "Day", { placeholder: "tom, fri, +3, 2026-12-24" }),
-      time: field("time", "Time of day", { placeholder: "9, 9-10:15, 9, 21" }),
+      time: field("time", "Time of day", { placeholder: "9:30 or 9-10:15" }),
       every: field("every", "Every how many", { class: "input mono every", inputmode: "numeric", maxlength: "3" }),
       until: field("until", "Repeats until", { placeholder: "+4w, 2027-03-31" }),
     };
@@ -319,6 +325,21 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
         inputs[k].select();
       });
     step("day", 1, (n) => setDay(when[target] ? addDays(when[target], n) : now));
+    // Tab goes on to the time, so the calendar is reached from the day field as a date field's
+    // popup is: Alt+↓. PgUp and PgDn turn the month from the field as they do in the calendar.
+    inputs.day.addEventListener("keydown", (e) => {
+      const months = { PageUp: -1, PageDown: 1 }[e.key];
+      if (e.altKey && e.key === "ArrowDown") {
+        e.preventDefault();
+        grid.querySelector("[data-cursor]")?.focus();
+      } else if (months) {
+        e.preventDefault();
+        setDay(addMonths(when[target] ?? now, months));
+        typed.day = null;
+        sync();
+        inputs.day.select();
+      }
+    });
     step("every", 1, (n) => (when = { ...when, rule: { ...when.rule, every: Math.max(1, when.rule.every + n) } }));
 
     const typeDay = (words) => {
@@ -370,8 +391,8 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
           field === target,
           null,
           () => setTarget(field),
-          h("span", { text: word }),
-          h("span", { class: "mono", text: when[field] ? shortDate(when[field], now) : "none" }),
+          h("span", { class: "day" }, h("span", { text: word }), h("span", { class: "mono", text: when[field] ? shortDate(when[field], now) : "none" })),
+          h("span", { class: "means", text: DAY_MEANS[field] }),
         ),
       );
 
@@ -459,7 +480,8 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
               class: look || null,
               "aria-selected": String(iso === picked),
               "aria-label": longDate(iso),
-              tabindex: iso === cursor ? "0" : "-1",
+              tabindex: "-1",
+              "data-cursor": iso === cursor,
               data: { k: iso },
               text: dayOf(iso).getDate(),
               onclick: pick,
@@ -617,15 +639,29 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
         { class: "toks" },
         list.map((text) => h("span", { class: `tok mono ${look}`, text })),
       );
+    /** The fields as the note will hold them, for whoever reads the file too: folded away until asked for. */
+    const asWritten = h("details", { class: "as-written", ontoggle: () => (showWritten = asWritten.open) });
     const drawWrites = () => {
-      const lines = [];
       const { set, out } = texts(edits(item, item ? was : NONE, when));
-      if (set.length) lines.push(part("Writes", tokens(set)));
-      if (out.length) lines.push(part("Takes out", tokens(out, "gone")));
-      const nothing = item ? "Nothing yet: change a day, a time or the repeat" : "Nothing yet: pick a day, a time or a repeat";
-      if (!set.length && !out.length) lines.push(part("Writes", h("span", { class: "muted", text: nothing })));
-      if (when.rule) lines.push(part("Next", next));
-      return lines;
+      if (!set.length && !out.length) {
+        const nothing = item ? "No change yet: change a day, a time or the repeat" : "Nothing yet: pick a day, a time or a repeat";
+        return [part("Saves", h("span", { class: "muted", text: nothing })), when.rule ? part("Next", next) : null].filter(Boolean);
+      }
+      asWritten.open = showWritten;
+      asWritten.replaceChildren(
+        h("summary", { text: "As written in the note" }),
+        h(
+          "div",
+          { class: "toks-lines" },
+          set.length ? part("Writes", tokens(set)) : null,
+          out.length ? part("Takes out", tokens(out, "gone")) : null,
+        ),
+      );
+      return [
+        part("Saves", h("span", { class: "plain", text: summary(when) || "No date, time or repeat" })),
+        when.rule ? part("Next", next) : null,
+        part("", asWritten),
+      ].filter(Boolean);
     };
 
     function sync() {
@@ -695,6 +731,7 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
             { class: "hints" },
             h("span", {}, kbd("Tab"), "next part"),
             h("span", {}, kbd("↑", "↓"), "day"),
+            h("span", {}, kbd("Alt", "↓"), "calendar"),
             h("span", {}, kbd("Enter"), item ? "save" : "done"),
             h("span", {}, kbd("Esc"), "close"),
           ),
