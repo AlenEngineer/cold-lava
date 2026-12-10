@@ -844,6 +844,13 @@ static EMOJI: LazyLock<Regex> = LazyLock::new(|| {
         regex::escape(fields::RECURRENCE),
         fields::any(priority),
     );
+    let ids = fields::IDS
+        .iter()
+        .enumerate()
+        .map(|(n, (_, emoji, value))| {
+            format!(r"|{}\x{{FE0F}}?\s*(?<id{n}>{value})", regex::escape(emoji))
+        });
+    let pattern = pattern + &ids.collect::<String>();
     Regex::new(&pattern).expect("the Tasks emoji pattern")
 });
 
@@ -893,6 +900,10 @@ fn emoji(c: &Captures) -> (String, String) {
         (name.to_string(), date.as_str().to_string())
     } else if let Some(every) = c.name("every") {
         ("recurrence".to_string(), every.as_str().to_string())
+    } else if let Some((name, value)) = (fields::IDS.iter().enumerate())
+        .find_map(|(n, (name, ..))| Some((name, c.name(&format!("id{n}"))?)))
+    {
+        (name.to_string(), value.as_str().to_string())
     } else {
         let glyph = c.name("priority").map_or("", |m| m.as_str());
         let value = fields::PRIORITIES.iter().find(|(_, emoji)| *emoji == glyph);
