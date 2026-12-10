@@ -730,7 +730,10 @@ fn items(
             done: parts
                 .task
                 .map(|c| settings.status(c).is_some_and(|s| s.done)),
-            state: parts.task.and_then(|c| settings.status(c).map(|s| s.kind)),
+            state: (parts.task).map(|c| {
+                let unknown = crate::model::StatusKind::Todo;
+                settings.status(c).map_or(unknown, |s| s.kind)
+            }),
             day: parts.task.and(
                 (parts.fields.get("scheduled"))
                     .or(parts.fields.get("due"))
@@ -1047,7 +1050,10 @@ mod tests {
         assert_eq!(rent.block_id.as_deref(), Some("rent"));
         assert_eq!((call.status, call.done), (Some('/'), Some(false)));
         assert_eq!(call.fields, fields(&[("recurrence", "every month")]));
-        assert_eq!((unknown.status, unknown.done), (Some('?'), Some(false)));
+        assert_eq!(
+            (unknown.status, unknown.done, unknown.state),
+            (Some('?'), Some(false), Some(crate::model::StatusKind::Todo))
+        );
         assert_eq!(
             (plain.kind, plain.status, plain.done),
             (ItemKind::ListItem, None, None)
