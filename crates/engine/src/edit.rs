@@ -250,22 +250,45 @@ impl Source {
     }
 
     /// The bytes a delete or a move takes out for item `i`: `lines_of`, and when a blank line is
-    /// on each side of them, the blank lines after too, so the gap left isn't doubled. Not when
-    /// a move puts the item back at `back`, at its place or past those blank lines.
+    /// before them, or nothing is, the blank lines after them too, so the gap left isn't
+    /// doubled. Not when a move puts the lines back among those blank lines, at `back`.
     fn taken(&self, i: usize, back: Option<u32>) -> Range<usize> {
         let line = self.note.items[i].line;
-        let blank = |n: u32| n < self.line_count() && self.line(n).trim().is_empty();
-        let mut end = self.layout[i].end;
-        if line == 0 || blank(line - 1) {
-            let mut after = end;
-            while blank(after) {
-                after += 1;
+        let gap = self.gap(i);
+        let after = gap.end;
+        let end = if gap.start < line || line == 0 {
+            match back {
+                Some(b) if (line..=after).contains(&b) => self.layout[i].end,
+                _ => after,
             }
-            if back.is_none_or(|b| b < line || b > after) {
-                end = after;
-            }
-        }
+        } else {
+            self.layout[i].end
+        };
         lines(self.text(), line, end)
+    }
+
+    /// The lines from the first of the blank lines before item `i` to the line after the last
+    /// of those after it and everything nested in it.
+    fn gap(&self, i: usize) -> Range<u32> {
+        let blank = |n: u32| n < self.line_count() && self.line(n).trim().is_empty();
+        let mut start = self.note.items[i].line;
+        while start > 0 && blank(start - 1) {
+            start -= 1;
+        }
+        let mut end = self.layout[i].end;
+        while blank(end) {
+            end += 1;
+        }
+        start..end
+    }
+
+    /// Whether lines put at `slot` would be where item `i` is: as deep, indented the same, and
+    /// with nothing but blank lines between.
+    fn holds(&self, i: usize, slot: &Slot) -> bool {
+        let gap = self.gap(i);
+        slot.depth == self.seen[i].depth
+            && slot.prefix == self.prefix(i)
+            && (gap.start..=gap.end).contains(&slot.line)
     }
 
     /// Line `n` without its ending.
@@ -721,6 +744,14 @@ fn moved(
     };
     let sub = src.subtree(i);
     let slot = Slot::find(dest, &to.at, same.then(|| sub.clone()))?;
+    if same && src.holds(i, &slot) {
+        return Ok(Planned {
+            item: src.note.items[i].clone(),
+            note_rev: src.note.rev.clone(),
+            created: None,
+            notes: Vec::new(),
+        });
+    }
     let lines = src.lines_of(i);
     let taken = src.taken(i, same.then_some(slot.line));
     let from = src.prefix(i);
@@ -864,7 +895,7 @@ impl Slot {
 
 /// What starts each line of a list item where it is written: the quote markers it is in, then
 /// its indentation.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Prefix {
     quote: String,
     indent: String,
@@ -1458,6 +1489,15 @@ mod tests {
             (text(&ws, "Trip.md"), text(&ws, "Kit.md")),
             (trip.into(), kit.into())
         );
+
+        let truck = item(&ws, "Trip.md", "Book the truck");
+        let to = Place {
+            path: rel("Trip.md"),
+            at: At::Before { item: truck.id },
+        };
+        let stayed = apply(&mut ws, &change(&pack, Change::Move { to })).unwrap();
+        assert_eq!(text(&ws, "Trip.md"), trip, "already there: nothing written");
+        assert!(stayed.undo.files.is_empty());
     }
 
     #[test]
