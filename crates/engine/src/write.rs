@@ -4,6 +4,9 @@
 //! with what the caller read, and the two are swapped in one step. What came out is compared
 //! again: a write another program made after the compare goes back in, and this one is refused.
 //! A text that can't go back is kept beside the file, never deleted.
+//!
+//! A new file appears whole, and never over one that is there. The only file removed is one a
+//! change made, while it still holds what the change wrote.
 
 use crate::model::RelPath;
 use std::fs::{self, File};
@@ -26,6 +29,72 @@ pub enum WriteError {
 /// Replaces the file's bytes with `new` when it still holds `expected`, atomically.
 pub fn replace(root: &Path, path: &RelPath, expected: &[u8], new: &[u8]) -> Result<(), WriteError> {
     replace_with(root, path, expected, new, || {})
+}
+
+/// Makes the file with `new` in it, and the folders it is in, when nothing is at its path:
+/// `Changed` when something is. The file appears whole.
+pub fn create(root: &Path, path: &RelPath, new: &[u8]) -> Result<(), WriteError> {
+    let file = free(root, path)?;
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder).map_err(WriteError::Io)?;
+    }
+    let (staged, mut f) = staged_file(&file).map_err(WriteError::Io)?;
+    let made = f
+        .write_all(new)
+        .and_then(|()| f.sync_all())
+        .and_then(|()| rename_new(&staged, &file));
+    let _ = fs::remove_file(&staged);
+    let taken = |e: io::Error| match e.kind() {
+        io::ErrorKind::AlreadyExists => WriteError::Changed,
+        _ => WriteError::Io(e),
+    };
+    match made {
+        // No rename that refuses to replace on this file system: the file is made in place,
+        // where a reader may see it before it is whole.
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+            let mut f = File::create_new(&file).map_err(taken)?;
+            f.write_all(new)
+                .and_then(|()| f.sync_all())
+                .map_err(WriteError::Io)
+        }
+        made => made.map_err(taken),
+    }
+}
+
+/// Removes a file a change made, when it still holds `expected`: the only removal of a file in
+/// a workspace. A write another program made in between goes back.
+pub fn remove(root: &Path, path: &RelPath, expected: &[u8]) -> Result<(), WriteError> {
+    let file = unlinked(root, path)?;
+    if read_entry(&file).map_err(gone)? != expected {
+        return Err(WriteError::Changed);
+    }
+    let (staged, _) = staged_file(&file).map_err(WriteError::Io)?;
+    if let Err(e) = fs::rename(&file, &staged) {
+        let _ = fs::remove_file(&staged);
+        return Err(gone(e));
+    }
+    if read_entry(&staged).is_ok_and(|out| out == expected) {
+        return fs::remove_file(&staged).map_err(WriteError::Io);
+    }
+    match rename_new(&staged, &file) {
+        Ok(()) => Err(WriteError::Changed),
+        Err(_) => Err(WriteError::Kept(staged)),
+    }
+}
+
+/// The path when nothing is there and no folder it is in is a symlink.
+fn free(root: &Path, path: &RelPath) -> Result<PathBuf, WriteError> {
+    let mut at = root.to_path_buf();
+    for part in path.as_str().split('/') {
+        at.push(part);
+        match fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => return Err(WriteError::Link),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(path.to_fs(root)),
+            Err(e) => return Err(WriteError::Io(e)),
+        }
+    }
+    Err(WriteError::Changed)
 }
 
 /// `replace`, with `compared` run between the compare and the swap, where a test lands
@@ -171,6 +240,27 @@ fn exchange(a: &Path, b: &Path) -> io::Result<()> {
 
 #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
 fn exchange(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Renames `a` to `b` only when nothing is at `b`: `renameat2(RENAME_NOREPLACE)` on Linux,
+/// `renameatx_np(RENAME_EXCL)` on macOS.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+fn rename_new(a: &Path, b: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::io::Errno;
+    let unsupported = [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP];
+    renameat_with(CWD, a, CWD, b, RenameFlags::NOREPLACE).map_err(|e| {
+        if unsupported.contains(&e) {
+            io::ErrorKind::Unsupported.into()
+        } else {
+            e.into()
+        }
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn rename_new(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 

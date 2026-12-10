@@ -491,8 +491,12 @@ pub enum Inbox {
     /// One note, always.
     Note { path: RelPath },
     /// One note per day: `pattern` with `{date}` standing for today as `YYYY-MM-DD`, like
-    /// `Journal/{date}.md`.
-    Daily { pattern: String },
+    /// `Journal/{date}.md`, or as `format` says when there is one (strftime, like `%d.%m.%Y`).
+    Daily {
+        pattern: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<String>,
+    },
 }
 
 impl Inbox {
@@ -501,10 +505,25 @@ impl Inbox {
     pub fn path_on(&self, date: &str) -> RelPath {
         match self {
             Inbox::Note { path } => path.clone(),
-            Inbox::Daily { pattern } => RelPath::new(pattern.replace("{date}", date))
-                .unwrap_or_else(|_| RelPath("Inbox.md".into())),
+            Inbox::Daily { pattern, format } => {
+                let date = match format {
+                    None => Some(date.to_string()),
+                    Some(format) => formatted(date, format),
+                };
+                date.and_then(|date| RelPath::new(pattern.replace("{date}", &date)).ok())
+                    .unwrap_or_else(|| RelPath("Inbox.md".into()))
+            }
         }
     }
+}
+
+/// `date` (`YYYY-MM-DD`) written as the strftime `format` says, or `None` when either is wrong.
+fn formatted(date: &str, format: &str) -> Option<String> {
+    use std::fmt::Write;
+    let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    let mut out = String::new();
+    write!(out, "{}", day.format(format)).ok()?;
+    Some(out)
 }
 
 impl Default for Inbox {

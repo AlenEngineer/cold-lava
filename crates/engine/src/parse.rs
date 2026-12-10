@@ -16,6 +16,25 @@ use std::sync::LazyLock;
 /// Pure: the same path, text and settings always give the same note. Links come back
 /// unresolved.
 pub fn note(path: &RelPath, text: &str, settings: &Settings) -> Note {
+    read(path, text, settings).0
+}
+
+/// Where an item is written in its note, for an edit that rewrites its words or moves its lines.
+pub(crate) struct Layout {
+    /// The note's bytes from the item's first word (a task's checkbox) to the end of its last.
+    pub words: Range<usize>,
+    /// The words as written, a space for each line break between them.
+    pub written: String,
+    /// Where the words after the checkbox start in `written`; 0 when there is none.
+    pub after_checkbox: usize,
+    /// Each field and the block id in `written`, in the order written.
+    pub kept: Vec<Range<usize>>,
+    /// The line after the item and everything nested in it, blank lines at its end left out.
+    pub end: u32,
+}
+
+/// `note`, with the layout of each of its items, in the order of `Note::items`.
+pub(crate) fn read(path: &RelPath, text: &str, settings: &Settings) -> (Note, Vec<Layout>) {
     let (yaml, body) = frontmatter(text);
     let properties = yaml.map(properties).unwrap_or_default();
     let lines = Lines::new(text);
@@ -39,16 +58,18 @@ pub fn note(path: &RelPath, text: &str, settings: &Settings) -> Note {
         .filter(|a| !a.is_empty())
         .map(String::from)
         .collect();
-    Note {
+    let (items, layout) = items(path, &lines, walk.found, settings);
+    let note = Note {
         path: path.clone(),
         rev: Rev::of(text.as_bytes()),
         title: path.stem().to_string(),
-        items: items(path, &lines, walk.found, settings),
+        items,
         links: walk.links,
         properties,
         tags,
         aliases,
-    }
+    };
+    (note, layout)
 }
 
 /// Where each line starts, so that a byte offset gives its 0-based line. A line ends at `\n`;
@@ -172,6 +193,8 @@ struct Found {
     line: u32,
     /// Exclusive: where its first nested list starts, else where it ends.
     end_line: Option<u32>,
+    /// Exclusive: where it ends, with everything nested in it.
+    last: u32,
     words: Words,
     tags: Vec<String>,
     parent: Option<usize>,
@@ -247,6 +270,14 @@ impl<'t> Walk<'t> {
     }
 
     fn start(&mut self, tag: Tag, at: Range<usize>) {
+        // pulldown-cmark starts a list or a list item indented with a tab at the line break
+        // before it.
+        let at = match tag {
+            Tag::Item | Tag::List(_) if self.src[at.start..].starts_with('\n') => {
+                at.start + 1..at.end
+            }
+            _ => at,
+        };
         let frame = match tag {
             Tag::Heading { level, .. } => self.open(Some(level as u8), at.start),
             Tag::Item => self.open(None, at.start),
@@ -303,6 +334,7 @@ impl<'t> Walk<'t> {
                 let found = &mut self.found[i];
                 found.words.done = true;
                 found.end_line.get_or_insert(line);
+                found.last = line;
             }
             Some(Frame::FirstParagraph(i)) => self.found[i].words.done = true,
             Some(Frame::Link(_) | Frame::Inline) => self.word(at.end..at.end),
@@ -332,6 +364,7 @@ impl<'t> Walk<'t> {
             level,
             line: self.lines.of(at),
             end_line: None,
+            last: 0,
             words: Words::default(),
             tags: Vec::new(),
             parent,
@@ -540,9 +573,15 @@ fn percent_decoded(s: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| s.to_string())
 }
 
-/// Each found item read, keyed, and given its id and rev.
-fn items(path: &RelPath, lines: &Lines, found: Vec<Found>, settings: &Settings) -> Vec<Item> {
+/// Each found item read, keyed, and given its id and rev, with where it is written.
+fn items(
+    path: &RelPath,
+    lines: &Lines,
+    found: Vec<Found>,
+    settings: &Settings,
+) -> (Vec<Item>, Vec<Layout>) {
     let mut items: Vec<Item> = Vec::with_capacity(found.len());
+    let mut layout: Vec<Layout> = Vec::with_capacity(found.len());
     let mut keys: Vec<String> = Vec::with_capacity(found.len());
     // A heading's path: the texts of the headings it is under, then its own.
     let mut paths: Vec<String> = Vec::with_capacity(found.len());
@@ -587,6 +626,25 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>, settings: &Settings) 
         while end_line > f.line + 1 && lines.blank(end_line - 1) {
             end_line -= 1;
         }
+        let mut last = f.last.max(end_line);
+        while last > end_line && lines.blank(last - 1) {
+            last -= 1;
+        }
+        let words = match (f.words.lines.first(), f.words.lines.last()) {
+            (Some(first), Some(end)) => first.start..end.end,
+            _ => {
+                let start = lines.starts[f.line as usize];
+                let end = start + lines.text(f.line..f.line + 1).len();
+                end..end
+            }
+        };
+        layout.push(Layout {
+            words,
+            written: parts.written,
+            after_checkbox: parts.after_checkbox,
+            kept: parts.kept,
+            end: last,
+        });
         let parent = f.parent.map(|p| items[p].id.clone());
         let section = f.section.map(|s| items[s].id.clone());
         items.push(Item {
@@ -611,7 +669,7 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>, settings: &Settings) 
         keys.push(key);
         paths.push(heading_path);
     }
-    items
+    (items, layout)
 }
 
 /// What an item's words hold: the checkbox, the block id and the fields taken out, the rest
@@ -622,35 +680,46 @@ struct Parts {
     block_id: Option<String>,
     fields: BTreeMap<String, String>,
     text: String,
+    written: String,
+    after_checkbox: usize,
+    /// The fields and the block id in `written`, in order.
+    kept: Vec<Range<usize>>,
 }
 
 impl Parts {
     fn of(src: &str, words: &Words, list_item: bool, filter: Option<&str>) -> Parts {
         let (written, mask) = words.written(src);
-        let mut cuts = Vec::new();
         let mut task = None;
         let mut from = 0;
         if list_item && let Some(checkbox) = CHECKBOX.captures(&mask) {
             from = checkbox[0].len();
-            cuts.push(0..from);
             if filter.is_none_or(|filter| written[from..].contains(filter)) {
                 task = checkbox[1].chars().next();
             }
         }
         let mut to = mask.len();
         let mut block_id = None;
+        let mut kept = Vec::new();
         if let Some(id) = BLOCK_ID.captures(&mask[from..]) {
             to = from + id.get(0).map_or(0, |m| m.start());
             block_id = Some(id[1].to_string());
-            cuts.push(to..mask.len());
+            kept.push(to..mask.len());
         }
-        let fields = fields(&written, &mask, from..to, &mut cuts);
+        let fields = fields(&written, &mask, from..to, &mut kept);
+        kept.sort_by_key(|k| k.start);
+        let mut cuts = kept.clone();
+        if from > 0 {
+            cuts.push(0..from);
+        }
         let text = without(&written, &mut cuts);
         Parts {
             task,
             block_id,
             fields,
             text: text.split_whitespace().collect::<Vec<_>>().join(" "),
+            written,
+            after_checkbox: from,
+            kept,
         }
     }
 }
@@ -1013,7 +1082,8 @@ mod tests {
             "# Day\n- [ ] Plan the trip\n  with the kids\n  - [ ] Book seats\n\n## Later\n- Note\n",
         );
         let mut ids = Vec::new();
-        for text in [lf.to_string(), lf.replace('\n', "\r\n")] {
+        let tabbed = lf.replace("  - [ ] Book", "\t- [ ] Book");
+        for text in [lf.to_string(), lf.replace('\n', "\r\n"), tabbed] {
             let note = read(&text);
             assert_eq!(note.tags, ["trip"]);
             let [day, plan, book, later, item] = &note.items[..] else {
