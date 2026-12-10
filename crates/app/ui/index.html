@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>tally</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <aside class="rail">
+      <a class="brand" href="#/agenda">
+        <svg class="mark" viewBox="44 60 168 136" aria-hidden="true">
+          <g class="strokes">
+            <line x1="80" y1="74" x2="80" y2="182" />
+            <line x1="110" y1="74" x2="110" y2="182" />
+            <line x1="140" y1="74" x2="140" y2="182" />
+            <line x1="170" y1="74" x2="170" y2="182" />
+          </g>
+          <line class="halo" x1="58" y1="168" x2="198" y2="90" />
+          <line class="slash" x1="58" y1="168" x2="198" y2="90" />
+        </svg>
+        tally
+      </a>
+      <nav>
+        <a href="#/agenda" data-view="agenda" title="Agenda (1)">Agenda <span class="count" id="count-agenda"></span></a>
+        <a href="#/notes" data-view="notes" title="Notes (2)">Notes <span class="count" id="count-notes"></span></a>
+        <a href="#/query" data-view="query" title="Query (3)">Query</a>
+      </nav>
+      <div class="rail-foot">
+        <p class="unwatched" id="unwatched" hidden>Not following changes</p>
+        <button class="workspace" id="switch" type="button" title="Open another folder">
+          <span class="ws-name" id="ws-name"></span>
+          <span class="ws-path" id="ws-path"></span>
+        </button>
+        <button class="keys" id="keys" type="button">Keys <kbd>?</kbd></button>
+      </div>
+    </aside>
+
+    <main id="main" tabindex="-1"></main>
+
+    <div class="opener" id="opener" hidden>
+      <form id="open-form" autocomplete="off">
+        <h1 class="opener-title">
+          <svg class="mark" viewBox="44 60 168 136" aria-hidden="true">
+            <g class="strokes">
+              <line x1="80" y1="74" x2="80" y2="182" />
+              <line x1="110" y1="74" x2="110" y2="182" />
+              <line x1="140" y1="74" x2="140" y2="182" />
+              <line x1="170" y1="74" x2="170" y2="182" />
+            </g>
+            <line class="halo" x1="58" y1="168" x2="198" y2="90" />
+            <line class="slash" x1="58" y1="168" x2="198" y2="90" />
+          </svg>
+          tally
+        </h1>
+        <p class="lede">Your Markdown notes as data. Name the folder you keep them in, the one Obsidian opens as a vault.</p>
+        <label for="open-path">Folder</label>
+        <div class="open-row">
+          <input id="open-path" name="path" type="text" spellcheck="false" placeholder="~/notes" required />
+          <button class="action primary" id="open-button" type="submit">Open</button>
+        </div>
+        <p class="problem" id="open-problem" role="alert"></p>
+        <p class="hint">Or drop the folder onto this window.</p>
+        <button class="quiet" id="open-cancel" type="button" hidden>Cancel</button>
+      </form>
+    </div>
+
+    <div class="drop" id="drop" hidden><p>Drop a folder to open it</p></div>
+
+    <dialog class="help" id="help">
+      <h2>Keys</h2>
+      <dl>
+        <dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Agenda, Notes, Query</dd>
+        <dt><kbd>/</kbd></dt><dd>Search</dd>
+        <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Move down and up</dd>
+        <dt><kbd>Space</kbd></dt><dd>Tick or untick the task</dd>
+        <dt><kbd>Enter</kbd></dt><dd>Open the note</dd>
+        <dt><kbd>o</kbd></dt><dd>Open the note in Obsidian</dd>
+        <dt><kbd>e</kbd></dt><dd>Open the note in your editor</dd>
+        <dt><kbd>z</kbd></dt><dd>Undo the last tick</dd>
+        <dt><kbd>Backspace</kbd></dt><dd>Back</dd>
+      </dl>
+      <form method="dialog"><button class="action">Close</button></form>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

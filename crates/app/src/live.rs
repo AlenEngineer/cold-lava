@@ -1,0 +1,124 @@
+//! The open workspace, and the thread that keeps it in step with its files.
+
+use serde::Serialize;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::sync::mpsc::Receiver;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread;
+use tally_engine::watch::{News, Watcher};
+use tally_engine::{Event, Settings, Workspace};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Sent to the UI with the `Event`s the watcher's news made.
+const CHANGED: &str = "workspace-changed";
+
+/// What the UI is told about the workspace it opened.
+#[derive(Serialize)]
+pub struct Opened {
+    pub root: String,
+    pub name: String,
+    pub settings: Settings,
+    /// Why changes other programs make won't show until the workspace is opened again.
+    pub unwatched: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Live(Mutex<Option<Open>>);
+
+/// A workspace and the watcher that feeds it, replaced together.
+struct Open {
+    ws: Workspace,
+    /// Watches while held.
+    _watcher: Option<Watcher>,
+    /// Which opening this is: the thread of an earlier one stops instead of feeding this one.
+    id: u64,
+}
+
+impl Live {
+    /// Opens the workspace at `root` in place of the one open now, and follows its files.
+    pub fn open(&self, app: &AppHandle, root: &Path) -> Result<Opened, String> {
+        let (ws, watching) = catch(|| {
+            // Watch first, so a file changed while the scan runs is read again after it.
+            let watching = Watcher::new(root);
+            Workspace::open(root).map(|ws| (ws, watching))
+        })?
+        .map_err(|e| format!("Couldn't read {}: {e}", root.display()))?;
+        let opened = Opened {
+            root: root.to_string_lossy().into_owned(),
+            name: folder_name(root),
+            settings: ws.settings().clone(),
+            unwatched: watching.as_ref().err().map(ToString::to_string),
+        };
+        let (watcher, news) = watching.ok().unzip();
+        let id = {
+            let mut open = self.lock();
+            let id = open.as_ref().map_or(0, |open| open.id + 1);
+            *open = Some(Open {
+                ws,
+                _watcher: watcher,
+                id,
+            });
+            id
+        };
+        if let Some(news) = news {
+            let app = app.clone();
+            thread::spawn(move || follow(&app, &news, id));
+        }
+        Ok(opened)
+    }
+
+    /// Runs `f` on the open workspace. The error is said to the person: no workspace is open,
+    /// or the engine failed.
+    pub fn with<T>(&self, f: impl FnOnce(&mut Workspace) -> T) -> Result<T, String> {
+        let mut open = self.lock();
+        let open = open.as_mut().ok_or("No workspace is open.")?;
+        catch(|| f(&mut open.ws))
+    }
+
+    /// Applies news to opening `id`; `None` once another workspace is open.
+    fn heard(&self, id: u64, news: Vec<News>) -> Option<Vec<Event>> {
+        let mut open = self.lock();
+        let open = open.as_mut().filter(|open| open.id == id)?;
+        let events = catch(|| news.into_iter().flat_map(|n| open.ws.heard(n)).collect());
+        Some(events.unwrap_or_default())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Open>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The folder's own name, which is also what Obsidian calls the vault.
+pub fn folder_name(root: &Path) -> String {
+    root.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Applies the watcher's news a burst at a time, and tells the UI what changed.
+fn follow(app: &AppHandle, news: &Receiver<News>, id: u64) {
+    let live = app.state::<Live>();
+    while let Ok(first) = news.recv() {
+        let burst = std::iter::once(first).chain(news.try_iter()).collect();
+        let Some(events) = live.heard(id, burst) else {
+            return;
+        };
+        if !events.is_empty() {
+            let _ = app.emit(CHANGED, events);
+        }
+    }
+}
+
+/// A panic in the engine as an answer. Tauri leaves a command that panics unanswered, and the
+/// UI would wait on it forever.
+fn catch<T>(f: impl FnOnce() -> T) -> Result<T, String> {
+    catch_unwind(AssertUnwindSafe(f)).map_err(|panic| {
+        let why = panic
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        format!("tally hit a bug: {why}")
+    })
+}
