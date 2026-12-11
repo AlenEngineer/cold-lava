@@ -1,6 +1,6 @@
 //! Finding items.
 
-use crate::model::{DateRange, Item, ItemKind, Note, Query, search_key};
+use crate::model::{DateRange, Day, Item, ItemKind, Note, Query, search_key};
 use crate::workspace::Workspace;
 
 /// Matching items, by note path then line.
@@ -16,7 +16,7 @@ pub fn run(ws: &Workspace, q: &Query) -> Vec<Item> {
 }
 
 /// Whether `item`, in `note`, holds every condition `q` sets. Tags compare without case and
-/// without a leading `#`; a path may end in `/`; a date is the `YYYY-MM-DD` a value starts with.
+/// without a leading `#`; a path may end in `/`; a date is the day a value starts with.
 pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
     let tagged = |tag: &str| {
         let tag = tag.trim_start_matches('#').to_lowercase();
@@ -39,11 +39,11 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
             "day" => item.day.as_deref(),
             field => item.fields.get(field).map(String::as_str),
         };
-        match value.and_then(date) {
+        match value.and_then(Day::starting) {
             None => range.missing,
             Some(day) => {
-                range.after.as_deref().is_none_or(|after| day >= after)
-                    && range.before.as_deref().is_none_or(|before| day <= before)
+                range.after.is_none_or(|after| day >= after)
+                    && range.before.is_none_or(|before| day <= before)
             }
         }
     };
@@ -59,24 +59,17 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
         && q.state.is_none_or(|state| item.state == Some(state))
         && q.blocked
             .is_none_or(|blocked| task && item.blocked == blocked)
-        && q.started.as_deref().is_none_or(|by| started(item, by))
+        && q.started.is_none_or(|by| started(item, by))
 }
 
-/// Whether `item` is a task that has started by `by` (YYYY-MM-DD): it has no start date (`🛫`),
-/// or one on or before `by`.
-pub fn started(item: &Item, by: &str) -> bool {
-    let start = item.fields.get("start").and_then(|start| date(start));
+/// Whether `item` is a task that has started by `by`: it has no start date (`🛫`), or one on or
+/// before `by`.
+pub fn started(item: &Item, by: Day) -> bool {
+    let start = item
+        .fields
+        .get("start")
+        .and_then(|start| Day::starting(start));
     item.kind == ItemKind::Task && start.is_none_or(|start| start <= by)
-}
-
-/// The `YYYY-MM-DD` that `s` starts with: what date conditions compare, as strings.
-pub fn date(s: &str) -> Option<&str> {
-    let day = s.get(..10)?;
-    let shaped = day.bytes().enumerate().all(|(i, b)| match i {
-        4 | 7 => b == b'-',
-        _ => b.is_ascii_digit(),
-    });
-    shaped.then_some(day)
 }
 
 #[cfg(test)]

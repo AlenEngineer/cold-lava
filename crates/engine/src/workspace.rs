@@ -2,7 +2,7 @@
 
 use crate::history::History;
 use crate::model::{
-    Event, Hit, Item, ItemId, ItemKind, Link, Note, RelPath, Settings, Summary, TagCount,
+    Day, Event, Hit, Item, ItemId, ItemKind, Link, Note, RelPath, Settings, Summary, TagCount,
     search_key,
 };
 use crate::resolve::Resolver;
@@ -121,8 +121,9 @@ impl Workspace {
         notes.collect()
     }
 
-    /// The workspace counted, with its tags, folders and task statuses.
-    pub fn summary(&self) -> Summary {
+    /// The workspace counted, with its tags, folders and task statuses, and its inbox note on
+    /// `today`.
+    pub fn summary(&self, today: Day) -> Summary {
         let items = self.notes.values().flat_map(|note| &note.items);
         let tasks: Vec<_> = items.filter(|i| i.kind == ItemKind::Task).collect();
         let mut tagged: BTreeMap<&str, usize> = BTreeMap::new();
@@ -150,7 +151,7 @@ impl Workspace {
             folders: folders.into_iter().map(String::from).collect(),
             statuses: self.settings.statuses.clone(),
             done_date: self.settings.done_date,
-            inbox: self.settings.inbox.path_on(&crate::edit::today()),
+            inbox: self.settings.inbox.path_on(today),
         }
     }
 
@@ -613,7 +614,12 @@ mod tests {
                 value: Some("base".into()),
             }],
         };
-        crate::edit::apply(&mut ws, &wait).unwrap();
+        crate::edit::apply(
+            &mut ws,
+            &wait,
+            crate::model::Day::parse("2026-12-10").unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             fs::read_to_string(ws.root().join("Walls.md")).unwrap(),
             "- [ ] Raise the walls ⛔ base\n- [x] Order bricks ⛔ base ✅ 2026-12-01\n"
@@ -649,7 +655,7 @@ mod tests {
                 ("Files/pic.png", ""),
             ],
         );
-        let summary = ws.summary();
+        let summary = ws.summary(Day::parse("2026-12-10").unwrap());
         let counts = (summary.notes, summary.tasks, summary.open_tasks);
         assert_eq!(counts, (3, 4, 2));
         let tags: Vec<(&str, usize)> = (summary.tags.iter())
