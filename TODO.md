@@ -21,10 +21,12 @@ approved on 2026-12-10 ("do step 1 then"); each later step waits for its own go.
 2. **The engine reads and writes a mine.** Obsidian parsing (Tasks emoji, plugin statuses,
    `.obsidian/` settings, Obsidian link rules) moves out of the core into the importer.
    `example-workspace` becomes the importer's test vault; `example-mine` replaces it
-   elsewhere, in the harness and CLAUDE.md's commands. The contract's names follow the mine: the `recurrence` field (and `repeat`)
+   elsewhere, in the harness and CLAUDE.md's commands. Everything that writes or teaches a
+   `.lode.toml` gains `format = 1`: `harness/fixtures.py`, `tools/scale/generate.py`, the README
+   and `lode --help`. The contract's names follow the mine: the `recurrence` field (and `repeat`)
    becomes `every`, holding the rule with spaces as `lode repeat` takes it; the status name
    `In Progress` and kind `in-progress` become `doing`; the `non-task` kind goes. `.lode.toml`
-   gains `format` and `date`. New behaviour: the engine opens only a mine and says what to run
+   gains `format` and `date`. New behaviour: the engine opens only a mine and says what to do
    otherwise, and `lode init` makes one; a task with an unreadable or repeated field is listed
    and refuses every change to its status or fields, except setting or removing that field,
    until fixed (today only some of these are refused, and an

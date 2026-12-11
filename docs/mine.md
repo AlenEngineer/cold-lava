@@ -15,12 +15,18 @@ and LESSONS.md is what the importer translates.
 - `.lode.toml` sits at the root and holds `format = 1`. Today's lode never writes that key, so a
   vault that has a `.lode.toml` from before the mine is still not a mine. The engine opens only a
   mine.
-- `lode init FOLDER` makes a mine: it writes `.lode.toml` with `format = 1`. The app asks before
-  it does. It refuses a folder with `.obsidian/` at its root or in a folder above it.
-- A folder with `.obsidian/` at its root and no mine's `.lode.toml` is a vault. lode never makes
-  it a mine in place, so no client writes into a vault.
-- When the engine won't open a folder, it says which it is and what to run: `lode import VAULT
-  MINE` for a vault, `lode init FOLDER` for anything else. The app offers the same two.
+- Two commands make a mine, and both write `format = 1`: `lode init FOLDER` and `lode import
+  VAULT MINE`. The app asks before either. Both refuse a folder that already has a `.lode.toml`
+  or has `.obsidian/` at its root or in a folder above it, so no client writes into a vault.
+- When the engine won't open a folder, it says why and what to do:
+
+  | The folder | lode says |
+  | --- | --- |
+  | `.obsidian/` at its root or above, or a `.lode.toml` without `format` | It is a vault or a workspace from before the mine: run `lode import`. |
+  | A `.lode.toml` lode can't parse, or a `format` other than `1` | Which line of `.lode.toml` to fix. |
+  | Anything else | Run `lode init`. |
+
+  The app offers the same.
 - A mine someone also opens in Obsidian gets an `.obsidian/` folder. It stays a mine, and lode
   skips that folder as it skips every name starting with `.`.
 - `.lode/` holds lode's own data, such as the history log. A person never edits it.
@@ -32,17 +38,18 @@ and LESSONS.md is what the importer translates.
 | --- | --- | --- |
 | `format` | `1`. Required. Any other value, or none, and the folder is not a mine. | none |
 | `inbox` | Where `lode add` writes: one note (`"Inbox.md"`) or a note a day (`"Journal/{date}.md"`). `.md` is added when missing. | `"Inbox.md"` |
-| `date` | How `{date}` in `inbox` is written: `YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DDDD`, `DDD`, `DD`, `D`, `dddd`, `ddd`, `d`, `E`, `WW`, `W`, `GGGG`, text in `[brackets]`, and anything that isn't an ASCII letter as itself. It may hold `/`. Any other ASCII letter makes `.lode.toml` unreadable. | `"YYYY-MM-DD"` |
+| `date` | How `{date}` in `inbox` is written: `YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DDDD`, `DDD`, `DD`, `D`, `dddd`, `ddd`, `d`, `E`, `WW`, `W`, `GGGG`, text in `[brackets]`, and anything that isn't an ASCII letter as itself. It may hold `/`. Any other ASCII letter makes `date` unreadable. | `"YYYY-MM-DD"` |
 
-No other file holds settings. When lode can't parse `.lode.toml` at all, it doesn't open the
-folder and says why. When it can't read `inbox` or `date`, it says why and refuses to add to the
-inbox until it can, as it does today, so a task never lands in a note the person didn't set.
+No other file holds settings. When `.lode.toml` isn't valid TOML, lode doesn't open the folder
+and says why. When it can't read `inbox` or `date` (a wrong type, a path it refuses, a token
+`date` doesn't have), it says why and refuses to add to the inbox until it can, as it does
+today, so a task never lands in a note the person didn't set.
 
 ## Notes are Markdown
 
 - Code blocks, inline code, math and HTML comments hold no links, tags or tasks.
-- A tag is `#` then letters (Unicode letters count), digits, `_`, `-` and `/`. It is not all digits (`#42`), and it does
-  not follow a word character (`a#b`) or a `\`, or sit inside a URL.
+- A tag is `#` then letters (Unicode letters count), digits, `_`, `-` and `/`. It is not all
+  digits (`#42`), and it does not follow a word character (`a#b`) or a `\`, or sit inside a URL.
 - Frontmatter is YAML between `---` lines at the top. Every key is a property. `tags` also adds
   tags.
 - `%%` is text. Obsidian's `%%comments%%` mean nothing in a mine.
@@ -126,8 +133,8 @@ A field lode can't trust stops edits to its task:
   refuses every change to the task's status or fields until the line is fixed. Without that
   refusal, a tick could drop an `every` rule nobody saw was unreadable.
 - Setting or removing a field with a problem is the fix, one field at a time. Setting writes the
-  value at the first word with that name and removes the others. Changing the task's text keeps its field
-  words. Deleting or moving the task works as usual.
+  value at the first word with that name and removes the others. Changing the task's text keeps
+  its field words. Deleting or moving the task works as usual.
 - A task's id leaves out every field word, readable or not, so fixing a field doesn't change the
   id. A word inside a link or inline code is not a field word and stays in the id.
 
@@ -147,7 +154,7 @@ Each of these is a vault feature. The importer translates it or reports it.
 
 | Vault | In a mine |
 | --- | --- |
-| `.lode.toml` from before the mine | Its `inbox` carries over. |
+| `.lode.toml` from before the mine | Its `inbox` carries over, and wins over the daily notes settings, as it does today. |
 | Daily notes settings | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`) is reported, and the importer writes `inbox = "Inbox.md"`, so the person sees where tasks go. |
 | The templates folder | Not copied, and reported. A template's empty task would show as an open task. |
 | Other `.obsidian/` settings (graph, plugins) | Not copied, and reported. |
@@ -155,7 +162,7 @@ Each of these is a vault feature. The importer translates it or reports it.
 | `🆔`, `⛔` and `🏁` (task ids, dependencies, on completion) | No field. Left as text and reported. |
 | The Tasks plugin's custom statuses | Each becomes the status of its type: todo `[ ]`, in progress `[/]`, done `[x]`, cancelled `[-]`. A line with a non-task status becomes a plain list item without its box, and is reported. |
 | The Tasks plugin's global filter | None. Every checkbox item is a task. |
-| Dataview fields, `[key:: value]` and `(key:: value)` | One whose name is a mine field becomes that field. The Tasks plugin's Dataview names `completion` and `repeat` become `done` and `every`. Its value is translated as the emoji's are: spaces after a comma go, and a repeat rule loses its leading `every` and takes `-` for spaces. A value still unreadable after that is copied as a field word with `-` for spaces and reported, and lode lists the task until it is fixed. Others stay as text and are reported. |
+| Dataview fields, `[key:: value]` and `(key:: value)` | One whose name is a mine field becomes that field. The Tasks plugin's Dataview names `completion` and `repeat` become `done` and `every`. Its value is translated as the emoji's are: spaces after a comma go, and a repeat rule loses its leading `every`, is lowercased and takes `-` for spaces. A value still unreadable after that is copied as a field word with `-` for spaces and reported, and lode lists the task until it is fixed. Others stay as text and are reported. |
 | Links by a shared name, a partial path (`[[Sub/Note]]`), a `/`-rooted path, or a Markdown link by name | Rewritten to the path of the note Obsidian resolved them to. |
 | `aliases` in frontmatter | A property. lode doesn't resolve a link by an alias, in a vault or a mine. |
 | `%%comments%%`, and plugin data kept in them (Kanban settings) | Copied as text, and reported. |
