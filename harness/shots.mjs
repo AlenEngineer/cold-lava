@@ -616,6 +616,7 @@ const SCENARIOS = {
 
   async whenRoundTrip(theme) {
     fixtures();
+    writeFileSync(`${EX}/Inbox/Loose thought.md`, `${file("Inbox/Loose thought.md")}\n- [ ] Round trip 🔁 every fortnight\n`);
     const page = await open(theme);
     await page.waitForSelector(".agenda .row");
     const lines = [
@@ -627,7 +628,6 @@ const SCENARIOS = {
       "🔁 every month on the 2nd Wednesday 📅 2026-12-09",
       "🔁 every weekday",
       "🔁 every 3 years",
-      "🔁 every fortnight",
     ];
     const back = await page.evaluate(async (lines) => {
       const { whenOf } = await import("./when.js");
@@ -640,6 +640,16 @@ const SCENARIOS = {
       return out;
     }, lines);
     assert.deepEqual(back, lines, "each line's fields as the engine reads them back, written again, are the fields");
+    const fortnight = await page.evaluate(async () => {
+      const { whenOf } = await import("./when.js");
+      const { query, whenWrites, problem } = await import("./api.js");
+      const [item] = await query({ text: "Round trip", fields: { recurrence: "every fortnight" } });
+      const kept = (await whenWrites(item.id, whenOf(item))).changes.length;
+      const anew = await whenWrites(null, whenOf(item)).then(() => "written", problem);
+      return { kept, anew };
+    });
+    assert.equal(fortnight.kept, 0, "a rule lode can't follow stays as written when nothing changes");
+    assert.match(fortnight.anew, /can't follow the recurrence "every fortnight"/, "and is refused on a new task, as saving it would be");
   },
 
   async rewrite(theme) {
@@ -1248,6 +1258,14 @@ const SCENARIOS = {
     await toast(page, "Put back");
     assert.equal(file(PLAN), before);
 
+    const gone = before.replace(/- \[ \] Call the assay office.*\n/, "");
+    writeFileSync(`${EX}/${PLAN}`, gone);
+    await keys(page, "Alt+ArrowDown");
+    await page.waitForSelector(".toast.warn");
+    assert.equal(await page.textContent(".toast.warn .t"), "Not moved: the task isn't in its note any more");
+    await page.waitForFunction(() => ![...document.querySelectorAll(".dayview .block")].some((b) => b.textContent.includes("Call the assay office")));
+    assert.equal(file(PLAN), gone, "a task deleted on disk is moved nowhere");
+    await shot(page, "day-move-gone", theme);
   },
 
   async dayUntimed(theme) {
@@ -1346,6 +1364,7 @@ const SCENARIOS = {
 
   async renderChips(theme) {
     fixtures();
+    writeFileSync(`${EX}/${PLAN}`, `${file(PLAN)}- [ ] Escaped [note:: a \\- b] end 📅 2026-12-16\n`);
     const before = file(PLAN);
     const page = await open(theme);
     await page.waitForSelector(".agenda .row");
@@ -1361,6 +1380,9 @@ const SCENARIOS = {
     assert.match(line("Log the weather"), /09:00, 21:00.*every day/);
     assert.match(line("Ring the rental place"), /donetoday|doneWed 9 Dec/);
     assert.match(line("Book the motel"), /dueMon 14 Dec.*startsSat 12 Dec/);
+    const ends = await page.evaluate(() => [...document.querySelectorAll("#note .page li.task > .own > .chips")].map((c) => c.previousSibling?.textContent ?? ""));
+    assert.ok(!ends.some((t) => /\s$/.test(t)), "no space is left before the chips, which a done task would strike through");
+    assert.match(line("Escaped"), /^Escaped \[note:: a - b\] enddueWed 16 Dec$/, "a field render can't mark stays as written, with no chip");
     assert.equal(file(PLAN), before, "the note's file keeps its fields");
     await shot(page, "render-chips", theme);
   },

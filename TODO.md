@@ -6,10 +6,39 @@ live in the engine so every client agrees.
 
 ## First: use what's built
 
-Rounds 3 and 4 are on `dev` and unused. Use them for a while, merge to `main`, then pick the
-next thing from what got in the way: a stale abstraction to reshape, a behaviour to fix, a
-feature to extend. New work grows out of what exists (see "Build on what's there" in
+Rounds 3 and 4 are on `main` and barely used. Use them for a while, then pick the next thing
+from what got in the way: a stale abstraction to reshape, a behaviour to fix, a feature to
+extend. New work grows out of what exists (see "Build on what's there" in
 CLAUDE.md).
+
+## The mine: lode as its own app
+
+Direction set by the operator on 2026-12-10 (see "Direction" in CLAUDE.md): lode becomes its own
+app, its home will be a mine, and a vault comes in through a one-way importer. The plan below is a
+proposal, not a go; the operator approves it and the format calls first.
+
+1. **The mine format.** A short spec plus a sample mine. Calls for the operator, with the
+   coordinator's recommendation:
+   - Task lines: keep `- [ ]` / `- [x]`; statuses are lode's own fixed set (todo, doing, done,
+     cancelled).
+   - Dates, repeats, priority: one plain-word syntax any editor reads (todo.txt style,
+     `due:2026-12-11`) instead of Tasks emoji. Prototype on real lines before settling.
+   - Links: `[[wikilinks]]`, resolved by path or a unique note name.
+   - Settings and inbox: the mine's `.lode.toml`, as today; the inbox is `Inbox.md` unless set.
+     No Obsidian settings files.
+2. **The engine reads and writes a mine.** Obsidian parsing (Tasks emoji, plugin statuses,
+   `.obsidian/` settings, Obsidian link rules) moves out of the core into the importer.
+   `example-workspace` becomes the importer's test vault; a new example mine replaces it
+   elsewhere.
+3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and
+   settings, reports what it couldn't translate, refuses a folder that isn't empty. Never
+   writes to the vault.
+4. **The app.** First run offers "open a mine" or "import a vault"; the person names the
+   folder (lode suggests the vault's name). The harness moves to the example mine.
+5. **Issues.** Close or rewrite what assumed lode lives in a vault (#507's settings parts,
+   #511, #513's git-style move); triage the pre-rebuild issues #456-#485 on their own.
+
+Cancelled for this on 2026-12-10: #492, #494, #502, #503, #504.
 
 ## The weekly review (the next client)
 
@@ -53,8 +82,6 @@ when the evidence is there.
   Git-tracked vaults can rebuild some of it from diffs; nothing else can.
 - **The link graph as engine data.** `Workspace::links` and `lode links` give every note's
   links in one call (from the scale test); the judgments should read the graph from there.
-- **Judgments out of the app.** The recency bands and the three-month quiet line live in
-  `crates/app/ui/activity.js`; they belong in the engine.
 - **One module per judgment,** reading the same facts, instead of growing `history.rs`.
 
 ## The rest of the menu
@@ -88,8 +115,9 @@ first-run preview and undo. After the review works: a wrong rule writes for the 
 - **History.** Edits made while lode was closed count as changes but log no tasks; the scan
   could log done tasks from their ✅ dates. A rename seen in two watcher bursts logs a remove
   and a create, and the next restart doesn't repair it.
-- **Tasks compatibility.** lode refuses to tick a task with an unknown status like `[?]`, which
-  Tasks ticks to `x`. Several fields written in one edit land in the order sent, not Tasks' order.
+- **Tasks compatibility (for the importer, once the mine lands).** lode refuses to tick a
+  task with an unknown status like `[?]`, which Tasks ticks to `x`. Several fields written in one
+  edit land in the order sent, not Tasks' order.
 - **Picker.** `[next::]` stays on the line when the times change.
 - **Scale (10k notes).** Open, queries, search, edits and the watcher meet their budgets. Still
   over: the History view's engine time (0.5 to 0.7 s; keep the replayed history and update it,

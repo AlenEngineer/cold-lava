@@ -1,7 +1,7 @@
 //! The open workspace, and the thread that keeps it in step with its files.
 
 use lode_engine::watch::{News, Watcher};
-use lode_engine::{Event, Settings, Workspace};
+use lode_engine::{Event, Settings, Workspace, edit};
 use serde::Serialize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -19,6 +19,8 @@ pub struct Opened {
     pub root: String,
     pub name: String,
     pub settings: Settings,
+    /// What lode refuses while a settings file is unread, and why: one sentence each.
+    pub refusing: Vec<String>,
     /// Why changes other programs make won't show until the workspace is opened again.
     pub unwatched: Option<String>,
     /// Why the next start won't open this workspace by itself.
@@ -53,6 +55,7 @@ impl Live {
             root: root.to_string_lossy().into_owned(),
             name: folder_name(root),
             settings: ws.settings().clone(),
+            refusing: ws.settings().unread.iter().map(edit::refusing).collect(),
             unwatched: watching.as_ref().err().map(ToString::to_string),
             unremembered: None,
         };

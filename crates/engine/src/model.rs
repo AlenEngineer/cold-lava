@@ -414,6 +414,73 @@ impl Settings {
     }
 }
 
+/// A day, written `YYYY-MM-DD`: four digits, two, two, and a day the calendar has. Every day lode
+/// is given (a query's, `LODE_TODAY`, a date field it writes) is read as one, or refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Day(chrono::NaiveDate);
+
+impl Day {
+    /// `s` as a day, or why it isn't one.
+    pub fn parse(s: &str) -> Result<Day, String> {
+        let shaped = s.len() == 10
+            && s.bytes().enumerate().all(|(i, b)| match i {
+                4 | 7 => b == b'-',
+                _ => b.is_ascii_digit(),
+            });
+        let day = shaped.then(|| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+        day.flatten()
+            .map(Day)
+            .ok_or_else(|| format!("{s:?} isn't a day, YYYY-MM-DD"))
+    }
+
+    /// The day a value starts with, as a field holding a day and a time (`2026-12-10T09:00`)
+    /// does; `None` when it doesn't start with one.
+    pub fn starting(s: &str) -> Option<Day> {
+        Day::parse(s.get(..10)?).ok()
+    }
+
+    /// Today where lode runs, or `LODE_TODAY` when it is set, so a script or a test sees one
+    /// day. An empty `LODE_TODAY` is unset, as a script that exports it empty means; one that
+    /// isn't a day is an error, not the clock.
+    pub fn today() -> Result<Day, String> {
+        match std::env::var("LODE_TODAY") {
+            Ok(set) if !set.is_empty() => {
+                Day::parse(&set).map_err(|why| format!("LODE_TODAY: {why}"))
+            }
+            Ok(_) | Err(std::env::VarError::NotPresent) => {
+                Ok(Day(chrono::Local::now().date_naive()))
+            }
+            Err(std::env::VarError::NotUnicode(_)) => {
+                Err("LODE_TODAY isn't a day, YYYY-MM-DD".into())
+            }
+        }
+    }
+
+    pub fn date(self) -> chrono::NaiveDate {
+        self.0
+    }
+}
+
+impl TryFrom<String> for Day {
+    type Error = String;
+    fn try_from(s: String) -> Result<Day, String> {
+        Day::parse(&s)
+    }
+}
+
+impl From<Day> for String {
+    fn from(day: Day) -> String {
+        day.to_string()
+    }
+}
+
+impl fmt::Display for Day {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0.format("%Y-%m-%d"))
+    }
+}
+
 /// Which items to return. Every condition set must hold; an empty query returns every item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -437,8 +504,8 @@ pub struct Query {
     pub state: Option<StatusKind>,
     /// Tasks that are blocked (`Item::blocked`), or that aren't.
     pub blocked: Option<bool>,
-    /// Tasks that have started by this date: no `start`, or `start` on or before it.
-    pub started: Option<String>,
+    /// Tasks that have started by this day: no `start`, or `start` on or before it.
+    pub started: Option<Day>,
     pub limit: Option<usize>,
 }
 
@@ -447,8 +514,8 @@ pub struct Query {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DateRange {
-    pub after: Option<String>,
-    pub before: Option<String>,
+    pub after: Option<Day>,
+    pub before: Option<Day>,
     pub missing: bool,
 }
 
@@ -615,15 +682,15 @@ pub enum Inbox {
 }
 
 impl Inbox {
-    /// The inbox note on `date` (`YYYY-MM-DD`). A daily pattern that doesn't make a workspace
-    /// path falls back to `Inbox.md`.
-    pub fn path_on(&self, date: &str) -> RelPath {
+    /// The inbox note on `day`. A daily pattern that doesn't make a workspace path falls back
+    /// to `Inbox.md`.
+    pub fn path_on(&self, day: Day) -> RelPath {
         match self {
             Inbox::Note { path } => path.clone(),
             Inbox::Daily { pattern, format } => {
                 let date = match format {
-                    None => Some(date.to_string()),
-                    Some(format) => formatted(date, format),
+                    None => Some(day.to_string()),
+                    Some(format) => formatted(day, format),
                 };
                 date.and_then(|date| RelPath::new(pattern.replace("{date}", &date)).ok())
                     .unwrap_or_else(|| RelPath("Inbox.md".into()))
@@ -632,12 +699,11 @@ impl Inbox {
     }
 }
 
-/// `date` (`YYYY-MM-DD`) written as the strftime `format` says, or `None` when either is wrong.
-fn formatted(date: &str, format: &str) -> Option<String> {
+/// `day` written as the strftime `format` says, or `None` when the format is wrong.
+fn formatted(day: Day, format: &str) -> Option<String> {
     use std::fmt::Write;
-    let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
     let mut out = String::new();
-    write!(out, "{}", day.format(format)).ok()?;
+    write!(out, "{}", day.date().format(format)).ok()?;
     Some(out)
 }
 
@@ -654,7 +720,9 @@ impl Default for Inbox {
 /// to a note or file in the workspace is `<a data-path="<RelPath>">` (`data-subpath` when it
 /// has one; class `unresolved` and no `data-path` when it leads nowhere), an outside link is
 /// `<a href>` with class `external`, and an embedded image is `<img data-path>` for the client
-/// to load. Raw HTML in the note is cleaned to a safe subset. Frontmatter isn't rendered.
+/// to load. A tag is `<a class="tag" data-tag="<name>">`, and each of a task's fields, where
+/// `parse` reads it, is `<span class="task-field" data-field="<name>">` holding the field as
+/// written. Raw HTML in the note is cleaned to a safe subset. Frontmatter isn't rendered.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rendered {
     pub path: RelPath,
@@ -891,7 +959,8 @@ pub struct Activity {
     pub notes: Vec<NoteActivity>,
     /// The workspace has git history, so `lode history --backfill` can read its past.
     pub git: bool,
-    /// What lode couldn't read of the logs or write to its own, so the counts may be short.
+    /// What lode couldn't read of the logs or write to its own, so the counts may be short. A
+    /// log it couldn't read at all leaves `days` and `notes` empty.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub problems: Vec<String>,
 }

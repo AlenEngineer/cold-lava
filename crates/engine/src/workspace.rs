@@ -2,7 +2,7 @@
 
 use crate::history::History;
 use crate::model::{
-    Event, Hit, Item, ItemId, ItemKind, Link, Note, RelPath, Settings, Summary, TagCount,
+    Day, Event, Hit, Item, ItemId, ItemKind, Link, Note, RelPath, Settings, Summary, TagCount,
     search_key,
 };
 use crate::resolve::Resolver;
@@ -121,8 +121,9 @@ impl Workspace {
         notes.collect()
     }
 
-    /// The workspace counted, with its tags, folders and task statuses.
-    pub fn summary(&self) -> Summary {
+    /// The workspace counted, with its tags, folders and task statuses, and its inbox note on
+    /// `today`.
+    pub fn summary(&self, today: Day) -> Summary {
         let items = self.notes.values().flat_map(|note| &note.items);
         let tasks: Vec<_> = items.filter(|i| i.kind == ItemKind::Task).collect();
         let mut tagged: BTreeMap<&str, usize> = BTreeMap::new();
@@ -150,7 +151,7 @@ impl Workspace {
             folders: folders.into_iter().map(String::from).collect(),
             statuses: self.settings.statuses.clone(),
             done_date: self.settings.done_date,
-            inbox: self.settings.inbox.path_on(&crate::edit::today()),
+            inbox: self.settings.inbox.path_on(today),
         }
     }
 
@@ -234,8 +235,11 @@ impl Workspace {
     /// together. A path is read again with everything under it, since a folder moves in or out
     /// whole, and a note whose links lead elsewhere afterwards, or whose tasks are blocked or
     /// unblocked, is `NoteChanged`. A rescan that fails (the root is gone) changes nothing and
-    /// says nothing.
+    /// says nothing. A history stopped on a log lode couldn't read starts again first, if it can.
     pub fn heard(&mut self, news: impl IntoIterator<Item = News>) -> Vec<Event> {
+        if let Some(History::Stopped { .. }) = self.history {
+            crate::history::start(self);
+        }
         let mut paths = BTreeSet::new();
         for news in news {
             let path = match news {
@@ -285,13 +289,15 @@ impl Workspace {
     /// The note at `path` as it is before it is read again, for the history; `None` when the
     /// workspace doesn't record.
     fn before(&self, path: &RelPath) -> Option<(RelPath, Option<Note>)> {
-        self.history.as_ref()?;
+        let Some(History::Recording(_)) = self.history else {
+            return None;
+        };
         Some((path.clone(), self.notes.get(path).cloned()))
     }
 
     fn noted(&mut self, before: Vec<(RelPath, Option<Note>)>) {
-        if let Some(history) = &mut self.history {
-            history.noted(&self.root, &self.notes, before);
+        if let Some(History::Recording(log)) = &mut self.history {
+            log.noted(&self.root, &self.notes, &self.settings, before);
         }
     }
 
@@ -415,6 +421,20 @@ fn found(root: &Path, path: &RelPath) -> Found {
     match fs::read(&abs).map(String::from_utf8) {
         Ok(Ok(text)) => Found::Note(text),
         _ => Found::File,
+    }
+}
+
+/// The note at `path` read as if it were at `read_as`, so its items' ids are the ones they would
+/// have there; `None` when there is no note at `path`.
+pub(crate) fn note_as(
+    root: &Path,
+    path: &RelPath,
+    read_as: &RelPath,
+    settings: &Settings,
+) -> Option<Note> {
+    match found(root, path) {
+        Found::Note(text) => Some(parse::note(read_as, &text, settings)),
+        Found::Nothing | Found::File => None,
     }
 }
 
@@ -613,7 +633,16 @@ mod tests {
                 value: Some("base".into()),
             }],
         };
-        crate::edit::apply(&mut ws, &wait).unwrap();
+        let waiting = crate::edit::apply(
+            &mut ws,
+            &wait,
+            crate::model::Day::parse("2026-12-10").unwrap(),
+        )
+        .unwrap();
+        assert!(
+            waiting.item.blocked,
+            "the edit says the task it made wait is blocked"
+        );
         assert_eq!(
             fs::read_to_string(ws.root().join("Walls.md")).unwrap(),
             "- [ ] Raise the walls ⛔ base\n- [x] Order bricks ⛔ base ✅ 2026-12-01\n"
@@ -649,7 +678,7 @@ mod tests {
                 ("Files/pic.png", ""),
             ],
         );
-        let summary = ws.summary();
+        let summary = ws.summary(Day::parse("2026-12-10").unwrap());
         let counts = (summary.notes, summary.tasks, summary.open_tasks);
         assert_eq!(counts, (3, 4, 2));
         let tags: Vec<(&str, usize)> = (summary.tags.iter())

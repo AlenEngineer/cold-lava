@@ -3,14 +3,14 @@
 
 use crate::fields;
 use crate::model::{
-    self, At, Change, CreateRequest, EditError, EditRequest, EditResult, FileBefore, Item, ItemId,
-    ItemKind, Note, Place, RelPath, Rev, Settings, SettingsPart, Status, StatusKind, Undo,
+    self, At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, FileBefore, Item,
+    ItemId, ItemKind, Note, Place, RelPath, Rev, Settings, SettingsPart, Status, StatusKind, Undo,
+    Unread,
 };
 use crate::parse::{self, Layout};
 use crate::recur::{Occurrence, Recurrence};
 use crate::workspace::Workspace;
 use crate::write::{self, WriteError};
-use chrono::NaiveDate;
 use regex::Regex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -18,7 +18,19 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::{fs, io};
 
-pub fn apply(ws: &mut Workspace, req: &EditRequest) -> Result<EditResult, EditError> {
+/// What is refused while lode can't read this settings file, and why, as a sentence without a
+/// subject: the refusal of an edit, and what a client says when it opens the workspace. Which
+/// edits go by which file is `apply`'s and `create`'s `settled` call, below.
+pub fn refusing(unread: &Unread) -> String {
+    let refused = match unread.part {
+        SettingsPart::Tasks => "edits and new tasks are refused",
+        SettingsPart::Inbox => "new tasks in the inbox are refused",
+    };
+    format!("{refused} until lode can read {}", unread.why)
+}
+
+/// `req` made on `today`: the day a tick writes as done and a next occurrence counts from.
+pub fn apply(ws: &mut Workspace, req: &EditRequest, today: Day) -> Result<EditResult, EditError> {
     let settings = settled(ws, &[SettingsPart::Tasks])?;
     let src = Source::read(ws.root(), &req.path, &settings)?;
     if src.file.is_none() {
@@ -38,7 +50,7 @@ pub fn apply(ws: &mut Workspace, req: &EditRequest) -> Result<EditResult, EditEr
         [Change::Move { to }] => moved(ws.root(), &src, i, to, &settings)?,
         changes => {
             let old = src.file.clone();
-            in_place(src, i, changes, &settings, &today())?.planned(old, None)
+            in_place(src, i, changes, &settings, today)?.planned(old, None)
         }
     };
     planned.commit(ws)
@@ -51,7 +63,7 @@ fn in_place(
     mut at: usize,
     changes: &[Change],
     settings: &Settings,
-    today: &str,
+    today: Day,
 ) -> Result<Changed, EditError> {
     if changes.is_empty() {
         return Err(refused("an edit makes at least one change"));
@@ -123,6 +135,7 @@ impl Changed {
         };
         Planned {
             item: note.after.items[at].clone(),
+            in_note: true,
             note_rev: note.after.rev.clone(),
             created: created.map(|c| note.after.items[c].clone()),
             notes: vec![note],
@@ -133,15 +146,18 @@ impl Changed {
 /// A new task, `- [ ] ` and its text, at its place: by default at the end of today's inbox note,
 /// which is made when missing. With `Settings::created_date` it is dated `➕` today, unless its
 /// text says when it was made.
-pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, EditError> {
+pub fn create(
+    ws: &mut Workspace,
+    req: &CreateRequest,
+    today: Day,
+) -> Result<EditResult, EditError> {
     let parts: &[SettingsPart] = match req.place {
         Some(_) => &[SettingsPart::Tasks],
         None => &[SettingsPart::Tasks, SettingsPart::Inbox],
     };
     let settings = settled(ws, parts)?;
-    let today = today();
     let place = req.place.clone().unwrap_or_else(|| Place {
-        path: settings.inbox.path_on(&today),
+        path: settings.inbox.path_on(today),
         at: At::End,
     });
     markdown(&place.path)?;
@@ -155,9 +171,12 @@ pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, Edi
             None => "those words don't make a task".to_string(),
         })
     })?;
+    for (name, value) in &task.fields {
+        check(name, value)?;
+    }
     if settings.created_date && !task.fields.contains_key("created") {
-        line = with_field(&line, "created", Some(&today))?;
-        task.fields.insert("created".into(), today.clone());
+        line = with_field(&line, "created", Some(&today.to_string()))?;
+        task.fields.insert("created".into(), today.to_string());
     }
     let dest = Source::read(ws.root(), &place.path, &settings)?;
     let slot = Slot::find(&dest, &place.at, None)?;
@@ -176,11 +195,12 @@ pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, Edi
             note_rev: note.after.rev.clone(),
             created: Some(item.clone()),
             item,
+            in_note: true,
             notes: vec![note],
         }
     } else {
         let made = Source::parse(&place.path, Some(note.new), &settings);
-        let changed = in_place(made, slot.index, &req.changes, &settings, &today)?;
+        let changed = in_place(made, slot.index, &req.changes, &settings, today)?;
         let at = changed.at;
         changed.planned(dest.file, Some(at))
     };
@@ -224,6 +244,8 @@ struct Planned {
     /// In the order to write them: a move's destination before its source.
     notes: Vec<Rewrite>,
     item: Item,
+    /// Whether `item` is in the note it wrote: a deleted one is not.
+    in_note: bool,
     note_rev: Rev,
     created: Option<Item>,
 }
@@ -254,10 +276,22 @@ impl Planned {
             });
         }
         files.reverse();
+        // The workspace's copy has what only the whole workspace decides, like `blocked`. It is
+        // read only from the note lode wrote, while that note still holds what lode wrote: a
+        // deleted item's id can pass to a twin, and another program can change the note between
+        // the write and the reload.
+        let note = ws
+            .note(&self.item.path)
+            .filter(|n| self.in_note && n.rev == self.note_rev);
+        let read = |item: Item| {
+            note.and_then(|n| n.items.iter().find(|i| i.id == item.id))
+                .cloned()
+                .unwrap_or(item)
+        };
         Ok(EditResult {
-            item: self.item,
+            item: read(self.item),
             note_rev: self.note_rev,
-            created: self.created,
+            created: self.created.map(read),
             undo: Undo { files },
         })
     }
@@ -462,6 +496,102 @@ impl Seen {
             block_id: item.block_id.clone(),
         }
     }
+
+    /// `the task "Pay rent"`, for a person.
+    fn named(&self) -> String {
+        format!("the {} {:?}", kind_word(self.kind), self.text)
+    }
+
+    /// How this reads unlike `want`, each difference as words for a person.
+    fn unlike(&self, want: &Seen) -> Vec<String> {
+        let Seen {
+            depth,
+            kind,
+            text,
+            level,
+            status,
+            done,
+            fields,
+            tags,
+            block_id,
+        } = self;
+        let Seen {
+            depth: want_depth,
+            kind: want_kind,
+            text: want_text,
+            level: want_level,
+            status: want_status,
+            done: want_done,
+            fields: want_fields,
+            tags: want_tags,
+            block_id: want_block_id,
+        } = want;
+        let mut said = Vec::new();
+        if kind != want_kind {
+            said.push(format!("it would be a {}", kind_word(*kind)));
+        }
+        if depth != want_depth {
+            said.push(format!("it would be nested {depth} deep, not {want_depth}"));
+        }
+        if text != want_text {
+            said.push(format!("its words would be {text:?}"));
+        }
+        if level != want_level {
+            said.push("its heading level would change".into());
+        }
+        if (status, done) != (want_status, want_done) {
+            let marked = |s: Option<char>| s.map_or("none".into(), |c| format!("[{c}]"));
+            said.push(format!(
+                "its status would be {}, not {}",
+                marked(*status),
+                marked(*want_status)
+            ));
+        }
+        let names = fields.keys().chain(want_fields.keys());
+        let names: std::collections::BTreeSet<&String> = names.collect();
+        for name in names {
+            match (fields.get(name), want_fields.get(name)) {
+                (Some(got), None) => said.push(format!("it would gain the field {name} {got}")),
+                (None, Some(_)) => said.push(format!("it would lose the field {name}")),
+                (Some(got), Some(meant)) if got != meant => {
+                    said.push(format!("its {name} would be {got}, not {meant}"))
+                }
+                _ => {}
+            }
+        }
+        if tags != want_tags {
+            let listed = |t: &[String]| match t {
+                [] => "none".to_string(),
+                t => t
+                    .iter()
+                    .map(|t| format!("#{t}"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            };
+            said.push(format!(
+                "its tags would be {}, not {}",
+                listed(tags),
+                listed(want_tags)
+            ));
+        }
+        if block_id != want_block_id {
+            let id = |b: &Option<String>| b.as_ref().map_or("none".into(), |b| format!("^{b}"));
+            said.push(format!(
+                "its block id would be {}, not {}",
+                id(block_id),
+                id(want_block_id)
+            ));
+        }
+        said
+    }
+}
+
+fn kind_word(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Task => "task",
+        ItemKind::Heading => "heading",
+        ItemKind::ListItem => "list item",
+    }
 }
 
 fn outline(note: &Note) -> Vec<Seen> {
@@ -501,15 +631,33 @@ impl Rewrite {
         let wrong = (0..got.len().max(want.len())).find(|&n| got.get(n) != want.get(n));
         if let Some(n) = wrong {
             let why = match (got.get(n), want.get(n)) {
-                (Some(got), Some(want)) => {
-                    format!("item {} would read {got:?}, not {want:?}", n + 1)
-                }
-                (Some(got), None) => format!("{:?} would be an item too", got.text),
-                (None, _) => format!("item {} would be lost", n + 1),
+                (Some(got), Some(want)) => format!(
+                    "{} would read differently: {}",
+                    want.named(),
+                    got.unlike(want).join("; ")
+                ),
+                (Some(got), None) => format!("{} would be read as an item too", got.named()),
+                (None, Some(want)) => format!("{} would be lost", want.named()),
+                (None, None) => unreachable!("`wrong` is a place where the two differ"),
             };
             return Err(EditError::ReadBack {
                 why: format!("{}: {why}", src.path),
             });
+        }
+        let held = |seen: &[Seen], id: &str| {
+            let ids = seen.iter().filter_map(|s| s.block_id.as_deref());
+            ids.filter(|b| *b == id).count()
+        };
+        let ids = got.iter().filter_map(|s| s.block_id.as_deref());
+        if let Some(twice) = ids
+            .clone()
+            .find(|id| held(&got, id) > held(&src.seen, id).max(1))
+        {
+            return Err(refused(format!(
+                "{} already has a block with the id ^{twice}, and a block id names one block in \
+                 a note",
+                src.path
+            )));
         }
         Ok(Rewrite {
             path: src.path.clone(),
@@ -595,7 +743,7 @@ fn recurrence(rule: &str) -> Result<Recurrence, EditError> {
         .map_err(|why| refused(format!("lode can't follow the recurrence {rule:?}: {why}")))
 }
 
-fn plan(item: &Item, mark: &Mark, settings: &Settings, today: &str) -> Result<Plan, EditError> {
+fn plan(item: &Item, mark: &Mark, settings: &Settings, today: Day) -> Result<Plan, EditError> {
     let symbol = match mark {
         Mark::Field(name, value) => {
             return Ok(Plan {
@@ -648,20 +796,17 @@ fn recurs(
     rule: &str,
     done: &Status,
     settings: &Settings,
-    today: &str,
+    today: Day,
 ) -> Result<(Fields, Option<Next>), EditError> {
     let rule = recurrence(rule)?;
-    let day = |what: &str, value: &str| {
-        NaiveDate::parse_from_str(value, "%Y-%m-%d")
-            .map_err(|_| refused(format!("{what}, {value:?}, isn't a day")))
-    };
     let until = item.fields.get(fields::UNTIL);
-    let until = until.map(|u| day("its until", u)).transpose()?;
+    let until = until.map(|u| Day::parse(u).map_err(|why| refused(format!("its until: {why}"))));
+    let until = until.transpose()?.map(Day::date);
     let times = &item.times;
     let slot = (item.slot.as_ref()).and_then(|s| times.iter().position(|t| t == s));
     let recurring = |why| refused(format!("the task recurs, but {why}"));
     let now = Occurrence::of(&item.fields, slot.unwrap_or(0)).map_err(recurring)?;
-    let next = now.next(&rule, times.len(), until, day("today", today)?);
+    let next = now.next(&rule, times.len(), until, today.date());
     let next = next.map_err(recurring)?;
     let several = times.len() > 1;
     let mut line = Vec::new();
@@ -704,7 +849,7 @@ fn restatus(
     i: usize,
     mark: &Mark,
     settings: &Settings,
-    today: &str,
+    today: Day,
 ) -> Result<Step, EditError> {
     let item = &src.note.items[i];
     let plan = plan(item, mark, settings, today)?;
@@ -841,6 +986,7 @@ fn delete(src: &Source, i: usize, settings: &Settings) -> Result<Planned, EditEr
     let note = Rewrite::new(src, vec![out], &want, settings)?;
     Ok(Planned {
         item: item.clone(),
+        in_note: false,
         note_rev: note.after.rev.clone(),
         created: None,
         notes: vec![note],
@@ -870,6 +1016,7 @@ fn moved(
     if same && src.holds(i, &slot) {
         return Ok(Planned {
             item: src.note.items[i].clone(),
+            in_note: true,
             note_rev: src.note.rev.clone(),
             created: None,
             notes: Vec::new(),
@@ -898,6 +1045,7 @@ fn moved(
         let note = Rewrite::new(src, vec![(taken, String::new()), put], &want, settings)?;
         return Ok(Planned {
             item: note.after.items[at].clone(),
+            in_note: true,
             note_rev: note.after.rev.clone(),
             created: None,
             notes: vec![note],
@@ -911,6 +1059,7 @@ fn moved(
     let here = Rewrite::new(src, vec![(taken, String::new())], &here, settings)?;
     Ok(Planned {
         item: there.after.items[slot.index].clone(),
+        in_note: true,
         note_rev: there.after.rev.clone(),
         created: None,
         notes: vec![there, here],
@@ -1140,10 +1289,7 @@ fn first_line(text: &str) -> &str {
 fn with_field(text: &str, name: &str, value: Option<&str>) -> Result<String, EditError> {
     let form = Form::of(name);
     if let Some(v) = value {
-        form.check(name, v)?;
-        if RECURRING.contains(&name) {
-            recurrence(v)?;
-        }
+        check(name, v)?;
     }
     let (range, with) = match (form.find(text, name).as_slice(), value) {
         ([], None) => return Ok(text.to_string()),
@@ -1169,6 +1315,15 @@ fn with_field(text: &str, name: &str, value: Option<&str>) -> Result<String, Edi
     let mut out = text.to_string();
     out.replace_range(range, &with);
     Ok(out)
+}
+
+/// Whether an edit writes `value` in field `name`, or why it refuses to.
+pub(crate) fn check(name: &str, value: &str) -> Result<(), EditError> {
+    Form::of(name).check(name, value)?;
+    if RECURRING.contains(&name) {
+        recurrence(value)?;
+    }
+    Ok(())
 }
 
 /// How a field is written.
@@ -1212,7 +1367,9 @@ impl Form {
     fn check(self, name: &str, value: &str) -> Result<(), EditError> {
         let why = match self {
             _ if value.contains(['\n', '\r']) => format!("{name} can't hold a line break"),
-            Form::Date(_) if !DATE.is_match(value) => format!("{name} is a date, YYYY-MM-DD"),
+            Form::Date(_) if Day::parse(value).is_err() => {
+                format!("{name} is a day, YYYY-MM-DD, and {value:?} isn't one")
+            }
             Form::Priority if priority(value).is_none() => {
                 "priority is highest, high, medium, low or lowest".into()
             }
@@ -1235,8 +1392,8 @@ impl Form {
                     "{name:?} can't name a field, which holds no brackets, colons or line breaks"
                 )
             }
-            Form::Inline if name == fields::UNTIL && !DATE.is_match(value) => {
-                "until is a date, YYYY-MM-DD".into()
+            Form::Inline if name == fields::UNTIL && Day::parse(value).is_err() => {
+                format!("until is a day, YYYY-MM-DD, and {value:?} isn't one")
             }
             Form::Inline
                 if [fields::TIME, fields::NEXT].contains(&name)
@@ -1303,9 +1460,6 @@ impl Form {
         }
     }
 }
-
-static DATE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}$").expect("the date pattern"));
 
 fn priority(value: &str) -> Option<&'static str> {
     fields::PRIORITIES
@@ -1408,10 +1562,7 @@ fn settled(ws: &Workspace, parts: &[SettingsPart]) -> Result<Settings, EditError
     let settings = ws.settings();
     match settings.unread.iter().find(|u| parts.contains(&u.part)) {
         None => Ok(settings.clone()),
-        Some(unread) => Err(refused(format!(
-            "lode couldn't read a settings file, and won't write by the defaults in its place: {}",
-            unread.why
-        ))),
+        Some(unread) => Err(refused(refusing(unread))),
     }
 }
 
@@ -1425,19 +1576,13 @@ pub fn written(name: &str, value: &str) -> String {
     Form::of(name).written(name, value)
 }
 
-/// The local date, as the person ticking the task sees it.
-/// `LODE_TODAY` (YYYY-MM-DD) stands in for the clock, so a script or a test sees one day.
-pub fn today() -> String {
-    let set = std::env::var("LODE_TODAY").ok();
-    if let Some(day) = set.filter(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()) {
-        return day;
-    }
-    chrono::Local::now().format("%Y-%m-%d").to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn today() -> Day {
+        Day::parse("2026-12-10").unwrap()
+    }
 
     fn task(status: char, fields: &[(&str, &str)]) -> Item {
         let path = RelPath::new("n.md").unwrap();
@@ -1471,7 +1616,12 @@ mod tests {
 
     /// `lines` after `mark`, made on 2026-12-09.
     fn edited(lines: &str, item: &Item, mark: Mark) -> Result<String, EditError> {
-        let plan = plan(item, &mark, &Settings::default(), "2026-12-09")?;
+        let plan = plan(
+            item,
+            &mark,
+            &Settings::default(),
+            Day::parse("2026-12-09").unwrap(),
+        )?;
         changed_lines(lines, &plan)
     }
 
@@ -1596,8 +1746,18 @@ mod tests {
             matches!(unknown, Err(EditError::Refused { .. })),
             "{unknown:?}"
         );
-        let soon = edited("- [ ] a\n", &task(' ', &[]), set("due", Some("soon")));
-        assert!(matches!(soon, Err(EditError::Refused { .. })), "{soon:?}");
+        for (field, day) in [
+            ("due", "soon"),
+            ("due", "2026-02-30"),
+            ("scheduled", "2026-1-5"),
+            ("until", "2026-13-01"),
+        ] {
+            let not_a_day = edited("- [ ] a\n", &task(' ', &[]), set(field, Some(day)));
+            assert!(
+                matches!(not_a_day, Err(EditError::Refused { .. })),
+                "{field} {day}: {not_a_day:?}"
+            );
+        }
         let then = edited(
             "- [ ] a\n",
             &task(' ', &[]),
@@ -1663,7 +1823,7 @@ mod tests {
                 text: "Call Ana back".into(),
             },
         ];
-        let done = apply(&mut ws, &changes(&call, when)).unwrap();
+        let done = apply(&mut ws, &changes(&call, when), today()).unwrap();
         let written = "- [ ] Call Ana back [time:: 09:00] 🔁 every week 📅 2026-12-24 ^call\r\n- [ ] Other\r\n";
         assert_eq!(text(&ws, "n.md"), written);
         assert_eq!(done.item.text, "Call Ana back");
@@ -1672,18 +1832,34 @@ mod tests {
         assert_eq!(text(&ws, "n.md"), before);
 
         let soon = vec![field("due", Some("2026-12-24")), field("due", Some("soon"))];
-        let refused = apply(&mut ws, &changes(&call, soon));
+        let refused = apply(&mut ws, &changes(&call, soon), today());
         assert!(
             matches!(refused, Err(EditError::Refused { .. })),
             "{refused:?}"
         );
         let gone = vec![field("due", Some("2026-12-24")), Change::Delete];
-        let refused = apply(&mut ws, &changes(&call, gone));
+        let refused = apply(&mut ws, &changes(&call, gone), today());
         assert!(
             matches!(refused, Err(EditError::Refused { .. })),
             "{refused:?}"
         );
         assert_eq!(text(&ws, "n.md"), before, "nothing written");
+
+        let late = "- [ ] alpha 📅 2026-12-12 [p:: 1]  ^blk\n";
+        fs::write(ws.root().join("k.md"), late).unwrap();
+        ws.reload(&rel("k.md"));
+        let alpha = item(&ws, "k.md", "alpha 📅 2026-12-12");
+        let unread = apply(&mut ws, &change(&alpha, field("p", None)), today());
+        let Err(EditError::ReadBack { why }) = unread else {
+            panic!("{unread:?}")
+        };
+        assert_eq!(
+            why,
+            "k.md: the task \"alpha 📅 2026-12-12\" would read differently: its words would \
+             be \"alpha\"; it would gain the field due 2026-12-12",
+            "a read-back refusal says in words what would go wrong"
+        );
+        assert_eq!(text(&ws, "k.md"), late, "nothing written");
 
         let req = CreateRequest {
             place: Some(Place {
@@ -1693,7 +1869,7 @@ mod tests {
             text: "Book the dentist".into(),
             changes: vec![field("scheduled", Some("2026-12-14"))],
         };
-        let made = create(&mut ws, &req).unwrap();
+        let made = create(&mut ws, &req, today()).unwrap();
         assert_eq!(
             text(&ws, "n.md"),
             format!("{before}- [ ] Book the dentist ⏳ 2026-12-14\r\n")
@@ -1710,7 +1886,7 @@ mod tests {
         let rent = item(&ws, "n.md", "Pay rent");
         let tick = change(&rent, Change::Toggle);
 
-        let done = apply(&mut ws, &tick).unwrap();
+        let done = apply(&mut ws, &tick, today()).unwrap();
         let written = format!(
             "# Rent\n- [x] Pay rent 📅 2026-12-10 ✅ {} ^rent\r\n- [ ] Other\n",
             today()
@@ -1718,7 +1894,7 @@ mod tests {
         assert_eq!(text(&ws, "n.md"), written);
         assert_eq!((&done.item.id, done.item.status), (&rent.id, Some('x')));
 
-        let stale = apply(&mut ws, &tick);
+        let stale = apply(&mut ws, &tick, today());
         assert!(matches!(stale, Err(EditError::Changed { .. })), "{stale:?}");
         assert_eq!(text(&ws, "n.md"), written);
 
@@ -1727,7 +1903,7 @@ mod tests {
         let again = undo(&mut ws, &done.undo);
         assert!(matches!(again, Err(EditError::Changed { .. })), "{again:?}");
 
-        let done = apply(&mut ws, &tick).unwrap();
+        let done = apply(&mut ws, &tick, today()).unwrap();
         let theirs = format!("{written}- [ ] Added in vim\n");
         fs::write(ws.root().join("n.md"), &theirs).unwrap();
         let undone = undo(&mut ws, &done.undo);
@@ -1759,7 +1935,7 @@ mod tests {
                 item: rope.id.clone(),
             },
         };
-        let moved = apply(&mut ws, &change(&pack, Change::Move { to })).unwrap();
+        let moved = apply(&mut ws, &change(&pack, Change::Move { to }), today()).unwrap();
         assert_eq!(
             text(&ws, "Kit.md"),
             concat!(
@@ -1795,7 +1971,7 @@ mod tests {
             path: rel("Trip.md"),
             at: At::Before { item: truck.id },
         };
-        let stayed = apply(&mut ws, &change(&pack, Change::Move { to })).unwrap();
+        let stayed = apply(&mut ws, &change(&pack, Change::Move { to }), today()).unwrap();
         assert_eq!(text(&ws, "Trip.md"), trip, "already there: nothing written");
         assert!(stayed.undo.files.is_empty());
     }
@@ -1805,26 +1981,55 @@ mod tests {
         let before = "## Today\n\n- [ ] Call Ana\n  - [ ] Find her number\n\n## Later\n";
         let mut ws = workspace("edit-delete", &[("n.md", before)]);
         let call = item(&ws, "n.md", "Call Ana");
-        let gone = apply(&mut ws, &change(&call, Change::Delete)).unwrap();
+        let gone = apply(&mut ws, &change(&call, Change::Delete), today()).unwrap();
         assert_eq!(text(&ws, "n.md"), "## Today\n\n## Later\n");
         assert_eq!(gone.item, call, "the task as it was");
 
         undo(&mut ws, &gone.undo).unwrap();
         assert_eq!(text(&ws, "n.md"), before);
+
+        let twins = "- [ ] a 📅 2026-12-01\n- [ ] a 📅 2026-12-02\n";
+        let mut ws = workspace("edit-delete-twin", &[("n.md", twins)]);
+        let first = ws.note(&rel("n.md")).unwrap().items[0].clone();
+        let gone = apply(&mut ws, &change(&first, Change::Delete), today()).unwrap();
+        assert_eq!(text(&ws, "n.md"), "- [ ] a 📅 2026-12-02\n");
+        assert_eq!(
+            gone.item, first,
+            "the deleted twin, not the one now at its id"
+        );
     }
 
     #[test]
     fn a_new_task_lands_in_the_inbox_note_made_for_it() {
         let lode = "inbox = \"Inbox {date}\"\n";
         let mut ws = workspace("edit-create", &[(".lode.toml", lode), ("a.md", "")]);
+        for unread in [
+            "Call Ana 📅 2026-02-30",
+            "Call Ana 🔁 every fortnight",
+            "Call Ana 🔁 every 0 weeks",
+        ] {
+            let req = CreateRequest {
+                place: None,
+                text: unread.into(),
+                changes: Vec::new(),
+            };
+            let refused = create(&mut ws, &req, today());
+            assert!(
+                matches!(refused, Err(EditError::Refused { .. })),
+                "a field lode can't follow: {refused:?}"
+            );
+        }
         let req = CreateRequest {
             place: None,
-            text: " Call Ana 📅 2026-12-24 ".into(),
+            text: " Call Ana 🔁 every week 📅 2026-12-24 ".into(),
             changes: Vec::new(),
         };
-        let made = create(&mut ws, &req).unwrap();
+        let made = create(&mut ws, &req, today()).unwrap();
         let inbox = format!("Inbox {}.md", today());
-        assert_eq!(text(&ws, &inbox), "- [ ] Call Ana 📅 2026-12-24\n");
+        assert_eq!(
+            text(&ws, &inbox),
+            "- [ ] Call Ana 🔁 every week 📅 2026-12-24\n"
+        );
         assert_eq!(made.created.as_ref(), Some(&made.item));
         assert_eq!(
             (made.item.path.as_str(), made.item.text.as_str()),
@@ -1849,7 +2054,7 @@ mod tests {
                 text: text.into(),
                 changes: Vec::new(),
             };
-            create(&mut ws, &req).unwrap();
+            create(&mut ws, &req, today()).unwrap();
         }
         assert_eq!(
             text(&ws, &inbox),
@@ -1859,6 +2064,16 @@ mod tests {
             ),
             "dated the day it was made, as the Tasks plugin is set to, unless its words date it"
         );
+        let req = CreateRequest {
+            place: None,
+            text: "Call Bo again ^bo".into(),
+            changes: Vec::new(),
+        };
+        let twice = create(&mut ws, &req, today());
+        assert!(
+            matches!(&twice, Err(EditError::Refused { why }) if why.contains("^bo")),
+            "a block id the note has is refused: {twice:?}"
+        );
     }
 
     #[test]
@@ -1866,7 +2081,7 @@ mod tests {
         let water = "- [ ] Water the fern 🔁 every week ⏳ 2026-12-08 📅 2026-12-10 ^fern\n";
         let mut ws = workspace("edit-recur", &[("n.md", water)]);
         let fern = item(&ws, "n.md", "Water the fern");
-        let done = apply(&mut ws, &change(&fern, Change::Toggle)).unwrap();
+        let done = apply(&mut ws, &change(&fern, Change::Toggle), today()).unwrap();
         assert_eq!(
             text(&ws, "n.md"),
             format!(
@@ -1888,7 +2103,7 @@ mod tests {
         let mut ws = workspace("edit-recur-made", &[("n.md", water)]);
         let tick = |ws: &mut Workspace| {
             let fern = item(ws, "n.md", "Water the fern");
-            let done = apply(ws, &change(&fern, Change::Toggle)).unwrap();
+            let done = apply(ws, &change(&fern, Change::Toggle), today()).unwrap();
             let next = text(ws, "n.md").lines().next().unwrap().to_string();
             undo(ws, &done.undo).unwrap();
             next
@@ -1918,7 +2133,7 @@ mod tests {
         let mut ws = workspace("edit-twice", &[("n.md", pills.as_str())]);
         let tick = |ws: &mut Workspace| {
             let open = item(ws, "n.md", "Take the pills");
-            apply(ws, &change(&open, Change::Toggle)).unwrap()
+            apply(ws, &change(&open, Change::Toggle), today()).unwrap()
         };
         let at = |r: &EditResult| r.created.as_ref().and_then(|c| c.slot.clone());
         let done = |time: &str| {
