@@ -39,27 +39,26 @@ pub(crate) fn read(root: &Path) -> Result<Option<Lode>, String> {
 /// too, with what went wrong in `Settings::unread` so a client can say so.
 pub(crate) fn load(lode: &Result<Option<Lode>, String>) -> Settings {
     let mut unread = Vec::new();
+    let lode = match lode {
+        Ok(lode) => lode.as_ref(),
+        Err(why) => {
+            unread.push(why.clone());
+            None
+        }
+    };
     let inbox = inbox(lode, &mut unread).unwrap_or_default();
     Settings { inbox, unread }
 }
 
 /// `.lode.toml`'s `inbox`: `inbox = "Inbox.md"` is one note, `inbox = "Journal/{date}.md"` one a
 /// day, and `.md` is added to a path without it. `None` when there is no file or it sets none, or
-/// when lode can't read it, which then goes in `unread`.
-fn inbox(lode: &Result<Option<Lode>, String>, unread: &mut Vec<String>) -> Option<Inbox> {
-    let path = match lode {
-        Ok(lode) => match &lode.as_ref()?.inbox {
-            None => return None,
-            Some(toml::Value::String(path)) => path.clone(),
-            Some(_) => {
-                unread.push(
-                    ".lode.toml: inbox is a path in quotes, like inbox = \"Inbox.md\"".into(),
-                );
-                return None;
-            }
-        },
-        Err(e) => {
-            unread.push(e.clone());
+/// when lode can't follow it, which then goes in `unread`.
+fn inbox(lode: Option<&Lode>, unread: &mut Vec<String>) -> Option<Inbox> {
+    let path = match &lode?.inbox {
+        None => return None,
+        Some(toml::Value::String(path)) => path.clone(),
+        Some(_) => {
+            unread.push(".lode.toml: inbox is a path in quotes, like inbox = \"Inbox.md\"".into());
             return None;
         }
     };
