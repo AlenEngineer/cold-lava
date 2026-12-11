@@ -135,6 +135,7 @@ impl Changed {
         };
         Planned {
             item: note.after.items[at].clone(),
+            in_note: true,
             note_rev: note.after.rev.clone(),
             created: created.map(|c| note.after.items[c].clone()),
             notes: vec![note],
@@ -194,6 +195,7 @@ pub fn create(
             note_rev: note.after.rev.clone(),
             created: Some(item.clone()),
             item,
+            in_note: true,
             notes: vec![note],
         }
     } else {
@@ -242,6 +244,8 @@ struct Planned {
     /// In the order to write them: a move's destination before its source.
     notes: Vec<Rewrite>,
     item: Item,
+    /// Whether `item` is in the note it wrote: a deleted one is not.
+    in_note: bool,
     note_rev: Rev,
     created: Option<Item>,
 }
@@ -272,9 +276,18 @@ impl Planned {
             });
         }
         files.reverse();
-        // The workspace's copy has what only the whole workspace decides, like `blocked`. It has
-        // none when another program changed the note between the write and the reload.
-        let read = |item: Item| ws.item(&item.id).cloned().unwrap_or(item);
+        // The workspace's copy has what only the whole workspace decides, like `blocked`. It is
+        // read only from the note lode wrote, while that note still holds what lode wrote: a
+        // deleted item's id can pass to a twin, and another program can change the note between
+        // the write and the reload.
+        let note = ws
+            .note(&self.item.path)
+            .filter(|n| self.in_note && n.rev == self.note_rev);
+        let read = |item: Item| {
+            note.and_then(|n| n.items.iter().find(|i| i.id == item.id))
+                .cloned()
+                .unwrap_or(item)
+        };
         Ok(EditResult {
             item: read(self.item),
             note_rev: self.note_rev,
@@ -954,6 +967,7 @@ fn delete(src: &Source, i: usize, settings: &Settings) -> Result<Planned, EditEr
     let note = Rewrite::new(src, vec![out], &want, settings)?;
     Ok(Planned {
         item: item.clone(),
+        in_note: false,
         note_rev: note.after.rev.clone(),
         created: None,
         notes: vec![note],
@@ -983,6 +997,7 @@ fn moved(
     if same && src.holds(i, &slot) {
         return Ok(Planned {
             item: src.note.items[i].clone(),
+            in_note: true,
             note_rev: src.note.rev.clone(),
             created: None,
             notes: Vec::new(),
@@ -1011,6 +1026,7 @@ fn moved(
         let note = Rewrite::new(src, vec![(taken, String::new()), put], &want, settings)?;
         return Ok(Planned {
             item: note.after.items[at].clone(),
+            in_note: true,
             note_rev: note.after.rev.clone(),
             created: None,
             notes: vec![note],
@@ -1024,6 +1040,7 @@ fn moved(
     let here = Rewrite::new(src, vec![(taken, String::new())], &here, settings)?;
     Ok(Planned {
         item: there.after.items[slot.index].clone(),
+        in_note: true,
         note_rev: there.after.rev.clone(),
         created: None,
         notes: vec![there, here],
@@ -1951,6 +1968,16 @@ mod tests {
 
         undo(&mut ws, &gone.undo).unwrap();
         assert_eq!(text(&ws, "n.md"), before);
+
+        let twins = "- [ ] a 📅 2026-12-01\n- [ ] a 📅 2026-12-02\n";
+        let mut ws = workspace("edit-delete-twin", &[("n.md", twins)]);
+        let first = ws.note(&rel("n.md")).unwrap().items[0].clone();
+        let gone = apply(&mut ws, &change(&first, Change::Delete), today()).unwrap();
+        assert_eq!(text(&ws, "n.md"), "- [ ] a 📅 2026-12-02\n");
+        assert_eq!(
+            gone.item, first,
+            "the deleted twin, not the one now at its id"
+        );
     }
 
     #[test]
