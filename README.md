@@ -5,8 +5,10 @@ Your Markdown notes as data. lode reads a mine, the folder you keep your notes i
 the CLI and the desktop app can query them and make small, safe edits like ticking a task. Keep
 writing the notes in your editor. `lode init FOLDER` makes a folder a mine: it writes a
 `.lode.toml` that says `format = 1`. lode opens the mine a folder is in, found the way git finds
-a repository. It opens no Obsidian vault, a folder that holds `.obsidian/`, and writes nothing
-into one; `lode import` will bring a vault into a mine once it's built.
+a repository. It opens no Obsidian vault, a folder that holds `.obsidian/` without being a mine.
+A mine leaves out every subfolder that holds its own `.obsidian/` or `.lode.toml`, so lode reads
+and writes nothing in a vault inside a mine. `lode import` will bring a vault into a mine once
+it's built.
 
 ```bash
 lode query example-mine '{"kind":"task","done":false}'

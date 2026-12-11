@@ -9,12 +9,17 @@ use std::{fmt, fs, io};
 /// The file that makes a folder a mine when it says `format = 1`.
 pub const LODE_TOML: &str = ".lode.toml";
 
+/// Obsidian's settings folder, which makes the folder holding it a vault.
+pub(crate) const OBSIDIAN: &str = ".obsidian";
+
 /// Why lode opens nothing at a folder: docs/mine.md's table, a variant for each row that opens
 /// nothing, with the words every client shows. The row that opens a mine is `find`'s answer.
+/// The table goes by the nearest folder, at the folder or above it, that holds a `.lode.toml` or
+/// `.obsidian/`.
 #[derive(Debug)]
 pub enum Unopened {
-    /// The nearest `.lode.toml` isn't valid TOML, has a `format` other than 1, or can't be read:
-    /// `why` follows the file's name (or its line, when lode could read the file).
+    /// The nearest folder's `.lode.toml` isn't valid TOML, has a `format` other than 1, or can't be
+    /// read: `why` follows the file's name (or its line, when lode could read the file).
     Broken {
         file: PathBuf,
         line: Option<usize>,
@@ -23,16 +28,13 @@ pub enum Unopened {
     /// The folder is in the mine at `root`, or is its root: `Workspace::open` takes only a mine's
     /// root, and `lode init` makes no mine where one is.
     InMine { folder: PathBuf, root: PathBuf },
-    /// `.obsidian/` at the folder or above, and no `.lode.toml` that answers first: `folder` holds
-    /// `.obsidian/`, and `unformatted` holds the nearest `.lode.toml` when it has no `format`.
-    Vault {
-        folder: PathBuf,
-        unformatted: Option<PathBuf>,
-    },
-    /// The nearest `.lode.toml`, in `folder`, has no `format`, and no `.obsidian/` is at the folder
-    /// or above: a workspace from before the mine, or a mine that lost its `format` line.
+    /// The nearest folder, `folder`, holds `.obsidian/` and no mine's `.lode.toml`; `unformatted`
+    /// when it also holds a `.lode.toml` without `format`.
+    Vault { folder: PathBuf, unformatted: bool },
+    /// The nearest folder, `folder`, holds a `.lode.toml` without `format` and no `.obsidian/`: a
+    /// workspace from before the mine, or a mine that lost its `format` line.
     Unformatted { folder: PathBuf },
-    /// No `.lode.toml` and no `.obsidian/` at `folder` or above it.
+    /// No folder at `folder` or above it holds a `.lode.toml` or `.obsidian/`.
     Nothing { folder: PathBuf },
     /// lode can't look: the folder is gone or a file, or a check on the way up failed.
     Unreadable { at: PathBuf, why: io::Error },
@@ -43,7 +45,7 @@ impl fmt::Display for Unopened {
         let import = |f: &mut fmt::Formatter<'_>, folder: &Path, what: &str| {
             write!(
                 f,
-                "lode opens only a mine; once `lode import` is built, run it on {} to bring {what} \
+                "lode opens only a mine; once lode import is built, run it on {} to bring {what} \
                  into one.",
                 folder.display()
             )
@@ -89,7 +91,10 @@ impl fmt::Display for Unopened {
                     folder.display()
                 )?;
                 import(f, folder, "the vault")?;
-                unformatted.as_deref().map_or(Ok(()), |at| put_back(f, at))
+                if *unformatted {
+                    put_back(f, folder)?;
+                }
+                Ok(())
             }
             Unopened::Unformatted { folder } => {
                 write!(
@@ -102,8 +107,8 @@ impl fmt::Display for Unopened {
             }
             Unopened::Nothing { folder } => write!(
                 f,
-                "{} isn't in a mine: neither it nor a folder above it has a .lode.toml. Run \
-                 `lode init` on it to make it a mine.",
+                "{} isn't in a mine: neither it nor a folder above it has a .lode.toml. \
+                 Run lode init on it to make it a mine.",
                 folder.display()
             ),
             Unopened::Unreadable { at, why } => write!(f, "can't read {}: {why}", at.display()),
@@ -132,7 +137,8 @@ pub(crate) fn root(root: &Path) -> Result<(PathBuf, Lode), Unopened> {
 
 /// Makes `folder` a mine by writing its `.lode.toml`, which says `format = 1`: the mine's root.
 /// Refused, with that row's words, for a folder where the table finds anything, so no mine is
-/// made in a vault or in another mine.
+/// made in a vault or in another mine. The table looks only upward, so a vault or a mine inside
+/// `folder` doesn't stop it, and the new mine leaves that folder out.
 pub fn init(folder: &Path) -> Result<PathBuf, String> {
     let folder = real(folder).map_err(|e| e.to_string())?;
     match lookup(&folder) {
@@ -154,10 +160,11 @@ pub fn init(folder: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// Whether `dir` holds a `.lode.toml` of its own, which leaves it out of any mine around it. A
-/// folder lode can't look into reads as one without, and nothing in it can be read either.
-pub(crate) fn has_lode_toml(dir: &Path) -> bool {
-    fs::symlink_metadata(dir.join(LODE_TOML)).is_ok()
+/// Whether `dir` holds a `.lode.toml` or `.obsidian/`, which leaves it out of any mine around it,
+/// as the table's walk up from a folder in it stops there. A folder lode can't look into reads
+/// as one without either, and nothing in it can be read either.
+pub(crate) fn leaves_out(dir: &Path) -> bool {
+    fs::symlink_metadata(dir.join(LODE_TOML)).is_ok() || holds_obsidian(dir).unwrap_or(false)
 }
 
 /// `folder` as the folders it is really in, symlinks resolved, as git takes a folder.
@@ -177,51 +184,44 @@ fn real(folder: &Path) -> Result<PathBuf, Unopened> {
     }
 }
 
-/// docs/mine.md's table for `folder`: the first row that matches answers. Rows 1 and 2 go by the
-/// nearest `.lode.toml` alone; rows 3 and 4 by it and the nearest `.obsidian/`.
+/// docs/mine.md's table for `folder`: the nearest folder at `folder` or above it that holds a
+/// `.lode.toml` or `.obsidian/` answers, by what it holds, the first row that matches answering.
+/// A mine leaves out each subfolder that holds either (`leaves_out`), so a folder in one gets
+/// that subfolder's answer, never the mine's around it.
 fn lookup(folder: &Path) -> Result<(PathBuf, Lode), Unopened> {
-    let (mut unformatted, mut vault) = (None, None);
     for dir in folder.ancestors() {
-        if unformatted.is_none()
-            && let Some((text, lode)) = read(dir)?
-        {
-            match &lode.format {
-                None => unformatted = Some(dir.to_path_buf()),
-                Some(format) if *format.get_ref() != toml::Value::Integer(1) => {
-                    let span = format.span();
-                    // As written, on one line and without control characters, since it is shown.
-                    let written = text[span.clone()].lines().next().unwrap_or_default();
-                    let written: String = written.chars().filter(|c| !c.is_control()).collect();
-                    return Err(Unopened::Broken {
-                        file: dir.join(LODE_TOML),
-                        line: Some(line(text.as_bytes(), span.start)),
-                        why: format!("says format = {written}, and lode reads only format = 1"),
-                    });
-                }
-                Some(_) => return Ok((dir.to_path_buf(), lode)),
+        let unformatted = match read(dir)? {
+            Some(Format::One(lode)) => return Ok((dir.to_path_buf(), lode)),
+            Some(Format::Missing) => true,
+            None => false,
+        };
+        let folder = dir.to_path_buf();
+        match (holds_obsidian(dir)?, unformatted) {
+            (true, unformatted) => {
+                return Err(Unopened::Vault {
+                    folder,
+                    unformatted,
+                });
             }
-        }
-        if vault.is_none() && holds_obsidian(dir)? {
-            vault = Some(dir.to_path_buf());
-        }
-        if unformatted.is_some() && vault.is_some() {
-            break;
+            (false, true) => return Err(Unopened::Unformatted { folder }),
+            (false, false) => {}
         }
     }
-    Err(match (vault, unformatted) {
-        (Some(folder), unformatted) => Unopened::Vault {
-            folder,
-            unformatted,
-        },
-        (None, Some(folder)) => Unopened::Unformatted { folder },
-        (None, None) => Unopened::Nothing {
-            folder: folder.to_path_buf(),
-        },
+    Err(Unopened::Nothing {
+        folder: folder.to_path_buf(),
     })
 }
 
-/// `dir`'s `.lode.toml`, as text and as read; `None` when there is none.
-fn read(dir: &Path) -> Result<Option<(String, Lode)>, Unopened> {
+/// A `.lode.toml` lode can read, by its `format`: `1`, a mine's, or none, one from before the
+/// mine.
+enum Format {
+    One(Lode),
+    Missing,
+}
+
+/// What `dir`'s `.lode.toml` says; `None` when there is none. One lode can't read, or whose
+/// `format` isn't 1, is `Broken`.
+fn read(dir: &Path) -> Result<Option<Format>, Unopened> {
     let file = dir.join(LODE_TOML);
     let broken = |line, why: String| Unopened::Broken {
         file: file.clone(),
@@ -237,18 +237,30 @@ fn read(dir: &Path) -> Result<Option<(String, Lode)>, Unopened> {
         let at = e.utf8_error().valid_up_to();
         broken(Some(line(e.as_bytes(), at)), "isn't UTF-8 text".into())
     })?;
-    match toml::from_str::<Lode>(&text) {
-        Ok(lode) => Ok(Some((text, lode))),
-        Err(e) => Err(broken(
+    let lode = toml::from_str::<Lode>(&text).map_err(|e| {
+        broken(
             e.span().map(|span| line(text.as_bytes(), span.start)),
             format!("isn't valid TOML: {}", e.message()),
-        )),
+        )
+    })?;
+    let Some(format) = &lode.format else {
+        return Ok(Some(Format::Missing));
+    };
+    if *format.get_ref() == toml::Value::Integer(1) {
+        return Ok(Some(Format::One(lode)));
     }
+    let span = format.span();
+    // As written, on one line.
+    let written = text[span.clone()].lines().next().unwrap_or_default();
+    Err(broken(
+        Some(line(text.as_bytes(), span.start)),
+        format!("says format = {written}, and lode reads only format = 1"),
+    ))
 }
 
 /// Whether `dir` holds `.obsidian/`, Obsidian's settings folder, which makes it a vault.
 fn holds_obsidian(dir: &Path) -> Result<bool, Unopened> {
-    let at = dir.join(".obsidian");
+    let at = dir.join(OBSIDIAN);
     match fs::metadata(&at) {
         Ok(meta) => Ok(meta.is_dir()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -269,7 +281,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_folder_opens_the_mine_its_nearest_lode_toml_names_or_lode_says_what_to_do() {
+    fn the_nearest_folder_holding_lode_toml_or_obsidian_decides_what_a_folder_opens() {
         let top = crate::write::tests::folder("mine-lookup");
         let files = [
             ("broken/.lode.toml", "format = 1\ninbox = \"Inbox.md\n"),
@@ -281,10 +293,10 @@ mod tests {
             ("mine/Inner/.lode.toml", "format = 1\n"),
             ("mine/Inner/sub/", ""),
             ("mine/Vault/.obsidian/", ""),
+            ("mine/Old/.lode.toml", "inbox = \"Inbox.md\"\n"),
             ("vault/.obsidian/", ""),
+            ("vault/.lode.toml", "inbox = \"Inbox.md\"\n"),
             ("vault/sub/", ""),
-            ("vault/Old/.lode.toml", "inbox = \"Inbox.md\"\n"),
-            ("vault/Old/sub/", ""),
             ("old/.lode.toml", "inbox = \"Inbox.md\"\n"),
             ("plain/sub/", ""),
         ];
@@ -315,16 +327,20 @@ mod tests {
             ("mine", "mine mine", ""),
             ("mine/Deep/er", "mine mine", ""),
             ("mine/Inner/sub", "mine mine/Inner", ""),
-            ("mine/Vault", "mine mine", ""),
-            ("vault", "vault vault", "run it on"),
-            ("vault/sub", "vault vault", "is an Obsidian vault"),
+            ("mine/Vault", "vault mine/Vault", "is an Obsidian vault"),
             (
-                "vault/Old/sub",
-                "vault vault, vault/Old",
-                "Old was a mine, put back format = 1",
+                "mine/Old",
+                "unformatted mine/Old",
+                "is a lode workspace from before the mine",
+            ),
+            ("vault", "vault vault unformatted", "put back format = 1"),
+            (
+                "vault/sub",
+                "vault vault unformatted",
+                "is an Obsidian vault",
             ),
             ("old", "unformatted old", "put back format = 1"),
-            ("plain/sub", "nothing plain/sub", "`lode init`"),
+            ("plain/sub", "nothing plain/sub", "Run lode init on it"),
         ];
         for (from, found, said) in rows {
             let answer = find(&top.join(from));
@@ -337,8 +353,8 @@ mod tests {
                     folder,
                     unformatted,
                 }) => {
-                    let old = unformatted.as_deref().map(|old| format!(", {}", at(old)));
-                    format!("vault {}{}", at(folder), old.unwrap_or_default())
+                    let old = if *unformatted { " unformatted" } else { "" };
+                    format!("vault {}{old}", at(folder))
                 }
                 Err(Unopened::Unformatted { folder }) => format!("unformatted {}", at(folder)),
                 Err(Unopened::Nothing { folder }) => format!("nothing {}", at(folder)),

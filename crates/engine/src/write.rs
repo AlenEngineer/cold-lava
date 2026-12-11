@@ -25,8 +25,8 @@ pub enum WriteError {
     Kept(PathBuf),
     /// The path is a symlink, or leads through one.
     Link,
-    /// The path is in this folder, which holds its own `.lode.toml` and so is left out of the
-    /// mine: the scan doesn't read it, and no write goes into it.
+    /// The path is in this folder, which holds its own `.lode.toml` or `.obsidian/` and so is
+    /// left out of the mine: the scan doesn't read it, and no write goes into it.
     LeftOut(PathBuf),
     Io(std::io::Error),
 }
@@ -39,7 +39,7 @@ impl std::fmt::Display for WriteError {
             WriteError::Link => f.write_str("the path is or goes through a symlink"),
             WriteError::LeftOut(folder) => write!(
                 f,
-                "{} has its own .lode.toml, so it is left out of the mine",
+                "{} has its own .lode.toml or .obsidian/, so it is left out of the mine",
                 folder.display()
             ),
             WriteError::Io(e) => e.fmt(f),
@@ -140,8 +140,7 @@ pub(crate) fn append(root: &Path, path: &str, bytes: &[u8]) -> Result<(), WriteE
     while let Some(part) = parts.next() {
         at.push(part);
         match fs::symlink_metadata(&at) {
-            Ok(meta) if meta.file_type().is_symlink() => return Err(WriteError::Link),
-            Ok(_) => {}
+            Ok(meta) => passable(&at, &meta)?,
             Err(e) if e.kind() == io::ErrorKind::NotFound && parts.peek().is_some() => {
                 match fs::create_dir(&at) {
                     Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
@@ -193,17 +192,13 @@ fn appending(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// The path when nothing is there and no folder it is in is a symlink.
+/// The path when nothing is there, and every folder it is in can be passed.
 fn free(root: &Path, path: &str) -> Result<PathBuf, WriteError> {
     let mut at = root.to_path_buf();
     for part in path.split('/') {
         at.push(part);
         match fs::symlink_metadata(&at) {
-            Ok(meta) if meta.file_type().is_symlink() => return Err(WriteError::Link),
-            Ok(meta) if meta.is_dir() && mine::has_lode_toml(&at) => {
-                return Err(WriteError::LeftOut(at));
-            }
-            Ok(_) => {}
+            Ok(meta) => passable(&at, &meta)?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return Ok(path
                     .split('/')
@@ -238,14 +233,21 @@ fn unlinked(root: &Path, path: &str) -> Result<PathBuf, WriteError> {
     for part in path.split('/') {
         at.push(part);
         let meta = fs::symlink_metadata(&at).map_err(gone)?;
-        if meta.file_type().is_symlink() {
-            return Err(WriteError::Link);
-        }
-        if meta.is_dir() && mine::has_lode_toml(&at) {
-            return Err(WriteError::LeftOut(at));
-        }
+        passable(&at, &meta)?;
     }
     Ok(at)
+}
+
+/// Whether a write may go through `at`, a step of its path below the root: never through a
+/// symlink, nor into a folder the mine leaves out.
+fn passable(at: &Path, meta: &fs::Metadata) -> Result<(), WriteError> {
+    if meta.file_type().is_symlink() {
+        Err(WriteError::Link)
+    } else if meta.is_dir() && mine::leaves_out(at) {
+        Err(WriteError::LeftOut(at.to_path_buf()))
+    } else {
+        Ok(())
+    }
 }
 
 fn stage(file: &Path, new: &[u8]) -> Result<PathBuf, WriteError> {

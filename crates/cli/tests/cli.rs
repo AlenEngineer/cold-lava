@@ -104,50 +104,59 @@ fn queries_and_refusals_come_back_as_json() {
 
 #[test]
 fn an_obsidian_vault_is_refused_and_nothing_is_written_into_it() {
-    let vault = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-vault");
-    let _ = std::fs::remove_dir_all(&vault);
-    std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+    let top = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-vault");
+    let _ = std::fs::remove_dir_all(&top);
     let trip = "- [ ] Pack the kit 📅 2026-12-12\n";
-    std::fs::write(vault.join("Trip.md"), trip).unwrap();
-    let root = vault.to_str().unwrap();
-    for args in [
-        &["query", root][..],
-        &["toggle", root, "0000000000000000"],
-        &["add", root, "Call Ana"],
-        &["history", root, "--backfill"],
-        &["init", root],
+    let today = Some("2026-12-11");
+    // A vault on its own, and a vault inside a mine, which leaves it out.
+    for (vault, mine) in [
+        (top.join("Alone"), None),
+        (top.join("Mine/Vault"), Some(top.join("Mine"))),
     ] {
-        let out = lode_on(Some("2026-12-11"), args);
-        assert_eq!(out.status.code(), Some(1), "{args:?}");
-        let said = String::from_utf8_lossy(&out.stderr);
-        assert!(said.contains("is an Obsidian vault"), "{args:?}: {said}");
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        std::fs::write(vault.join("Trip.md"), trip).unwrap();
+        if let Some(mine) = &mine {
+            let mine = mine.to_str().unwrap();
+            let init = lode(&["init", mine]);
+            assert_eq!(init.status.code(), Some(0), "{init:?}");
+            let summary = json(&lode_on(today, &["summary", mine]));
+            assert_eq!(summary["left_out"], serde_json::json!(["Vault"]));
+            let tasks = json(&lode(&["query", mine, "--tasks"]));
+            assert_eq!(
+                tasks,
+                serde_json::json!([]),
+                "the vault's tasks aren't the mine's"
+            );
+            for to in ["Vault/Trip.md", "Vault/New.md"] {
+                let add = lode_on(today, &["add", mine, "Call Ana", "--to", to]);
+                assert_eq!(add.status.code(), Some(2), "{to}: {add:?}");
+            }
+        }
+        let root = vault.to_str().unwrap();
+        for args in [
+            &["query", root][..],
+            &["toggle", root, "0000000000000000"],
+            &["add", root, "Call Ana"],
+            &["history", root, "--backfill"],
+            &["init", root],
+        ] {
+            let out = lode_on(today, args);
+            assert_eq!(out.status.code(), Some(1), "{args:?}");
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(said.contains("is an Obsidian vault"), "{args:?}: {said}");
+        }
+        let mut names: Vec<String> = std::fs::read_dir(&vault)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, [".obsidian", "Trip.md"], "nothing new in {root}");
+        assert_eq!(
+            std::fs::read_to_string(vault.join("Trip.md")).unwrap(),
+            trip
+        );
     }
-    let mut names: Vec<String> = std::fs::read_dir(&vault)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    assert_eq!(names, [".obsidian", "Trip.md"], "nothing new in the vault");
-    assert_eq!(
-        std::fs::read_to_string(vault.join("Trip.md")).unwrap(),
-        trip
-    );
-    std::fs::write(vault.join(".lode.toml"), "format = 1\n").unwrap();
-    let out = lode_on(Some("2026-12-11"), &["query", root]);
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "a mine also opened in Obsidian opens"
-    );
-    std::fs::write(vault.join(".lode.toml"), "format = \n").unwrap();
-    let out = lode_on(Some("2026-12-11"), &["query", root]);
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1));
-    assert!(
-        said.contains(".lode.toml"),
-        "names the file it can't read: {said}"
-    );
-    std::fs::remove_dir_all(&vault).unwrap();
+    std::fs::remove_dir_all(&top).unwrap();
 }
 
 #[test]

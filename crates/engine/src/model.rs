@@ -497,7 +497,8 @@ pub struct Summary {
     pub tags: Vec<TagCount>,
     /// Every folder with a note in it or under it, sorted.
     pub folders: Vec<String>,
-    /// The folders left out of the mine because each holds its own `.lode.toml`, sorted.
+    /// The folders left out of the mine because each holds its own `.lode.toml` or `.obsidian/`,
+    /// sorted.
     pub left_out: Vec<RelPath>,
     /// Where a task with no place goes today.
     pub inbox: RelPath,

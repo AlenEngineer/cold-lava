@@ -23,7 +23,7 @@ pub struct Opened {
     pub root: String,
     pub name: String,
     pub settings: Settings,
-    /// What lode refuses while a settings file is unread, and why: one sentence each.
+    /// What lode refuses while it can't follow a setting, and why: one sentence each.
     pub refusing: Vec<String>,
     /// Why changes other programs make won't show until the workspace is opened again.
     pub unwatched: Option<String>,
@@ -126,6 +126,15 @@ pub fn folder_name(root: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Names the open mine in the window's title, or only lode once none is open.
+pub fn title(app: &AppHandle, mine: Option<&str>) {
+    let title = mine.map_or_else(|| "lode".into(), |name| format!("{name} – lode"));
+    if let Some(window) = app.get_webview_window("main") {
+        // The title only repeats the folder name the sidebar shows; a window without one is fine.
+        let _ = window.set_title(&title);
+    }
+}
+
 /// Applies the watcher's news a burst at a time, and tells the UI what changed, or that the
 /// workspace closed.
 fn follow(app: &AppHandle, news: &Receiver<News>, id: u64) {
@@ -136,6 +145,7 @@ fn follow(app: &AppHandle, news: &Receiver<News>, id: u64) {
         match live.heard(id, burst) {
             None => return,
             Some(Err(why)) => {
+                title(app, None);
                 if let Err(e) = app.emit(CLOSED, why) {
                     eprintln!("lode: couldn't tell the window the workspace closed: {e}");
                 }

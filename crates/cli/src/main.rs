@@ -15,9 +15,10 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 lode: Markdown notes as data. Prints JSON; ROOT is a folder in a mine, `.` when left out.
 A mine is a folder whose .lode.toml says format = 1, and `lode init` makes one. lode opens the
-mine ROOT is in, found the way git finds a repository: by the nearest .lode.toml at ROOT or
-above. A folder that holds .obsidian/ and is in no mine is an Obsidian vault: lode opens none
-and writes nothing into one. A PATH is a note's path from the mine's root, wherever ROOT is.
+mine ROOT is in, found the way git finds a repository: by the nearest folder, at ROOT or above,
+that holds a .lode.toml or .obsidian/. A folder that holds .obsidian/ without being a mine is an
+Obsidian vault: lode opens none and writes nothing into one. A PATH is a note's path from the
+mine's root, wherever ROOT is.
 
   lode init [FOLDER]              make FOLDER a mine: write its .lode.toml, with format = 1;
                                   refused, with what lode found, when FOLDER or a folder above
@@ -81,7 +82,7 @@ and writes nothing into one. A PATH is a note's path from the mine's root, where
 
 A mine's .lode.toml holds format = 1 and may set the inbox: `inbox = \"Inbox.md\"`, or
 `\"Journal/{date}.md\"` for a note a day; Inbox.md when unset. A folder with its own .lode.toml
-is left out of the mine around it, and `lode summary` lists it in `left_out`.
+or .obsidian/ is left out of the mine around it, and `lode summary` lists it in `left_out`.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
 Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
 LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
@@ -95,7 +96,7 @@ fn main() -> ExitCode {
         Ok(code) => code,
         Err(e) if broken_pipe(&e) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("lode: {e:#}");
+            eprintln!("lode: {}", shown(&format!("{e:#}")));
             ExitCode::FAILURE
         }
     }
@@ -213,7 +214,7 @@ fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
 fn open(folder: &Path) -> Result<Workspace> {
     let ws = Workspace::open(&mine::find(folder)?)?;
     for why in &ws.settings().unread {
-        eprintln!("lode: {}", edit::refusing(why));
+        eprintln!("lode: {}", shown(&edit::refusing(why)));
     }
     Ok(ws)
 }
@@ -235,7 +236,7 @@ fn kept(ws: &Workspace, said: &mut Option<String>) {
     let why = history::unkept(ws);
     if why != said.as_deref() {
         if let Some(why) = why {
-            eprintln!("lode: {why}");
+            eprintln!("lode: {}", shown(why));
         }
         *said = why.map(str::to_owned);
     }
@@ -408,7 +409,7 @@ fn merge(base: &mut Value, over: Value) {
 }
 
 /// `path:line  [status] text  due DATE  (fix WORD: WHY)`, the line counted from 1 as editors do,
-/// with nothing a terminal would act on.
+/// with nothing a terminal would act on (`shown`).
 fn line(item: &Item) -> String {
     let mark = match item.kind {
         ItemKind::Task => format!("[{}] ", item.status.unwrap_or(' ')),
@@ -423,13 +424,19 @@ fn line(item: &Item) -> String {
     let problems: String = (item.problems.iter())
         .map(|p| format!("  (fix {}: {})", p.word, p.why))
         .collect();
-    let line = format!(
+    shown(&format!(
         "{}:{}  {mark}{}{due}{problems}",
         item.path,
         item.line + 1,
         item.text
-    );
-    line.chars()
+    ))
+}
+
+/// `text`, which may hold file names and contents, without what a terminal would act on: control
+/// characters other than tab, and the line and paragraph separators (LESSONS.md, "Text from
+/// outside").
+fn shown(text: &str) -> String {
+    text.chars()
         .filter(|&c| c == '\t' || !(c.is_control() || c == '\u{2028}' || c == '\u{2029}'))
         .collect()
 }

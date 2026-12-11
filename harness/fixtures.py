@@ -5,7 +5,7 @@ and an empty mine. Besides: `fresh`, a git repository lode has kept no history o
 1,000 linked notes. The example mine and `big` get about fourteen months of history as moments
 in .lode/history/, read back by the real `lode history`; `fresh` has its history only in git.
 Each of those is a mine: its .lode.toml says format = 1. So is `nested`, which holds a folder with
-its own .lode.toml. The folders lode opens nothing in, each for a row of docs/mine.md's table:
+its own .lode.toml and a vault, a folder with its own .obsidian/. The folders lode opens nothing in, each for a row of docs/mine.md's table:
 `broken` (a .lode.toml that isn't valid TOML), `old` (a .lode.toml from before the mine), `vault`
 (.obsidian/) and `plain` (nothing).
 
@@ -371,9 +371,11 @@ def main():
         ("Plans/Week.md", "# Week\n"),
         ("Their notes/.lode.toml", "format = 1\n"),
         ("Their notes/Theirs.md", "- [ ] Not this mine's\n"),
+        ("Their vault/Trip.md", "- [ ] Pack the kit 📅 2026-12-12\n"),
     ):
         (WS / "nested" / path).parent.mkdir(parents=True, exist_ok=True)
         (WS / "nested" / path).write_text(text)
+    (WS / "nested/Their vault/.obsidian").mkdir()
     for folder, lode_toml in (("broken", 'format = 1\ninbox = "Inbox.md\n'), ("old", 'inbox = "Inbox.md"\n')):
         (WS / folder).mkdir()
         (WS / folder / ".lode.toml").write_text(lode_toml)

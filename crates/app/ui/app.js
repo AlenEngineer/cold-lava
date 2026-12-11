@@ -395,18 +395,19 @@ export function external(where) {
   open(path).then(opening, failed);
 }
 
-/** The folders the mine leaves out, each holding its own .lode.toml, as a clause: "" when none. */
+/** The folders the mine leaves out, each holding its own .lode.toml or .obsidian/, as a clause: "" when none. */
 export function leftOut() {
   const folders = S.summary?.left_out ?? [];
   if (!folders.length) return "";
-  return `${folders.join(", ")} ${folders.length === 1 ? "has its own .lode.toml, so it's" : "have their own .lode.toml, so they're"} left out`;
+  const one = folders.length === 1;
+  return `${folders.join(", ")} ${one ? "has its" : "have their"} own .lode.toml or .obsidian/, so ${one ? "it's" : "they're"} left out`;
 }
 
 export const emptyWorkspace = () =>
   emptyState(
     "inbox",
     "No notes in this folder yet",
-    `lode reads every .md file in ${S.ws.root} and its subfolders, but not hidden folders or a folder with its own .lode.toml.${leftOut() ? ` Here, ${leftOut()}.` : ""} Write a note in your editor and it shows up here at once.`,
+    `lode reads every .md file in ${S.ws.root} and its subfolders, but not hidden folders or a folder with its own .lode.toml or .obsidian/.${leftOut() ? ` Here, ${leftOut()}.` : ""} Write a note in your editor and it shows up here at once.`,
     h("button", { class: "btn", type: "button", onclick: () => askForFolder(S.ws.root) }, icon("folder", "sm"), "Choose another folder"),
   );
 
@@ -439,7 +440,7 @@ async function openFolder(path) {
     closeFirstRun();
     dismissWarnings();
     $("app").hidden = false;
-    for (const refused of ws.refusing ?? []) toast({ kind: "warn", glyph: "alert", title: "Can't read a settings file", detail: refused });
+    for (const refused of ws.refusing ?? []) toast({ kind: "warn", glyph: "alert", title: "Can't follow a setting", detail: refused });
     if (ws.unremembered) toast({ kind: "warn", glyph: "alert", title: "Won't reopen this folder next time", detail: ws.unremembered });
     await refresh();
   } catch (error) {

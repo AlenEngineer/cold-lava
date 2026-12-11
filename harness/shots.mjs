@@ -281,7 +281,7 @@ const SCENARIOS = {
       [VAULT, "is an Obsidian vault", "first-run-vault"],
       [`${HERE}ws/broken`, "/.lode.toml:2 isn't valid TOML", "first-run-broken"],
       [`${HERE}ws/old`, "put back format = 1", "first-run-old"],
-      [`${HERE}ws/plain`, "Run `lode init` on it", "first-run-plain"],
+      [`${HERE}ws/plain`, "Run lode init on it", "first-run-plain"],
     ]) {
       await page.fill("#fr-path", folder);
       await keys(page, "Enter");
@@ -956,7 +956,7 @@ const SCENARIOS = {
     await page.waitForSelector(".agenda .row");
     await keys(page, "g", "n");
     await page.waitForSelector(".nrow");
-    const sub = "2 notes in 1 folder · Their notes has its own .lode.toml, so it's left out";
+    const sub = "2 notes in 1 folder · Their notes, Their vault have their own .lode.toml or .obsidian/, so they're left out";
     assert.equal(await page.textContent(".view-head .sub"), sub);
     await shot(page, "left-out", theme);
   },

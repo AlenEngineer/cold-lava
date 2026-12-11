@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::{fs, io};
 
-/// What is refused while lode can't read a settings file, and `why`, as a sentence without a
+/// What is refused while lode can't follow a setting, and `why`, as a sentence without a
 /// subject: the refusal of a new task, and what a client says when it opens the workspace.
 pub fn refusing(why: &str) -> String {
     format!("new tasks in the inbox are refused until lode can read {why}")
@@ -1285,7 +1285,8 @@ fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
         },
         WriteError::Link => refused(format!("{path} is a symlink or inside one")),
         WriteError::LeftOut(folder) => refused(format!(
-            "{path} is in {}, which has its own .lode.toml and so is left out of this mine",
+            "{path} is in {}, which has its own .lode.toml or .obsidian/ and so is left out of \
+             this mine",
             folder.strip_prefix(root).unwrap_or(&folder).display()
         )),
         WriteError::Io(e) => EditError::Io {

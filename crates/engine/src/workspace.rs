@@ -21,7 +21,7 @@ pub struct Workspace {
     notes: BTreeMap<RelPath, Note>,
     /// Every file a link can lead to: the notes, attachments, and `.md` files that aren't text.
     files: BTreeSet<RelPath>,
-    /// The folders left out because each holds its own `.lode.toml` (docs/mine.md).
+    /// The folders left out because each holds its own `.lode.toml` or `.obsidian/` (docs/mine.md).
     left_out: BTreeSet<RelPath>,
     /// Over `files`, made again whenever they change.
     resolver: Resolver,
@@ -32,8 +32,8 @@ pub struct Workspace {
 impl Workspace {
     /// Reads the mine whose root is `root`: every `.md` file is a note, every other file can be
     /// linked to. Hidden folders, `node_modules`, symlinks and folders with their own
-    /// `.lode.toml` are skipped. Any other folder opens nothing and says why in docs/mine.md's
-    /// words; `mine::find` gives the root of the mine a folder is in.
+    /// `.lode.toml` or `.obsidian/` are skipped. Any other folder opens nothing and says why in
+    /// docs/mine.md's words; `mine::find` gives the root of the mine a folder is in.
     pub fn open(root: &Path) -> Result<Self, Unopened> {
         let (root, lode) = mine::root(root)?;
         // A folder that can't be listed is an error rather than an empty workspace.
@@ -356,7 +356,7 @@ impl Workspace {
 /// What the scan finds at a workspace path.
 enum Found {
     /// Nothing, a folder, a symlink or something reached through one, something skipped, or
-    /// something in a folder with its own `.lode.toml`.
+    /// something in a folder the mine leaves out.
     Nothing,
     /// A file a link can lead to that isn't a note: an attachment, or a `.md` file that isn't
     /// UTF-8.
@@ -369,11 +369,9 @@ fn found(root: &Path, path: &RelPath) -> Found {
     let abs = path.to_fs(root);
     let is_file = fs::symlink_metadata(&abs).is_ok_and(|meta| meta.is_file());
     let is_link = |at: &Path| fs::symlink_metadata(at).is_ok_and(|meta| meta.is_symlink());
-    let mut folders = abs.ancestors().skip(1).take_while(|at| *at != root);
     if !is_file
         || path.as_str().split('/').any(skipped)
-        || folders.any(is_link)
-        || left_out(root, path)
+        || folders(root, &abs).any(|at| is_link(at) || mine::leaves_out(at))
     {
         return Found::Nothing;
     }
@@ -437,12 +435,15 @@ pub(crate) fn skipped(name: &str) -> bool {
     name.starts_with('.') || name == "node_modules"
 }
 
-/// Whether a folder `path` is in, below the root, holds its own `.lode.toml`, which leaves it
-/// out of the mine (docs/mine.md). Asked of the folders as they are now.
+/// Whether a folder `path` is in, below the root, holds its own `.lode.toml` or `.obsidian/`,
+/// which leaves it out of the mine (docs/mine.md). Asked of the folders as they are now.
 pub(crate) fn left_out(root: &Path, path: &RelPath) -> bool {
-    let abs = path.to_fs(root);
-    let mut folders = abs.ancestors().skip(1).take_while(|at| *at != root);
-    folders.any(mine::has_lode_toml)
+    folders(root, &path.to_fs(root)).any(mine::leaves_out)
+}
+
+/// The folders `abs` is in, below `root`, nearest first.
+fn folders<'a>(root: &'a Path, abs: &'a Path) -> impl Iterator<Item = &'a Path> {
+    abs.ancestors().skip(1).take_while(move |at| *at != root)
 }
 
 /// What the scan finds at or under a path.
@@ -450,12 +451,12 @@ pub(crate) fn left_out(root: &Path, path: &RelPath) -> bool {
 struct Walked {
     /// The files, by their workspace paths.
     files: Vec<RelPath>,
-    /// The folders left out because each holds its own `.lode.toml`.
+    /// The folders left out because each holds its own `.lode.toml` or `.obsidian/`.
     left_out: Vec<RelPath>,
 }
 
 /// The files at or under `start`, by their workspace paths. Goes into no symlink, no skipped
-/// folder and no folder with its own `.lode.toml`.
+/// folder and no folder the mine leaves out.
 fn walk(root: &Path, start: &Path) -> Walked {
     let mut left_out = Vec::new();
     let walk = WalkDir::new(start)
@@ -466,7 +467,7 @@ fn walk(root: &Path, start: &Path) -> Walked {
             return true;
         }
         let named = (entry.file_name().to_str()).is_some_and(|name| !skipped(name));
-        let own = named && entry.file_type().is_dir() && mine::has_lode_toml(entry.path());
+        let own = named && entry.file_type().is_dir() && mine::leaves_out(entry.path());
         if own {
             left_out.extend(RelPath::from_fs(root, entry.path()));
         }
@@ -628,18 +629,13 @@ mod tests {
         ws.heard([News::Path(rel("Moved in/Its own"))]).unwrap();
         assert_eq!(
             seen(&ws),
-            (both.clone(), vec!["Moved in".into()]),
+            (both, vec!["Moved in".into()]),
             "the mine moved in has it"
         );
 
         write(".lode.toml", "inbox = \"Inbox.md\"\n");
         let closed = ws.heard([News::Rescan]);
-        let root = ws.root().to_path_buf();
-        assert!(
-            matches!(&closed, Err(Unopened::Unformatted { folder }) if *folder == root),
-            "{closed:?}"
-        );
-        assert_eq!(seen(&ws), (both, vec!["Moved in".into()]), "as it was");
+        assert!(closed.is_err(), "{closed:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 

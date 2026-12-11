@@ -5,7 +5,7 @@ mod editor;
 mod live;
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
-use live::{Live, Opened, folder_name};
+use live::{Live, Opened, folder_name, title};
 use lode_engine::agenda::Agenda;
 use lode_engine::when::{When, Writes};
 use lode_engine::{
@@ -76,10 +76,7 @@ async fn open_workspace(
     let root = mine::find(&folder(&app, &path)?).map_err(|e| e.to_string())?;
     let mut opened = live.open(&app, &root)?;
     opened.unremembered = remember(&app, &root).err();
-    if let Some(window) = app.get_webview_window("main") {
-        // The title only repeats the folder name the sidebar shows; a window without one is fine.
-        let _ = window.set_title(&format!("{} – lode", opened.name));
-    }
+    title(&app, Some(&opened.name));
     Ok(opened)
 }
 
