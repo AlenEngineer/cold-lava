@@ -16,10 +16,14 @@ and LESSONS.md is what the importer translates.
   vault that has a `.lode.toml` from before the mine is still not a mine. The engine opens only a
   mine.
 - Two commands make a mine, and both write `format = 1`: `lode init FOLDER` and `lode import
-  VAULT MINE`. The app asks before either. Both refuse a folder that already has a `.lode.toml`,
-  sits inside a mine, or has `.obsidian/` at its root or in a folder above it. So no client
-  writes into a vault, and no note belongs to two mines.
+  VAULT MINE`. The app asks before either. Both refuse a folder that has a `.lode.toml` at its
+  root or in a folder above it, or `.obsidian/` at its root or in a folder above it. `lode
+  import` also refuses a `MINE` inside `VAULT`. So neither command writes into a vault or makes a
+  mine inside another.
 - `VAULT` is any folder that isn't a mine and isn't inside one.
+- lode skips a subfolder with its own `.lode.toml`: that folder is another mine. A mine someone
+  moves into a vault by hand is still a mine, and lode writes to it. Nobody does this yet, so
+  nothing stops it.
 - When the engine won't open a folder, it says why and what to do. The first row that matches
   answers:
 
@@ -27,7 +31,7 @@ and LESSONS.md is what the importer translates.
   | --- | --- |
   | Its `.lode.toml` isn't valid TOML, or has a `format` other than `1` | Which line of `.lode.toml` to fix. |
   | It sits inside a mine | The mine's folder, to open instead. |
-  | `.obsidian/` at its root or above, or a `.lode.toml` without `format` | It is a vault or a workspace from before the mine: run `lode import` on the folder that has `.obsidian/`, else on this one. |
+  | `.obsidian/` at its root or above, or a `.lode.toml` without `format` | It is a vault or a workspace from before the mine: run `lode import` on the folder that has `.obsidian/`, else on this one. If it was a mine, put back `format = 1`. |
   | Anything else | Run `lode init`. |
 
   The app offers the same.
@@ -47,8 +51,8 @@ and LESSONS.md is what the importer translates.
 No other file holds settings. When `.lode.toml` isn't valid TOML, lode doesn't open the folder
 and says why. When it can't read `inbox` or `date` (a wrong type, a path it refuses, a token
 `date` doesn't have), it says why and refuses to add to the inbox until it can, so a task never
-lands in a note the person didn't set. Today lode does this for everything except a daily
-`inbox` path it refuses (`/Journal/{date}`), which falls back to `Inbox.md`.
+lands in a note the person didn't set. Today lode reads no `date`, and does this for `inbox`
+except a daily path it refuses (`/Journal/{date}`), which falls back to `Inbox.md`.
 
 ## Notes are Markdown
 
@@ -77,8 +81,8 @@ lode resolves `target` in this order, ignoring case:
 A target that is a path from the root is that note, even when another note has the same file
 name: `[[Lode]]` is `Lode.md` when the root has one. Otherwise, a name two or more notes share
 resolves to none of them. lode lists the link as ambiguous with the notes it could mean, and
-the person writes the path. A Markdown link resolves by step 1 or 2
-only, its path percent-decoded.
+the person writes the path. A Markdown link resolves by step 1 or 2 only, its path
+percent-decoded.
 
 ## Tasks are checkbox list items
 
@@ -159,6 +163,8 @@ Each of these is a vault feature. The importer translates it or reports it.
 
 | Vault | In a mine |
 | --- | --- |
+| `.lode/history` | Copied. Its note paths are the same in the mine. |
+| An `inbox` or daily notes folder with a leading or trailing `/` | Written without it, as lode reads it today. A path the mine still refuses is reported, and the importer writes `inbox = "Inbox.md"`. |
 | `.lode.toml` from before the mine | Its `inbox` carries over, and wins over the daily notes settings, as it does today. Its `{date}` is `YYYY-MM-DD`, so the importer writes no `date` with it. |
 | Daily notes settings, when no `.lode.toml` sets `inbox` | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`) is reported, and the importer writes `inbox = "Inbox.md"`, so the person sees where tasks go. |
 | The templates folder | Not copied, and reported. A template's empty task would show as an open task. |
