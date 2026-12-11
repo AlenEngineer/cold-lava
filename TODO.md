@@ -17,15 +17,10 @@ Direction set by the operator on 2026-12-10 (see "Direction" in CLAUDE.md): lode
 app, its home will be a mine, and a vault comes in through a one-way importer. The plan below is a
 proposal, not a go; the operator approves it and the format calls first.
 
-1. **The mine format.** A short spec plus a sample mine. Calls for the operator, with the
-   coordinator's recommendation:
-   - Task lines: keep `- [ ]` / `- [x]`; statuses are lode's own fixed set (todo, doing, done,
-     cancelled).
-   - Dates, repeats, priority: one plain-word syntax any editor reads (todo.txt style,
-     `due:2026-12-11`) instead of Tasks emoji. Prototype on real lines before settling.
-   - Links: `[[wikilinks]]`, resolved by path or a unique note name.
-   - Settings and inbox: the mine's `.lode.toml`, as today; the inbox is `Inbox.md` unless set.
-     No Obsidian settings files.
+1. **The mine format.** Done: `docs/mine.md`, and `example-mine/`, the example workspace
+   translated by its rules. Approved by the operator on 2026-12-10 ("do step 1 then"); the
+   coordinator decided the details: `priority:high` words, `every:` rules with `-` for spaces,
+   no `created:` on new tasks, a shared name resolves to nothing.
 2. **The engine reads and writes a mine.** Obsidian parsing (Tasks emoji, plugin statuses,
    `.obsidian/` settings, Obsidian link rules) moves out of the core into the importer.
    `example-workspace` becomes the importer's test vault; a new example mine replaces it

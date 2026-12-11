@@ -19,8 +19,8 @@ earths"; "let people decide the name by themselves").
   through `write.rs`) cover a mine.
 - Until the mine lands, the engine reads Obsidian-flavoured Markdown: the crates below and
   LESSONS.md's "Markdown, the way Obsidian reads it" describe that. New work doesn't go deeper
-  into Obsidian's features (coordinator's call). Work toward the mine, including what a mine's
-  own conventions are, waits for the plan in TODO.md to be approved.
+  into Obsidian's features (coordinator's call). `docs/mine.md` is the mine's format (step 1 of
+  the plan in TODO.md); the later steps each wait for a go.
 
 Read `LESSONS.md` before touching the engine. The old project (cold-lava) is in git
 history, last at commit `baa45eb`; nothing from it comes back without a reason a user would
