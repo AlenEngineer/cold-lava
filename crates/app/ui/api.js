@@ -30,6 +30,9 @@ export const historyBackfill = () => invoke("history_backfill");
 /** Calls `handler` whenever another program changes the workspace. */
 export const onChanged = (handler) => listen("workspace-changed", handler);
 
+/** Calls `handler` with why, as `payload`, when the open workspace stops opening and is closed. */
+export const onClosed = (handler) => listen("workspace-closed", handler);
+
 /** Files dragged over the window: `enter`, `leave`, and `drop` with their paths. */
 export function onDrag({ enter, leave, drop }) {
   listen("tauri://drag-enter", enter);

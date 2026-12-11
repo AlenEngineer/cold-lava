@@ -3,7 +3,7 @@
 
 import { menu, rewriting } from "../actions.js";
 import * as api from "../api.js";
-import { S, emptyWorkspace, external, keep, openNote, openPath, paintSel, placeAt, placeName, queryTag, refresh, select, travel } from "../app.js";
+import { S, emptyWorkspace, external, keep, leftOut, openNote, openPath, paintSel, placeAt, placeName, queryTag, refresh, select, travel } from "../app.js";
 import { emptyState, fold, h, hints, icon, kbd, mono, plural, viewHead } from "../dom.js";
 import { checkbox, failed, fieldChips, problems, titleOf } from "../items.js";
 
@@ -69,7 +69,8 @@ let typing = 0;
 
 export function draw(main) {
   const { notes, folders } = S.summary;
-  const sub = notes ? `${plural(notes, "note")} in ${plural(folders.length, "folder")}` : "No notes";
+  const counted = notes ? `${plural(notes, "note")} in ${plural(folders.length, "folder")}` : "No notes";
+  const sub = [counted, leftOut()].filter(Boolean).join(" · ");
   main.append(
     viewHead("Notes", sub, hints([["/"], "search"], [["j", "k"], "move"], [["Enter"], "tasks"], [["o"], "Obsidian"], [["e"], "editor"])),
   );
