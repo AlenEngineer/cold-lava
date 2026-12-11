@@ -23,9 +23,6 @@ pub struct Workspace {
     files: BTreeSet<RelPath>,
     /// Over `files`, made again whenever they change.
     resolver: Resolver,
-    /// The notes with a task id or a `dependsOn` in them: those that block a task or hold one
-    /// that is blocked.
-    tied: BTreeSet<RelPath>,
     /// Set by `history::start`: the changes the workspace reads are logged.
     pub(crate) history: Option<History>,
 }
@@ -44,7 +41,6 @@ impl Workspace {
             notes: BTreeMap::new(),
             files: BTreeSet::new(),
             resolver: Resolver::new([]),
-            tied: BTreeSet::new(),
             history: None,
         };
         let paths = walk(&workspace.root, &workspace.root);
@@ -54,7 +50,6 @@ impl Workspace {
             workspace.put(path, seen);
         }
         workspace.relink();
-        workspace.block();
         Ok(workspace)
     }
 
@@ -148,7 +143,6 @@ impl Workspace {
             open_tasks: tasks.iter().filter(|t| t.done == Some(false)).count(),
             tags,
             folders: folders.into_iter().map(String::from).collect(),
-            done_date: self.settings.done_date,
             inbox: self.settings.inbox.path_on(today),
         }
     }
@@ -201,10 +195,8 @@ impl Workspace {
 
     /// Reads one file again from disk (added, changed or gone) and says what happened, or
     /// `None` when nothing changed for a client. Links in other notes follow a file that came
-    /// or went, and tasks there that wait for one here are blocked or unblocked, unnamed;
-    /// `heard` names those notes.
+    /// or went, unnamed; `heard` names those notes.
     pub fn reload(&mut self, path: &RelPath) -> Option<Event> {
-        let tied = self.tied.contains(path);
         let before = self.before(path);
         let (event, listed) = self.take(path);
         if event.is_some() {
@@ -212,9 +204,6 @@ impl Workspace {
         }
         if listed {
             self.relink();
-        }
-        if event.is_some() && (tied || self.tied.contains(path)) {
-            self.block();
         }
         event
     }
@@ -231,8 +220,7 @@ impl Workspace {
 
     /// Applies what the watcher heard, a batch at a time, so a rename's two paths are read
     /// together. A path is read again with everything under it, since a folder moves in or out
-    /// whole, and a note whose links lead elsewhere afterwards, or whose tasks are blocked or
-    /// unblocked, is `NoteChanged`. A rescan that fails (the root is gone) changes nothing and
+    /// whole, and a note whose links lead elsewhere afterwards is `NoteChanged`. A rescan that fails (the root is gone) changes nothing and
     /// says nothing. A history stopped on a log lode couldn't read starts again first, if it can.
     pub fn heard(&mut self, news: impl IntoIterator<Item = News>) -> Vec<Event> {
         if let Some(History::Stopped { .. }) = self.history {
@@ -255,17 +243,15 @@ impl Workspace {
             paths.extend(self.files.iter().filter(under).cloned());
             paths.extend(walk(&self.root, &path.to_fs(&self.root)));
         }
-        let (mut listed, mut tied) = (false, false);
+        let mut listed = false;
         let mut told = BTreeSet::new();
         let mut events = Vec::new();
         let mut before = Vec::new();
         for path in paths {
-            let was = self.tied.contains(&path);
             let old = self.before(&path);
             let (event, changed) = self.take(&path);
             listed |= changed;
             if let Some(event) = event {
-                tied |= was || self.tied.contains(&path);
                 before.extend(old);
                 told.insert(path);
                 events.push(event);
@@ -275,9 +261,6 @@ impl Workspace {
         let mut others = BTreeSet::new();
         if listed {
             others.extend(self.relink());
-        }
-        if tied {
-            others.extend(self.block());
         }
         let others = others.difference(&told).cloned();
         events.extend(others.map(|path| Event::NoteChanged { path }));
@@ -322,13 +305,6 @@ impl Workspace {
                 for link in &mut new.links {
                     link.resolved = self.resolver.resolve(&path, &link.target);
                 }
-                let tie =
-                    |i: &Item| i.fields.contains_key("id") || i.fields.contains_key("dependsOn");
-                if new.items.iter().any(tie) {
-                    self.tied.insert(path.clone());
-                } else {
-                    self.tied.remove(&path);
-                }
                 self.notes.insert(path.clone(), new);
                 Some(match old {
                     Some(_) => Event::NoteChanged { path },
@@ -337,7 +313,6 @@ impl Workspace {
             }
             (Some(_), None) => {
                 self.notes.remove(&path);
-                self.tied.remove(&path);
                 Some(Event::NoteRemoved { path })
             }
             (None, None) => None,
@@ -360,37 +335,6 @@ impl Workspace {
             }
         }
         relinked
-    }
-
-    /// Sets each task's `blocked` as the Tasks plugin blocks one: it isn't done, and a task its
-    /// `dependsOn` names by `id` isn't either, anywhere in the workspace. Only `tied` notes are
-    /// gone over: any other waits for no id, and was read with no task blocked. The notes whose
-    /// tasks it changed.
-    fn block(&mut self) -> BTreeSet<RelPath> {
-        let notes = self.tied.iter().filter_map(|path| self.notes.get(path));
-        let open = notes
-            .flat_map(|note| &note.items)
-            .filter(|i| i.done == Some(false));
-        let held: BTreeSet<String> = open.filter_map(|i| i.fields.get("id").cloned()).collect();
-        let mut changed = BTreeSet::new();
-        for path in &self.tied {
-            let Some(note) = self.notes.get_mut(path) else {
-                continue;
-            };
-            for item in &mut note.items {
-                let ids = item
-                    .fields
-                    .get("dependsOn")
-                    .filter(|_| item.done == Some(false));
-                let blocked =
-                    ids.is_some_and(|ids| ids.split(',').any(|id| held.contains(id.trim())));
-                if item.blocked != blocked {
-                    item.blocked = blocked;
-                    changed.insert(path.clone());
-                }
-            }
-        }
-        changed
     }
 }
 
@@ -600,61 +544,6 @@ mod tests {
             fs::write(at, text).unwrap();
         }
         Workspace::open(&dir).unwrap()
-    }
-
-    #[test]
-    fn a_task_waits_for_the_open_task_its_depends_on_names_in_any_note() {
-        let mut ws = workspace_of(
-            "workspace-blocked",
-            &[
-                ("Base.md", "- [ ] Pour the base 🆔 base\n"),
-                (
-                    "Walls.md",
-                    "- [ ] Raise the walls\n- [x] Order bricks ⛔ base ✅ 2026-12-01\n",
-                ),
-            ],
-        );
-        let walls = |ws: &Workspace| ws.note(&rel("Walls.md")).unwrap().items.clone();
-        assert!(!walls(&ws)[0].blocked);
-        let raise = &walls(&ws)[0];
-        let wait = crate::model::EditRequest {
-            path: rel("Walls.md"),
-            item: raise.id.clone(),
-            rev: raise.rev.clone(),
-            changes: vec![crate::model::Change::SetField {
-                name: "dependsOn".into(),
-                value: Some("base".into()),
-            }],
-        };
-        let waiting = crate::edit::apply(
-            &mut ws,
-            &wait,
-            crate::model::Day::parse("2026-12-10").unwrap(),
-        )
-        .unwrap();
-        assert!(
-            waiting.item.blocked,
-            "the edit says the task it made wait is blocked"
-        );
-        assert_eq!(
-            fs::read_to_string(ws.root().join("Walls.md")).unwrap(),
-            "- [ ] Raise the walls ⛔ base\n- [x] Order bricks ⛔ base ✅ 2026-12-01\n"
-        );
-        let blocked = |ws: &Workspace| walls(ws).iter().map(|i| i.blocked).collect::<Vec<_>>();
-        assert_eq!(blocked(&ws), [true, false], "a done task waits for nothing");
-
-        let base = "- [x] Pour the base 🆔 base ✅ 2026-12-09\n";
-        fs::write(ws.root().join("Base.md"), base).unwrap();
-        let changed = |path: &str| Event::NoteChanged { path: rel(path) };
-        assert_eq!(
-            ws.heard([News::Path(rel("Base.md"))]),
-            [changed("Base.md"), changed("Walls.md")]
-        );
-        assert_eq!(blocked(&ws), [false, false], "the base is poured");
-
-        fs::write(ws.root().join("Base.md"), "- [ ] Pour the base 🆔 base\n").unwrap();
-        ws.reload(&rel("Base.md"));
-        assert_eq!(blocked(&ws), [true, false], "and open again");
     }
 
     #[test]

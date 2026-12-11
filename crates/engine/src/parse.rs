@@ -741,7 +741,6 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>) -> (Vec<Item>, Vec<La
             times,
             slot,
             when: None,
-            blocked: false,
             fields: parts.fields,
             tags: f.tags,
             block_id: parts.block_id,

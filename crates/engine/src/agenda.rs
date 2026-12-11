@@ -101,12 +101,12 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
         let at = GROUPS.iter().position(|g| *g == group);
         groups[at.unwrap_or(GROUPS.len() - 1)].items.push(item);
     }
-    // In a group: tasks that have started before those that haven't, those free to do before
-    // the blocked, then by day (except today's and the undated, which have one or none), then
-    // by priority. Stable, so tasks alike stay in the order of their notes and lines.
+    // In a group: tasks that have started before those that haven't, then by day (except
+    // today's and the undated, which have one or none), then by priority. Stable, so tasks
+    // alike stay in the order of their notes and lines.
     for grouped in &mut groups {
         let by_day = matches!(grouped.group, Group::Overdue | Group::Week | Group::Later);
-        let key = |item: &Item| (waiting.contains(&item.id), item.blocked);
+        let key = |item: &Item| waiting.contains(&item.id);
         grouped.items.sort_by(|a, b| {
             let days = if by_day {
                 a.day.cmp(&b.day)

@@ -30,7 +30,6 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
       --on DAY                     tasks planned for DAY, as --date day:DAY
       --due-before DAY  --due-after DAY  --done-before DAY  --done-after DAY
       --state STATUS               tasks whose status is todo, doing, done or cancelled
-      --blocked  --unblocked       tasks waiting, or not, for an open task their ⛔ names
       --started DAY                tasks with no start date, or one on or before DAY
       --text-output                one line per item, for people
   lode agenda [ROOT] [QUERY]      the open tasks a query finds (all when left out), as the
@@ -194,13 +193,13 @@ fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
     Ok((root, rest))
 }
 
-/// The workspace at `root`. A settings file lode couldn't read is said on stderr, since its part
-/// of the settings is the default.
+/// The workspace at `root`. A settings file lode couldn't read is said on stderr, since the inbox
+/// is then the default.
 fn open(root: &Path) -> Result<Workspace> {
     let ws = Workspace::open(root)
         .with_context(|| format!("can't read the workspace {}", root.display()))?;
-    for unread in &ws.settings().unread {
-        eprintln!("lode: {}", edit::refusing(unread));
+    for why in &ws.settings().unread {
+        eprintln!("lode: {}", edit::refusing(why));
     }
     Ok(ws)
 }
@@ -357,8 +356,6 @@ fn parsed_query(args: &[String]) -> Result<(PathBuf, Query, bool)> {
             "--done-before" => range("done", json!({ "before": value()? })),
             "--done-after" => range("done", json!({ "after": value()? })),
             "--state" => json!({ "state": value()? }),
-            "--blocked" => json!({ "blocked": true }),
-            "--unblocked" => json!({ "blocked": false }),
             "--started" => json!({ "started": value()? }),
             "--limit" => {
                 let n = value()?;

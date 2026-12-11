@@ -175,7 +175,7 @@ function block(b, p) {
   const { item } = b;
   const slot = item.times[b.slot];
   const editing = S.rewrite?.key === item.id && S.sel.day?.key === b.key && rewriting(item);
-  const look = ["block", item.done && "done", item.blocked && "blocked", b.end - b.start < 45 && "short", editing && "editing"];
+  const look = ["block", item.done && "done", b.end - b.start < 45 && "short", editing && "editing"];
   const el = h(
     "div",
     { class: look.filter(Boolean).join(" "), role: "listitem", title: plain(item), data: { key: b.key, item: item.id, path: item.path } },
@@ -189,7 +189,6 @@ function block(b, p) {
         { class: "when" },
         h("span", { class: "mono", text: slotText(slot) }),
         item.fields?.recurrence ? h("span", { title: `Repeats ${item.fields.recurrence}` }, icon("repeat", "sm")) : null,
-        item.blocked ? h("span", { class: "field blocked", title: "Waits on a task that is still open (⛔)" }, icon("lock", "sm"), "Blocked") : null,
         priorityIcon(item),
         h("span", { class: "in", text: titleOf(item.path) }),
       ),

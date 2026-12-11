@@ -52,11 +52,9 @@ field and includes both end days, so `{"dates": {"due": {"after": "2026-12-01", 
 date in that field match too. Any field that holds a date works. The field `day` is the day a
 task is planned for, which is its scheduled date, or its due date when it has none.
 `"started": "2026-12-09"` keeps the tasks that have no start date or start by that day.
-`"state"` is a task's status (`todo`, `doing`, `done` or `cancelled`), and `"blocked": true`
-finds the tasks that wait, with `⛔ ID`, for an open task marked `🆔 ID` in any note. On the
-command line, these are `--date due:2026-12-01..2026-12-31` (either end may be left out),
-`--missing FIELD`, `--on DAY` for `--date day:DAY`, `--started DAY`, `--state STATUS`, and
-`--blocked` or `--unblocked`.
+`"state"` is a task's status (`todo`, `doing`, `done` or `cancelled`). On the command line,
+these are `--date due:2026-12-01..2026-12-31` (either end may be left out), `--missing FIELD`,
+`--on DAY` for `--date day:DAY`, `--started DAY` and `--state STATUS`.
 
 Every list item that starts with a checkbox is a task, and the symbol in the box is its status:
 `[ ]` todo, `[/]` doing, `[x]` done (`[X]` too) and `[-]` cancelled. Ticking a todo or doing task

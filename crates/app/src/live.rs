@@ -55,7 +55,12 @@ impl Live {
             root: root.to_string_lossy().into_owned(),
             name: folder_name(root),
             settings: ws.settings().clone(),
-            refusing: ws.settings().unread.iter().map(edit::refusing).collect(),
+            refusing: ws
+                .settings()
+                .unread
+                .iter()
+                .map(|why| edit::refusing(why))
+                .collect(),
             unwatched: watching.as_ref().err().map(ToString::to_string),
             unremembered: None,
         };

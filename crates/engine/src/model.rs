@@ -187,9 +187,6 @@ pub struct Item {
     /// none of them. From `fields` and `times`; `when::writes` says what saving another writes.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub when: Option<crate::when::When>,
-    /// Tasks only: a task its `⛔` names by `🆔` is still open somewhere in the workspace.
-    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
-    pub blocked: bool,
     /// Fields written on the item: Dataview `[key:: value]` / `(key:: value)` and the Tasks
     /// plugin's emoji, read as `due`, `scheduled`, `start`, `created`, `done`, `cancelled`,
     /// `recurrence`, `priority` (`highest`, `high`, `medium`, `low`, `lowest`).
@@ -351,49 +348,16 @@ impl Status {
     }
 }
 
-/// What this workspace's changes write, and where a new task goes. From `.obsidian/` when
-/// present, and `.lode.toml`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Where a new task goes in this workspace. From `.lode.toml`, and `.obsidian/` when present.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
-    /// Write the day a change completes a task (`✅ YYYY-MM-DD`) or cancels it
-    /// (`❌ YYYY-MM-DD`). Reopening always takes either out, as the Tasks plugin does.
-    pub done_date: bool,
-    /// Write `➕ YYYY-MM-DD` on a task lode creates (the Tasks plugin's `setCreatedDate`).
-    pub created_date: bool,
     /// From `.lode.toml`'s `inbox` (`"Inbox.md"`, or `"Journal/{date}.md"` for a daily note),
     /// else Obsidian's daily notes when they're set up, else `Inbox.md`.
     pub inbox: Inbox,
-    /// The settings files lode couldn't read or follow, each with why: their part of the
-    /// settings is the default, and edits that go by that part are refused.
+    /// The settings files lode couldn't read or follow, each with why: the inbox is the
+    /// default, and a new task that would go there is refused.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
-    pub unread: Vec<Unread>,
-}
-
-/// A settings file lode couldn't read or follow.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Unread {
-    pub part: SettingsPart,
-    pub why: String,
-}
-
-/// What a settings file decides: what a change writes into a task, or where a new task goes
-/// when no place is given.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SettingsPart {
-    Tasks,
-    Inbox,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Settings {
-            done_date: true,
-            created_date: false,
-            inbox: Inbox::default(),
-            unread: Vec::new(),
-        }
-    }
+    pub unread: Vec<String>,
 }
 
 /// A day, written `YYYY-MM-DD`: four digits, two, two, and a day the calendar has. Every day lode
@@ -484,8 +448,6 @@ pub struct Query {
     pub dates: BTreeMap<String, DateRange>,
     /// Tasks with this status.
     pub state: Option<Status>,
-    /// Tasks that are blocked (`Item::blocked`), or that aren't.
-    pub blocked: Option<bool>,
     /// Tasks that have started by this day: no `start`, or `start` on or before it.
     pub started: Option<Day>,
     pub limit: Option<usize>,
@@ -512,8 +474,6 @@ pub struct Summary {
     pub tags: Vec<TagCount>,
     /// Every folder with a note in it or under it, sorted.
     pub folders: Vec<String>,
-    /// As in `Settings`.
-    pub done_date: bool,
     /// Where a task with no place goes today.
     pub inbox: RelPath,
 }
@@ -544,8 +504,8 @@ pub enum Change {
     /// next occurrence on a new line above it, as the Tasks plugin does (`EditResult::created`).
     Toggle,
     /// Give a task this status, named as `Item::state` names it. Becoming done or cancelled
-    /// writes the day (`✅` or `❌ YYYY-MM-DD`) when `Settings::done_date`, and becoming done
-    /// writes a recurring task's next occurrence, as a tick does.
+    /// writes the day (`✅` or `❌ YYYY-MM-DD`), and becoming done writes a recurring task's
+    /// next occurrence, as a tick does.
     SetStatus { state: Status },
     /// `None` removes the field. A Tasks emoji field is written as its emoji, any other as
     /// `[name:: value]`.

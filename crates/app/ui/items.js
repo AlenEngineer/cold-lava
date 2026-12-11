@@ -211,12 +211,11 @@ export function dateCell(item, group) {
 /** Fields a row shows in its own place, or that say what its checkbox says. */
 const SHOWN = new Set(["due", "scheduled", "start", "priority", "recurrence", "repeat", "created", "time", "id"]);
 
-/** What a row says besides the task's words: its status, what holds it back, when, how it repeats, its other fields. */
+/** What a row says besides the task's words: its status, when, how it repeats, its other fields. */
 function about(item, { where, group, unstarted }) {
   const sub = [];
   const field = (title, glyph, ...text) => h("span", { class: "field", title }, icon(glyph, "sm"), text);
   if (item.state === "doing") sub.push(h("span", { class: "field", text: STATUS.doing.name }));
-  if (item.blocked) sub.push(h("span", { class: "field blocked", title: "Waits on a task that is still open (⛔)" }, icon("lock", "sm"), "Blocked"));
   const start = isoDate(item.fields?.start);
   if (unstarted && start) sub.push(field(`Starts ${start} (🛫)`, "start", `Starts ${shortDate(start)}`));
   if (item.times?.length) sub.push(field("Time of day", "clock", item.times.map(slotText).join(", ")));
@@ -230,10 +229,6 @@ function about(item, { where, group, unstarted }) {
   for (const [k, v] of Object.entries(item.fields ?? {})) {
     const dated = (k === "done" || k === "cancelled") && isoDate(v);
     if (SHOWN.has(k) || (dated && where)) continue;
-    if (k === "dependsOn") {
-      sub.push(h("span", { class: "field", title: "Waits for these tasks (⛔)" }, h("span", { class: "k", text: "waits for" }), v));
-      continue;
-    }
     sub.push(h("span", { class: "field", title: dated ? `${k} ${v}` : null }, h("span", { class: "k", text: k }), dated ? shortDate(dated) : v));
   }
   return sub;
@@ -278,7 +273,7 @@ export function showAll(key, list, noun) {
  */
 export function taskRow(item, { where, group, unstarted } = {}) {
   const sub = about(item, { where, group, unstarted });
-  const kinds = ["row", item.done && "done", item.blocked && "blocked", unstarted && "unstarted", !where && "bare", !where && item.parent && "child"];
+  const kinds = ["row", item.done && "done", unstarted && "unstarted", !where && "bare", !where && item.parent && "child"];
   const row = h(
     "li",
     { class: kinds.filter(Boolean).join(" "), data: { key: item.id, item: item.id, path: item.path } },

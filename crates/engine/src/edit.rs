@@ -4,7 +4,7 @@
 use crate::fields;
 use crate::model::{
     self, At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, FileBefore, Item,
-    ItemId, ItemKind, Note, Place, RelPath, Rev, Settings, SettingsPart, Status, Undo, Unread,
+    ItemId, ItemKind, Note, Place, RelPath, Rev, Status, Undo,
 };
 use crate::parse::{self, Layout};
 use crate::recur::{Occurrence, Recurrence};
@@ -17,20 +17,14 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::{fs, io};
 
-/// What is refused while lode can't read this settings file, and why, as a sentence without a
-/// subject: the refusal of an edit, and what a client says when it opens the workspace. Which
-/// edits go by which file is `apply`'s and `create`'s `settled` call, below.
-pub fn refusing(unread: &Unread) -> String {
-    let refused = match unread.part {
-        SettingsPart::Tasks => "edits and new tasks are refused",
-        SettingsPart::Inbox => "new tasks in the inbox are refused",
-    };
-    format!("{refused} until lode can read {}", unread.why)
+/// What is refused while lode can't read a settings file, and `why`, as a sentence without a
+/// subject: the refusal of a new task, and what a client says when it opens the workspace.
+pub fn refusing(why: &str) -> String {
+    format!("new tasks in the inbox are refused until lode can read {why}")
 }
 
 /// `req` made on `today`: the day a tick writes as done and a next occurrence counts from.
 pub fn apply(ws: &mut Workspace, req: &EditRequest, today: Day) -> Result<EditResult, EditError> {
-    let settings = settled(ws, &[SettingsPart::Tasks])?;
     let src = Source::read(ws.root(), &req.path)?;
     if src.file.is_none() {
         return Err(EditError::NotFound {
@@ -49,7 +43,7 @@ pub fn apply(ws: &mut Workspace, req: &EditRequest, today: Day) -> Result<EditRe
         [Change::Move { to }] => moved(ws.root(), &src, i, to)?,
         changes => {
             let old = src.file.clone();
-            in_place(src, i, changes, &settings, today)?.planned(old, None)
+            in_place(src, i, changes, today)?.planned(old, None)
         }
     };
     planned.commit(ws)
@@ -61,7 +55,6 @@ fn in_place(
     mut src: Source,
     mut at: usize,
     changes: &[Change],
-    settings: &Settings,
     today: Day,
 ) -> Result<Changed, EditError> {
     if changes.is_empty() {
@@ -71,13 +64,11 @@ fn in_place(
     for change in changes {
         let item = &src.note.items[at];
         let step = match change {
-            Change::Toggle => restatus(&src, at, &Mark::Status(ticked(item)?), settings, today)?,
-            Change::SetStatus { state } => {
-                restatus(&src, at, &Mark::Status(*state), settings, today)?
-            }
+            Change::Toggle => restatus(&src, at, &Mark::Status(ticked(item)?), today)?,
+            Change::SetStatus { state } => restatus(&src, at, &Mark::Status(*state), today)?,
             Change::SetField { name, value } => {
                 let mark = Mark::Field(name.clone(), value.clone());
-                restatus(&src, at, &mark, settings, today)?
+                restatus(&src, at, &mark, today)?
             }
             Change::SetText { text } => retext(&src, at, text)?,
             Change::Delete | Change::Move { .. } => {
@@ -120,7 +111,6 @@ impl Changed {
         };
         Planned {
             item: note.after.items[at].clone(),
-            in_note: true,
             note_rev: note.after.rev.clone(),
             created: created.map(|c| note.after.items[c].clone()),
             notes: vec![note],
@@ -129,32 +119,32 @@ impl Changed {
 }
 
 /// A new task, `- [ ] ` and its text, at its place: by default at the end of today's inbox note,
-/// which is made when missing. With `Settings::created_date` it is dated `➕` today, unless its
-/// text says when it was made.
+/// which is made when missing. The inbox is refused while lode can't read its setting, since
+/// writing to the default instead would go against what the person set.
 pub fn create(
     ws: &mut Workspace,
     req: &CreateRequest,
     today: Day,
 ) -> Result<EditResult, EditError> {
-    let parts: &[SettingsPart] = match req.place {
-        Some(_) => &[SettingsPart::Tasks],
-        None => &[SettingsPart::Tasks, SettingsPart::Inbox],
+    let place = match &req.place {
+        Some(place) => place.clone(),
+        None => {
+            let settings = ws.settings();
+            if let Some(why) = settings.unread.first() {
+                return Err(refused(refusing(why)));
+            }
+            Place {
+                path: settings.inbox.path_on(today),
+                at: At::End,
+            }
+        }
     };
-    let settings = settled(ws, parts)?;
-    let place = req.place.clone().unwrap_or_else(|| Place {
-        path: settings.inbox.path_on(today),
-        at: At::End,
-    });
     markdown(&place.path)?;
-    let mut line = format!("- [ ] {}", one_line(&req.text)?);
+    let line = format!("- [ ] {}", one_line(&req.text)?);
     let task = alone(&place.path, &line).filter(|t| t.kind == ItemKind::Task);
-    let mut task = task.ok_or_else(|| refused("those words don't make a task"))?;
+    let task = task.ok_or_else(|| refused("those words don't make a task"))?;
     for (name, value) in &task.fields {
         check(name, value)?;
-    }
-    if settings.created_date && !task.fields.contains_key("created") {
-        line = with_field(&line, "created", Some(&today.to_string()))?;
-        task.fields.insert("created".into(), today.to_string());
     }
     let dest = Source::read(ws.root(), &place.path)?;
     let slot = Slot::find(&dest, &place.at, None)?;
@@ -168,12 +158,11 @@ pub fn create(
             note_rev: note.after.rev.clone(),
             created: Some(item.clone()),
             item,
-            in_note: true,
             notes: vec![note],
         }
     } else {
         let made = Source::parse(&place.path, Some(note.new));
-        let changed = in_place(made, slot.index, &req.changes, &settings, today)?;
+        let changed = in_place(made, slot.index, &req.changes, today)?;
         let at = changed.at;
         changed.planned(dest.file, Some(at))
     };
@@ -217,8 +206,6 @@ struct Planned {
     /// In the order to write them: a move's destination before its source.
     notes: Vec<Rewrite>,
     item: Item,
-    /// Whether `item` is in the note it wrote: a deleted one is not.
-    in_note: bool,
     note_rev: Rev,
     created: Option<Item>,
 }
@@ -249,22 +236,10 @@ impl Planned {
             });
         }
         files.reverse();
-        // The workspace's copy has what only the whole workspace decides, like `blocked`. It is
-        // read only from the note lode wrote, while that note still holds what lode wrote: a
-        // deleted item's id can pass to a twin, and another program can change the note between
-        // the write and the reload.
-        let note = ws
-            .note(&self.item.path)
-            .filter(|n| self.in_note && n.rev == self.note_rev);
-        let read = |item: Item| {
-            note.and_then(|n| n.items.iter().find(|i| i.id == item.id))
-                .cloned()
-                .unwrap_or(item)
-        };
         Ok(EditResult {
-            item: read(self.item),
+            item: self.item,
             note_rev: self.note_rev,
-            created: self.created.map(read),
+            created: self.created,
             undo: Undo { files },
         })
     }
@@ -704,7 +679,7 @@ fn recurrence(rule: &str) -> Result<Recurrence, EditError> {
         .map_err(|why| refused(format!("lode can't follow the recurrence {rule:?}: {why}")))
 }
 
-fn plan(item: &Item, mark: &Mark, settings: &Settings, today: Day) -> Result<Plan, EditError> {
+fn plan(item: &Item, mark: &Mark, today: Day) -> Result<Plan, EditError> {
     let to = match mark {
         Mark::Field(name, value) => {
             return Ok(Plan {
@@ -722,7 +697,7 @@ fn plan(item: &Item, mark: &Mark, settings: &Settings, today: Day) -> Result<Pla
     for (status, field) in [(Status::Done, "done"), (Status::Cancelled, "cancelled")] {
         if to != status {
             fields.push((field.to_string(), None));
-        } else if from != status && settings.done_date {
+        } else if from != status {
             fields.push((field.to_string(), Some(today.to_string())));
         }
     }
@@ -730,7 +705,7 @@ fn plan(item: &Item, mark: &Mark, settings: &Settings, today: Day) -> Result<Pla
     let completes = to == Status::Done && from != Status::Done;
     let mut next = None;
     if completes && let Some(rule) = RECURRING.iter().find_map(|k| item.fields.get(*k)) {
-        let (done, upcoming) = recurs(item, rule, settings, today)?;
+        let (done, upcoming) = recurs(item, rule, today)?;
         fields.extend(done);
         next = upcoming;
     }
@@ -745,15 +720,8 @@ fn plan(item: &Item, mark: &Mark, settings: &Settings, today: Day) -> Result<Pla
 /// fields its line changes, and its next occurrence, none after its last. With several times a
 /// day, the done line keeps the time it was done at, and the next occurrence is the next time,
 /// which `[next:: …]` names unless it is the first. The next occurrence's dates move as its rule
-/// says, and it has none of the days it was done or cancelled. It is made today (`➕`) with
-/// `Settings::created_date`, and otherwise has no day it was made, as the Tasks plugin's
-/// `createNextOccurrence` writes it.
-fn recurs(
-    item: &Item,
-    rule: &str,
-    settings: &Settings,
-    today: Day,
-) -> Result<(Fields, Option<Fields>), EditError> {
+/// says, and it has none of the days it was made, done or cancelled.
+fn recurs(item: &Item, rule: &str, today: Day) -> Result<(Fields, Option<Fields>), EditError> {
     let rule = recurrence(rule)?;
     let until = item.fields.get(fields::UNTIL);
     let until = until.map(|u| Day::parse(u).map_err(|why| refused(format!("its until: {why}"))));
@@ -779,23 +747,15 @@ fn recurs(
     });
     let at = (next.slot > 0).then(|| times[next.slot].to_string());
     let at = several.then(|| (fields::NEXT.to_string(), at));
-    let made = settings.created_date.then(|| today.to_string());
-    let undated = [("done", None), ("cancelled", None), ("created", made)];
-    let undated = undated.map(|(name, day)| (name.to_string(), day));
+    let undated = ["created", "done", "cancelled"].map(|name| (name.to_string(), None));
     Ok((line, Some(dates.chain(at).chain(undated).collect())))
 }
 
 /// A mark on item `i`: its lines rewritten in place, and a recurring task's next occurrence
 /// written on a new line above it.
-fn restatus(
-    src: &Source,
-    i: usize,
-    mark: &Mark,
-    settings: &Settings,
-    today: Day,
-) -> Result<Step, EditError> {
+fn restatus(src: &Source, i: usize, mark: &Mark, today: Day) -> Result<Step, EditError> {
     let item = &src.note.items[i];
-    let plan = plan(item, mark, settings, today)?;
+    let plan = plan(item, mark, today)?;
     let span = lines(src.text(), item.line, item.end_line);
     let changed = changed_lines(&src.text()[span.clone()], &plan)?;
     let mut want = src.seen.clone();
@@ -915,7 +875,6 @@ fn delete(src: &Source, i: usize) -> Result<Planned, EditError> {
     let note = Rewrite::new(src, vec![out], &want)?;
     Ok(Planned {
         item: item.clone(),
-        in_note: false,
         note_rev: note.after.rev.clone(),
         created: None,
         notes: vec![note],
@@ -939,7 +898,6 @@ fn moved(root: &Path, src: &Source, i: usize, to: &Place) -> Result<Planned, Edi
     if same && src.holds(i, &slot) {
         return Ok(Planned {
             item: src.note.items[i].clone(),
-            in_note: true,
             note_rev: src.note.rev.clone(),
             created: None,
             notes: Vec::new(),
@@ -968,7 +926,6 @@ fn moved(root: &Path, src: &Source, i: usize, to: &Place) -> Result<Planned, Edi
         let note = Rewrite::new(src, vec![(taken, String::new()), put], &want)?;
         return Ok(Planned {
             item: note.after.items[at].clone(),
-            in_note: true,
             note_rev: note.after.rev.clone(),
             created: None,
             notes: vec![note],
@@ -982,7 +939,6 @@ fn moved(root: &Path, src: &Source, i: usize, to: &Place) -> Result<Planned, Edi
     let here = Rewrite::new(src, vec![(taken, String::new())], &here)?;
     Ok(Planned {
         item: there.after.items[slot.index].clone(),
-        in_note: true,
         note_rev: there.after.rev.clone(),
         created: None,
         notes: vec![there, here],
@@ -1477,18 +1433,6 @@ fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
     }
 }
 
-/// The workspace's settings, when lode could read every settings file this edit goes by: the
-/// Tasks plugin's always (the done and created dates), the inbox's when the edit adds to it.
-/// Writing by the defaults instead would go against what the person set, so the edit is
-/// refused until lode can read them.
-fn settled(ws: &Workspace, parts: &[SettingsPart]) -> Result<Settings, EditError> {
-    let settings = ws.settings();
-    match settings.unread.iter().find(|u| parts.contains(&u.part)) {
-        None => Ok(settings.clone()),
-        Some(unread) => Err(refused(refusing(unread))),
-    }
-}
-
 fn refused(why: impl Into<String>) -> EditError {
     EditError::Refused { why: why.into() }
 }
@@ -1525,7 +1469,6 @@ mod tests {
             times: vec![],
             slot: None,
             when: None,
-            blocked: false,
             fields: fields
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -1539,12 +1482,7 @@ mod tests {
 
     /// `lines` after `mark`, made on 2026-12-09.
     fn edited(lines: &str, item: &Item, mark: Mark) -> Result<String, EditError> {
-        let plan = plan(
-            item,
-            &mark,
-            &Settings::default(),
-            Day::parse("2026-12-09").unwrap(),
-        )?;
+        let plan = plan(item, &mark, Day::parse("2026-12-09").unwrap())?;
         changed_lines(lines, &plan)
     }
 
@@ -1995,26 +1933,12 @@ mod tests {
         );
         assert!(ws.note(&rel(&inbox)).is_none());
 
-        let tasks = ws.root().join(".obsidian/plugins/obsidian-tasks-plugin");
-        fs::create_dir_all(&tasks).unwrap();
-        fs::write(tasks.join("data.json"), r#"{ "setCreatedDate": true }"#).unwrap();
-        ws.rescan().unwrap();
-        for text in ["Call Bo ^bo", "Call Cy ➕ 2026-01-01"] {
-            let req = CreateRequest {
-                place: None,
-                text: text.into(),
-                changes: Vec::new(),
-            };
-            create(&mut ws, &req, today()).unwrap();
-        }
-        assert_eq!(
-            text(&ws, &inbox),
-            format!(
-                "- [ ] Call Bo ➕ {} ^bo\n- [ ] Call Cy ➕ 2026-01-01\n",
-                today()
-            ),
-            "dated the day it was made, as the Tasks plugin is set to, unless its words date it"
-        );
+        let req = CreateRequest {
+            place: None,
+            text: "Call Bo ^bo".into(),
+            changes: Vec::new(),
+        };
+        create(&mut ws, &req, today()).unwrap();
         let req = CreateRequest {
             place: None,
             text: "Call Bo again ^bo".into(),
@@ -2045,35 +1969,6 @@ mod tests {
         assert_eq!(
             (next.status, next.fields["due"].as_str()),
             (Some(' '), "2026-12-17")
-        );
-    }
-
-    #[test]
-    fn the_next_occurrence_is_made_today_only_when_the_tasks_plugin_is_set_to() {
-        let water = "- [ ] Water the fern 🔁 every week ➕ 2026-12-01 📅 2026-12-10\n";
-        let mut ws = workspace("edit-recur-made", &[("n.md", water)]);
-        let tick = |ws: &mut Workspace| {
-            let fern = item(ws, "n.md", "Water the fern");
-            let done = apply(ws, &change(&fern, Change::Toggle), today()).unwrap();
-            let next = text(ws, "n.md").lines().next().unwrap().to_string();
-            undo(ws, &done.undo).unwrap();
-            next
-        };
-        assert_eq!(
-            tick(&mut ws),
-            "- [ ] Water the fern 🔁 every week 📅 2026-12-17"
-        );
-
-        let tasks = ws.root().join(".obsidian/plugins/obsidian-tasks-plugin");
-        fs::create_dir_all(&tasks).unwrap();
-        fs::write(tasks.join("data.json"), r#"{ "setCreatedDate": true }"#).unwrap();
-        ws.rescan().unwrap();
-        assert_eq!(
-            tick(&mut ws),
-            format!(
-                "- [ ] Water the fern 🔁 every week ➕ {} 📅 2026-12-17",
-                today()
-            )
         );
     }
 
