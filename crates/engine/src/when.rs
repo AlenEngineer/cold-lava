@@ -3,7 +3,7 @@
 //! person, and says what saving it writes.
 
 use crate::fields;
-use crate::model::{Day, EditError, Item, ItemKind, Slot};
+use crate::model::{EditError, Item, ItemKind, Slot};
 use crate::recur::Recurrence;
 use serde::{Deserialize, Serialize};
 
@@ -203,16 +203,13 @@ impl When {
         if item.kind != ItemKind::Task {
             return None;
         }
-        let day = |name: &str| {
-            let value = item.fields.get(name)?;
-            Day::parse(value).is_ok().then(|| value.clone())
-        };
+        let day = |name: &str| item.fields.get(name).cloned();
         let (rule, when_done) =
             (item.fields.get(fields::EVERY)).map_or((None, false), |value| Rule::read(value));
         let when = When {
-            due: day("due"),
-            scheduled: day("scheduled"),
-            start: day("start"),
+            due: day(fields::DUE),
+            scheduled: day(fields::SCHEDULED),
+            start: day(fields::START),
             times: item.times.clone(),
             rule,
             when_done,
@@ -237,9 +234,9 @@ impl When {
                 }),
             ),
             (fields::UNTIL, rule.and(self.until.clone())),
-            ("start", self.start.clone()),
-            ("scheduled", self.scheduled.clone()),
-            ("due", self.due.clone()),
+            (fields::START, self.start.clone()),
+            (fields::SCHEDULED, self.scheduled.clone()),
+            (fields::DUE, self.due.clone()),
         ]
     }
 }
@@ -280,7 +277,7 @@ pub fn writes(item: Option<&Item>, mut now: When) -> Result<Writes, EditError> {
         })
         .collect();
     let word = |name: &str, value: &str| match fields::write(name, value) {
-        Ok(value) => Ok(format!("{name}:{}", value.word)),
+        Ok(value) => Ok(value.word),
         Err(why) => Err(EditError::Refused { why }),
     };
     let (mut set, mut out) = (Vec::new(), Vec::new());

@@ -20,7 +20,7 @@ pub fn note(ws: &Workspace, path: &RelPath) -> Option<Rendered> {
     let text = ws.text(path)?;
     let (note, layout) = parse::read(path, &text);
     let held = |layout: &parse::Layout| {
-        let fields = layout.fields.iter().filter(|f| f.read);
+        let fields = layout.fields.iter().filter(|f| f.held());
         fields
             .map(|f| (f.name, layout.in_note(&f.at)))
             .collect::<Vec<_>>()

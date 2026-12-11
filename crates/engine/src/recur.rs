@@ -3,6 +3,7 @@
 //! and `until:2027-03-01` ends it. Completing a task and previewing a rule both step through
 //! `Occurrence::next`.
 
+use crate::fields;
 use crate::model::{Day, Slot};
 use crate::when::{MonthOn, Rule, Unit};
 use chrono::{Datelike, Days, Month, Months, NaiveDate, Weekday};
@@ -371,10 +372,11 @@ pub struct Occurrence {
 }
 
 /// The dates an occurrence moves, in the order the Tasks plugin picks the one it counts from.
-const DATES: [&str; 3] = ["due", "scheduled", "start"];
+const DATES: [&str; 3] = [fields::DUE, fields::SCHEDULED, fields::START];
 
 impl Occurrence {
-    /// The occurrence a task's fields write, at the `slot`th of its times.
+    /// The occurrence a task's fields write, at the `slot`th of its times. `Err` names a date
+    /// that isn't a day, which a task lode read never holds: `Kind::read` holds only a day there.
     pub fn of(fields: &BTreeMap<String, String>, slot: usize) -> Result<Occurrence, String> {
         let mut dates = Vec::new();
         for name in DATES {
@@ -432,7 +434,7 @@ pub fn preview(rule: &str, times: &[Slot], from: Day, count: usize) -> Result<Ve
     let rule = Recurrence::parse(rule)?;
     let from = from.date();
     let mut at = Occurrence {
-        dates: vec![("due", from)],
+        dates: vec![(fields::DUE, from)],
         slot: 0,
     };
     let mut shown = Vec::new();

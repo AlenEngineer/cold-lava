@@ -30,7 +30,7 @@ pub(crate) struct Layout {
     /// Where the words after the checkbox start in `written`; 0 when there is none.
     pub after_checkbox: usize,
     /// A task's field words, in the order written.
-    pub fields: Vec<FieldWord>,
+    pub fields: Vec<fields::Word>,
     /// The block id in `written`, with the space before it.
     pub block_id: Option<Range<usize>>,
     /// Where a new field goes in `written`: after the first line's last word, before a block id
@@ -44,23 +44,6 @@ impl Layout {
     /// Where the note's text holds `at`, a stretch of the first line in `written`.
     pub fn in_note(&self, at: &Range<usize>) -> Range<usize> {
         self.words.start + at.start..self.words.start + at.end
-    }
-}
-
-/// A `name:value` word on a task's first line whose name is a field's, in `Layout::written`.
-pub(crate) struct FieldWord {
-    pub name: &'static str,
-    pub kind: fields::Kind,
-    pub at: Range<usize>,
-    /// Whether it is the field the task holds: the first word with its name whose value lode
-    /// reads. Any other is text.
-    pub read: bool,
-}
-
-impl FieldWord {
-    /// Where its value is, after the colon.
-    pub fn value(&self) -> Range<usize> {
-        self.at.start + self.name.len() + 1..self.at.end
     }
 }
 
@@ -765,8 +748,8 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>) -> (Vec<Item>, Vec<La
             done: state.map(Status::done),
             state,
             day: parts.task.and(
-                (parts.fields.get("scheduled"))
-                    .or(parts.fields.get("due"))
+                (parts.fields.get(fields::SCHEDULED))
+                    .or(parts.fields.get(fields::DUE))
                     .cloned(),
             ),
             times,
@@ -812,7 +795,7 @@ struct Parts {
     key: String,
     written: String,
     after_checkbox: usize,
-    words: Vec<FieldWord>,
+    words: Vec<fields::Word>,
     block_at: Option<Range<usize>>,
     line_end: usize,
 }
@@ -835,42 +818,20 @@ impl Parts {
             block_at = Some(to..mask.len());
         }
         let first = words.lines.first().map_or(0, |line| line.len()).min(to);
-        let mut fields = BTreeMap::new();
-        let mut found = Vec::new();
-        if task.is_some() {
-            let mut at = from.min(first);
-            for word in mask[at..first].split([' ', '\t']) {
-                let range = at..at + word.len();
-                at = range.end + 1;
-                let Some((name, value)) = word.split_once(':') else {
-                    continue;
-                };
-                let Some((name, kind)) = fields::field(name) else {
-                    continue;
-                };
-                if value.is_empty() || word.contains('\u{1}') {
-                    continue;
-                }
-                let held = kind.read(name, value).ok();
-                let held = held.filter(|_| !fields.contains_key(name));
-                found.push(FieldWord {
-                    name,
-                    kind,
-                    at: range,
-                    read: held.is_some(),
-                });
-                if let Some(held) = held {
-                    fields.insert(name.to_string(), held);
-                }
+        let (fields, found) = match task {
+            Some(_) => {
+                let at = from.min(first);
+                fields::words(&mask[at..first], at)
             }
-        }
-        let read = found.iter().filter(|f| f.read).map(|f| f.at.clone());
-        let mut cuts: Vec<Range<usize>> = read.chain(block_at.clone()).collect();
+            None => Default::default(),
+        };
+        let held = found.iter().filter(|f| f.held()).map(|f| f.at.clone());
+        let mut cuts: Vec<Range<usize>> = held.chain(block_at.clone()).collect();
         if from > 0 {
             cuts.push(0..from);
         }
         let text = without(&written, &mut cuts);
-        cuts.extend(found.iter().filter(|f| !f.read).map(|f| f.at.clone()));
+        cuts.extend(found.iter().filter(|f| !f.held()).map(|f| f.at.clone()));
         let key = without(&written, &mut cuts);
         let collapsed = |s: String| s.split_whitespace().collect::<Vec<_>>().join(" ");
         Parts {
@@ -888,9 +849,12 @@ impl Parts {
     }
 }
 
+/// What `Words::written` puts for each byte of code, math, HTML and links, which no rule reads.
+pub(crate) const HIDDEN: char = '\u{1}';
+
 impl Words {
     /// The words as written, a space between lines, and the same with every byte of code,
-    /// math, HTML and links a `\u{1}`, which no rule reads. Byte offsets in the two agree.
+    /// math, HTML and links `HIDDEN`. Byte offsets in the two agree.
     fn written(&self, src: &str) -> (String, String) {
         let mut hidden = self.hidden.clone();
         hidden.sort_by_key(|h| h.start);
@@ -907,7 +871,7 @@ impl Words {
                 let (start, end) = (h.start.max(at), h.end.min(line.end));
                 if start < end {
                     mask.push_str(&src[at..start]);
-                    mask.extend(std::iter::repeat_n('\u{1}', end - start));
+                    mask.extend(std::iter::repeat_n(HIDDEN, end - start));
                     at = end;
                 }
             }

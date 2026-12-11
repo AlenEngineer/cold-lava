@@ -1,8 +1,28 @@
 //! A mine's task fields (docs/mine.md): `name:value` words on a task's first line. Reading a task
-//! and editing one both go by this table, so a field and its value are known in one place.
+//! and editing one both go by this table and this word rule, so a field and its value are known
+//! in one place.
 
 use crate::model::{Day, Slot};
+use crate::parse::HIDDEN;
 use crate::recur::Recurrence;
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+pub const DUE: &str = "due";
+pub const SCHEDULED: &str = "scheduled";
+pub const START: &str = "start";
+pub const CREATED: &str = "created";
+pub const DONE: &str = "done";
+pub const CANCELLED: &str = "cancelled";
+pub const PRIORITY: &str = "priority";
+/// How a task repeats.
+pub const EVERY: &str = "every";
+/// The last day a repeating task comes back.
+pub const UNTIL: &str = "until";
+/// The times of day a task is at. A repeating task with several recurs at each of them.
+pub const TIME: &str = "time";
+/// Which of its times a task with several is at now, when it isn't the first.
+pub const NEXT: &str = "next";
 
 /// What a field's value is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,27 +43,18 @@ pub enum Kind {
 
 /// Every field a task can have. A `name:value` word with any other name is text.
 pub const FIELDS: [(&str, Kind); 11] = [
-    ("due", Kind::Day),
-    ("scheduled", Kind::Day),
-    ("start", Kind::Day),
-    ("created", Kind::Day),
-    ("done", Kind::Day),
-    ("cancelled", Kind::Day),
-    ("priority", Kind::Priority),
+    (DUE, Kind::Day),
+    (SCHEDULED, Kind::Day),
+    (START, Kind::Day),
+    (CREATED, Kind::Day),
+    (DONE, Kind::Day),
+    (CANCELLED, Kind::Day),
+    (PRIORITY, Kind::Priority),
     (EVERY, Kind::Rule),
     (UNTIL, Kind::Day),
     (TIME, Kind::Times),
     (NEXT, Kind::Time),
 ];
-
-/// How a task repeats.
-pub const EVERY: &str = "every";
-/// The last day a repeating task comes back.
-pub const UNTIL: &str = "until";
-/// The times of day a task is at. A repeating task with several recurs at each of them.
-pub const TIME: &str = "time";
-/// Which of its times a task with several is at now, when it isn't the first.
-pub const NEXT: &str = "next";
 
 /// The values of `priority`, highest first.
 pub const PRIORITIES: [&str; 5] = ["highest", "high", "medium", "low", "lowest"];
@@ -62,7 +73,8 @@ pub fn unknown(name: &str) -> String {
     )
 }
 
-/// A field's value as its word writes it, after the colon, and as `Item::fields` holds it.
+/// A field as `write` makes it: the word the line holds, `name:value`, and the value
+/// `Item::fields` holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Value {
     pub word: String,
@@ -105,7 +117,7 @@ impl Kind {
 /// write it there. A rule is given as `lode repeat` takes it, times with or without spaces.
 pub fn write(name: &str, value: &str) -> Result<Value, String> {
     let (name, kind) = field(name).ok_or_else(|| unknown(name))?;
-    let word = match kind {
+    let value = match kind {
         Kind::Rule => rule(value)
             .map_err(|why| format!("lode can't follow the repeat rule {value:?}: {why}"))?,
         Kind::Times | Kind::Time => match Slot::list(value) {
@@ -118,8 +130,11 @@ pub fn write(name: &str, value: &str) -> Result<Value, String> {
         },
         Kind::Day | Kind::Priority => value.to_string(),
     };
-    let held = kind.read(name, &word)?;
-    Ok(Value { word, held })
+    let held = kind.read(name, &value)?;
+    Ok(Value {
+        word: format!("{name}:{value}"),
+        held,
+    })
 }
 
 /// A rule as `lode repeat` takes it (`every week on Tuesday, Friday`) as its word writes it
@@ -132,4 +147,65 @@ fn rule(rule: &str) -> Result<String, String> {
     // A rule lode follows starts with `every`, has no `-`, and has a word on each side of a comma.
     let rest = rule.strip_prefix("every ").unwrap_or(&rule);
     Ok(rest.replace(" , ", ",").replace(' ', "-"))
+}
+
+/// A `name:value` word on a task's first line whose name is a field's.
+pub(crate) struct Word {
+    pub name: &'static str,
+    /// From its name to the end of its value.
+    pub at: Range<usize>,
+    pub outcome: Outcome,
+}
+
+/// What a field word is to lode: the field the task holds, or text and why.
+pub(crate) enum Outcome {
+    /// The first word with its name whose value lode reads.
+    Held,
+    /// A value lode can't read, for this reason.
+    Unreadable(String),
+    /// A value lode reads, after a word that holds the field.
+    Repeated,
+}
+
+impl Word {
+    pub fn held(&self) -> bool {
+        matches!(self.outcome, Outcome::Held)
+    }
+}
+
+/// The fields a task's first line holds, and each field word on it, in the order written. `line`
+/// is that line from after the checkbox to before a block id, with `HIDDEN` for each byte of a
+/// link, code, math or HTML, so a word there is never a field. The words' places count from
+/// `from`, where `line` starts.
+pub(crate) fn words(line: &str, from: usize) -> (BTreeMap<String, String>, Vec<Word>) {
+    let mut held = BTreeMap::new();
+    let mut words = Vec::new();
+    let mut at = from;
+    for word in line.split([' ', '\t']) {
+        let range = at..at + word.len();
+        at = range.end + 1;
+        let Some((name, value)) = word.split_once(':') else {
+            continue;
+        };
+        let Some((name, kind)) = field(name) else {
+            continue;
+        };
+        if value.is_empty() || word.contains(HIDDEN) {
+            continue;
+        }
+        let outcome = match kind.read(name, value) {
+            Err(why) => Outcome::Unreadable(why),
+            Ok(_) if held.contains_key(name) => Outcome::Repeated,
+            Ok(value) => {
+                held.insert(name.to_string(), value);
+                Outcome::Held
+            }
+        };
+        words.push(Word {
+            name,
+            at: range,
+            outcome,
+        });
+    }
+    (held, words)
 }

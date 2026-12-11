@@ -86,9 +86,10 @@ A field is a `name:value` word on a task's first line, plain text in any editor:
 `- [ ] Book the rental truck priority:highest due:2026-12-09`. The names are `due`, `scheduled`,
 `start`, `created`, `done`, `cancelled`, `priority`, `every`, `until`, `time` and `next`;
 [docs/mine.md](docs/mine.md) says what each holds. A word whose value lode can't read, like
-`due:friday`, is text. lode changes a field where it is and writes a new one at the end of the
-line, before a `^block-id`. An item's `fields` hold `every` as `lode repeat` takes it:
-`every:week-on-tuesday,friday` is `every week on tuesday, friday`.
+`due:friday`, is text. `lode add` and `set-text` refuse to write one, or a field name twice, and
+say to write it inside inline code to keep it as text. lode changes a field where it is and
+writes a new one at the end of the line, before a `^block-id`. An item's `fields` hold `every`
+as `lode repeat` takes it: `every:week-on-tuesday,friday` is `every week on tuesday, friday`.
 
 - `time:09:00` is the time of day a task is at; `time:09:00-10:15` is a span.
 - `until:2027-03-01` is the last day a repeating task comes back.

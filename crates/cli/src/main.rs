@@ -4,8 +4,8 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
-    Note, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit, history,
-    query, recur, render, when,
+    Note, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit, fields,
+    history, query, recur, render, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -351,10 +351,10 @@ fn parsed_query(args: &[String]) -> Result<(PathBuf, Query, bool)> {
                 let day = value()?;
                 range("day", json!({ "after": day, "before": day }))
             }
-            "--due-before" => range("due", json!({ "before": value()? })),
-            "--due-after" => range("due", json!({ "after": value()? })),
-            "--done-before" => range("done", json!({ "before": value()? })),
-            "--done-after" => range("done", json!({ "after": value()? })),
+            "--due-before" => range(fields::DUE, json!({ "before": value()? })),
+            "--due-after" => range(fields::DUE, json!({ "after": value()? })),
+            "--done-before" => range(fields::DONE, json!({ "before": value()? })),
+            "--done-after" => range(fields::DONE, json!({ "after": value()? })),
             "--state" => json!({ "state": value()? }),
             "--started" => json!({ "started": value()? }),
             "--limit" => {
@@ -402,7 +402,7 @@ fn line(item: &Item) -> String {
     };
     let due = item
         .fields
-        .get("due")
+        .get(fields::DUE)
         .map(|d| format!("  due {d}"))
         .unwrap_or_default();
     let line = format!("{}:{}  {mark}{}{due}", item.path, item.line + 1, item.text);

@@ -513,7 +513,8 @@ pub enum Change {
     /// `lode repeat` does, `every week on Tuesday, Friday`, and writes `every:week-on-tuesday,friday`.
     SetField { name: String, value: Option<String> },
     /// Replace the item's words (`Item::text`). The checkbox, fields and block id stay. The
-    /// item's id changes when its key does.
+    /// item's id changes when its key does. Words that set a field or a block id, or hold a
+    /// field word lode can't read or a field written twice, are refused.
     SetText { text: String },
     /// Take out the item's lines and everything nested under it.
     Delete,
@@ -558,7 +559,8 @@ pub struct EditRequest {
 }
 
 /// A new task. Its line is `- [ ] ` and `text` as written, so `text` may hold fields
-/// (`due:2026-12-24`), tags and links. A field word lode can't read is refused.
+/// (`due:2026-12-24`), tags and links. A field word lode can't read, or a field written twice,
+/// is refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateRequest {
     /// `None`: at the end of today's inbox note (`Settings::inbox`), made when missing.

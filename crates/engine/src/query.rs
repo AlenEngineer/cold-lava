@@ -1,5 +1,6 @@
 //! Finding items.
 
+use crate::fields;
 use crate::model::{DateRange, Day, Item, ItemKind, Note, Query, search_key};
 use crate::workspace::Workspace;
 
@@ -64,7 +65,7 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
 pub fn started(item: &Item, by: Day) -> bool {
     let start = item
         .fields
-        .get("start")
+        .get(fields::START)
         .and_then(|start| Day::starting(start));
     item.kind == ItemKind::Task && start.is_none_or(|start| start <= by)
 }

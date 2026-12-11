@@ -149,7 +149,7 @@ pub fn group(item: &Item, today: Day) -> Group {
 pub fn rank(item: &Item) -> usize {
     let at = |p: &str| fields::PRIORITIES.iter().position(|name| *name == p);
     let medium = at("medium").unwrap_or(2);
-    match item.fields.get("priority").and_then(|p| at(p)) {
+    match item.fields.get(fields::PRIORITY).and_then(|p| at(p)) {
         Some(n) if n <= medium => n,
         Some(n) => n + 1,
         None => medium + 1,

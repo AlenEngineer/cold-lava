@@ -1,7 +1,7 @@
 //! Changes to a workspace's items. Each is checked against what the client saw, read back from
 //! the new text before anything is written, written safely, and undoable.
 
-use crate::fields::{self, Value};
+use crate::fields::{self, Outcome, Value};
 use crate::model::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, FileBefore, Item, ItemId,
     ItemKind, Note, Place, RelPath, Rev, Status, Undo,
@@ -141,21 +141,9 @@ pub fn create(
     };
     markdown(&place.path)?;
     let line = format!("- [ ] {}", one_line(&req.text)?);
-    let (note, layout) = parse::read(&place.path, &line);
-    let task = note
-        .items
-        .into_iter()
-        .next()
-        .filter(|t| t.kind == ItemKind::Task);
-    let task = task.ok_or_else(|| refused("those words don't make a task"))?;
-    // A field word lode doesn't read would be text nobody meant as text.
-    if let Some(word) = layout[0].fields.iter().find(|f| !f.read) {
-        let value = &layout[0].written[word.value()];
-        return Err(refused(match word.kind.read(word.name, value) {
-            Err(why) => why,
-            Ok(_) => format!("{} is written more than once", word.name),
-        }));
-    }
+    let task = alone(&place.path, &line).filter(|(t, _)| t.kind == ItemKind::Task);
+    let (task, layout) = task.ok_or_else(|| refused("those words don't make a task"))?;
+    typed(&layout)?;
     let dest = Source::read(ws.root(), &place.path)?;
     let slot = Slot::find(&dest, &place.at, None)?;
     let block = Prefix::default().moved(&line, &slot.prefix, dest.eol());
@@ -635,9 +623,27 @@ fn spliced(text: &str, mut splices: Vec<(Range<usize>, String)>) -> String {
     out
 }
 
-/// The item read from `line` alone.
-fn alone(path: &RelPath, line: &str) -> Option<Item> {
-    parse::note(path, line).items.into_iter().next()
+/// The item read from `line` alone, with its layout.
+fn alone(path: &RelPath, line: &str) -> Option<(Item, Layout)> {
+    let (note, layout) = parse::read(path, line);
+    note.items.into_iter().zip(layout).next()
+}
+
+/// Refuses typed words that hold a field word the item doesn't hold, because lode can't read its
+/// value or a word before it holds the field: written, it would be text nobody meant as text.
+fn typed(layout: &Layout) -> Result<(), EditError> {
+    for word in &layout.fields {
+        let why = match &word.outcome {
+            Outcome::Held => continue,
+            Outcome::Unreadable(why) => why.clone(),
+            Outcome::Repeated => format!("{} is written more than once", word.name),
+        };
+        let word = &layout.written[word.at.clone()];
+        return Err(refused(format!(
+            "{why}; to keep {word} as text, write it inside inline code: `{word}`"
+        )));
+    }
+    Ok(())
 }
 
 /// `text` as one line of words, refused when empty or broken over lines.
@@ -679,12 +685,6 @@ struct Plan {
     next: Option<Fields>,
 }
 
-/// The rule a recurring task's field holds, refused when lode can't follow it.
-fn recurrence(rule: &str) -> Result<Recurrence, EditError> {
-    Recurrence::parse(rule)
-        .map_err(|why| refused(format!("lode can't follow the repeat rule {rule:?}: {why}")))
-}
-
 /// Field `name` with `value`, as it writes it, refused when lode can't write it there.
 fn written(name: &'static str, value: &str) -> Result<(&'static str, Option<Value>), EditError> {
     Ok((name, Some(fields::write(name, value).map_err(refused)?)))
@@ -712,7 +712,10 @@ fn plan(item: &Item, mark: &Mark, today: Day) -> Result<Plan, EditError> {
     // The day it became done, or cancelled, written as it becomes so, kept while it stays so,
     // and taken out when it is anything else.
     let mut fields = Vec::new();
-    for (status, field) in [(Status::Done, "done"), (Status::Cancelled, "cancelled")] {
+    for (status, field) in [
+        (Status::Done, fields::DONE),
+        (Status::Cancelled, fields::CANCELLED),
+    ] {
         if to != status {
             fields.push((field, None));
         } else if from != status {
@@ -740,7 +743,10 @@ fn plan(item: &Item, mark: &Mark, today: Day) -> Result<Plan, EditError> {
 /// which `next:` names unless it is the first. The next occurrence's dates move as its rule
 /// says, and it has none of the days it was made, done or cancelled.
 fn recurs(item: &Item, rule: &str, today: Day) -> Result<(Fields, Option<Fields>), EditError> {
-    let rule = recurrence(rule)?;
+    // `Kind::read` holds only a rule lode follows and an until that is a day, so on a task lode
+    // read neither of these two refusals is reached.
+    let rule = Recurrence::parse(rule)
+        .map_err(|why| refused(format!("lode can't follow the repeat rule {rule:?}: {why}")))?;
     let until = item.fields.get(fields::UNTIL);
     let until = until.map(|u| Day::parse(u).map_err(|why| refused(format!("its until: {why}"))));
     let until = until.transpose()?.map(Day::date);
@@ -769,7 +775,7 @@ fn recurs(item: &Item, rule: &str, today: Day) -> Result<(Fields, Option<Fields>
             n => written(fields::NEXT, &times[n].to_string())?,
         });
     }
-    upcoming.extend(["created", "done", "cancelled"].map(|name| (name, None)));
+    upcoming.extend([fields::CREATED, fields::DONE, fields::CANCELLED].map(|name| (name, None)));
     Ok((line, Some(upcoming)))
 }
 
@@ -834,13 +840,13 @@ fn marked(seen: &Seen, status: Option<Status>, fields: &Fields) -> Seen {
 fn field_splices(layout: &Layout, fields: &Fields) -> Vec<(Range<usize>, String)> {
     let mut splices = Vec::new();
     for (name, value) in fields {
-        let held = layout.fields.iter().find(|f| f.read && f.name == *name);
+        let held = layout.fields.iter().find(|f| f.held() && f.name == *name);
         match (held, value) {
-            (Some(f), Some(v)) => splices.push((f.value(), v.word.clone())),
+            (Some(f), Some(v)) => splices.push((f.at.clone(), v.word.clone())),
             (Some(f), None) => splices.push((cut(&layout.written, f.at.clone()), String::new())),
             (None, Some(v)) => {
                 let at = layout.line_end;
-                splices.push((at..at, format!(" {name}:{}", v.word)));
+                splices.push((at..at, format!(" {}", v.word)));
             }
             (None, None) => {}
         }
@@ -875,7 +881,7 @@ fn retext(src: &Source, i: usize, text: &str) -> Result<Step, EditError> {
     let layout = &src.layout[i];
     let text = one_line(text)?;
     let checkbox = layout.written[..layout.after_checkbox].trim_end();
-    let held = layout.fields.iter().filter(|f| f.read);
+    let held = layout.fields.iter().filter(|f| f.held());
     let held = held.map(|f| &layout.written[f.at.clone()]);
     let id = (layout.block_id.as_ref()).map(|id| layout.written[id.clone()].trim());
     let words: Vec<&str> = [checkbox, text]
@@ -891,14 +897,15 @@ fn retext(src: &Source, i: usize, text: &str) -> Result<Step, EditError> {
         "-"
     };
     let read = alone(&src.path, &format!("{marker} {words}"));
-    let read = read.filter(|r| r.kind == item.kind && r.status == item.status);
-    let read =
+    let read = read.filter(|(r, _)| r.kind == item.kind && r.status == item.status);
+    let (read, new_layout) =
         read.ok_or_else(|| refused(format!("{text:?} would make it another kind of item")))?;
     if read.fields != item.fields || read.block_id != item.block_id {
         return Err(refused(format!(
             "{text:?} holds a field or a block id: set those with set-field"
         )));
     }
+    typed(&new_layout)?;
     let mut want = src.seen.clone();
     want[i].text = read.text;
     want[i].tags = read.tags;
@@ -1602,7 +1609,14 @@ mod tests {
     #[test]
     fn a_new_task_lands_in_the_inbox_note_made_for_it() {
         let lode = "inbox = \"Inbox {date}\"\n";
-        let mut ws = workspace("edit-create", &[(".lode.toml", lode), ("a.md", "")]);
+        let book = "- [ ] Book due:2026-12-24\n";
+        let mut ws = workspace("edit-create", &[(".lode.toml", lode), ("a.md", book)]);
+        let booked = item(&ws, "a.md", "Book");
+        let typed = |text: &str| Change::SetText { text: text.into() };
+        let as_text = |e: &Result<EditResult, EditError>| match e {
+            Err(EditError::Refused { why }) => why.contains("inside inline code"),
+            _ => false,
+        };
         for unread in [
             "Call Ana due:2026-02-30",
             "Call Ana every:fortnight",
@@ -1615,11 +1629,23 @@ mod tests {
                 changes: Vec::new(),
             };
             let refused = create(&mut ws, &req, today());
+            assert!(as_text(&refused), "a field lode can't follow: {refused:?}");
+            let refused = apply(&mut ws, &change(&booked, typed(unread)), today());
             assert!(
-                matches!(refused, Err(EditError::Refused { .. })),
-                "a field lode can't follow: {refused:?}"
+                as_text(&refused),
+                "set-text checks as create does: {refused:?}"
             );
         }
+        let twice = apply(
+            &mut ws,
+            &change(&booked, typed("Book due:2026-12-24")),
+            today(),
+        );
+        assert!(
+            as_text(&twice),
+            "a field the task holds, typed again: {twice:?}"
+        );
+        assert_eq!(text(&ws, "a.md"), book, "nothing written");
         let req = CreateRequest {
             place: None,
             text: " Call Ana every:week due:2026-12-24 ".into(),
