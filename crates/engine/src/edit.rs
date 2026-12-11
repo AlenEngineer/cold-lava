@@ -155,7 +155,7 @@ pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, Edi
         })
     })?;
     for (name, value) in &task.fields {
-        Form::of(name).check(name, value)?;
+        check(name, value)?;
     }
     if settings.created_date && !task.fields.contains_key("created") {
         line = with_field(&line, "created", Some(&today.to_string()))?;
@@ -1831,24 +1831,30 @@ mod tests {
     fn a_new_task_lands_in_the_inbox_note_made_for_it() {
         let lode = "inbox = \"Inbox {date}\"\n";
         let mut ws = workspace("edit-create", &[(".lode.toml", lode), ("a.md", "")]);
-        let no_day = CreateRequest {
-            place: None,
-            text: "Call Ana 📅 2026-02-30".into(),
-            changes: Vec::new(),
-        };
-        let no_day = create(&mut ws, &no_day);
-        assert!(
-            matches!(no_day, Err(EditError::Refused { .. })),
-            "a due day the calendar hasn't: {no_day:?}"
-        );
+        for unread in [
+            "Call Ana 📅 2026-02-30",
+            "Call Ana 🔁 every fortnight",
+            "Call Ana 🔁 every 0 weeks",
+        ] {
+            let req = CreateRequest {
+                place: None,
+                text: unread.into(),
+                changes: Vec::new(),
+            };
+            let refused = create(&mut ws, &req);
+            assert!(
+                matches!(refused, Err(EditError::Refused { .. })),
+                "a field lode can't follow: {refused:?}"
+            );
+        }
         let req = CreateRequest {
             place: None,
-            text: " Call Ana 📅 2026-12-24 ".into(),
+            text: " Call Ana 🔁 every week 📅 2026-12-24 ".into(),
             changes: Vec::new(),
         };
         let made = create(&mut ws, &req).unwrap();
         let inbox = format!("Inbox {}.md", today().unwrap());
-        assert_eq!(text(&ws, &inbox), "- [ ] Call Ana 📅 2026-12-24\n");
+        assert_eq!(text(&ws, &inbox), "- [ ] Call Ana 🔁 every week 📅 2026-12-24\n");
         assert_eq!(made.created.as_ref(), Some(&made.item));
         assert_eq!(
             (made.item.path.as_str(), made.item.text.as_str()),

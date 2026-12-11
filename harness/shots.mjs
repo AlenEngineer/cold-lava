@@ -616,6 +616,7 @@ const SCENARIOS = {
 
   async whenRoundTrip(theme) {
     fixtures();
+    writeFileSync(`${EX}/Inbox/Loose thought.md`, `${file("Inbox/Loose thought.md")}\n- [ ] Round trip 🔁 every fortnight\n`);
     const page = await open(theme);
     await page.waitForSelector(".agenda .row");
     const lines = [
@@ -641,8 +642,8 @@ const SCENARIOS = {
     assert.deepEqual(back, lines, "each line's fields as the engine reads them back, written again, are the fields");
     const fortnight = await page.evaluate(async () => {
       const { whenOf } = await import("./when.js");
-      const { create, whenWrites, problem } = await import("./api.js");
-      const { item } = await create({ place: null, text: "Round trip 🔁 every fortnight" });
+      const { query, whenWrites, problem } = await import("./api.js");
+      const [item] = await query({ text: "Round trip", fields: { recurrence: "every fortnight" } });
       const kept = (await whenWrites(item.id, whenOf(item))).changes.length;
       const anew = await whenWrites(null, whenOf(item)).then(() => "written", problem);
       return { kept, anew };
