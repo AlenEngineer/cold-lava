@@ -460,12 +460,6 @@ impl Day {
     pub fn date(self) -> chrono::NaiveDate {
         self.0
     }
-
-    /// `date` as a day, when `YYYY-MM-DD` can write it: a year from 0 to 9999.
-    pub fn of(date: chrono::NaiveDate) -> Option<Day> {
-        use chrono::Datelike;
-        (0..=9999).contains(&date.year()).then_some(Day(date))
-    }
 }
 
 impl TryFrom<String> for Day {
