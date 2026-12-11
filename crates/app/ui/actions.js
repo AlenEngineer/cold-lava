@@ -8,7 +8,7 @@ import { CANCELLED, S, flash, hold, openNote, picked, refresh, render, renamed, 
 import { newTask, pickPlace, popup } from "./dialogs.js";
 import { h, kbd, mono, plural, toast } from "./dom.js";
 import { dateOf, failed, plain, shortDate, titleOf, today } from "./items.js";
-import { NONE, edits, pickWhen, summary, whenOf } from "./when.js";
+import { NONE, pickWhen, summary, whenOf } from "./when.js";
 
 const quoted = (item) => `“${plain(item)}”`;
 
@@ -67,9 +67,8 @@ export const ACTIONS = {
     label: "Dates and repeat",
     verb: "changed",
     async ask(item) {
-      const was = whenOf(item);
-      const now = await pickWhen(was, { item, words: plain(item) });
-      const writes = now ? edits(item, was, now) : [];
+      const now = await pickWhen(whenOf(item), { item, words: plain(item) });
+      const writes = now ? (await api.whenWrites(item.id, now)).changes : [];
       return writes.length ? writes : null;
     },
     change: setting,
@@ -253,7 +252,8 @@ export async function add(text, place, label, when = NONE) {
   if (busy) return { reason: "lode is still writing the last change", detail: "Try again in a moment." };
   busy = true;
   try {
-    const made = await api.create({ place, text, changes: setting(edits(null, NONE, when)) });
+    const { changes } = await api.whenWrites(null, when);
+    const made = await api.create({ place, text, changes: setting(changes) });
     const item = made.item;
     remember({ undo: made.undo, undid: "adding", text: quoted(item), from: item.id, back: null });
     toast({ title: "Added", detail: h("span", {}, quoted(item), " to ", label, " · ", mono(item.path)), actions: [UNDO] });

@@ -5,7 +5,7 @@ use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note,
     Place, Query, RelPath, Slot, Undo, Workspace, agenda, backfill, edit, history, query, recur,
-    render,
+    render, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -38,6 +38,11 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
                                   agenda groups them as of today: overdue, today, the next 7
                                   days, later, undated, each in its order, with the tasks that
                                   start after today and the counts; takes the query's flags
+  lode when [ROOT] WHEN           what saving a When (a task's days, times and repeat, as an
+                                  item's `when` holds them) writes to a new task, without writing:
+                                  the When with its rule worded, each field that changes and the
+                                  fields as the line will hold them
+      --item ID                    what it writes to that task instead
   lode add [ROOT] TEXT            a new task at the end of today's inbox note
       --to PATH                    at the end of the note at PATH instead, made when missing
       --under ID                   last in that heading's section, or nested under that item
@@ -112,6 +117,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
         }
         "query" => query_items(words),
         "agenda" => agenda_items(words),
+        "when" => when_writes(words),
         "edit" => {
             let (root, rest) = split(words, 1)?;
             let req: EditRequest =
@@ -273,6 +279,27 @@ fn agenda_items(args: &[String]) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `[ROOT] [--item ID] WHEN`: what saving the When writes, to that task or to a new one.
+fn when_writes(args: &[String]) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let mut item = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--item" => item = Some(ItemId(args.next().context("--item needs an id")?.clone())),
+            _ => words.push(arg.clone()),
+        }
+    }
+    let (root, rest) = split(&words, 1)?;
+    let now: when::When = serde_json::from_str(&rest[0]).context("WHEN isn't a When")?;
+    let ws = open(&root)?;
+    let item = match &item {
+        Some(id) => Some(ws.item(id).with_context(|| format!("no item {}", id.0))?),
+        None => None,
+    };
+    print(&json!(when::writes(item, now)))
+}
+
 /// The workspace, the Query and `--text-output` that a query's words give.
 fn parsed_query(args: &[String]) -> Result<(PathBuf, Query, bool)> {
     let mut words = Vec::new();
@@ -382,7 +409,7 @@ fn line(item: &Item) -> String {
 /// The change to the item with this id, as it is now.
 fn by_id(root: &Path, id: ItemId, change: Change) -> Result<ExitCode> {
     let mut ws = recording(root)?;
-    let Some(item) = ws.notes().flat_map(|n| &n.items).find(|i| i.id == id) else {
+    let Some(item) = ws.item(&id) else {
         return edited(Err(EditError::NotFound {
             what: format!("item {}", id.0),
         }));

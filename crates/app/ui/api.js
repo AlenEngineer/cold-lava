@@ -14,6 +14,7 @@ export const note = (path) => invoke("note", { path });
 export const render = (path) => invoke("render", { path });
 export const image = (path) => invoke("image", { path });
 export const query = (q) => invoke("query", { q });
+export const whenWrites = (item, when) => invoke("when_writes", { item, when });
 export const agenda = (q, today) => invoke("agenda", { q, today });
 export const edit = (req) => invoke("edit", { req });
 export const create = (req) => invoke("create", { req });

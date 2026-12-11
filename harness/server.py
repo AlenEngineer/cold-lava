@@ -151,6 +151,7 @@ COMMANDS = {
     "render": render,
     "image": image,
     "query": lambda q: lode("query", root(), json.dumps(q)),
+    "when_writes": lambda when, item=None: lode("when", root(), *(["--item", item] if item else []), json.dumps(when)),
     "agenda": lambda q, today: lode("agenda", root(), json.dumps(q), today=today),
     "edit": lambda req: lode("edit", root(), json.dumps(req)),
     "create": lambda req: lode("create", root(), json.dumps(req)),

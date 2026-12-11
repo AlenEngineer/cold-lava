@@ -1400,6 +1400,12 @@ fn refused(why: impl Into<String>) -> EditError {
     EditError::Refused { why: why.into() }
 }
 
+/// A field as an edit writes it into a line: a Tasks plugin field as its emoji (`📅 2026-12-10`),
+/// any other as `[name:: value]`.
+pub fn written(name: &str, value: &str) -> String {
+    Form::of(name).written(name, value)
+}
+
 /// The local date, as the person ticking the task sees it.
 /// `LODE_TODAY` (YYYY-MM-DD) stands in for the clock, so a script or a test sees one day.
 pub fn today() -> String {
@@ -1431,6 +1437,7 @@ mod tests {
             day: None,
             times: vec![],
             slot: None,
+            when: None,
             blocked: false,
             fields: fields
                 .iter()

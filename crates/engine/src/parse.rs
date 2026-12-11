@@ -741,6 +741,7 @@ fn items(
             ),
             times,
             slot,
+            when: None,
             blocked: false,
             fields: parts.fields,
             tags: f.tags,
@@ -748,6 +749,9 @@ fn items(
             parent,
             section,
         });
+        if let Some(item) = items.last_mut() {
+            item.when = crate::when::When::of(item);
+        }
         keys.push(key);
         paths.push(heading_path);
     }

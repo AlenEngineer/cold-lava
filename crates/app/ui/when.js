@@ -1,6 +1,6 @@
-// When a task happens, as one value of its days, times and repeat. It is read from an item's
-// fields and written back as fields, one SetField each, whose text FIELDS and `token` make. The
-// picker edits it, for a new task or on one.
+// When a task happens, as one value of its days, times and repeat: the engine's `When`
+// (when.rs). The engine reads it from an item's fields (`item.when`), words its rule and says
+// what saving it writes (`api.whenWrites`); the picker here edits it, for a new task or on one.
 
 import * as api from "./api.js";
 import { close, head, keys, open } from "./dialogs.js";
@@ -14,85 +14,29 @@ const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Satur
 const weekdayOf = (iso) => (dayOf(iso).getDay() + 6) % 7;
 
 /**
- * When a task happens, the one value the picker edits:
+ * When a task happens, the one value the picker edits, as when.rs has it:
  * - `due`, `scheduled` and `start` are YYYY-MM-DD or null.
  * - `times` are model.rs's Slots.
- * - `rule` is null when it doesn't repeat. A rule the picker builds is `{ unit, every, days, on }`,
+ * - `rule` is null when it doesn't repeat. One the picker builds is `{ unit, every, days, on }`,
  *   `unit` one of "day", "weekday", "week", "month" and "year". A weekly rule's `days` index
  *   WEEKDAYS, and none means its date's own. A monthly rule's `on` is `{ day }` or
- *   `{ nth, weekday }` (`nth` -1 for the last), and null means its date's own day. A rule the
- *   picker can't build is `{ text }`, kept as written.
- * - `whenDone` and `until` (YYYY-MM-DD or null) count only with a rule.
+ *   `{ nth, weekday }` (`nth` -1 for the last), and null means its date's own day. The engine
+ *   adds `text`, the rule as written; a rule the picker can't build is `{ text }` alone.
+ * - `when_done` and `until` (YYYY-MM-DD or null) count only with a rule.
  */
-export const NONE = Object.freeze({ due: null, scheduled: null, start: null, times: [], rule: null, whenDone: false, until: null });
+export const NONE = Object.freeze({ due: null, scheduled: null, start: null, times: [], rule: null, when_done: false, until: null });
+
+/** When `item` (model.rs) happens, as the engine read it from its fields. */
+export const whenOf = (item) => ({ ...NONE, ...item.when });
+
+/** A rule the picker can't build, kept as written. */
+const written = (rule) => Boolean(rule && !rule.unit);
 
 /** How each day reads, in the order the picker offers them. */
 const DAY_WORDS = { due: "Due", scheduled: "Scheduled", start: "Starts" };
 
 /** What each day means, in the line under its name: the one to pick for “do it at 9:00” is Scheduled. */
 const DAY_MEANS = { due: "the day it must be done by", scheduled: "the day you'll do it, at a time", start: "hidden until this day" };
-
-/** Written before a Tasks plugin field's value, as the engine's fields.rs has them. Any other field is `[name:: value]`. */
-const SIGNS = { recurrence: "🔁", start: "🛫", scheduled: "⏳", due: "📅" };
-
-/** A field as the engine writes it. */
-export const token = (name, value) => (SIGNS[name] ? `${SIGNS[name]} ${value}` : `[${name}:: ${value}]`);
-
-/**
- * Every field a When writes, with its value or null for none, in the order they are sent. The
- * engine adds a new emoji field at the end of the line, so the Tasks plugin's go last, in the order
- * it writes them, and lode's own (Dataview's form) before them.
- */
-const FIELDS = [
-  ["time", (w) => (w.times.length ? spans(w.times) : null)],
-  ["until", (w) => (w.rule ? w.until : null)],
-  ["recurrence", (w) => (w.rule ? `${ruleText(w.rule)}${w.whenDone ? " when done" : ""}` : null)],
-  ["start", (w) => w.start],
-  ["scheduled", (w) => w.scheduled],
-  ["due", (w) => w.due],
-];
-
-/** Each field `when` writes, as `[name, value]`, value null where it writes none. */
-const fieldsOf = (when) => FIELDS.map(([name, of]) => [name, of(when) ?? null]);
-
-const isDay = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value ?? "");
-
-/** The field `item` writes its rule in, `🔁` or else `[repeat:: ]` as the Tasks plugin's Dataview format has it. */
-const ruleField = (item) => (item?.fields?.recurrence == null && item?.fields?.repeat != null ? "repeat" : "recurrence");
-
-/** When `item` (model.rs) happens, as its fields say. */
-export function whenOf(item) {
-  const fields = item.fields ?? {};
-  const day = (name) => (isDay(fields[name]) ? fields[name] : null);
-  const [rule, whenDone] = ruleOf(fields[ruleField(item)] ?? "");
-  return {
-    due: day("due"),
-    scheduled: day("scheduled"),
-    start: day("start"),
-    times: item.times ?? [],
-    rule,
-    whenDone,
-    until: day("until"),
-  };
-}
-
-/**
- * What saving `now` over `was` writes to `item` (null for a task not written yet), in the order it
- * is sent. Each field whose text changes is `{ name, value, was }`, with `value` null to take the
- * field out.
- */
-export function edits(item, was, now) {
-  const before = new Map(fieldsOf(was));
-  return fieldsOf(now)
-    .filter(([name, value]) => value !== before.get(name))
-    .map(([name, value]) => ({ name: name === "recurrence" ? ruleField(item) : name, value, was: before.get(name) }));
-}
-
-/** The text of the fields `edits` sets, and of those it takes out. */
-export const texts = (changes) => ({
-  set: changes.filter((c) => c.value).map((c) => token(c.name, c.value)),
-  out: changes.filter((c) => !c.value).map((c) => token(c.name, c.was)),
-});
 
 function ordinal(n) {
   const teen = n % 100 > 10 && n % 100 < 14;
@@ -101,52 +45,6 @@ function ordinal(n) {
 
 const monthDay = (on) => (on.day ? ordinal(on.day) : `${on.nth < 0 ? "last" : ordinal(on.nth)} ${WEEKDAYS[on.weekday]}`);
 const same = (a, b) => a.day === b.day && a.nth === b.nth && a.weekday === b.weekday;
-
-/** A rule as the Tasks plugin words it, such as `every 2 weeks on Monday, Thursday`. */
-function ruleText(rule) {
-  if (rule.text) return rule.text;
-  if (rule.unit === "weekday") return "every weekday";
-  const every = rule.every > 1 ? `every ${rule.every} ${rule.unit}s` : `every ${rule.unit}`;
-  if (rule.unit === "week" && rule.days.length) return `${every} on ${rule.days.map((d) => WEEKDAYS[d]).join(", ")}`;
-  if (rule.unit === "month" && rule.on) return `${every} on the ${monthDay(rule.on)}`;
-  return every;
-}
-
-const RULE = /^every(?: (\d+))? (day|weekday|week|month|year)s?(?: on (?:the )?(.+))?$/;
-const named = (name) => WEEKDAYS.findIndex((day) => day.toLowerCase() === name);
-
-/** The day a monthly rule falls on, from `15th`, `2nd wednesday` or `last friday`; null for any other words. */
-function monthOn(words) {
-  const day = /^(\d{1,2})(?:st|nd|rd|th)$/.exec(words);
-  if (day) return Number(day[1]) >= 1 && Number(day[1]) <= 31 ? { day: Number(day[1]) } : null;
-  const nth = /^(last|[1-5](?:st|nd|rd|th)) (\w+)$/.exec(words);
-  const at = nth ? named(nth[2]) : -1;
-  return at < 0 ? null : { nth: nth[1] === "last" ? -1 : Number(nth[1][0]), weekday: at };
-}
-
-/** A rule as `ruleText` words it, read back; null for any other words. */
-function built(text) {
-  const m = RULE.exec(text.toLowerCase());
-  if (!m) return null;
-  const [, n, unit, on] = m;
-  const rule = { unit, every: Number(n ?? 1), days: [], on: null };
-  if (rule.every < 1 || (unit === "weekday" && (n || on))) return null;
-  if (!on) return rule;
-  if (unit === "week") {
-    const days = on.split(/, | and /).map(named);
-    return days.includes(-1) ? null : { ...rule, days: [...new Set(days)].sort((a, b) => a - b) };
-  }
-  const at = unit === "month" && monthOn(on);
-  return at ? { ...rule, on: at } : null;
-}
-
-/** A task's rule as written, and whether it counts from the day it's done. */
-function ruleOf(value) {
-  const words = value.trim().replace(/\s+/g, " ");
-  const whenDone = / when done$/i.test(words);
-  const text = whenDone ? words.slice(0, -" when done".length) : words;
-  return text ? [built(text) ?? { text }, whenDone] : [null, false];
-}
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -227,7 +125,7 @@ export function summary(when) {
     .map((field) => `${DAY_WORDS[field]} ${shortDate(when[field])}`);
   const times = when.times.length ? [spans(when.times).replaceAll("-", "–")] : [];
   const until = when.until ? ` until ${shortDate(when.until)}` : "";
-  const repeat = when.rule ? [`${ruleText(when.rule)}${when.whenDone ? " when done" : ""}${until}`] : [];
+  const repeat = when.rule?.text ? [`${when.rule.text}${when.when_done ? " when done" : ""}${until}`] : [];
   return [...days, ...times, ...repeat].join(" · ");
 }
 
@@ -272,6 +170,12 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
     let previewed = null;
     let previewing = 0;
     let asked = 0;
+    /** The engine's last answer to what saving `when` writes (when.rs's Writes), or why it couldn't say. */
+    let writing = { set: [], out: [] };
+    let wrote = null;
+    let writesAsked = 0;
+    let writesKey = null;
+    let answered = Promise.resolve();
 
     const anchor = () => when.due ?? when.scheduled ?? when.start ?? now;
     const setDay = (iso) => {
@@ -505,7 +409,7 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
     };
 
     const units = h("div", { class: "seg units", role: "radiogroup", "aria-label": "Repeat", data: { g: "units" } });
-    const unitOf = () => (when.rule ? (when.rule.text ? undefined : when.rule.unit) : null);
+    const unitOf = () => (when.rule ? (written(when.rule) ? undefined : when.rule.unit) : null);
     const setUnit = (unit) => {
       if (unit === unitOf()) return;
       typed.every = null;
@@ -588,7 +492,7 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
     const raw = h("p", { class: "raw" });
     const done = h("input", { type: "checkbox", id: "when-done" });
     done.addEventListener("change", () => {
-      when = { ...when, whenDone: done.checked };
+      when = { ...when, when_done: done.checked };
       sync();
     });
     const untilSaid = h("div", { class: "said" });
@@ -612,7 +516,7 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
       next.replaceChildren(...(shown.length ? shown : [h("span", { class: "muted", text: "None: it ends first" })]));
     };
     const preview = () => {
-      const rule = fieldsOf(when).find(([name]) => name === "recurrence")[1];
+      const rule = when.rule?.text;
       const from = anchor();
       const key = rule && JSON.stringify([rule, when.times, from, when.until]);
       if (key === previewed) return;
@@ -642,7 +546,8 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
     /** The fields as the note will hold them, for whoever reads the file too: folded away until asked for. */
     const asWritten = h("details", { class: "as-written", ontoggle: () => (showWritten = asWritten.open) });
     const drawWrites = () => {
-      const { set, out } = texts(edits(item, item ? was : NONE, when));
+      if (wrote) return [part("Saves", h("span", { class: "bad", text: `Can't tell what saving writes: ${wrote}` }))];
+      const { set, out } = writing;
       if (!set.length && !out.length) {
         const nothing = item ? "No change yet: change a day, a time or the repeat" : "Nothing yet: pick a day, a time or a repeat";
         return [part("Saves", h("span", { class: "muted", text: nothing })), when.rule ? part("Next", next) : null].filter(Boolean);
@@ -676,27 +581,60 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
       timeSaid.replaceChildren(...saidTime());
       refill(units, drawUnits());
       const rule = when.rule;
-      everyPart.hidden = !rule || Boolean(rule.text) || rule.unit === "weekday";
+      everyPart.hidden = !rule || written(rule) || rule.unit === "weekday";
       unitWord.textContent = rule?.unit ? `${rule.unit}${rule.every > 1 ? "s" : ""}` : "";
       refill(on, drawOn());
-      rawPart.hidden = !rule?.text;
-      raw.textContent = rule?.text ? `Repeats “${rule.text}”, as written. Pick how it repeats to change it.` : "";
+      rawPart.hidden = !written(rule);
+      raw.textContent = written(rule) ? `Repeats “${rule.text}”, as written. Pick how it repeats to change it.` : "";
       donePart.hidden = untilPart.hidden = !rule;
-      done.checked = when.whenDone;
+      done.checked = when.when_done;
       untilSaid.replaceChildren(...saidUntil());
       refill(writes, drawWrites());
-      preview();
+      askWrites();
+    }
+
+    /**
+     * Asks the engine what saving `when` writes, with its rule worded, and draws the answer when it
+     * is still the latest. The When it answers with (its rule's text filled in) becomes `when`.
+     */
+    function askWrites() {
+      const key = JSON.stringify(when);
+      if (key === writesKey) return;
+      writesKey = key;
+      const mine = ++writesAsked;
+      const sent = when;
+      writes.setAttribute("aria-busy", "true");
+      answered = api.whenWrites(item?.id ?? null, sent).then(
+        (answer) => {
+          if (mine !== writesAsked) return;
+          writes.removeAttribute("aria-busy");
+          if (when === sent) when = { ...NONE, ...answer.when };
+          writing = answer;
+          wrote = null;
+          writesKey = JSON.stringify(when);
+          refill(writes, drawWrites());
+          preview();
+        },
+        (error) => {
+          if (mine !== writesAsked) return;
+          writes.removeAttribute("aria-busy");
+          wrote = api.problem(error);
+          refill(writes, drawWrites());
+        },
+      );
     }
 
     const finish = (value) => {
       clearTimeout(previewing);
       asked += 1;
+      writesAsked += 1;
       close(root);
       resolve(value);
     };
-    const save = () => {
+    const save = async () => {
       const bad = Object.keys(inputs).find((k) => wrong(k) && !inputs[k].closest("[hidden]"));
-      if (!bad) return finish(when);
+      // The When saved is the one the engine last answered for, its rule worded.
+      if (!bad) return answered.then(() => finish(when));
       inputs[bad].focus();
       inputs[bad].classList.remove("shake");
       void inputs[bad].offsetWidth;

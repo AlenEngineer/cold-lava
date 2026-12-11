@@ -103,7 +103,10 @@ const toast = (page, title) => page.waitForFunction((title) => document.querySel
 const file = (path) => readFileSync(`${EX}/${path}`, "utf8");
 const focused = (page) => page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.id);
 const said = (page, part) => page.textContent(`.when ${part} .said`);
-const tokens = (page) => page.evaluate(() => [...document.querySelectorAll(".when .writes .tok")].map((t) => t.textContent));
+/** The picker's foot, once the engine has answered what saving writes. */
+const writes = (page, inside = "") => page.waitForSelector(".when .writes:not([aria-busy])").then(() => page.textContent(`.when .writes${inside}`));
+const tokens = (page) =>
+  page.waitForSelector(".when .writes:not([aria-busy])").then(() => page.evaluate(() => [...document.querySelectorAll(".when .writes .tok")].map((t) => t.textContent)));
 const pressed = (page) => page.evaluate(() => [...document.querySelectorAll('.weekdays [aria-pressed="true"]')].map((b) => b.title));
 /** The next ones the picker shows, once they are `want` or the engine's preview has had two seconds. */
 async function nextOnes(page, want) {
@@ -396,7 +399,7 @@ const SCENARIOS = {
     assert.equal(await page.inputValue("#when-day"), "2026-12-12");
     assert.equal(await page.textContent('.when .targets [aria-checked="true"] .day'), "DueSat 12 Dec");
     assert.equal(await page.textContent('.cal-days [aria-selected="true"]'), "12");
-    assert.match(await page.textContent(".when .writes"), /No change yet/);
+    assert.match(await writes(page), /No change yet/);
     await page.keyboard.type("tom");
     assert.equal(await said(page, ".typed"), "Thursday 10 December 2026 · tomorrow");
     assert.equal(await page.textContent('.cal-days [aria-selected="true"]'), "10");
@@ -425,7 +428,7 @@ const SCENARIOS = {
     await keys(page, "Tab", "Tab");
     assert.equal(await focused(page), "Repeats until");
     await page.keyboard.type("2027-01-31");
-    assert.equal(await page.textContent(".when .writes .plain"), "Due Thu 10 Dec · 09:00–10:15 · every week on Monday, Thursday until Sun 31 Jan 2027");
+    assert.equal(await writes(page, " .plain"), "Due Thu 10 Dec · 09:00–10:15 · every week on Monday, Thursday until Sun 31 Jan 2027");
     assert.equal(await page.isVisible(".when .writes .tok"), false, "the fields as written wait folded until asked for");
     assert.deepEqual(await tokens(page), ["[time:: 09:00-10:15]", "[until:: 2027-01-31]", "🔁 every week on Monday, Thursday", "📅 2026-12-10"]);
     const weekly = ["Mon 14 Dec 09:00", "Thu 17 Dec 09:00", "Mon 21 Dec 09:00", "Thu 24 Dec 09:00", "until Sun 31 Jan 2027"];
@@ -504,7 +507,7 @@ const SCENARIOS = {
     assert.equal(await page.textContent(".when .raw"), "Repeats “every fortnight on Monday”, as written. Pick how it repeats to change it.");
     await page.waitForSelector(".when .next.warn");
     assert.equal(await page.textContent(".when .next.warn"), `Can't show the next ones: lode doesn't read "fortnight" there`);
-    assert.match(await page.textContent(".when .writes"), /No change yet/);
+    assert.match(await writes(page), /No change yet/);
     await page.keyboard.type("+3");
     assert.deepEqual(await tokens(page), ["📅 2026-12-12"], "a rule kept as written isn't written again");
     await shot(page, "dates-raw-rule", theme);
@@ -527,7 +530,7 @@ const SCENARIOS = {
     assert.equal(await page.textContent(".when .lead"), "“Call the observatory about the permit ⏫”");
     assert.equal(await page.inputValue("#when-day"), "");
     assert.equal(await said(page, ".typed"), "No due date");
-    assert.equal(await page.textContent(".when .writes"), "SavesNothing yet: pick a day, a time or a repeat");
+    assert.equal(await writes(page), "SavesNothing yet: pick a day, a time or a repeat");
     await page.click(".when .quick button:has-text('This weekend')");
     assert.equal(await said(page, ".typed"), "Saturday 12 December 2026 · in 3 days");
     await page.click(".cal-head button[aria-label='Month after']");
@@ -627,12 +630,12 @@ const SCENARIOS = {
       "🔁 every fortnight",
     ];
     const back = await page.evaluate(async (lines) => {
-      const { NONE, edits, texts, whenOf } = await import("./when.js");
-      const { create } = await import("./api.js");
+      const { whenOf } = await import("./when.js");
+      const { create, whenWrites } = await import("./api.js");
       const out = [];
       for (const [i, fields] of lines.entries()) {
         const { item } = await create({ place: null, text: `Round trip ${i} ${fields}` });
-        out.push(texts(edits(item, NONE, whenOf(item))).set.join(" "));
+        out.push((await whenWrites(null, whenOf(item))).set.join(" "));
       }
       return out;
     }, lines);
@@ -1294,6 +1297,7 @@ const SCENARIOS = {
     assert.equal(await focused(page), "when-done");
     await keys(page, "Tab");
     assert.equal(await focused(page), "Repeats until");
+    await writes(page);
     await keys(page, "Tab");
     assert.equal(await page.evaluate(() => document.activeElement.textContent), "As written in the note");
     await keys(page, "Tab");

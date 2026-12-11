@@ -4,6 +4,7 @@
 //! `Occurrence::next`.
 
 use crate::model::Slot;
+use crate::when::{MonthOn, Rule, Unit};
 use chrono::{Datelike, Days, Month, Months, NaiveDate, Weekday};
 use std::collections::BTreeMap;
 
@@ -63,6 +64,47 @@ impl Recurrence {
             ),
             Some("for") => Err("the Tasks plugin's rules don't stop after a number of times".into()),
             Some(word) => Err(unread(word)),
+        }
+    }
+
+    /// The rule in the parts a client offers as choices (`when::Rule::Built`), each way those
+    /// parts can say it: `every weekday` is also every week on Monday to Friday, and `every year`
+    /// every 12 months. None when they can't.
+    pub(crate) fn shapes(&self) -> Vec<Rule> {
+        let day = |d: &Weekday| d.num_days_from_monday() as u8;
+        match &self.every {
+            Every::Days(n) => vec![Rule::built(Unit::Day, *n, vec![], None)],
+            Every::Weeks(n, on) => {
+                let mut days: Vec<u8> = on.iter().map(day).collect();
+                days.sort_unstable();
+                days.dedup();
+                let week = Rule::built(Unit::Week, *n, days.clone(), None);
+                match (*n, &days[..]) {
+                    (1, [0, 1, 2, 3, 4]) => vec![week, Rule::built(Unit::Weekday, 1, vec![], None)],
+                    _ => vec![week],
+                }
+            }
+            Every::Months(n) => {
+                let month = Rule::built(Unit::Month, *n, vec![], None);
+                match n % 12 {
+                    0 => vec![month, Rule::built(Unit::Year, n / 12, vec![], None)],
+                    _ => vec![month],
+                }
+            }
+            Every::MonthsOn(n, on) => {
+                let on = match on[..] {
+                    [MonthDay::Nth(day)] if day > 0 => MonthOn::Day { day: day as u32 },
+                    [MonthDay::Weekday(nth, weekday)] if nth == -1 || (1..=5).contains(&nth) => {
+                        MonthOn::Nth {
+                            nth,
+                            weekday: day(&weekday),
+                        }
+                    }
+                    _ => return Vec::new(),
+                };
+                vec![Rule::built(Unit::Month, *n, vec![], Some(on))]
+            }
+            Every::Yearly(..) => Vec::new(),
         }
     }
 

@@ -16,6 +16,7 @@ pub mod render;
 pub mod resolve;
 pub mod settings;
 pub mod watch;
+pub mod when;
 pub mod workspace;
 pub mod write;
 

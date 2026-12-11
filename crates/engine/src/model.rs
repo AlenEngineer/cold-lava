@@ -184,6 +184,10 @@ pub struct Item {
     /// first. Completing a repeating task at one of several times writes the next one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slot: Option<Slot>,
+    /// Tasks only: when it happens (its days, times and repeat) as one value, `None` when it has
+    /// none of them. From `fields` and `times`; `when::writes` says what saving another writes.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub when: Option<crate::when::When>,
     /// Tasks only: a task its `⛔` names by `🆔` is still open somewhere in the workspace.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub blocked: bool,

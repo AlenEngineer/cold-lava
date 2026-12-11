@@ -7,9 +7,10 @@ mod live;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use live::{Live, Opened, folder_name};
 use lode_engine::agenda::Agenda;
+use lode_engine::when::{When, Writes};
 use lode_engine::{
-    Activity, CreateRequest, EditError, EditRequest, EditResult, Hit, Item, Link, Note, Query,
-    RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, search_key,
+    Activity, CreateRequest, EditError, EditRequest, EditResult, Hit, Item, ItemId, Link, Note,
+    Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, search_key,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
@@ -36,6 +37,7 @@ fn main() {
             image,
             query,
             agenda,
+            when_writes,
             edit,
             create,
             undo,
@@ -174,6 +176,22 @@ fn read_image(file: &Path) -> io::Result<Vec<u8>> {
 #[tauri::command]
 async fn query(live: State<'_, Live>, q: Query) -> Result<Vec<Item>, String> {
     live.with(|ws| lode_engine::query::run(ws, &q))
+}
+
+/// What saving `when` writes to the task `item`, or to a new one.
+#[tauri::command]
+async fn when_writes(
+    live: State<'_, Live>,
+    item: Option<ItemId>,
+    when: When,
+) -> Result<Writes, String> {
+    live.with(|ws| {
+        let found = match &item {
+            Some(id) => Some(ws.item(id).ok_or("That task isn't there any more.")?),
+            None => None,
+        };
+        Ok(lode_engine::when::writes(found, when))
+    })?
 }
 
 /// The open tasks `q` finds, in the agenda's groups as of `today` (YYYY-MM-DD): the window's

@@ -2,7 +2,8 @@
 
 use crate::history::History;
 use crate::model::{
-    Event, Hit, Item, ItemKind, Link, Note, RelPath, Settings, Summary, TagCount, search_key,
+    Event, Hit, Item, ItemId, ItemKind, Link, Note, RelPath, Settings, Summary, TagCount,
+    search_key,
 };
 use crate::resolve::Resolver;
 use crate::watch::News;
@@ -68,6 +69,11 @@ impl Workspace {
     /// Sorted by path.
     pub fn notes(&self) -> Box<dyn Iterator<Item = &Note> + '_> {
         Box::new(self.notes.values())
+    }
+
+    /// The item with id `id`, in whichever note holds it.
+    pub fn item(&self, id: &ItemId) -> Option<&Item> {
+        self.notes().flat_map(|n| &n.items).find(|i| i.id == *id)
     }
 
     pub fn note(&self, path: &RelPath) -> Option<&Note> {
