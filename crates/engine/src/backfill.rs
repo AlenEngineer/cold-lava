@@ -3,7 +3,7 @@
 //! history always gives the same file. Work not yet committed is left to the live log.
 
 use crate::model::{Happened, Moment, NoteKey, RelPath, Source, fnv};
-use crate::workspace::skipped;
+use crate::workspace::{not_a_vault, skipped};
 use crate::{history, parse, write};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -25,9 +25,10 @@ pub struct Backfilled {
 }
 
 /// Reads the git history of the repository `root` is in and writes what it says happened to
-/// the notes under `root` to `FILE`.
+/// the notes under `root` to `FILE`. Refuses an Obsidian vault, as opening one does.
 pub fn run(root: &Path) -> io::Result<Backfilled> {
     let root = root.canonicalize()?;
+    not_a_vault(&root).map_err(io::Error::other)?;
     let prefix = prefix(&root)?;
     let commits = log(&root)?;
     let mut blobs = Blobs::open(&root)?;
@@ -357,32 +358,32 @@ mod tests {
     }
 
     #[test]
-    fn a_vault_folders_git_history_reads_as_moments_that_follow_a_note_across_a_rename() {
+    fn a_folders_git_history_reads_as_moments_that_follow_a_note_across_a_rename() {
         let repo = folder("backfill");
-        let root = repo.join("vault");
+        let root = repo.join("notes");
         let body = "# Ideas\n\nA line about the garden that stays.\nAnother that stays.\n\
                     And one more that stays the same through the rename.\n";
         git_in(&repo, &["init", "-q"], 1);
-        put(&repo, "outside.md", "- [ ] not in the vault\n");
-        put(&repo, "vault/.obsidian/app.json", "{}");
-        put(&repo, "vault/pic.png", "png");
-        put(&repo, "vault/Old.md", "old\n");
+        put(&repo, "outside.md", "- [ ] not in the folder\n");
+        put(&repo, "notes/.trash/Scrap.md", "- [ ] thrown away\n");
+        put(&repo, "notes/pic.png", "png");
+        put(&repo, "notes/Old.md", "old\n");
         put(
             &repo,
-            "vault/Ideas.md",
+            "notes/Ideas.md",
             &format!("{body}- [ ] water plants\n"),
         );
         commit(&repo, 1);
-        fs::remove_file(repo.join("vault/Ideas.md")).unwrap();
+        fs::remove_file(repo.join("notes/Ideas.md")).unwrap();
         put(
             &repo,
-            "vault/Garden.md",
+            "notes/Garden.md",
             &format!("{body}- [x] water plants done:2026-01-02\n- [ ] buy seeds\n"),
         );
         commit(&repo, 2);
-        fs::remove_file(repo.join("vault/Old.md")).unwrap();
+        fs::remove_file(repo.join("notes/Old.md")).unwrap();
         commit(&repo, 3);
-        put(&repo, "vault/Draft.md", "not committed yet\n");
+        put(&repo, "notes/Draft.md", "not committed yet\n");
 
         let first = run(&root).unwrap();
         let summary = Backfilled {
@@ -476,7 +477,7 @@ mod tests {
 
         put(
             &repo,
-            "vault/Garden.md",
+            "notes/Garden.md",
             &format!("{body}- [x] water plants\n- [ ] buy tomato seeds\n"),
         );
         commit(&repo, 4);

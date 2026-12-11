@@ -50,7 +50,7 @@ impl Live {
                 (ws, watching)
             })
         })?
-        .map_err(|e| format!("Couldn't read {}: {e}", root.display()))?;
+        .map_err(|e| e.to_string())?;
         let opened = Opened {
             root: root.to_string_lossy().into_owned(),
             name: folder_name(root),

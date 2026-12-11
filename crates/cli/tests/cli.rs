@@ -93,6 +93,38 @@ fn queries_and_refusals_come_back_as_json() {
 }
 
 #[test]
+fn an_obsidian_vault_is_refused_and_nothing_is_written_into_it() {
+    let vault = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-vault");
+    let _ = std::fs::remove_dir_all(&vault);
+    std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+    let trip = "- [ ] Pack the kit 📅 2026-12-12\n";
+    std::fs::write(vault.join("Trip.md"), trip).unwrap();
+    let root = vault.to_str().unwrap();
+    for args in [
+        &["query", root][..],
+        &["toggle", root, "0000000000000000"],
+        &["add", root, "Call Ana"],
+        &["history", root, "--backfill"],
+    ] {
+        let out = lode_on(Some("2026-12-11"), args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("is an Obsidian vault"), "{args:?}: {said}");
+    }
+    let mut names: Vec<String> = std::fs::read_dir(&vault)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, [".obsidian", "Trip.md"], "nothing new in the vault");
+    assert_eq!(
+        std::fs::read_to_string(vault.join("Trip.md")).unwrap(),
+        trip
+    );
+    std::fs::remove_dir_all(&vault).unwrap();
+}
+
+#[test]
 fn set_status_takes_the_word_an_items_state_holds_and_cancel_sets_cancelled() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-statuses");
     let _ = std::fs::remove_dir_all(&dir);

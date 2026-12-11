@@ -10,9 +10,8 @@ use crate::watch::News;
 use crate::{parse, settings};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::{fmt, fs, io};
 use walkdir::WalkDir;
 
 pub struct Workspace {
@@ -27,13 +26,52 @@ pub struct Workspace {
     pub(crate) history: Option<History>,
 }
 
+/// Why `Workspace::open` opens nothing.
+#[derive(Debug)]
+pub enum Unopened {
+    /// The folder holds `.obsidian/`: it is an Obsidian vault, which lode doesn't read or write.
+    Vault(PathBuf),
+    /// The folder can't be read, or isn't one.
+    Unreadable(PathBuf, io::Error),
+}
+
+impl fmt::Display for Unopened {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Unopened::Vault(root) => write!(
+                f,
+                "{} is an Obsidian vault: it holds .obsidian/. lode now reads a mine \
+                 (docs/mine.md) and leaves a vault as it is. `lode import` will bring a vault \
+                 into a mine; it isn't built yet.",
+                root.display()
+            ),
+            Unopened::Unreadable(root, e) => {
+                write!(f, "can't read the workspace {}: {e}", root.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for Unopened {}
+
+/// Refuses a folder lode doesn't open: one that holds `.obsidian/` is an Obsidian vault.
+pub(crate) fn not_a_vault(root: &Path) -> Result<(), Unopened> {
+    match root.join(".obsidian").try_exists() {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(Unopened::Vault(root.to_path_buf())),
+        Err(e) => Err(Unopened::Unreadable(root.to_path_buf(), e)),
+    }
+}
+
 impl Workspace {
     /// Scans `root`: every `.md` file is a note, every other file can be linked to. Hidden
     /// folders, `node_modules` and symlinks are skipped.
-    pub fn open(root: &Path) -> io::Result<Self> {
-        let root = root.canonicalize()?;
+    pub fn open(root: &Path) -> Result<Self, Unopened> {
+        let unreadable = |e| Unopened::Unreadable(root.to_path_buf(), e);
+        let root = root.canonicalize().map_err(unreadable)?;
         // A file, or a folder that can't be listed, is an error rather than an empty workspace.
-        fs::read_dir(&root)?;
+        fs::read_dir(&root).map_err(unreadable)?;
+        not_a_vault(&root)?;
         let settings = settings::load(&root);
         let mut workspace = Workspace {
             root,
@@ -209,7 +247,7 @@ impl Workspace {
     }
 
     /// Reads settings and every file again. A workspace that records catches up on its history.
-    pub fn rescan(&mut self) -> io::Result<()> {
+    pub fn rescan(&mut self) -> Result<(), Unopened> {
         let recording = self.history.is_some();
         *self = Workspace::open(&self.root)?;
         if recording {

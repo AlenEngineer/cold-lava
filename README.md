@@ -1,8 +1,10 @@
 # lode
 
-Your Markdown notes as data. Keep writing in Obsidian or your editor; lode reads the workspace
-into tasks, headings and list items with stable ids, so scripts, the CLI and the desktop app can
-query them and make small, safe edits like ticking a task.
+Your Markdown notes as data. lode reads a mine, the folder you keep your notes in
+([docs/mine.md](docs/mine.md)), into tasks, headings and list items with stable ids, so scripts,
+the CLI and the desktop app can query them and make small, safe edits like ticking a task. Keep
+writing the notes in your editor. lode opens no folder that holds `.obsidian/`, an Obsidian
+vault, and leaves it as it is; `lode import` will bring a vault into a mine once it's built.
 
 ```bash
 lode query example-mine '{"kind":"task","done":false}'
@@ -75,9 +77,8 @@ holds an `undo`. `lode undo UNDO` puts every file back, and refuses when one cha
 
 `lode add "Call Ana due:2026-12-24"` writes a new task at the end of today's inbox note. The
 inbox is `inbox = "Inbox.md"` in a `.lode.toml` at the workspace root, or a note a day with
-`inbox = "Journal/{date}.md"`. Without one, it is Obsidian's daily note when that core plugin is
-set up, else `Inbox.md`. `--to PATH` and `--under ID` put the task elsewhere, and
-`lode create` takes a whole `CreateRequest`.
+`inbox = "Journal/{date}.md"`, and `Inbox.md` without one. `--to PATH` and `--under ID` put the
+task elsewhere, and `lode create` takes a whole `CreateRequest`.
 
 ## A task's fields
 

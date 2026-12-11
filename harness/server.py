@@ -60,8 +60,8 @@ def open_workspace(path):
     if not p.is_dir():
         raise Refused(f"{typed} is a file. Pick the folder your notes are in.")
     p = p.resolve()
-    state["root"] = str(p)
     lode("summary", str(p))
+    state["root"] = str(p)
     return {"root": str(p), "name": p.name, "settings": {}, "unwatched": None}
 
 

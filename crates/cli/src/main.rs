@@ -14,6 +14,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` when left out.
+lode opens no folder holding .obsidian/, an Obsidian vault, and leaves it as it is.
 
   lode notes [ROOT]               every note, without its items and links
   lode links [ROOT]               each note's links, as the files they lead to, by note
@@ -70,7 +71,7 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
       --opened PATH                instead, log that the note at PATH was opened
 
 The inbox is `.lode.toml`'s `inbox` (`inbox = \"Inbox.md\"`, or `\"Journal/{date}.md\"` for a
-note a day), else Obsidian's daily note when that is set up, else Inbox.md.
+note a day), else Inbox.md.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
 Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
 LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
@@ -196,8 +197,7 @@ fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
 /// The workspace at `root`. A settings file lode couldn't read is said on stderr, since the inbox
 /// is then the default.
 fn open(root: &Path) -> Result<Workspace> {
-    let ws = Workspace::open(root)
-        .with_context(|| format!("can't read the workspace {}", root.display()))?;
+    let ws = Workspace::open(root)?;
     for why in &ws.settings().unread {
         eprintln!("lode: {}", edit::refusing(why));
     }

@@ -353,13 +353,15 @@ def lives(path, rnd):
 
 def main():
     """Writes everything afresh but `fresh` and `big`, which nothing writes to and which take a while to make."""
-    for made in ("example-mine", "empty"):
+    for made in ("example-mine", "empty", "vault"):
         shutil.rmtree(WS / made, ignore_errors=True)
     ex = WS / "example-mine"
     # Only the tracked notes: lode run on the repo's copy leaves this machine's .lode/ there.
     shutil.copytree(REPO / "example-mine", ex, ignore=shutil.ignore_patterns(".lode"))
     (ex / ".lode.toml").write_text('format = 1\ninbox = "Inbox.md"\n')
     (WS / "empty").mkdir()
+    (WS / "vault/.obsidian").mkdir(parents=True)
+    (WS / "vault/Trip.md").write_text("- [ ] Pack the kit 📅 2026-12-12\n")
     (ex / "Inbox/Field Season.md").write_text(FIELD_SEASON)
     (ex / "Journal/2026-12-08.md").write_text(JOURNAL)
     (ex / "Inbox/Pasted page.md").write_text(PASTED)

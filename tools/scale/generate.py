@@ -332,9 +332,7 @@ def write_vault(out, rnd):
         dest = vault / path
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(text)
-    (vault / ".obsidian").mkdir()
-    (vault / ".obsidian/app.json").write_text("{}\n")
-    (vault / ".lode.toml").write_text('inbox = "Inbox.md"\n')
+    (vault / ".lode.toml").write_text('format = 1\ninbox = "Inbox.md"\n')
     life = lives(rnd, notes)
     log = vault / ".lode/history" / f"{machine()}.jsonl"
     log.parent.mkdir(parents=True)

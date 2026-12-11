@@ -26,6 +26,7 @@ const PORT = Number(process.env.PORT ?? 8775);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const EX = `${HERE}ws/example-mine`;
 const EMPTY = `${HERE}ws/empty`;
+const VAULT = `${HERE}ws/vault`;
 const SHELL = `${process.env.HOME}/.cache/ms-playwright/chromium_headless_shell-1187/chrome-linux/headless_shell`;
 const STUB = readFileSync(`${HERE}stub.js`, "utf8");
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -274,6 +275,10 @@ const SCENARIOS = {
     await keys(page, "Enter");
     await page.waitForFunction(() => document.getElementById("fr-err").textContent.includes("no folder"));
     await shot(page, "first-run-error", theme);
+    await page.fill("#fr-path", VAULT);
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.getElementById("fr-err").textContent.includes("is an Obsidian vault"));
+    await shot(page, "first-run-vault", theme);
     await page.fill("#fr-path", EMPTY);
     await keys(page, "Enter");
     await page.waitForSelector(".empty h2");

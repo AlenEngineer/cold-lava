@@ -349,11 +349,11 @@ impl Status {
     }
 }
 
-/// Where a new task goes in this workspace. From `.lode.toml`, and `.obsidian/` when present.
+/// Where a new task goes in this workspace. From `.lode.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     /// From `.lode.toml`'s `inbox` (`"Inbox.md"`, or `"Journal/{date}.md"` for a daily note),
-    /// else Obsidian's daily notes when they're set up, else `Inbox.md`.
+    /// else `Inbox.md`.
     pub inbox: Inbox,
     /// The settings files lode couldn't read or follow, each with why: the inbox is the
     /// default, and a new task that would go there is refused.
@@ -608,12 +608,8 @@ pub enum Inbox {
     /// One note, always.
     Note { path: RelPath },
     /// One note per day: `pattern` with `{date}` standing for today as `YYYY-MM-DD`, like
-    /// `Journal/{date}.md`, or as `format` says when there is one (strftime, like `%d.%m.%Y`).
-    Daily {
-        pattern: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        format: Option<String>,
-    },
+    /// `Journal/{date}.md`.
+    Daily { pattern: String },
 }
 
 impl Inbox {
@@ -622,24 +618,10 @@ impl Inbox {
     pub fn path_on(&self, day: Day) -> RelPath {
         match self {
             Inbox::Note { path } => path.clone(),
-            Inbox::Daily { pattern, format } => {
-                let date = match format {
-                    None => Some(day.to_string()),
-                    Some(format) => formatted(day, format),
-                };
-                date.and_then(|date| RelPath::new(pattern.replace("{date}", &date)).ok())
-                    .unwrap_or_else(|| RelPath("Inbox.md".into()))
-            }
+            Inbox::Daily { pattern } => RelPath::new(pattern.replace("{date}", &day.to_string()))
+                .unwrap_or_else(|_| RelPath("Inbox.md".into())),
         }
     }
-}
-
-/// `day` written as the strftime `format` says, or `None` when the format is wrong.
-fn formatted(day: Day, format: &str) -> Option<String> {
-    use std::fmt::Write;
-    let mut out = String::new();
-    write!(out, "{}", day.date().format(format)).ok()?;
-    Some(out)
 }
 
 impl Default for Inbox {
