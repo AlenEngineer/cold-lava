@@ -6,6 +6,7 @@ use crate::model::{
     search_key,
 };
 use crate::resolve::Resolver;
+use crate::settings::Lode;
 use crate::watch::News;
 use crate::{parse, settings};
 use std::cmp::Reverse;
@@ -29,8 +30,12 @@ pub struct Workspace {
 /// Why `Workspace::open` opens nothing.
 #[derive(Debug)]
 pub enum Unopened {
-    /// The folder holds `.obsidian/`: it is an Obsidian vault, which lode doesn't read or write.
+    /// The folder holds `.obsidian/` and its `.lode.toml` doesn't say `format = 1`: it is an
+    /// Obsidian vault, which lode doesn't read or write.
     Vault(PathBuf),
+    /// The folder holds `.obsidian/`, and lode can't read its `.lode.toml` to tell whether it is
+    /// a mine.
+    Settings(PathBuf, String),
     /// The folder can't be read, or isn't one.
     Unreadable(PathBuf, io::Error),
 }
@@ -45,6 +50,12 @@ impl fmt::Display for Unopened {
                  into a mine; it isn't built yet.",
                 root.display()
             ),
+            Unopened::Settings(root, why) => write!(
+                f,
+                "{} holds .obsidian/, and lode can't read its {why}, so it can't tell whether \
+                 the folder is a mine",
+                root.display()
+            ),
             Unopened::Unreadable(root, e) => {
                 write!(f, "can't read the workspace {}: {e}", root.display())
             }
@@ -56,13 +67,17 @@ impl std::error::Error for Unopened {}
 
 /// Refuses a folder lode doesn't open: one that holds `.obsidian/` is an Obsidian vault, unless
 /// its `.lode.toml` says `format = 1`, which makes it a mine someone also opens in Obsidian.
-pub(crate) fn not_a_vault(root: &Path) -> Result<(), Unopened> {
-    if settings::is_mine(root) {
-        return Ok(());
-    }
+pub(crate) fn not_a_vault(
+    root: &Path,
+    lode: &Result<Option<Lode>, String>,
+) -> Result<(), Unopened> {
     match root.join(".obsidian").try_exists() {
         Ok(false) => Ok(()),
-        Ok(true) => Err(Unopened::Vault(root.to_path_buf())),
+        Ok(true) => match lode {
+            Ok(Some(lode)) if lode.is_mine() => Ok(()),
+            Ok(_) => Err(Unopened::Vault(root.to_path_buf())),
+            Err(why) => Err(Unopened::Settings(root.to_path_buf(), why.clone())),
+        },
         Err(e) => Err(Unopened::Unreadable(root.to_path_buf(), e)),
     }
 }
@@ -75,8 +90,9 @@ impl Workspace {
         let root = root.canonicalize().map_err(unreadable)?;
         // A file, or a folder that can't be listed, is an error rather than an empty workspace.
         fs::read_dir(&root).map_err(unreadable)?;
-        not_a_vault(&root)?;
-        let settings = settings::load(&root);
+        let lode = settings::read(&root);
+        not_a_vault(&root, &lode)?;
+        let settings = settings::load(&lode);
         let mut workspace = Workspace {
             root,
             settings,
@@ -262,7 +278,8 @@ impl Workspace {
 
     /// Applies what the watcher heard, a batch at a time, so a rename's two paths are read
     /// together. A path is read again with everything under it, since a folder moves in or out
-    /// whole, and a note whose links lead elsewhere afterwards is `NoteChanged`. A rescan that fails (the root is gone) changes nothing and
+    /// whole, and a note whose links lead elsewhere afterwards is `NoteChanged`. A rescan that fails (the root is gone, or the folder no longer
+    /// opens, as after `.lode.toml` loses `format = 1` beside `.obsidian/`) changes nothing and
     /// says nothing. A history stopped on a log lode couldn't read starts again first, if it can.
     pub fn heard(&mut self, news: impl IntoIterator<Item = News>) -> Vec<Event> {
         if let Some(History::Stopped { .. }) = self.history {

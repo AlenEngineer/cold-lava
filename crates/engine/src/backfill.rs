@@ -28,7 +28,7 @@ pub struct Backfilled {
 /// the notes under `root` to `FILE`. Refuses an Obsidian vault, as opening one does.
 pub fn run(root: &Path) -> io::Result<Backfilled> {
     let root = root.canonicalize()?;
-    not_a_vault(&root).map_err(io::Error::other)?;
+    not_a_vault(&root, &crate::settings::read(&root)).map_err(io::Error::other)?;
     let prefix = prefix(&root)?;
     let commits = log(&root)?;
     let mut blobs = Blobs::open(&root)?;

@@ -14,7 +14,8 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` when left out.
-lode opens no folder holding .obsidian/, an Obsidian vault, and leaves it as it is.
+lode opens no folder holding .obsidian/, an Obsidian vault, unless its .lode.toml says
+format = 1, and leaves a vault as it is.
 
   lode notes [ROOT]               every note, without its items and links
   lode links [ROOT]               each note's links, as the files they lead to, by note

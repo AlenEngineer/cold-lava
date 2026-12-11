@@ -19,7 +19,7 @@ earths"; "let people decide the name by themselves").
   through `write.rs`) cover a mine.
 - The engine moves to the mine in step 2 of the plan in TODO.md. It reads a task's statuses and
   fields as `docs/mine.md` says, takes its settings only from `.lode.toml`, and opens no folder
-  that holds `.obsidian/`. Until the rest of step 2 lands, it opens any other folder and reads
+  that holds `.obsidian/` unless its `.lode.toml` says `format = 1`. Until the rest of step 2 lands, it opens any other folder and reads
   links and `%%` as LESSONS.md's "Markdown, the way Obsidian reads it" says. New work doesn't go
   deeper into Obsidian's features (coordinator's call). `docs/mine.md` is the mine's format
   (step 1 of the plan in TODO.md); the later steps each wait for a go.

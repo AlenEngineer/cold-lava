@@ -6,7 +6,7 @@ rules.
 
 lode moves to the mine in step 2 of "The mine" in `TODO.md`. Today it reads a task's statuses and
 fields as this file says, takes its settings only from `.lode.toml`, and opens no folder that
-holds `.obsidian/`, not even a mine someone also opened in Obsidian. Until the rest of step 2
+holds `.obsidian/` unless its `.lode.toml` says `format = 1`. Until the rest of step 2
 lands, it opens any other folder, lists no field it can't read, and reads links and `%%` the
 Obsidian way LESSONS.md describes. Where this file and LESSONS.md disagree, this file is the mine
 and LESSONS.md is what the importer translates.

@@ -128,6 +128,14 @@ fn an_obsidian_vault_is_refused_and_nothing_is_written_into_it() {
         Some(0),
         "a mine also opened in Obsidian opens"
     );
+    std::fs::write(vault.join(".lode.toml"), "format = \n").unwrap();
+    let out = lode_on(Some("2026-12-11"), &["query", root]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        said.contains(".lode.toml"),
+        "names the file it can't read: {said}"
+    );
     std::fs::remove_dir_all(&vault).unwrap();
 }
 
