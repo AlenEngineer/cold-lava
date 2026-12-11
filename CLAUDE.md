@@ -52,6 +52,16 @@ focus in implementation, I tell you when you're drifting, you tell me when I'm d
 Discussing a product idea is not a go to build it; wait for one. Say so when a request widens
 the scope or when shipped work hasn't been used yet.
 
+## Starting out
+
+Set by the operator on 2026-12-10, while lode has no users yet.
+
+- "we should choose the better one and not start dragging stuff, that's only if we have a bunch
+  of users": when a shape changes, pick the better design and move every caller to it. No
+  backward-compatible shims, aliases or old formats kept alongside.
+- "that's an unnecessary edge case": fix what a person would notice. Don't add handling, tests
+  or refusals for cases nobody meets, even when a review or a cleanup turns one up.
+
 ## Build on what's there
 
 Set by the operator on 2026-12-10, in substance: grow the tower with the blocks it's made of.
