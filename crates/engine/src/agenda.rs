@@ -51,7 +51,7 @@ pub struct Grouped {
 }
 
 /// How many open tasks that have started fall in each group, how many those are, and how many
-/// haven't started.
+/// haven't started: every task the query finds, whatever its `limit`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tally {
     pub overdue: usize,
@@ -64,11 +64,14 @@ pub struct Tally {
 }
 
 /// The open tasks `q` finds, grouped and ordered as of `today`. Whatever `q` says of `done` or
-/// `kind`, only open tasks are in an agenda.
+/// `kind`, only open tasks are in an agenda. Its `limit` keeps the first tasks in the agenda's
+/// order; the tally still counts them all.
 pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
+    let limit = q.limit;
     let q = Query {
         kind: Some(ItemKind::Task),
         done: Some(false),
+        limit: None,
         ..q.clone()
     };
     let mut groups: Vec<Grouped> = GROUPS
@@ -113,6 +116,13 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
             key(a).cmp(&key(b)).then(days).then(rank(a).cmp(&rank(b)))
         });
     }
+    let mut left = limit.unwrap_or(usize::MAX);
+    for grouped in &mut groups {
+        grouped.items.truncate(left);
+        left -= grouped.items.len();
+    }
+    let shown = |id: &ItemId| groups.iter().flat_map(|g| &g.items).any(|i| &i.id == id);
+    waiting.retain(shown);
     Agenda {
         today,
         groups,
@@ -169,17 +179,22 @@ mod tests {
         let ws = Workspace::open(&dir).unwrap();
         let today = Day::parse("2026-12-10").unwrap();
         let agenda = agenda(&ws, &Query::default(), today);
-        let shown: Vec<(Group, Vec<&str>)> = (agenda.groups.iter())
-            .map(|g| (g.group, g.items.iter().map(|i| i.text.as_str()).collect()))
-            .collect();
+        let shown = |agenda: &Agenda| -> Vec<(Group, Vec<String>)> {
+            (agenda.groups.iter())
+                .map(|g| (g.group, g.items.iter().map(|i| i.text.clone()).collect()))
+                .collect()
+        };
         assert_eq!(
-            shown,
+            shown(&agenda),
             [
-                (Group::Overdue, vec!["Older", "Old low"]),
-                (Group::Today, vec!["Today high", "Today plain"]),
-                (Group::Week, vec!["In a week", "Not yet"]),
-                (Group::Later, vec!["In eight days"]),
-                (Group::Undated, vec!["Someday"]),
+                (Group::Overdue, vec!["Older".into(), "Old low".into()]),
+                (
+                    Group::Today,
+                    vec!["Today high".into(), "Today plain".into()]
+                ),
+                (Group::Week, vec!["In a week".into(), "Not yet".into()]),
+                (Group::Later, vec!["In eight days".into()]),
+                (Group::Undated, vec!["Someday".into()]),
             ]
         );
         let not_yet = &agenda.groups[2].items[1];
@@ -196,5 +211,24 @@ mod tests {
                 waiting: 1,
             }
         );
+
+        let first = Query {
+            limit: Some(3),
+            ..Query::default()
+        };
+        let first = super::agenda(&ws, &first, today);
+        assert_eq!(
+            shown(&first),
+            [
+                (Group::Overdue, vec!["Older".into(), "Old low".into()]),
+                (Group::Today, vec!["Today high".into()]),
+                (Group::Week, vec![]),
+                (Group::Later, vec![]),
+                (Group::Undated, vec![]),
+            ],
+            "the first 3 in the agenda's order"
+        );
+        assert!(first.waiting.is_empty(), "only those shown wait");
+        assert_eq!(first.tally, agenda.tally, "the tally counts them all");
     }
 }

@@ -37,7 +37,8 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
   lode agenda [ROOT] [QUERY]      the open tasks a query finds (all when left out), as the
                                   agenda groups them as of today: overdue, today, the next 7
                                   days, later, undated, each in its order, with the tasks that
-                                  start after today and the counts; takes the query's flags
+                                  start after today and the counts; takes the query's flags, and
+                                  with --limit N keeps the first N in that order, counting all
   lode when [ROOT] WHEN           what saving a When (a task's days, times and repeat, as an
                                   item's `when` holds them) writes to a new task, without writing:
                                   the When with its rule worded, each field that changes and the
