@@ -12,15 +12,15 @@ Set by the operator on 2026-12-10: lode "should be it's own app which can import
 import is "one way", and a lode folder is a mine ("mine as in the place miners go to gather rare
 earths"; "let people decide the name by themselves").
 
-- lode becomes its own notes app. An Obsidian vault comes in once, through an importer; lode
+- lode becomes its own notes app. An Obsidian vault comes in through an importer; lode
   never writes back to a vault.
 - In the app a lode folder is a mine, as Obsidian says vault, and the person names the folder.
-  In the code `workspace` stays the word, and its rules (writes only through `write.rs`) cover a
-  mine.
+  In the code `workspace` stays the word (coordinator's call), and its rules (writes only
+  through `write.rs`) cover a mine.
 - Until the mine lands, the engine reads Obsidian-flavoured Markdown: the crates below and
   LESSONS.md's "Markdown, the way Obsidian reads it" describe that. New work doesn't go deeper
-  into Obsidian's features. Work toward the mine, including what a mine's own conventions are,
-  waits for the plan in TODO.md to be approved.
+  into Obsidian's features (coordinator's call). Work toward the mine, including what a mine's
+  own conventions are, waits for the plan in TODO.md to be approved.
 
 Read `LESSONS.md` before touching the engine. The old project (cold-lava) is in git
 history, last at commit `baa45eb`; nothing from it comes back without a reason a user would

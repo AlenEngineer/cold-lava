@@ -6,14 +6,15 @@ live in the engine so every client agrees.
 
 ## First: use what's built
 
-Rounds 3 and 4 are on `main` and barely used. Use them for a while, then pick the next thing from what got in the way: a stale abstraction to reshape, a behaviour to fix, a
-feature to extend. New work grows out of what exists (see "Build on what's there" in
+Rounds 3 and 4 are on `main` and barely used. Use them for a while, then pick the next thing
+from what got in the way: a stale abstraction to reshape, a behaviour to fix, a feature to
+extend. New work grows out of what exists (see "Build on what's there" in
 CLAUDE.md).
 
 ## The mine: lode as its own app
 
-Direction set by the operator on 2026-12-10 (see "Direction" in CLAUDE.md): lode is its own app,
-its home is a mine, and a vault comes in once through a one-way importer. The plan below is a
+Direction set by the operator on 2026-12-10 (see "Direction" in CLAUDE.md): lode becomes its own
+app, its home will be a mine, and a vault comes in through a one-way importer. The plan below is a
 proposal, not a go; the operator approves it and the format calls first.
 
 1. **The mine format.** A short spec plus a sample mine. Calls for the operator, with the
@@ -115,7 +116,8 @@ first-run preview and undo. After the review works: a wrong rule writes for the 
   could log done tasks from their ✅ dates. A rename seen in two watcher bursts logs a remove
   and a create, and the next restart doesn't repair it.
 - **Tasks compatibility (for the importer, once the mine lands).** lode refuses to tick a
-  task with an unknown status like `[?]`, which Tasks ticks to `x`. Several fields written in one edit land in the order sent, not Tasks' order.
+  task with an unknown status like `[?]`, which Tasks ticks to `x`. Several fields written in one
+  edit land in the order sent, not Tasks' order.
 - **Picker.** `[next::]` stays on the line when the times change.
 - **Scale (10k notes).** Open, queries, search, edits and the watcher meet their budgets. Still
   over: the History view's engine time (0.5 to 0.7 s; keep the replayed history and update it,
