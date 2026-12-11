@@ -618,11 +618,16 @@ fn meta(root: &Path, path: &RelPath) -> Option<Meta> {
         Some(DateTime::<Local>::from(time.ok()?).timestamp())
     };
     let born: Option<i64> = unix(meta.created());
+    // The inode and the birth time to the nanosecond: a file system like ext4 gives a deleted
+    // file's inode to the next file made, often within the same second.
     #[cfg(unix)]
     let id = {
         use std::os::unix::fs::MetadataExt;
-        Some(match born {
-            Some(born) => format!("{}:{born}", meta.ino()),
+        let nanos = (meta.created().ok())
+            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|at| at.as_nanos());
+        Some(match nanos {
+            Some(nanos) => format!("{}:{nanos}", meta.ino()),
             None => meta.ino().to_string(),
         })
     };
