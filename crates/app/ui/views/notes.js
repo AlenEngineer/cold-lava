@@ -56,6 +56,7 @@ function opening(path) {
 }
 
 export async function load() {
+  const was = picked();
   const words = S.search.trim();
   [S.list, S.matches, S.hits, S.ambiguous] = await Promise.all([
     api.notes(),
@@ -63,9 +64,15 @@ export async function load() {
     words ? api.search(words) : [],
     words ? [] : api.ambiguous(),
   ]);
+  const now = rows();
+  // A picked row that goes while its note stays, as a link once it is fixed, hands the pick to
+  // that note's first row: the page stays on the note instead of the row now in its place.
+  const sel = S.sel.notes;
+  if (was && sel?.key === was.key && !now.some((row) => row.key === was.key))
+    sel.key = now.find((row) => row.path === was.path)?.key ?? sel.key;
   keep(
     "notes",
-    rows().map((row) => row.key),
+    now.map((row) => row.key),
   );
   await loadPage();
 }
