@@ -52,6 +52,20 @@ focus in implementation, I tell you when you're drifting, you tell me when I'm d
 Discussing a product idea is not a go to build it; wait for one. Say so when a request widens
 the scope or when shipped work hasn't been used yet.
 
+## Starting out
+
+Set by the operator on 2026-12-10, until lode has a bunch of users.
+
+- "we should choose the better one and not start dragging stuff, that's only if we havea bunch
+  of users": no backward-compatible shims, aliases or old formats kept alongside the new shape
+  (see "Build on what's there" for reshaping).
+- "that's an unnecessary edge case": fix what a person would notice. A case no real workspace
+  or action reaches gets no new handling or tests; the PR names it and says why nobody reaches
+  it, and where the code still has to say something (an `expect`, a match arm), the reason sits
+  beside it, as "Errors and green checks" asks. This doesn't cover failures a person can hit (bad input, I/O, a file changed underneath)
+  or anything that could lose or half-write a workspace file: those are decided as "Errors and
+  green checks" says, and LESSONS.md's refusals stay.
+
 ## Build on what's there
 
 Set by the operator on 2026-12-10, in substance: grow the tower with the blocks it's made of.
