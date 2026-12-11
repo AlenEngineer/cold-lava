@@ -627,7 +627,6 @@ const SCENARIOS = {
       "🔁 every month on the 2nd Wednesday 📅 2026-12-09",
       "🔁 every weekday",
       "🔁 every 3 years",
-      "🔁 every fortnight",
     ];
     const back = await page.evaluate(async (lines) => {
       const { whenOf } = await import("./when.js");
@@ -640,6 +639,16 @@ const SCENARIOS = {
       return out;
     }, lines);
     assert.deepEqual(back, lines, "each line's fields as the engine reads them back, written again, are the fields");
+    const fortnight = await page.evaluate(async () => {
+      const { whenOf } = await import("./when.js");
+      const { create, whenWrites, problem } = await import("./api.js");
+      const { item } = await create({ place: null, text: "Round trip 🔁 every fortnight" });
+      const kept = (await whenWrites(item.id, whenOf(item))).changes.length;
+      const anew = await whenWrites(null, whenOf(item)).then(() => "written", problem);
+      return { kept, anew };
+    });
+    assert.equal(fortnight.kept, 0, "a rule lode can't follow stays as written when nothing changes");
+    assert.match(fortnight.anew, /can't follow the recurrence "every fortnight"/, "and is refused on a new task, as saving it would be");
   },
 
   async rewrite(theme) {

@@ -178,20 +178,23 @@ async fn query(live: State<'_, Live>, q: Query) -> Result<Vec<Item>, String> {
     live.with(|ws| lode_engine::query::run(ws, &q))
 }
 
-/// What saving `when` writes to the task `item`, or to a new one.
+/// What saving `when` writes to the task `item`, or to a new one; refused as saving it would be.
 #[tauri::command]
 async fn when_writes(
     live: State<'_, Live>,
     item: Option<ItemId>,
     when: When,
-) -> Result<Writes, String> {
+) -> Result<Writes, EditError> {
     live.with(|ws| {
         let found = match &item {
-            Some(id) => Some(ws.item(id).ok_or("That task isn't there any more.")?),
+            Some(id) => Some(ws.item(id).ok_or_else(|| EditError::NotFound {
+                what: "That task isn't there any more.".into(),
+            })?),
             None => None,
         };
-        lode_engine::when::writes(found, when).map_err(|e| e.to_string())
-    })?
+        lode_engine::when::writes(found, when)
+    })
+    .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
 /// The open tasks `q` finds, in the agenda's groups as of `today`: the window's today, so the
