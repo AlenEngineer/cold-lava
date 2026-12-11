@@ -7,7 +7,7 @@
 
 use crate::model::{
     Activity, DayActivity, FileSeen, Happened, ItemKind, Moment, Note, NoteActivity, NoteKey,
-    RelPath, Source, StatusKind, fnv,
+    RelPath, Settings, Source, StatusKind, fnv,
 };
 use crate::workspace::{Workspace, par_map};
 use crate::write;
@@ -213,14 +213,18 @@ impl Log {
         &mut self,
         root: &Path,
         notes: &BTreeMap<RelPath, Note>,
+        settings: &Settings,
         before: Vec<(RelPath, Option<Note>)>,
     ) {
         let at = now();
-        let (mut gone, mut came) = (Vec::new(), Vec::new());
+        let (mut gone, mut came, mut was) = (Vec::new(), Vec::new(), HashMap::new());
         for (path, old) in before {
             let key = self.state.at(&path);
             match (old, notes.get(&path), key) {
-                (Some(_), None, Some(key)) => gone.push((path, key)),
+                (Some(old), None, Some(key)) => {
+                    gone.push((path.clone(), key));
+                    was.insert(path, old);
+                }
                 (old, Some(new), Some(key)) => {
                     let seen = seen(root, &path, meta(root, &path).as_ref());
                     let what = Happened::Changed { path: path.clone() };
@@ -233,10 +237,24 @@ impl Log {
                 (_, None, _) => {}
             }
         }
-        for (path, key) in self.settle(root, gone, came, Source::Live, at) {
-            let note = notes.get(&path);
-            let added = note.map(|new| tasks(&path, None, new)).unwrap_or_default();
-            for what in added {
+        for (path, key, from) in self.settle(root, gone, came, Source::Live, at) {
+            let Some(new) = notes.get(&path) else {
+                continue;
+            };
+            let happened = match from {
+                None => tasks(&path, None, new),
+                // An item's id goes by its note's path, so the old note is set beside the new
+                // text read as if it were still at the old path. A note that went again since
+                // it was read is the next news.
+                Some(from) => match (
+                    was.get(&from),
+                    crate::workspace::note_as(root, &path, &from, settings),
+                ) {
+                    (Some(old), Some(new)) => tasks(&path, Some(old), &new),
+                    _ => Vec::new(),
+                },
+            };
+            for what in happened {
                 self.append(root, at, key.clone(), Source::Live, None, what);
             }
         }
@@ -275,7 +293,8 @@ impl Log {
     }
 
     /// Logs the notes that went and came: a pair that is one note moved is `Renamed`, and
-    /// whatever is left was removed or is new. The notes that are new, with their new keys.
+    /// whatever is left was removed or is new. Each note that came, with its key and, when it
+    /// moved, where from.
     fn settle(
         &mut self,
         root: &Path,
@@ -283,7 +302,7 @@ impl Log {
         came: Vec<(RelPath, Meta)>,
         source: Source,
         at: i64,
-    ) -> Vec<(RelPath, NoteKey)> {
+    ) -> Vec<(RelPath, NoteKey, Option<RelPath>)> {
         let came: Vec<(RelPath, Meta, Option<FileSeen>)> = came
             .into_iter()
             .map(|(path, meta)| {
@@ -292,7 +311,7 @@ impl Log {
             })
             .collect();
         let pairs = self.pair(&gone, &came);
-        let mut new = Vec::new();
+        let mut came_as = Vec::new();
         for (c, (path, meta, seen)) in came.into_iter().enumerate() {
             if let Some(&(g, _)) = pairs.iter().find(|(_, paired)| *paired == c) {
                 let (from, key) = &gone[g];
@@ -309,9 +328,10 @@ impl Log {
                 self.append(root, at, key.clone(), source, seen.clone(), what);
                 // A scan finds an edit by the file's time instead, after this.
                 if edited && source == Source::Live {
-                    let what = Happened::Changed { path };
+                    let what = Happened::Changed { path: path.clone() };
                     self.append(root, at, key.clone(), source, seen, what);
                 }
+                came_as.push((path, key.clone(), Some(from.clone())));
                 continue;
             }
             let key = mint(&path, at);
@@ -323,7 +343,7 @@ impl Log {
             };
             let what = Happened::Created { path: path.clone() };
             self.append(root, born, key.clone(), source, seen, what);
-            new.push((path, key));
+            came_as.push((path, key, None));
         }
         for (g, (path, key)) in gone.into_iter().enumerate() {
             if !pairs.iter().any(|(paired, _)| *paired == g) {
@@ -331,7 +351,7 @@ impl Log {
                 self.append(root, at, key, source, None, what);
             }
         }
-        new
+        came_as
     }
 
     /// Which note that went is which that came: the same file on this machine first, then
@@ -915,11 +935,14 @@ mod tests {
         )
         .unwrap();
         fs::rename(dir.join("a.md"), dir.join("b.md")).unwrap();
+        let ferry = fs::read_to_string(dir.join("b.md")).unwrap();
+        let ferry = ferry.replace("- [ ] Book the ferry", "- [x] Book the ferry");
+        fs::write(dir.join("b.md"), ferry).unwrap();
         ws.heard([News::Path(rel("a.md")), News::Path(rel("b.md"))]);
         assert_eq!(
             note(&activity(&ws), "b.md").key,
             key,
-            "renamed as lode watched"
+            "renamed and ticked as lode watched"
         );
 
         let lines = logged(&dir);
@@ -955,7 +978,7 @@ mod tests {
 
         let today = day(&now, &Local::now().format("%Y-%m-%d").to_string());
         let counts = (today.created, today.changed, today.opened, today.tasks_done);
-        assert_eq!(counts, (2, 1, 1, 1), "{today:?}");
+        assert_eq!(counts, (2, 1, 1, 2), "{today:?}");
         assert_eq!(note(&now, "d.md").days_changed, 1);
         let _ = fs::remove_dir_all(&dir);
     }

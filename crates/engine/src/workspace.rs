@@ -297,7 +297,7 @@ impl Workspace {
 
     fn noted(&mut self, before: Vec<(RelPath, Option<Note>)>) {
         if let Some(History::Recording(log)) = &mut self.history {
-            log.noted(&self.root, &self.notes, before);
+            log.noted(&self.root, &self.notes, &self.settings, before);
         }
     }
 
@@ -421,6 +421,20 @@ fn found(root: &Path, path: &RelPath) -> Found {
     match fs::read(&abs).map(String::from_utf8) {
         Ok(Ok(text)) => Found::Note(text),
         _ => Found::File,
+    }
+}
+
+/// The note at `path` read as if it were at `read_as`, so its items' ids are the ones they would
+/// have there; `None` when there is no note at `path`.
+pub(crate) fn note_as(
+    root: &Path,
+    path: &RelPath,
+    read_as: &RelPath,
+    settings: &Settings,
+) -> Option<Note> {
+    match found(root, path) {
+        Found::Note(text) => Some(parse::note(read_as, &text, settings)),
+        Found::Nothing | Found::File => None,
     }
 }
 
