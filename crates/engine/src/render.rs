@@ -312,7 +312,7 @@ impl<'t> Page<'t> {
             marks.push((cut.start, Mark::Cut));
             marks.push((cut.end, Mark::CutEnd));
         }
-        // A field this text doesn't hold whole, one with a link in it say, is left as written.
+        // A field this text doesn't hold whole is left as written.
         let fields = self.fields;
         let whole = |(_, f): &&(&str, Range<usize>)| f.start >= first.start && f.end <= last.end;
         for (name, at) in fields.iter().filter(whole) {

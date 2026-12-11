@@ -4,7 +4,7 @@ with about 2,000 commits for `lode history --backfill`.
     python3 tools/scale/generate.py [OUT]     OUT defaults to ~/.cache/lode-scale
 
 OUT/vault: nested folders, frontmatter with tags and aliases, links with a few dense hubs, about
-30,000 Tasks-plugin tasks (dates, priorities, repeats, `[time::]`, ids), five notes of 1 MB,
+30,000 tasks with a mine's fields (days, priorities, repeats, times), five notes of 1 MB,
 images, and a year of `.lode/history` moments in this machine's log, with each file's modified
 time at its last logged change, so lode opens it the way it opens a vault it has been following,
 and writes nothing.
@@ -53,9 +53,9 @@ PROJECTS = [f"{w.title()} {k}" for w, k in zip(random.Random(3).sample(WORDS, 40
 TAGS = [*(f"{t.lower()}" for t in TOPICS), *(f"work/{w}" for w in ["meeting", "review", "ops", "hiring", "planning"]),
         *(f"home/{w}" for w in ["repair", "garden", "kitchen", "money"]), "idea", "waiting", "someday", "urgent",
         "reading", "errand", "call", "trip", "health/run", "health/doctor"]
-RULES = ["every day", "every week on Monday", "every week on Tuesday, Friday", "every 2 weeks", "every weekday",
-         "every month on the 1st", "every month on the last Friday", "every 3 days", "every year", "every week when done"]
-PRIORITY = ["⏫", "🔼", "🔽", "🔺", "⏬"]
+RULES = ["day", "week-on-monday", "week-on-tuesday,friday", "2-weeks", "weekday",
+         "month-on-the-1st", "month-on-the-last-friday", "3-days", "year", "week-when-done"]
+PRIORITY = ["high", "medium", "low", "highest", "lowest"]
 
 
 def words(rnd, n):
@@ -114,9 +114,9 @@ def plan_notes(rnd):
     return notes, hubs
 
 
-def task_line(rnd, indent, ids):
-    """One Tasks-plugin task: a status, words, maybe tags, `[time::]` and emoji fields, most with a
-    date within half a year of today."""
+def task_line(rnd, indent):
+    """One task: a status, words, maybe tags and fields (docs/mine.md), most with a day within
+    half a year of today."""
     text = f"{rnd.choice(VERBS)} {words(rnd, rnd.randrange(2, 7))}"
     if rnd.random() < 0.2:
         text += f" with [[{rnd.choice(PEOPLE[:400])}]]"
@@ -132,27 +132,23 @@ def task_line(rnd, indent, ids):
         if end:
             stop = datetime.datetime(2000, 1, 1, int(at[:2]), int(at[3:])) + datetime.timedelta(minutes=end)
             at += f"-{stop:%H:%M}"
-        fields.append(f"[time:: {at}]")
+        fields.append(f"time:{at}")
     if rnd.random() < 0.25:
-        fields.append(rnd.choice(PRIORITY))
+        fields.append(f"priority:{rnd.choice(PRIORITY)}")
     if rnd.random() < 0.04:
-        fields.append(f"🔁 {rnd.choice(RULES)}")
-    if ids and rnd.random() < 0.01:
-        fields.append(f"🆔 {ids.pop()}")
-    elif ids and rnd.random() < 0.01:
-        fields.append(f"⛔ {rnd.choice(sorted(ids))}")
+        fields.append(f"every:{rnd.choice(RULES)}")
     if rnd.random() < 0.08:
-        fields.append(f"🛫 {day(when - datetime.timedelta(days=rnd.randrange(1, 10)))}")
+        fields.append(f"start:{day(when - datetime.timedelta(days=rnd.randrange(1, 10)))}")
     if rnd.random() < 0.3:
-        fields.append(f"⏳ {day(when - datetime.timedelta(days=rnd.randrange(0, 5)))}")
+        fields.append(f"scheduled:{day(when - datetime.timedelta(days=rnd.randrange(0, 5)))}")
     if rnd.random() < 0.55:
-        fields.append(f"📅 {day(when)}")
+        fields.append(f"due:{day(when)}")
     if rnd.random() < 0.3:
-        fields.append(f"➕ {day(when - datetime.timedelta(days=rnd.randrange(5, 60)))}")
+        fields.append(f"created:{day(when - datetime.timedelta(days=rnd.randrange(5, 60)))}")
     if status == "x":
-        fields.append(f"✅ {day(min(when, TODAY))}")
+        fields.append(f"done:{day(min(when, TODAY))}")
     if status == "-":
-        fields.append(f"❌ {day(min(when, TODAY))}")
+        fields.append(f"cancelled:{day(min(when, TODAY))}")
     return f"{indent}- [{status}] {text} {' '.join(fields)}".rstrip()
 
 
@@ -174,7 +170,7 @@ def link(rnd, names, here, near):
     return f"[[{stem}]]"
 
 
-def body(rnd, path, kind, when, names, by_folder, images, ids, tasks_left):
+def body(rnd, path, kind, when, names, by_folder, images, tasks_left):
     """A note's text, with about `tasks_left` tasks."""
     near = by_folder.get(os.path.dirname(path), [])
     lines = []
@@ -211,7 +207,7 @@ def body(rnd, path, kind, when, names, by_folder, images, ids, tasks_left):
         n = tasks_left // (sections - s) if s < sections else 0
         n = max(0, int(rnd.gauss(n, 1)))
         for t in range(n):
-            lines.append(task_line(rnd, "    " if t and rnd.random() < 0.15 else "", ids))
+            lines.append(task_line(rnd, "    " if t and rnd.random() < 0.15 else ""))
             tasks_left -= 1
         if n:
             lines.append("")
@@ -231,7 +227,7 @@ def big_body(rnd, path, names):
             lines.append(line)
             size += len(line) + 1
         if rnd.random() < 0.05:
-            lines.append(task_line(rnd, "", set()))
+            lines.append(task_line(rnd, ""))
         lines.append("")
     return "\n".join(lines) + "\n"
 
@@ -318,14 +314,13 @@ def write_vault(out, rnd):
         (vault / name).parent.mkdir(parents=True, exist_ok=True)
         (vault / name).write_bytes(png(side, side * 3 // 4, i))
         images.append(Path(name).name)
-    ids = {f"t{n:04x}" for n in range(400)}
     texts = {}
     plain = [n for n in notes if n[1] not in ("hub", "big")]
     tasks_left = TASKS
     for i, (path, kind, when) in enumerate(plain):
         share = tasks_left // (len(plain) - i)
         want = max(0, int(rnd.expovariate(1 / share))) if share else 0
-        text, left = body(rnd, path, kind, when, names, by_folder, images, ids, want)
+        text, left = body(rnd, path, kind, when, names, by_folder, images, want)
         tasks_left -= want - left
         texts[path] = text
     for path, kind, _ in notes:

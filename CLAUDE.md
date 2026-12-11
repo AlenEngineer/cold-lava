@@ -29,10 +29,10 @@ notice.
 ## Crates
 
 - `crates/engine` (`lode-engine`): `model.rs` is the contract every client sees as JSON;
-  `parse` (text → `Note`), `fields` (the Tasks plugin's emoji, which `parse` and `edit` both
-  go by), `resolve` (Obsidian link rules), `workspace` (scan, backlinks, reload, summary,
-  full-text search), `watch`, `settings` (`.obsidian/`), `write` (the only write), `edit`
-  (one change to one item, read back), `query`. No UI dependencies.
+  `parse` (text → `Note`), `fields` (a mine's task fields, docs/mine.md, which `parse` and
+  `edit` both go by), `resolve` (Obsidian link rules), `workspace` (scan, backlinks, reload,
+  summary, full-text search), `watch`, `settings` (`.obsidian/`), `write` (the only write),
+  `edit` (one change to one item, read back), `query`. No UI dependencies.
 - `crates/cli` (`lode`): JSON in and out, for scripts and extensions.
 - `crates/app` (`lode-app`): the Tauri desktop app, a client of the engine.
 
@@ -42,7 +42,7 @@ notice.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo run -p lode -- query example-workspace --tasks --open --text-output
+cargo run -p lode -- query example-mine --tasks --open --text-output
 ```
 
 ## Working agreement

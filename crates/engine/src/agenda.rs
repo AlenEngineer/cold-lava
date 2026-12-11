@@ -37,7 +37,7 @@ pub struct Agenda {
     pub today: Day,
     /// Every group, in `GROUPS` order, empty ones too, each with its tasks in the order shown.
     pub groups: Vec<Grouped>,
-    /// The tasks among `groups` that start after today (`🛫`): they wait out of sight until
+    /// The tasks among `groups` that start after today (`start:`): they wait out of sight until
     /// asked for, and count only in `Tally::waiting`.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub waiting: Vec<ItemId>,
