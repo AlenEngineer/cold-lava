@@ -4,7 +4,7 @@
 use crate::fields;
 use crate::model::{
     self, At, Change, CreateRequest, EditError, EditRequest, EditResult, FileBefore, Item, ItemId,
-    ItemKind, Note, Place, RelPath, Rev, Settings, SettingsPart, Status, StatusKind, Undo,
+    ItemKind, Note, Place, RelPath, Rev, Settings, SettingsPart, Status, StatusKind, Undo, Unread,
 };
 use crate::parse::{self, Layout};
 use crate::recur::{Occurrence, Recurrence};
@@ -1413,6 +1413,16 @@ fn settled(ws: &Workspace, parts: &[SettingsPart]) -> Result<Settings, EditError
             unread.why
         ))),
     }
+}
+
+/// What `settled` refuses while lode can't read this settings file, and why, as a sentence
+/// without a subject for a client to say.
+pub fn refusing(unread: &Unread) -> String {
+    let refused = match unread.part {
+        SettingsPart::Tasks => "edits and new tasks are refused",
+        SettingsPart::Inbox => "new tasks in the inbox are refused",
+    };
+    format!("{refused} until lode can read {}", unread.why)
 }
 
 fn refused(why: impl Into<String>) -> EditError {

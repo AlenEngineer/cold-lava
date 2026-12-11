@@ -285,13 +285,15 @@ impl Workspace {
     /// The note at `path` as it is before it is read again, for the history; `None` when the
     /// workspace doesn't record.
     fn before(&self, path: &RelPath) -> Option<(RelPath, Option<Note>)> {
-        self.history.as_ref()?;
+        let Some(History::Recording(_)) = self.history else {
+            return None;
+        };
         Some((path.clone(), self.notes.get(path).cloned()))
     }
 
     fn noted(&mut self, before: Vec<(RelPath, Option<Note>)>) {
-        if let Some(history) = &mut self.history {
-            history.noted(&self.root, &self.notes, before);
+        if let Some(History::Recording(log)) = &mut self.history {
+            log.noted(&self.root, &self.notes, before);
         }
     }
 

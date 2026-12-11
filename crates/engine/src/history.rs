@@ -22,48 +22,51 @@ const FOLDER: &str = ".lode/history";
 const SLOTS: usize = 8;
 const NEAR: usize = 6;
 
-/// A workspace's history as this process knows it, and where it appends.
-pub(crate) struct History {
-    log: String,
+/// Whether a workspace's history is being kept, and what this process knows of it.
+pub(crate) enum History {
+    Recording(Box<Log>),
+    /// A log couldn't be read: catching up without it would log every note as new again.
+    Stopped {
+        why: String,
+    },
+}
+
+/// The history as this process knows it, and where it appends.
+pub(crate) struct Log {
+    path: String,
     state: State,
     /// Why the last moment couldn't be written to the log, until one is.
     unkept: Option<String>,
-    /// A log couldn't be read, so nothing is logged.
-    stopped: bool,
 }
 
 /// Replays the log, catches up on what changed while lode wasn't running, and logs every change
 /// the workspace reads from now on. Running it again adds nothing for what is already logged.
 ///
-/// A log it can't read at all leaves the workspace not recording: catching up without it would
-/// log every note as new again. `activity` says why, and so does `unkept`.
+/// A log it can't read at all leaves the workspace not recording, and `unkept` says why.
 pub fn start(ws: &mut Workspace) {
     let machine = machine();
     let (state, _, problems) = replay(ws.root(), &machine);
-    let log = format!("{FOLDER}/{machine}.jsonl");
     if let Some(unread) = problems.unread {
-        ws.history = Some(History {
-            log,
-            state,
-            unkept: Some(format!("{unread}, so lode keeps no history until it can")),
-            stopped: true,
-        });
+        let why = format!("{unread}, so lode keeps no history until it can");
+        ws.history = Some(History::Stopped { why });
         return;
     }
-    let mut history = History {
-        log,
+    let mut log = Log {
+        path: format!("{FOLDER}/{machine}.jsonl"),
         state,
         unkept: None,
-        stopped: false,
     };
-    history.catch_up(ws.root(), ws.notes().map(|note| &note.path));
-    ws.history = Some(history);
+    log.catch_up(ws.root(), ws.notes().map(|note| &note.path));
+    ws.history = Some(History::Recording(Box::new(log)));
 }
 
 /// Why what happens to the notes isn't being kept, when it isn't: a log lode couldn't read, or
-/// the last moment it couldn't write. For a client to say after a change.
+/// the last moment it couldn't write. Without a subject, for a client to say after a change.
 pub fn unkept(ws: &Workspace) -> Option<&str> {
-    ws.history.as_ref().and_then(|h| h.unkept.as_deref())
+    match ws.history.as_ref()? {
+        History::Recording(log) => log.unkept.as_deref(),
+        History::Stopped { why } => Some(why),
+    }
 }
 
 /// Logs that the note at `path` was opened in lode. Nothing when the workspace isn't recording
@@ -73,11 +76,11 @@ pub fn opened(ws: &mut Workspace, path: &RelPath) {
         return;
     }
     let root = ws.root().to_path_buf();
-    if let Some(history) = &mut ws.history
-        && let Some(key) = history.state.at(path)
+    if let Some(History::Recording(log)) = &mut ws.history
+        && let Some(key) = log.state.at(path)
     {
         let what = Happened::Opened { path: path.clone() };
-        history.log(&root, now(), key, Source::Live, None, what);
+        log.append(&root, now(), key, Source::Live, None, what);
     }
 }
 
@@ -86,8 +89,9 @@ pub fn activity(ws: &Workspace) -> Activity {
     let (state, moments, read) = replay(ws.root(), &machine());
     let mut problems: Vec<String> = read.unread.into_iter().chain(read.passed).collect();
     // A stopped history's reason is the unread log, already said above.
-    let writing = ws.history.as_ref().filter(|h| !h.stopped);
-    problems.extend(writing.and_then(|h| h.unkept.clone()));
+    if let Some(History::Recording(log)) = &ws.history {
+        problems.extend(log.unkept.clone());
+    }
     let mut days: BTreeMap<String, Day> = BTreeMap::new();
     let mut lives: HashMap<NoteKey, Life> = HashMap::new();
     // A note met by two chains (a scan, then the commits) was made once: on the earliest day.
@@ -191,7 +195,7 @@ struct Life {
     days: BTreeSet<String>,
 }
 
-impl History {
+impl Log {
     /// What the workspace's reads did to the notes at these paths, given each note as it was
     /// before: a removed note and a new one in the same batch are one note that moved, when
     /// it is the same file or near-identical text.
@@ -210,9 +214,9 @@ impl History {
                 (old, Some(new), Some(key)) => {
                     let seen = seen(root, &path, meta(root, &path).as_ref());
                     let what = Happened::Changed { path: path.clone() };
-                    self.log(root, at, key.clone(), Source::Live, seen, what);
+                    self.append(root, at, key.clone(), Source::Live, seen, what);
                     for what in tasks(&path, old.as_ref(), new) {
-                        self.log(root, at, key.clone(), Source::Live, None, what);
+                        self.append(root, at, key.clone(), Source::Live, None, what);
                     }
                 }
                 (_, Some(_), None) => came.extend(meta(root, &path).map(|meta| (path, meta))),
@@ -223,7 +227,7 @@ impl History {
             let note = notes.get(&path);
             let added = note.map(|new| tasks(&path, None, new)).unwrap_or_default();
             for what in added {
-                self.log(root, at, key.clone(), Source::Live, None, what);
+                self.append(root, at, key.clone(), Source::Live, None, what);
             }
         }
     }
@@ -255,7 +259,7 @@ impl History {
             if latest.is_none_or(|latest| meta.modified > latest) {
                 let seen = seen(root, path, Some(&meta));
                 let what = Happened::Changed { path: path.clone() };
-                self.log(root, meta.modified, key, Source::Scan, seen, what);
+                self.append(root, meta.modified, key, Source::Scan, seen, what);
             }
         }
     }
@@ -292,11 +296,11 @@ impl History {
                     from: from.clone(),
                     to: path.clone(),
                 };
-                self.log(root, at, key.clone(), source, seen.clone(), what);
+                self.append(root, at, key.clone(), source, seen.clone(), what);
                 // A scan finds an edit by the file's time instead, after this.
                 if edited && source == Source::Live {
                     let what = Happened::Changed { path };
-                    self.log(root, at, key.clone(), source, seen, what);
+                    self.append(root, at, key.clone(), source, seen, what);
                 }
                 continue;
             }
@@ -308,13 +312,13 @@ impl History {
                 _ => at,
             };
             let what = Happened::Created { path: path.clone() };
-            self.log(root, born, key.clone(), source, seen, what);
+            self.append(root, born, key.clone(), source, seen, what);
             new.push((path, key));
         }
         for (g, (path, key)) in gone.into_iter().enumerate() {
             if !pairs.iter().any(|(paired, _)| *paired == g) {
                 let what = Happened::Removed { path };
-                self.log(root, at, key, source, None, what);
+                self.append(root, at, key, source, None, what);
             }
         }
         new
@@ -342,9 +346,8 @@ impl History {
                 continue;
             };
             let g = gone.iter().position(|(_, gone)| *gone == key);
-            // Without a birth time the id is the inode alone, which a new file can take over
-            // once the note's file is deleted: then only text alike says it is the same note.
-            let g = g.filter(|&g| meta.born.is_some() || near(g, c));
+            // An id that isn't unique says the same note only when the text is alike too.
+            let g = g.filter(|&g| meta.unique || near(g, c));
             if let Some(g) = g.filter(|g| !pairs.iter().any(|(paired, _)| paired == g)) {
                 pairs.push((g, c));
             }
@@ -366,7 +369,7 @@ impl History {
         pairs
     }
 
-    fn log(
+    fn append(
         &mut self,
         root: &Path,
         at: i64,
@@ -375,9 +378,6 @@ impl History {
         file: Option<FileSeen>,
         what: Happened,
     ) {
-        if self.stopped {
-            return;
-        }
         let moment = Moment {
             at: stamp(at),
             note,
@@ -390,13 +390,13 @@ impl History {
         // says so.
         let line = serde_json::to_string(&moment).map_err(|e| e.to_string());
         let kept = line.and_then(|line| {
-            write::append(root, &self.log, format!("{line}\n").as_bytes())
+            write::append(root, &self.path, format!("{line}\n").as_bytes())
                 .map_err(|e| e.to_string())
         });
         self.unkept = kept.err().map(|e| {
             format!(
-                "lode couldn't write to {}, so what happens isn't kept: {e}",
-                self.log
+                "couldn't write to {}, so what happens isn't kept: {e}",
+                self.path
             )
         });
     }
@@ -575,7 +575,7 @@ fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>, Unread) {
         Ok(entries) => Some(entries),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
-            problems.unread = Some(format!("lode couldn't read {FOLDER}: {e}"));
+            problems.unread = Some(format!("couldn't read {FOLDER}: {e}"));
             None
         }
     };
@@ -592,7 +592,7 @@ fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>, Unread) {
         let bytes = match fs::read(folder.join(&name)) {
             Ok(bytes) => bytes,
             Err(e) => {
-                problems.unread = Some(format!("lode couldn't read {FOLDER}/{name}: {e}"));
+                problems.unread = Some(format!("couldn't read {FOLDER}/{name}: {e}"));
                 continue;
             }
         };
@@ -648,24 +648,24 @@ fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>, Unread) {
 
 struct Meta {
     id: Option<String>,
+    /// The id holds the file's birth time to the nanosecond, so no later file has it. Without
+    /// one the id is the inode alone, which a new file can take over once this one is deleted.
+    unique: bool,
     modified: i64,
     born: Option<i64>,
 }
 
 fn meta(root: &Path, path: &RelPath) -> Option<Meta> {
     let meta = fs::symlink_metadata(path.to_fs(root)).ok()?;
-    let unix = |time: std::io::Result<std::time::SystemTime>| -> Option<i64> {
-        Some(DateTime::<Local>::from(time.ok()?).timestamp())
-    };
-    let born: Option<i64> = unix(meta.created());
-    // The inode and the birth time to the nanosecond: a file system like ext4 gives a deleted
-    // file's inode to the next file made, often within the same second.
+    let local =
+        |time: std::io::Result<std::time::SystemTime>| time.ok().map(DateTime::<Local>::from);
+    let born = local(meta.created());
+    // A file system like ext4 gives a deleted file's inode to the next file made, often within
+    // the same second.
+    let nanos = born.and_then(|born| born.timestamp_nanos_opt());
     #[cfg(unix)]
     let id = {
         use std::os::unix::fs::MetadataExt;
-        let nanos = (meta.created().ok())
-            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|at| at.as_nanos());
         Some(match nanos {
             Some(nanos) => format!("{}:{nanos}", meta.ino()),
             None => meta.ino().to_string(),
@@ -674,9 +674,10 @@ fn meta(root: &Path, path: &RelPath) -> Option<Meta> {
     #[cfg(not(unix))]
     let id = None;
     Some(Meta {
+        unique: id.is_some() && nanos.is_some(),
         id,
-        modified: unix(meta.modified())?,
-        born,
+        modified: local(meta.modified())?.timestamp(),
+        born: born.map(|born| born.timestamp()),
     })
 }
 
