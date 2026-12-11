@@ -480,6 +480,83 @@ impl Seen {
             block_id: item.block_id.clone(),
         }
     }
+
+    /// `the task "Pay rent"`, for a person.
+    fn named(&self) -> String {
+        format!("the {} {:?}", kind_word(self.kind), self.text)
+    }
+
+    /// How this reads unlike `want`, each difference as words for a person.
+    fn unlike(&self, want: &Seen) -> Vec<String> {
+        let mut said = Vec::new();
+        if self.kind != want.kind {
+            said.push(format!("it would be a {}", kind_word(self.kind)));
+        }
+        if self.depth != want.depth {
+            said.push(format!(
+                "it would be nested {} deep, not {}",
+                self.depth, want.depth
+            ));
+        }
+        if self.text != want.text {
+            said.push(format!("its words would be {:?}", self.text));
+        }
+        if self.level != want.level {
+            said.push("its heading level would change".into());
+        }
+        if (self.status, self.done) != (want.status, want.done) {
+            let status = |s: Option<char>| s.map_or("none".into(), |c| format!("[{c}]"));
+            said.push(format!(
+                "its status would be {}, not {}",
+                status(self.status),
+                status(want.status)
+            ));
+        }
+        let names = self.fields.keys().chain(want.fields.keys());
+        let names: std::collections::BTreeSet<&String> = names.collect();
+        for name in names {
+            match (self.fields.get(name), want.fields.get(name)) {
+                (Some(got), None) => said.push(format!("it would gain the field {name} {got}")),
+                (None, Some(_)) => said.push(format!("it would lose the field {name}")),
+                (Some(got), Some(meant)) if got != meant => {
+                    said.push(format!("its {name} would be {got}, not {meant}"))
+                }
+                _ => {}
+            }
+        }
+        if self.tags != want.tags {
+            let tags = |t: &[String]| match t {
+                [] => "none".to_string(),
+                t => t
+                    .iter()
+                    .map(|t| format!("#{t}"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            };
+            said.push(format!(
+                "its tags would be {}, not {}",
+                tags(&self.tags),
+                tags(&want.tags)
+            ));
+        }
+        if self.block_id != want.block_id {
+            let id = |b: &Option<String>| b.as_ref().map_or("none".into(), |b| format!("^{b}"));
+            said.push(format!(
+                "its block id would be {}, not {}",
+                id(&self.block_id),
+                id(&want.block_id)
+            ));
+        }
+        said
+    }
+}
+
+fn kind_word(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Task => "task",
+        ItemKind::Heading => "heading",
+        ItemKind::ListItem => "list item",
+    }
 }
 
 fn outline(note: &Note) -> Vec<Seen> {
@@ -519,11 +596,14 @@ impl Rewrite {
         let wrong = (0..got.len().max(want.len())).find(|&n| got.get(n) != want.get(n));
         if let Some(n) = wrong {
             let why = match (got.get(n), want.get(n)) {
-                (Some(got), Some(want)) => {
-                    format!("item {} would read {got:?}, not {want:?}", n + 1)
-                }
-                (Some(got), None) => format!("{:?} would be an item too", got.text),
-                (None, _) => format!("item {} would be lost", n + 1),
+                (Some(got), Some(want)) => format!(
+                    "{} would read differently: {}",
+                    want.named(),
+                    got.unlike(want).join("; ")
+                ),
+                (Some(got), None) => format!("{} would be read as an item too", got.named()),
+                (None, Some(want)) => format!("{} would be lost", want.named()),
+                (None, None) => unreachable!("`wrong` is a place where the two differ"),
             };
             return Err(EditError::ReadBack {
                 why: format!("{}: {why}", src.path),
@@ -1710,6 +1790,22 @@ mod tests {
             "{refused:?}"
         );
         assert_eq!(text(&ws, "n.md"), before, "nothing written");
+
+        let late = "- [ ] alpha 📅 2026-12-12 [p:: 1]  ^blk\n";
+        fs::write(ws.root().join("k.md"), late).unwrap();
+        ws.reload(&rel("k.md"));
+        let alpha = item(&ws, "k.md", "alpha 📅 2026-12-12");
+        let unread = apply(&mut ws, &change(&alpha, field("p", None)), today());
+        let Err(EditError::ReadBack { why }) = unread else {
+            panic!("{unread:?}")
+        };
+        assert_eq!(
+            why,
+            "k.md: the task \"alpha 📅 2026-12-12\" would read differently: its words would \
+             be \"alpha\"; it would gain the field due 2026-12-12",
+            "a read-back refusal says in words what would go wrong"
+        );
+        assert_eq!(text(&ws, "k.md"), late, "nothing written");
 
         let req = CreateRequest {
             place: Some(Place {
