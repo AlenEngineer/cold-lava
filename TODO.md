@@ -4,6 +4,35 @@ Ideas worth doing, not now. Nothing here is a go: the operator picks what gets b
 working agreement in CLAUDE.md). Taste goes in `.lode.toml` with a sensible default; judgments
 live in the engine so every client agrees.
 
+## The mine: lode as its own app
+
+Direction set by the operator on 2026-12-10 (see "Direction" in CLAUDE.md): lode is its own app,
+its home is a mine, and a vault comes in once through a one-way importer. The plan below is a
+proposal, not a go; the operator approves it and the format calls first.
+
+1. **The mine format.** A short spec plus a sample mine. Calls for the operator, with the
+   coordinator's recommendation:
+   - Task lines: keep `- [ ]` / `- [x]`; statuses are lode's own fixed set (todo, doing, done,
+     cancelled).
+   - Dates, repeats, priority: one plain-word syntax any editor reads (todo.txt style,
+     `due:2026-12-11`) instead of Tasks emoji. Prototype on real lines before settling.
+   - Links: `[[wikilinks]]`, resolved by path or a unique note name.
+   - Settings and inbox: the mine's own `.lode/config.toml`; the inbox is `Inbox.md` unless set.
+     No Obsidian settings files.
+2. **The engine reads and writes a mine.** Obsidian parsing (Tasks emoji, plugin statuses,
+   `.obsidian/` settings, Obsidian link rules) moves out of the core into the importer.
+   `example-workspace` becomes the importer's test vault; a new example mine replaces it
+   elsewhere.
+3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and
+   settings, reports what it couldn't translate, refuses a folder that isn't empty. Never
+   writes to the vault.
+4. **The app.** First run offers "open a mine" or "import a vault"; the person names the
+   folder (lode suggests the vault's name). The harness moves to the example mine.
+5. **Issues.** Close or rewrite what assumed lode lives in a vault (#507's settings parts,
+   #511, #513's git-style move); triage the pre-rebuild issues #456-#485 on their own.
+
+Cancelled for this on 2026-12-10: #492, #494, #502, #503, #504.
+
 ## First: use what's built
 
 Rounds 3 and 4 are on `dev` and unused. Use them for a while, merge to `main`, then pick the

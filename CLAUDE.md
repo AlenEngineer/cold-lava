@@ -1,8 +1,22 @@
 # lode — notes for Claude
 
-Notes as data. People write Markdown in Obsidian or an editor; lode reads the workspace into
-notes and items (tasks, headings, list items) with stable ids, answers queries, and makes small
-safe edits (tick a task, set a field). Every client goes through the engine.
+Notes as data. lode is its own notes app: its home is a mine, a folder of Markdown notes in
+lode's own conventions. The engine reads a mine into notes and items (tasks, headings, list
+items) with stable ids, answers queries, and makes small safe edits (tick a task, set a field).
+Every client goes through the engine.
+
+## Direction
+
+Set by the operator on 2026-12-10: "it should be it's own app which can import vaults", and the
+import is "one way".
+
+- lode's model and a mine's conventions are lode's own, named the way lode thinks about tasks,
+  dates, repeats and the inbox. Obsidian's names and syntax don't reach the engine's core.
+- An Obsidian vault comes in once, through an importer that translates its syntax and settings
+  into a mine and says what it couldn't translate. lode never writes back to a vault.
+- "Mine" is the app's word for a lode folder, as Obsidian says "vault"; the person names the
+  folder. Until the mine format and importer land, the engine still reads Obsidian syntax as
+  described below; new work goes toward the mine, not deeper into Obsidian's features.
 
 Read `LESSONS.md` before touching the engine. The old project (cold-lava) is in git
 history, last at commit `baa45eb`; nothing from it comes back without a reason a user would
