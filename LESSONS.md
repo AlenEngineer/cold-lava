@@ -49,8 +49,8 @@ How the engine reads a vault today, and what the importer will translate once th
   its text. Statuses and what toggling does come from the Tasks plugin's `data.json`.
 - Tasks emoji: 📅 due, ⏳ scheduled, 🛫 start, ➕ created, ✅ done, ❌ cancelled, 🔁 recurrence,
   ⏫🔼🔽🔺⏬ priority. Dataview fields: `[key:: value]`, `(key:: value)`.
-- Recurring tasks: toggling one in Obsidian writes a new line for the next occurrence. Until
-  that is implemented, refuse to toggle them rather than silently do half of it.
+- Recurring tasks: toggling one in Obsidian writes a new line for the next occurrence, and lode
+  does the same. A rule lode can't follow is refused rather than half done.
 
 ## Text from outside
 

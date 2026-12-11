@@ -21,13 +21,13 @@ approved on 2026-12-10 ("do step 1 then"); each later step waits for its own go.
 2. **The engine reads and writes a mine.** Obsidian parsing (Tasks emoji, plugin statuses,
    `.obsidian/` settings, Obsidian link rules) moves out of the core into the importer.
    `example-workspace` becomes the importer's test vault; `example-mine` replaces it
-   elsewhere. The contract's names follow the mine: the `recurrence` field (and `repeat`)
+   elsewhere, in the harness and CLAUDE.md's commands. The contract's names follow the mine: the `recurrence` field (and `repeat`)
    becomes `every`, holding the rule with spaces as `lode repeat` takes it; the status name
    `In Progress` and kind `in-progress` become `doing`; the `non-task` kind goes. `.lode.toml`
-   gains `date`. New behaviour: the engine opens only a folder with a `.lode.toml`, and a
-   vault with one from today's lode is read as a mine, so the release notes tell such people to
-   import instead; a task with an unreadable or repeated field is listed and refuses every
-   change to its status or fields until fixed (today only some of these are refused, and an
+   gains `format` and `date`. New behaviour: the engine opens only a mine and says what to run
+   otherwise, and `lode init` makes one; a task with an unreadable or repeated field is listed
+   and refuses every change to its status or fields, except setting or removing that field,
+   until fixed (today only some of these are refused, and an
    unreadable emoji date is plain text); the id key leaves out every field word.
 3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and
    settings, reports what it couldn't translate, refuses a folder that isn't empty. Never
@@ -36,7 +36,7 @@ approved on 2026-12-10 ("do step 1 then"); each later step waits for its own go.
    `[until::]`, Tasks' Dataview fields, a `^block-id`, a custom and a non-task status, a link
    by a shared name, and a daily-notes format other than `YYYY-MM-DD`.
 4. **The app.** First run offers "open a mine" or "import a vault"; the person names the
-   folder (lode suggests the vault's name). The harness moves to the example mine.
+   folder (lode suggests the vault's name).
 5. **Issues.** Close or rewrite what assumed lode lives in a vault (#507's settings parts,
    #511, #513's git-style move); triage the pre-rebuild issues #456-#485 on their own.
 
