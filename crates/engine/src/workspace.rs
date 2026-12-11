@@ -199,6 +199,7 @@ impl Workspace {
             notes: self.notes.len(),
             tasks: tasks.len(),
             open_tasks: tasks.iter().filter(|t| t.done == Some(false)).count(),
+            problem_tasks: tasks.iter().filter(|t| !t.problems.is_empty()).count(),
             tags,
             folders: folders.into_iter().map(String::from).collect(),
             inbox: self.settings.inbox.path_on(today),

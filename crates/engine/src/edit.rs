@@ -1,10 +1,10 @@
 //! Changes to a workspace's items. Each is checked against what the client saw, read back from
 //! the new text before anything is written, written safely, and undoable.
 
-use crate::fields::{self, Outcome, Value};
+use crate::fields::{self, Value};
 use crate::model::{
-    At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, FileBefore, Item, ItemId,
-    ItemKind, Note, Place, RelPath, Rev, Status, Undo,
+    At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, FieldProblem, FileBefore,
+    Item, ItemId, ItemKind, Note, Place, RelPath, Rev, Status, Undo,
 };
 use crate::parse::{self, Layout};
 use crate::recur::{Occurrence, Recurrence};
@@ -141,9 +141,9 @@ pub fn create(
     };
     markdown(&place.path)?;
     let line = format!("- [ ] {}", one_line(&req.text)?);
-    let task = alone(&place.path, &line).filter(|(t, _)| t.kind == ItemKind::Task);
-    let (task, layout) = task.ok_or_else(|| refused("those words don't make a task"))?;
-    typed(&layout)?;
+    let task = alone(&place.path, &line).filter(|t| t.kind == ItemKind::Task);
+    let task = task.ok_or_else(|| refused("those words don't make a task"))?;
+    typed(&task, &[])?;
     let dest = Source::read(ws.root(), &place.path)?;
     let slot = Slot::find(&dest, &place.at, None)?;
     let block = Prefix::default().moved(&line, &slot.prefix, dest.eol());
@@ -423,6 +423,7 @@ struct Seen {
     level: Option<u8>,
     status: Option<char>,
     fields: BTreeMap<String, String>,
+    problems: Vec<FieldProblem>,
     tags: Vec<String>,
     block_id: Option<String>,
 }
@@ -436,6 +437,7 @@ impl Seen {
             level: item.level,
             status: item.status,
             fields: item.fields.clone(),
+            problems: item.problems.clone(),
             tags: item.tags.clone(),
             block_id: item.block_id.clone(),
         }
@@ -455,6 +457,7 @@ impl Seen {
             level,
             status,
             fields,
+            problems,
             tags,
             block_id,
         } = self;
@@ -465,6 +468,7 @@ impl Seen {
             level: want_level,
             status: want_status,
             fields: want_fields,
+            problems: want_problems,
             tags: want_tags,
             block_id: want_block_id,
         } = want;
@@ -500,6 +504,21 @@ impl Seen {
                 }
                 _ => {}
             }
+        }
+        if problems != want_problems {
+            let listed = |p: &[FieldProblem]| match p {
+                [] => "none".to_string(),
+                p => p
+                    .iter()
+                    .map(|p| p.word.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            };
+            said.push(format!(
+                "its field words lode can't trust would be {}, not {}",
+                listed(problems),
+                listed(want_problems)
+            ));
         }
         if tags != want_tags {
             let listed = |t: &[String]| match t {
@@ -623,27 +642,61 @@ fn spliced(text: &str, mut splices: Vec<(Range<usize>, String)>) -> String {
     out
 }
 
-/// The item read from `line` alone, with its layout.
-fn alone(path: &RelPath, line: &str) -> Option<(Item, Layout)> {
-    let (note, layout) = parse::read(path, line);
-    note.items.into_iter().zip(layout).next()
+/// The item read from `line` alone.
+fn alone(path: &RelPath, line: &str) -> Option<Item> {
+    parse::note(path, line).items.into_iter().next()
 }
 
-/// Refuses typed words that hold a field word the item doesn't hold, because lode can't read its
-/// value or a word before it holds the field: written, it would be text nobody meant as text.
-fn typed(layout: &Layout) -> Result<(), EditError> {
-    for word in &layout.fields {
-        let why = match &word.outcome {
-            Outcome::Held => continue,
-            Outcome::Unreadable(why) => why.clone(),
-            Outcome::Repeated => format!("{} is written more than once", word.name),
-        };
-        let word = &layout.written[word.at.clone()];
-        return Err(refused(format!(
-            "{why}; to keep {word} as text, write it inside inline code: `{word}`"
-        )));
+/// Refuses typed words that leave `item` with a problem it `had` not: written, the word would be
+/// one lode can't trust, which nobody meant.
+fn typed(item: &Item, had: &[FieldProblem]) -> Result<(), EditError> {
+    let mut had = had.to_vec();
+    for problem in &item.problems {
+        match had.iter().position(|p| p == problem) {
+            Some(n) => {
+                had.remove(n);
+            }
+            None => {
+                let FieldProblem { word, why, .. } = problem;
+                return Err(refused(format!(
+                    "{why}; to keep {word} as text, write it inside inline code: `{word}`"
+                )));
+            }
+        }
     }
     Ok(())
+}
+
+/// Why lode won't change the status or fields of `item`, unless `setting` is a field one of its
+/// problems names: that is the fix. `None` when it will.
+fn untrusted(item: &Item, setting: Option<&str>) -> Option<EditError> {
+    let problems = &item.problems;
+    if problems.is_empty() || problems.iter().any(|p| Some(p.field.as_str()) == setting) {
+        return None;
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for p in problems {
+        if !names.contains(&p.field.as_str()) {
+            names.push(&p.field);
+        }
+    }
+    let words: Vec<&str> = problems.iter().map(|p| p.word.as_str()).collect();
+    let whys: Vec<&str> = problems.iter().map(|p| p.why.as_str()).collect();
+    Some(refused(format!(
+        "fix {} first, by setting or removing {}: {}",
+        listed(&words),
+        listed(&names),
+        whys.join("; ")
+    )))
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn listed(words: &[&str]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 /// `text` as one line of words, refused when empty or broken over lines.
@@ -691,6 +744,13 @@ fn written(name: &'static str, value: &str) -> Result<(&'static str, Option<Valu
 }
 
 fn plan(item: &Item, mark: &Mark, today: Day) -> Result<Plan, EditError> {
+    let setting = match mark {
+        Mark::Field(name, _) => Some(name.as_str()),
+        Mark::Status(_) => None,
+    };
+    if let Some(refusal) = untrusted(item, setting) {
+        return Err(refusal);
+    }
     let to = match mark {
         Mark::Field(name, value) => {
             item.state
@@ -830,26 +890,28 @@ fn marked(seen: &Seen, status: Option<Status>, fields: &Fields) -> Seen {
             Some(v) => seen.fields.insert(name.to_string(), v.held.clone()),
             None => seen.fields.remove(*name),
         };
+        seen.problems.retain(|p| p.field != *name);
     }
     seen
 }
 
-/// The splices in a task's `Layout::written` that write `fields`: a field the task holds changes
-/// where it is or goes with a space beside it, and a new one goes at the end of the first line,
-/// before a block id there.
+/// The splices in a task's `Layout::written` that write `fields`: a field is written at the
+/// first word with its name, read or not, else at the end of the first line, before a block id
+/// there, and every other word with its name goes with a space beside it.
 fn field_splices(layout: &Layout, fields: &Fields) -> Vec<(Range<usize>, String)> {
     let mut splices = Vec::new();
     for (name, value) in fields {
-        let held = layout.fields.iter().find(|f| f.held() && f.name == *name);
-        match (held, value) {
-            (Some(f), Some(v)) => splices.push((f.at.clone(), v.word.clone())),
-            (Some(f), None) => splices.push((cut(&layout.written, f.at.clone()), String::new())),
-            (None, Some(v)) => {
-                let at = layout.line_end;
-                splices.push((at..at, format!(" {}", v.word)));
+        let mut words = layout.fields.iter().filter(|f| f.name == *name);
+        if let Some(v) = value {
+            match words.next() {
+                Some(f) => splices.push((f.at.clone(), v.word.clone())),
+                None => {
+                    let at = layout.line_end;
+                    splices.push((at..at, format!(" {}", v.word)));
+                }
             }
-            (None, None) => {}
         }
+        splices.extend(words.map(|f| (cut(&layout.written, f.at.clone()), String::new())));
     }
     splices
 }
@@ -874,20 +936,19 @@ fn occurrence(src: &Source, i: usize, next: &Fields) -> Result<(String, Seen), E
     Ok((line, seen))
 }
 
-/// Item `i` with `text` for its words, written on one line after its checkbox, with its fields
-/// and block id after them.
+/// Item `i` with `text` for its words, written on one line after its checkbox, with its field
+/// words, read or not, in the order written, and its block id after them.
 fn retext(src: &Source, i: usize, text: &str) -> Result<Step, EditError> {
     let item = &src.note.items[i];
     let layout = &src.layout[i];
     let text = one_line(text)?;
     let checkbox = layout.written[..layout.after_checkbox].trim_end();
-    let held = layout.fields.iter().filter(|f| f.held());
-    let held = held.map(|f| &layout.written[f.at.clone()]);
+    let kept = layout.fields.iter().map(|f| &layout.written[f.at.clone()]);
     let id = (layout.block_id.as_ref()).map(|id| layout.written[id.clone()].trim());
     let words: Vec<&str> = [checkbox, text]
         .into_iter()
         .filter(|w| !w.is_empty())
-        .chain(held)
+        .chain(kept)
         .chain(id)
         .collect();
     let words = words.join(" ");
@@ -897,15 +958,15 @@ fn retext(src: &Source, i: usize, text: &str) -> Result<Step, EditError> {
         "-"
     };
     let read = alone(&src.path, &format!("{marker} {words}"));
-    let read = read.filter(|(r, _)| r.kind == item.kind && r.status == item.status);
-    let (read, new_layout) =
+    let read = read.filter(|r| r.kind == item.kind && r.status == item.status);
+    let read =
         read.ok_or_else(|| refused(format!("{text:?} would make it another kind of item")))?;
     if read.fields != item.fields || read.block_id != item.block_id {
         return Err(refused(format!(
             "{text:?} holds a field or a block id: set those with set-field"
         )));
     }
-    typed(&new_layout)?;
+    typed(&read, &item.problems)?;
     let mut want = src.seen.clone();
     want[i].text = read.text;
     want[i].tags = read.tags;
@@ -1434,21 +1495,24 @@ mod tests {
         );
         assert_eq!(text(&ws, "n.md"), before, "nothing written");
 
-        let late = "- [ ] alpha priority:high priority:low  ^blk\n";
-        fs::write(ws.root().join("k.md"), late).unwrap();
+        let wrapped = "- [ ] Call [Ana\n  at home](https://example.com)\n";
+        fs::write(ws.root().join("k.md"), wrapped).unwrap();
         ws.reload(&rel("k.md"));
-        let alpha = item(&ws, "k.md", "alpha priority:low");
-        let unread = apply(&mut ws, &change(&alpha, field("priority", None)), today());
+        let at_home = item(&ws, "k.md", "Call [Ana at home](https://example.com)");
+        let due = field("due", Some("2026-12-24"));
+        let unread = apply(&mut ws, &change(&at_home, due), today());
         let Err(EditError::ReadBack { why }) = unread else {
             panic!("{unread:?}")
         };
         assert_eq!(
             why,
-            "k.md: the task \"alpha priority:low\" would read differently: its words would be \
-             \"alpha\"; it would gain the field priority low",
-            "a read-back refusal says in words what would go wrong"
+            "k.md: the task \"Call [Ana at home](https://example.com)\" would read differently: \
+             its words would be \"Call [Ana due:2026-12-24 at home](https://example.com)\"; it \
+             would lose the field due",
+            "a read-back refusal says in words what would go wrong: here, a field written inside a \
+             link that goes on to the next line"
         );
-        assert_eq!(text(&ws, "k.md"), late, "nothing written");
+        assert_eq!(text(&ws, "k.md"), wrapped, "nothing written");
 
         let req = CreateRequest {
             place: Some(Place {
@@ -1528,6 +1592,82 @@ mod tests {
         assert!(
             text(&ws, "n.md").ends_with("- [?] f again\n"),
             "other edits work"
+        );
+    }
+
+    #[test]
+    fn a_field_lode_cant_trust_stops_status_and_field_changes_until_it_is_fixed() {
+        let fern = "- [ ] Water the fern every:fortnightly due:2026-12-12 due:2026-12-13 ^fern\n";
+        let ana = "- [ ] Call Ana due:friday due:2026-12-14\n";
+        let mut ws = workspace("edit-untrusted", &[("n.md", &format!("{fern}{ana}"))]);
+        let water = item(&ws, "n.md", "Water the fern");
+        let before = text(&ws, "n.md");
+        for refused in [
+            Change::Toggle,
+            Change::SetStatus {
+                state: Status::Cancelled,
+            },
+            field("priority", Some("high")),
+        ] {
+            let refused = apply(&mut ws, &change(&water, refused), today());
+            let fix = "fix every:fortnightly and due:2026-12-13 first, by setting or removing every \
+                       and due: lode can't follow the repeat rule";
+            assert!(
+                matches!(&refused, Err(EditError::Refused { why }) if why.starts_with(fix)),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(text(&ws, "n.md"), before, "nothing written");
+
+        let due = field("due", Some("2026-12-20"));
+        let due = apply(&mut ws, &change(&water, due), today()).unwrap();
+        assert_eq!(
+            text(&ws, "n.md"),
+            format!("- [ ] Water the fern every:fortnightly due:2026-12-20 ^fern\n{ana}"),
+            "set at the first word with its name, and the other taken out"
+        );
+        let tick = apply(&mut ws, &change(&due.item, Change::Toggle), today());
+        assert!(
+            matches!(&tick, Err(EditError::Refused { why }) if why.starts_with("fix every:")),
+            "one field fixed at a time: {tick:?}"
+        );
+        let fixed = apply(&mut ws, &change(&due.item, field("every", None)), today()).unwrap();
+        assert_eq!(
+            (&fixed.item.id, fixed.item.problems.len()),
+            (&water.id, 0),
+            "fixed, with the id it had"
+        );
+        apply(&mut ws, &change(&fixed.item, Change::Toggle), today()).unwrap();
+
+        let call = item(&ws, "n.md", "Call Ana");
+        let back = Change::SetText {
+            text: "Call Ana back".into(),
+        };
+        let back = apply(&mut ws, &change(&call, back), today()).unwrap();
+        let done = format!(
+            "- [x] Water the fern due:2026-12-20 done:{} ^fern\n",
+            today()
+        );
+        assert_eq!(
+            text(&ws, "n.md"),
+            format!("{done}- [ ] Call Ana back due:friday due:2026-12-14\n"),
+            "new words keep the field words"
+        );
+        let up = Place {
+            path: rel("n.md"),
+            at: At::Before { item: water.id },
+        };
+        let up = apply(
+            &mut ws,
+            &change(&back.item, Change::Move { to: up }),
+            today(),
+        )
+        .unwrap();
+        apply(&mut ws, &change(&up.item, field("due", None)), today()).unwrap();
+        assert_eq!(
+            text(&ws, "n.md"),
+            format!("- [ ] Call Ana back\n{done}"),
+            "a task lode can't trust moves, and taking out its due takes out every due"
         );
     }
 

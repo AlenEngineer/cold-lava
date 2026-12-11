@@ -255,7 +255,8 @@ pub struct FieldChange {
 pub struct Writes {
     /// The When saved, its rule's text filled in.
     pub when: When,
-    /// Each field whose text changes, in the order to send them as `set-field` changes.
+    /// Each field whose text changes, in the order to send them as `set-field` changes: one that
+    /// fixes a field lode can't trust goes first, since until then lode refuses the others.
     pub changes: Vec<FieldChange>,
     /// The fields as the line will hold them, and those it takes out as it held them.
     pub set: Vec<String>,
@@ -268,7 +269,7 @@ pub struct Writes {
 pub fn writes(item: Option<&Item>, mut now: When) -> Result<Writes, EditError> {
     now.rule = now.rule.map(Rule::worded);
     let was = item.and_then(When::of).unwrap_or_default().fields();
-    let changes: Vec<FieldChange> = (now.fields().into_iter().zip(was))
+    let mut changes: Vec<FieldChange> = (now.fields().into_iter().zip(was))
         .filter(|((_, value), (_, was))| value != was)
         .map(|((name, value), (_, was))| FieldChange {
             name: name.into(),
@@ -276,6 +277,8 @@ pub fn writes(item: Option<&Item>, mut now: When) -> Result<Writes, EditError> {
             was,
         })
         .collect();
+    let problems = item.map_or(&[][..], |item| &item.problems);
+    changes.sort_by_key(|change| !problems.iter().any(|p| p.field == change.name));
     let word = |name: &str, value: &str| match fields::write(name, value) {
         Ok(value) => Ok(value.word),
         Err(why) => Err(EditError::Refused { why }),
@@ -351,10 +354,13 @@ mod tests {
     #[test]
     fn saving_writes_only_what_changed_in_the_tasks_field_and_order() {
         let dir = crate::write::tests::folder("when-writes");
-        let line = "- [ ] Water the plants every:week due:2026-12-10\n";
-        fs::write(dir.join("n.md"), line).unwrap();
+        let lines = "- [ ] Water the plants every:week due:2026-12-10\n- [ ] Pack due:friday\n";
+        fs::write(dir.join("n.md"), lines).unwrap();
         let ws = Workspace::open(&dir).unwrap();
-        let item = &ws.notes().next().unwrap().items[0];
+        let (item, pack) = match &ws.notes().next().unwrap().items[..] {
+            [item, pack] => (item, pack),
+            items => panic!("{items:?}"),
+        };
         let was = item.when.clone().unwrap();
         assert_eq!(was.rule, Some(Rule::built(Unit::Week, 1, vec![], None)));
 
@@ -380,6 +386,20 @@ mod tests {
             ]
         );
         assert_eq!(w.out, ["due:2026-12-10"]);
+
+        let fixing = When {
+            due: Some("2026-12-12".into()),
+            scheduled: Some("2026-12-11".into()),
+            ..When::default()
+        };
+        let names: Vec<String> = (writes(Some(pack), fixing).unwrap().changes.into_iter())
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(
+            names,
+            ["due", "scheduled"],
+            "the field lode can't trust is fixed first, or lode refuses the rest"
+        );
 
         let new = writes(None, was.clone()).unwrap();
         assert_eq!(new.set, ["every:week", "due:2026-12-10"]);
