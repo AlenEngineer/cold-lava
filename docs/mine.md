@@ -13,8 +13,9 @@ and LESSONS.md is what the importer translates.
 - Notes are `.md` files anywhere in the folder. Every other file is an attachment, and lode never
   reads what is inside one: a task line in a `.csv` is not a task.
 - `.lode.toml` sits at the root. It may be empty. When the app opens a folder without one, it
-  asks before writing one. A folder with `.obsidian/` is a vault: the app offers to import it and
-  never writes a `.lode.toml` into it.
+  asks before writing one.
+- A folder with `.obsidian/` is a vault, even when it also has a `.lode.toml`. The engine
+  refuses to open a vault as a mine, so no client writes into one. A vault is only imported.
 - `.lode/` holds lode's own data, such as the history log. A person never edits it.
 - lode skips names starting with `.`, folders named `node_modules`, and symlinks.
 
@@ -23,7 +24,7 @@ and LESSONS.md is what the importer translates.
 | Key | Value | Default |
 | --- | --- | --- |
 | `inbox` | Where `lode add` writes: one note (`"Inbox.md"`) or a note a day (`"Journal/{date}.md"`). `.md` is added when missing. | `"Inbox.md"` |
-| `date` | How `{date}` in `inbox` is written: `YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DDDD`, `DDD`, `DD`, `D`, `dddd`, `ddd`, `d`, `E`, `WW`, `W`, `GGGG`, and other text in `[brackets]` or as itself. It may hold `/`. | `"YYYY-MM-DD"` |
+| `date` | How `{date}` in `inbox` is written: `YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DDDD`, `DDD`, `DD`, `D`, `dddd`, `ddd`, `d`, `E`, `WW`, `W`, `GGGG`, text in `[brackets]`, and digits, spaces and punctuation as themselves. It may hold `/`. Any other letter makes `.lode.toml` unreadable. | `"YYYY-MM-DD"` |
 
 No other file holds settings. When lode can't read `.lode.toml`, it says why and refuses to add
 to the inbox until it can, as it does today, so a task never lands in a note the person didn't
@@ -32,7 +33,7 @@ set.
 ## Notes are Markdown
 
 - Code blocks, inline code, math and HTML comments hold no links, tags or tasks.
-- A tag is `#` then letters, digits, `_`, `-` and `/`. It is not all digits (`#42`), and it does
+- A tag is `#` then letters (Unicode letters count), digits, `_`, `-` and `/`. It is not all digits (`#42`), and it does
   not follow a word character (`a#b`) or a `\`, or sit inside a URL.
 - Frontmatter is YAML between `---` lines at the top. Every key is a property. `tags` also adds
   tags.
@@ -115,10 +116,10 @@ A field lode can't trust stops edits to its task:
 - In both cases lode lists the task with the field it couldn't read or the repeated name. It
   refuses to tick, cancel or set any other field of that task until the line is fixed. Without
   that refusal, a tick could drop an `every` rule nobody saw was unreadable.
-- Setting the field the problem is in is the fix: it replaces the first word with that name.
-  Deleting or moving the task works as usual.
-- A task's id leaves out every word with a field name and a colon, readable or not, so fixing a
-  field doesn't change the id.
+- Setting the field the problem is in is the fix: lode writes the value at the first word with
+  that name and removes the others. Deleting or moving the task works as usual.
+- A task's id leaves out every word with a field name, a colon and a value, readable or not, so
+  fixing a field doesn't change the id.
 
 The same task in a vault and in a mine:
 
@@ -136,10 +137,10 @@ Each of these is a vault feature. The importer translates it or reports it.
 
 | Vault | In a mine |
 | --- | --- |
-| Daily notes settings | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`) is reported, and `inbox` stays unset. |
+| Daily notes settings | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`) is reported, and the importer writes `inbox = "Inbox.md"`, so the person sees where tasks go. |
 | The templates folder | Not copied, and reported. A template's empty task would show as an open task. |
 | Other `.obsidian/` settings (graph, plugins) | Not copied, and reported. |
-| The Tasks plugin's emoji fields | `name:value` fields. |
+| The Tasks plugin's emoji fields | `name:value` fields. A value the mine can't read (`📅 friday`) is copied as `due:friday` and reported, and lode lists the task until it is fixed. |
 | `🆔`, `⛔` and `🏁` (task ids, dependencies, on completion) | No field. Left as text and reported. |
 | The Tasks plugin's custom statuses | Each becomes the status of its type: todo `[ ]`, in progress `[/]`, done `[x]`, cancelled `[-]`. A line with a non-task status becomes a plain list item without its box, and is reported. |
 | The Tasks plugin's global filter | None. Every checkbox item is a task. |

@@ -24,14 +24,16 @@ approved on 2026-12-10 ("do step 1 then"); each later step waits for its own go.
    elsewhere. The contract's names follow the mine: the `recurrence` field (and `repeat`)
    becomes `every`, holding the rule with spaces as `lode repeat` takes it; the status name
    `In Progress` and kind `in-progress` become `doing`; the `non-task` kind goes. `.lode.toml`
-   gains `date`. New behaviour: a task with an unreadable or repeated field is listed and
-   refuses ticks, cancels and other fields until fixed (today only setting that field is
-   refused), and the id key leaves out every field word.
+   gains `date`. New behaviour: the engine refuses to open a vault (a folder with `.obsidian/`)
+   as a mine; a task with an unreadable or repeated field is listed and refuses ticks, cancels
+   and other fields until fixed (today only some of these are refused, and an unreadable emoji
+   date is plain text); the id key leaves out every field word.
 3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and
    settings, reports what it couldn't translate, refuses a folder that isn't empty. Never
    writes to the vault. A test imports `example-workspace` and diffs the result against
    `example-mine`, so the two can't drift. The test vault first gains lines with `[time::]`,
-   `[until::]`, a `^block-id`, a custom status and a daily-notes format other than `YYYY-MM-DD`.
+   `[until::]`, Tasks' Dataview fields, a `^block-id`, a custom and a non-task status, a link
+   by a shared name, and a daily-notes format other than `YYYY-MM-DD`.
 4. **The app.** First run offers "open a mine" or "import a vault"; the person names the
    folder (lode suggests the vault's name). The harness moves to the example mine.
 5. **Issues.** Close or rewrite what assumed lode lives in a vault (#507's settings parts,
