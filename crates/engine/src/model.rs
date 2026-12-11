@@ -165,13 +165,12 @@ pub struct Item {
     /// Tasks only: the character between the brackets, as written.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<char>,
-    /// Tasks only: whether the workspace's statuses count `status` as done (or cancelled).
+    /// Tasks only: whether `state` is done or cancelled, so the task asks for nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<bool>,
-    /// Tasks only: what kind of status `status` is, so done and cancelled can be told apart. A
-    /// symbol the workspace's statuses don't name is `todo`, as the Tasks plugin reads it.
+    /// Tasks only: the status `status` stands for. A symbol that stands for none is `todo`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub state: Option<StatusKind>,
+    pub state: Option<Status>,
     /// Tasks only: the day the task is planned for, `scheduled` when it has one, else `due`
     /// (YYYY-MM-DD). The agenda, the Day view and `Query::dates["day"]` all go by it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -312,46 +311,50 @@ pub struct Note {
     pub items: Vec<Item>,
 }
 
-/// A checkbox status the workspace knows (the Tasks plugin's settings, or the defaults).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Status {
-    pub symbol: char,
-    pub name: String,
-    /// The symbol a toggle moves to.
-    pub next: char,
-    /// Done, cancelled or not a task, as `kind` says: the task no longer asks for anything.
-    pub done: bool,
-    pub kind: StatusKind,
-}
-
-/// What a status means: the Tasks plugin's status types.
+/// A task's status: what the symbol in its checkbox says. These four are all there is, and
+/// nothing configures them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum StatusKind {
+#[serde(rename_all = "lowercase")]
+pub enum Status {
     Todo,
-    InProgress,
+    Doing,
     Done,
     Cancelled,
-    NonTask,
 }
 
-impl StatusKind {
-    /// Done, cancelled and non-task statuses ask for nothing, as the Tasks plugin's own `done`
-    /// and `not done` filters count them.
+impl Status {
+    /// The status `symbol` stands for: todo `[ ]`, doing `[/]`, done `[x]` or `[X]`, cancelled
+    /// `[-]`. Any other symbol is `None`.
+    pub fn of(symbol: char) -> Option<Status> {
+        match symbol {
+            ' ' => Some(Status::Todo),
+            '/' => Some(Status::Doing),
+            'x' | 'X' => Some(Status::Done),
+            '-' => Some(Status::Cancelled),
+            _ => None,
+        }
+    }
+
+    /// The symbol lode writes for it.
+    pub fn symbol(self) -> char {
+        match self {
+            Status::Todo => ' ',
+            Status::Doing => '/',
+            Status::Done => 'x',
+            Status::Cancelled => '-',
+        }
+    }
+
+    /// Done and cancelled tasks ask for nothing.
     pub fn done(self) -> bool {
-        matches!(
-            self,
-            StatusKind::Done | StatusKind::Cancelled | StatusKind::NonTask
-        )
+        matches!(self, Status::Done | Status::Cancelled)
     }
 }
 
-/// How this workspace's notes are read. From `.obsidian/` when present.
+/// What this workspace's changes write, and where a new task goes. From `.obsidian/` when
+/// present, and `.lode.toml`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
-    pub statuses: Vec<Status>,
-    /// The Tasks plugin's global filter: a checkbox item is a task only when its text holds it.
-    pub global_filter: Option<String>,
     /// Write the day a change completes a task (`✅ YYYY-MM-DD`) or cancels it
     /// (`❌ YYYY-MM-DD`). Reopening always takes either out, as the Tasks plugin does.
     pub done_date: bool,
@@ -373,8 +376,8 @@ pub struct Unread {
     pub why: String,
 }
 
-/// What a settings file decides: which lines are tasks and what a change writes into them, or
-/// where a new task goes when no place is given.
+/// What a settings file decides: what a change writes into a task, or where a new task goes
+/// when no place is given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SettingsPart {
@@ -384,33 +387,12 @@ pub enum SettingsPart {
 
 impl Default for Settings {
     fn default() -> Self {
-        let s = |symbol, name: &str, next, kind: StatusKind| Status {
-            symbol,
-            name: name.into(),
-            next,
-            done: kind.done(),
-            kind,
-        };
         Settings {
-            statuses: vec![
-                s(' ', "Todo", 'x', StatusKind::Todo),
-                s('x', "Done", ' ', StatusKind::Done),
-                s('X', "Done", ' ', StatusKind::Done),
-                s('/', "In Progress", 'x', StatusKind::InProgress),
-                s('-', "Cancelled", ' ', StatusKind::Cancelled),
-            ],
-            global_filter: None,
             done_date: true,
             created_date: false,
             inbox: Inbox::default(),
             unread: Vec::new(),
         }
-    }
-}
-
-impl Settings {
-    pub fn status(&self, symbol: char) -> Option<&Status> {
-        self.statuses.iter().find(|s| s.symbol == symbol)
     }
 }
 
@@ -500,8 +482,8 @@ pub struct Query {
     /// Date conditions by field name: `due`, `scheduled`, `start`, `created`, `done`,
     /// `cancelled`, any other field that holds a date, or `day`, which is `Item::day`.
     pub dates: BTreeMap<String, DateRange>,
-    /// Tasks whose status is of this kind.
-    pub state: Option<StatusKind>,
+    /// Tasks with this status.
+    pub state: Option<Status>,
     /// Tasks that are blocked (`Item::blocked`), or that aren't.
     pub blocked: Option<bool>,
     /// Tasks that have started by this day: no `start`, or `start` on or before it.
@@ -519,7 +501,7 @@ pub struct DateRange {
     pub missing: bool,
 }
 
-/// A workspace counted, with what a client's pickers list: its tags, folders and statuses.
+/// A workspace counted, with what a client's pickers list: its tags and folders.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
     pub notes: usize,
@@ -530,7 +512,6 @@ pub struct Summary {
     pub tags: Vec<TagCount>,
     /// Every folder with a note in it or under it, sorted.
     pub folders: Vec<String>,
-    pub statuses: Vec<Status>,
     /// As in `Settings`.
     pub done_date: bool,
     /// Where a task with no place goes today.
@@ -558,34 +539,26 @@ pub struct Hit {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum Change {
-    /// Move a task's status to its `next`. Completing a recurring task also writes its next
-    /// occurrence on a new line above it, as the Tasks plugin does (`EditResult::created`).
+    /// Tick a task: todo and doing become done, done and cancelled become todo. Refused when its
+    /// box holds a symbol that stands for no status. Completing a recurring task also writes its
+    /// next occurrence on a new line above it, as the Tasks plugin does (`EditResult::created`).
     Toggle,
-    SetStatus {
-        symbol: char,
-    },
+    /// Give a task this status, dated as a tick or a cancel dates it.
+    SetStatus { status: Status },
     /// `None` removes the field. A Tasks emoji field is written as its emoji, any other as
     /// `[name:: value]`.
-    SetField {
-        name: String,
-        value: Option<String>,
-    },
+    SetField { name: String, value: Option<String> },
     /// Replace the item's words (`Item::text`). The checkbox, fields and block id stay. The
     /// item's id changes when its key does.
-    SetText {
-        text: String,
-    },
-    /// Move a task to the workspace's cancelled status, writing `❌ YYYY-MM-DD` when
-    /// `Settings::done_date`. Refused when no status is of kind `cancelled`.
+    SetText { text: String },
+    /// Make a task cancelled, writing `❌ YYYY-MM-DD` when `Settings::done_date`.
     Cancel,
     /// Take out the item's lines and everything nested under it.
     Delete,
     /// Take the item and everything nested under it to `to`, indented for where it lands.
     /// Into another note, the destination is written first, so a failure in between leaves a
     /// copy, never a loss.
-    Move {
-        to: Place,
-    },
+    Move { to: Place },
 }
 
 /// Where in a note an item goes.

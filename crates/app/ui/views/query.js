@@ -15,7 +15,7 @@ import {
   priorityRank,
   showAll,
   someOf,
-  statusOf,
+  STATUS,
   titleOf,
   today,
   weekStart,
@@ -51,9 +51,6 @@ const KINDS = {
   heading: { one: "heading", label: "Headings", look: "s-open" },
   listitem: { one: "list item", label: "List items", look: "s-prog" },
 };
-
-/** The split bar's look for each kind of status, in the order the bar shows them. */
-const LOOK = { todo: "s-open", "in-progress": "s-prog", done: "s-done", cancelled: "s-canc", "non-task": "s-canc" };
 
 const SORTS = {
   text: { word: "text", cmp: (a, b) => a.text.localeCompare(b.text, undefined, { sensitivity: "base" }) },
@@ -244,7 +241,6 @@ function counts(found, keysOf) {
   return [...n].sort(([a, i], [b, j]) => j - i || a.localeCompare(b));
 }
 
-/** Tasks by status name, in the order of the kinds in `LOOK`; other items by kind. */
 function parts(found) {
   if (!found.every((item) => item.kind === "task")) {
     return Object.entries(KINDS).map(([kind, k]) => ({
@@ -253,17 +249,11 @@ function parts(found) {
       n: found.filter((item) => item.kind === kind).length,
     }));
   }
-  const byName = new Map();
-  for (const kind of Object.keys(LOOK)) {
-    for (const s of S.summary.statuses)
-      if (s.kind === kind && !byName.has(s.name)) byName.set(s.name, { label: s.name, look: LOOK[kind], n: 0 });
-  }
-  for (const item of found) {
-    const name = statusOf(item.status)?.name ?? `[${item.status}]`;
-    if (!byName.has(name)) byName.set(name, { label: name, look: "s-open", n: 0 });
-    byName.get(name).n += 1;
-  }
-  return [...byName.values()];
+  return Object.entries(STATUS).map(([state, s]) => ({
+    label: s.name,
+    look: s.split,
+    n: found.filter((item) => item.state === state).length,
+  }));
 }
 
 function metrics(found) {

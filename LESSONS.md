@@ -46,7 +46,8 @@ How the engine reads a vault today, and what the importer will translate once th
   shallowest path first, then alphabetical. Relative targets resolve from the linking note's
   folder. Case-insensitive.
 - A checkbox list item is a task only when the Tasks plugin's global filter (if set) is in
-  its text. Statuses and what toggling does come from the Tasks plugin's `data.json`.
+  its text. Statuses and what toggling does come from the Tasks plugin's `data.json`. The
+  engine reads neither: every checkbox item is a task, with one of the mine's four statuses.
 - Tasks emoji: 📅 due, ⏳ scheduled, 🛫 start, ➕ created, ✅ done, ❌ cancelled, 🔁 recurrence,
   ⏫🔼🔽🔺⏬ priority. Dataview fields: `[key:: value]`, `(key:: value)`.
 - Recurring tasks: toggling one in Obsidian writes a new line for the next occurrence, and lode

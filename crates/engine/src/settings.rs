@@ -1,7 +1,7 @@
 //! The workspace's settings, read from Obsidian's files under `.obsidian/` when present, and
 //! from lode's own `.lode.toml`.
 
-use crate::model::{Inbox, RelPath, Settings, SettingsPart, Status, StatusKind, Unread};
+use crate::model::{Inbox, RelPath, Settings, SettingsPart, Unread};
 use serde::Deserialize;
 use serde_json::Value;
 use std::fs;
@@ -208,89 +208,21 @@ fn strftime(moment: &str) -> Option<String> {
     Some(out)
 }
 
-/// The Tasks plugin's `data.json`, as far as lode reads it.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Tasks {
-    global_filter: Option<String>,
     set_done_date: Option<bool>,
     set_created_date: Option<bool>,
-    status_settings: Option<Statuses>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Statuses {
-    core_statuses: Vec<Configured>,
-    custom_statuses: Vec<Configured>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Configured {
-    symbol: String,
-    name: String,
-    next_status_symbol: String,
-    r#type: String,
 }
 
 impl Tasks {
-    /// As the plugin reads its settings: its statuses replace the defaults, and a symbol
-    /// named twice keeps its first status.
     fn settings(self) -> Settings {
-        let mut statuses: Vec<Status> = Vec::new();
-        let configured = self.status_settings.unwrap_or_default();
-        for status in configured
-            .core_statuses
-            .into_iter()
-            .chain(configured.custom_statuses)
-        {
-            if let Some(s) = status.status()
-                && statuses.iter().all(|known| known.symbol != s.symbol)
-            {
-                statuses.push(s);
-            }
-        }
-        if statuses.is_empty() {
-            statuses = Settings::default().statuses;
-        }
         Settings {
-            statuses,
-            global_filter: self.global_filter.filter(|f| !f.is_empty()),
             done_date: self.set_done_date.unwrap_or(true),
             created_date: self.set_created_date.unwrap_or(false),
-            inbox: Default::default(),
-            unread: Vec::new(),
+            ..Settings::default()
         }
     }
-}
-
-impl Configured {
-    fn status(self) -> Option<Status> {
-        let kind = match self.r#type.as_str() {
-            "TODO" => StatusKind::Todo,
-            "IN_PROGRESS" => StatusKind::InProgress,
-            "DONE" => StatusKind::Done,
-            "CANCELLED" => StatusKind::Cancelled,
-            "NON_TASK" => StatusKind::NonTask,
-            _ => return None,
-        };
-        let done = kind.done();
-        let next = one_char(&self.next_status_symbol).unwrap_or(if done { ' ' } else { 'x' });
-        Some(Status {
-            symbol: one_char(&self.symbol)?,
-            name: self.name,
-            next,
-            done,
-            kind,
-        })
-    }
-}
-
-fn one_char(s: &str) -> Option<char> {
-    let mut chars = s.chars();
-    let c = chars.next()?;
-    chars.next().is_none().then_some(c)
 }
 
 #[cfg(test)]
@@ -312,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_tasks_plugin_settings() {
+    fn reads_the_tasks_plugins_done_date_and_not_its_statuses_or_filter() {
         let root = workspace_with(
             "settings-sample",
             Some(
@@ -338,37 +270,12 @@ mod tests {
 }"##,
             ),
         );
-        let settings = load(&root);
-        assert_eq!(settings.global_filter.as_deref(), Some("#task"));
-        assert!(!settings.done_date);
-        let symbols: String = settings.statuses.iter().map(|s| s.symbol).collect();
         assert_eq!(
-            symbols, " x/-i",
-            "the plugin's statuses, in order, each symbol once"
-        );
-        let read = |c| settings.status(c).map(|s| (s.kind, s.done));
-        use StatusKind::{Cancelled, Done, InProgress, NonTask, Todo};
-        assert_eq!(
-            [
-                read(' '),
-                read('x'),
-                read('/'),
-                read('-'),
-                read('i'),
-                read('X')
-            ],
-            [
-                Some((Todo, false)),
-                Some((Done, true)),
-                Some((InProgress, false)),
-                Some((Cancelled, true)),
-                Some((NonTask, true)),
-                None
-            ]
-        );
-        assert_eq!(
-            settings.status('/').map(|s| (s.name.as_str(), s.next)),
-            Some(("In Progress", 'x'))
+            load(&root),
+            Settings {
+                done_date: false,
+                ..Settings::default()
+            }
         );
     }
 
@@ -380,7 +287,7 @@ mod tests {
         );
         let broken = load(&workspace_with(
             "settings-broken",
-            Some("{ \"globalFilter\": "),
+            Some("{ \"setDoneDate\": "),
         ));
         assert!(
             matches!(&broken.unread[..], [u] if u.part == SettingsPart::Tasks
@@ -454,11 +361,6 @@ mod tests {
             .is_ok(),
             "an inbox lode can't read doesn't stop a tick"
         );
-        let empty_filter = load(&workspace_with(
-            "settings-empty",
-            Some(r#"{ "globalFilter": "" }"#),
-        ));
-        assert_eq!(empty_filter, Settings::default());
     }
 
     #[test]

@@ -19,7 +19,7 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
   lode links [ROOT]               each note's links, as the files they lead to, by note
   lode note [ROOT] PATH           one note and the links to it
   lode render [ROOT] PATH         one note as HTML for reading
-  lode summary [ROOT]             counts, tags, folders, task statuses and today's inbox note
+  lode summary [ROOT]             counts, tags, folders and today's inbox note
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
   lode query [ROOT] [QUERY]       items matching a Query, as JSON; a DAY is YYYY-MM-DD
       --tasks  --open  --tag T  --path P  --text T  --limit N
@@ -29,8 +29,7 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
       --missing FIELD              an item with no date in FIELD matches --date FIELD too
       --on DAY                     tasks planned for DAY, as --date day:DAY
       --due-before DAY  --due-after DAY  --done-before DAY  --done-after DAY
-      --state KIND                 tasks whose status is todo, in-progress, done, cancelled
-                                   or non-task
+      --state STATUS               tasks whose status is todo, doing, done or cancelled
       --blocked  --unblocked       tasks waiting, or not, for an open task their ⛔ names
       --started DAY                tasks with no start date, or one on or before DAY
       --text-output                one line per item, for people

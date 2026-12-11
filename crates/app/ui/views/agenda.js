@@ -95,8 +95,7 @@ export function draw(main) {
 }
 
 function nothingOpen(now) {
-  const filter = S.ws.settings.global_filter ? `${S.ws.settings.global_filter} ` : "";
-  const line = `“- [ ] ${filter}Call the observatory 📅 ${now}”`;
+  const line = `“- [ ] Call the observatory 📅 ${now}”`;
   return S.summary.tasks
     ? emptyState(
         "check",

@@ -99,9 +99,6 @@ fn the_summary_and_a_search_come_back_as_json() {
         summary["notes"].as_u64().is_some_and(|n| n > 20),
         "{summary}"
     );
-    let statuses = summary["statuses"].as_array().expect("the statuses");
-    let kinds: Vec<&str> = statuses.iter().filter_map(|s| s["kind"].as_str()).collect();
-    assert_eq!(kinds, ["todo", "done", "done", "in-progress", "cancelled"]);
     let inbox = summary["inbox"].as_str().unwrap_or_default();
     assert!(inbox.starts_with("Journal/"), "today's daily note: {inbox}");
     let unset = json(&lode_on(Some(""), &["summary", EXAMPLE]));

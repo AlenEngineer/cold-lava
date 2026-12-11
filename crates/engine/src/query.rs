@@ -75,7 +75,7 @@ pub fn started(item: &Item, by: Day) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ItemId, RelPath, Rev, StatusKind};
+    use crate::model::{ItemId, RelPath, Rev, Status};
 
     fn item(
         path: &RelPath,
@@ -131,7 +131,7 @@ mod tests {
         let path = RelPath::new("Projects/Lava lab.md").unwrap();
         let in_note = note(&path, &["field-trip"]);
         let flight = Item {
-            state: Some(StatusKind::Todo),
+            state: Some(Status::Todo),
             day: Some("2026-12-10".into()),
             ..item(
                 &path,
@@ -142,7 +142,7 @@ mod tests {
             )
         };
         let hike = Item {
-            state: Some(StatusKind::InProgress),
+            state: Some(Status::Doing),
             day: Some("2026-12-12".into()),
             blocked: true,
             ..item(
@@ -160,7 +160,7 @@ mod tests {
         let pack = item(&path, ItemKind::Task, "Pack", &[("due", "someday")], &[]);
         let paid = Item {
             done: Some(true),
-            state: Some(StatusKind::Done),
+            state: Some(Status::Done),
             ..item(&path, ItemKind::Task, "Pay", &[("done", "2026-12-08")], &[])
         };
         let heading = item(&path, ItemKind::Heading, "Flights", &[], &[]);
@@ -238,7 +238,7 @@ mod tests {
             (&heading, r#"{"dates":{"day":{"missing":true}}}"#, true),
             (&flight, r#"{"state":"todo"}"#, true),
             (&hike, r#"{"state":"todo"}"#, false),
-            (&hike, r#"{"state":"in-progress","done":false}"#, true),
+            (&hike, r#"{"state":"doing","done":false}"#, true),
             (&paid, r#"{"state":"done"}"#, true),
             (&heading, r#"{"state":"todo"}"#, false),
             (&hike, r#"{"blocked":true}"#, true),

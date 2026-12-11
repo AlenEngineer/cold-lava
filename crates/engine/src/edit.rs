@@ -4,8 +4,7 @@
 use crate::fields;
 use crate::model::{
     self, At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, FileBefore, Item,
-    ItemId, ItemKind, Note, Place, RelPath, Rev, Settings, SettingsPart, Status, StatusKind, Undo,
-    Unread,
+    ItemId, ItemKind, Note, Place, RelPath, Rev, Settings, SettingsPart, Status, Undo, Unread,
 };
 use crate::parse::{self, Layout};
 use crate::recur::{Occurrence, Recurrence};
@@ -32,7 +31,7 @@ pub fn refusing(unread: &Unread) -> String {
 /// `req` made on `today`: the day a tick writes as done and a next occurrence counts from.
 pub fn apply(ws: &mut Workspace, req: &EditRequest, today: Day) -> Result<EditResult, EditError> {
     let settings = settled(ws, &[SettingsPart::Tasks])?;
-    let src = Source::read(ws.root(), &req.path, &settings)?;
+    let src = Source::read(ws.root(), &req.path)?;
     if src.file.is_none() {
         return Err(EditError::NotFound {
             what: req.path.to_string(),
@@ -46,8 +45,8 @@ pub fn apply(ws: &mut Workspace, req: &EditRequest, today: Day) -> Result<EditRe
         });
     }
     let planned = match req.changes.as_slice() {
-        [Change::Delete] => delete(&src, i, &settings)?,
-        [Change::Move { to }] => moved(ws.root(), &src, i, to, &settings)?,
+        [Change::Delete] => delete(&src, i)?,
+        [Change::Move { to }] => moved(ws.root(), &src, i, to)?,
         changes => {
             let old = src.file.clone();
             in_place(src, i, changes, &settings, today)?.planned(old, None)
@@ -72,29 +71,20 @@ fn in_place(
     for change in changes {
         let item = &src.note.items[at];
         let step = match change {
-            Change::Toggle => {
-                let to = known(settings, status_of(item)?)?.next;
-                restatus(&src, at, &Mark::Status(to), settings, today)?
-            }
-            Change::SetStatus { symbol } => {
+            Change::Toggle => restatus(&src, at, &Mark::Status(ticked(item)?), settings, today)?,
+            Change::SetStatus { status } => {
                 status_of(item)?;
-                restatus(&src, at, &Mark::Status(*symbol), settings, today)?
+                restatus(&src, at, &Mark::Status(*status), settings, today)?
             }
             Change::Cancel => {
                 status_of(item)?;
-                let cancelled = settings
-                    .statuses
-                    .iter()
-                    .find(|s| s.kind == StatusKind::Cancelled);
-                let none = || refused("none of this workspace's statuses is a cancelled one");
-                let to = cancelled.ok_or_else(none)?.symbol;
-                restatus(&src, at, &Mark::Status(to), settings, today)?
+                restatus(&src, at, &Mark::Status(Status::Cancelled), settings, today)?
             }
             Change::SetField { name, value } => {
                 let mark = Mark::Field(name.clone(), value.clone());
                 restatus(&src, at, &mark, settings, today)?
             }
-            Change::SetText { text } => retext(&src, at, text, settings)?,
+            Change::SetText { text } => retext(&src, at, text)?,
             Change::Delete | Change::Move { .. } => {
                 return Err(refused(
                     "a delete or a move is an edit of its own, not one of several changes",
@@ -104,7 +94,7 @@ fn in_place(
         // A next occurrence goes in above the item, so one written before keeps its place.
         created = step.created.or(created);
         at = step.at;
-        src = Source::parse(&src.path, Some(step.note.new), settings);
+        src = Source::parse(&src.path, Some(step.note.new));
     }
     Ok(Changed { src, at, created })
 }
@@ -162,15 +152,8 @@ pub fn create(
     });
     markdown(&place.path)?;
     let mut line = format!("- [ ] {}", one_line(&req.text)?);
-    let task = alone(&place.path, &line, &settings).filter(|t| t.kind == ItemKind::Task);
-    let mut task = task.ok_or_else(|| {
-        refused(match &settings.global_filter {
-            Some(filter) => format!(
-                "a checkbox is a task in this workspace only when its text holds {filter:?}"
-            ),
-            None => "those words don't make a task".to_string(),
-        })
-    })?;
+    let task = alone(&place.path, &line).filter(|t| t.kind == ItemKind::Task);
+    let mut task = task.ok_or_else(|| refused("those words don't make a task"))?;
     for (name, value) in &task.fields {
         check(name, value)?;
     }
@@ -178,17 +161,12 @@ pub fn create(
         line = with_field(&line, "created", Some(&today.to_string()))?;
         task.fields.insert("created".into(), today.to_string());
     }
-    let dest = Source::read(ws.root(), &place.path, &settings)?;
+    let dest = Source::read(ws.root(), &place.path)?;
     let slot = Slot::find(&dest, &place.at, None)?;
     let block = Prefix::default().moved(&line, &slot.prefix, dest.eol());
     let mut want = dest.seen.clone();
     want.insert(slot.index, Seen::of(&task, slot.depth));
-    let note = Rewrite::new(
-        &dest,
-        vec![slot.splice(dest.text(), block)],
-        &want,
-        &settings,
-    )?;
+    let note = Rewrite::new(&dest, vec![slot.splice(dest.text(), block)], &want)?;
     let planned = if req.changes.is_empty() {
         let item = note.after.items[slot.index].clone();
         Planned {
@@ -199,7 +177,7 @@ pub fn create(
             notes: vec![note],
         }
     } else {
-        let made = Source::parse(&place.path, Some(note.new), &settings);
+        let made = Source::parse(&place.path, Some(note.new));
         let changed = in_place(made, slot.index, &req.changes, &settings, today)?;
         let at = changed.at;
         changed.planned(dest.file, Some(at))
@@ -319,7 +297,7 @@ struct Source {
 }
 
 impl Source {
-    fn read(root: &Path, path: &RelPath, settings: &Settings) -> Result<Source, EditError> {
+    fn read(root: &Path, path: &RelPath) -> Result<Source, EditError> {
         let file = match fs::read(path.to_fs(root)) {
             Ok(bytes) => Some(
                 String::from_utf8(bytes)
@@ -332,11 +310,11 @@ impl Source {
                 });
             }
         };
-        Ok(Source::parse(path, file, settings))
+        Ok(Source::parse(path, file))
     }
 
-    fn parse(path: &RelPath, file: Option<String>, settings: &Settings) -> Source {
-        let (note, layout) = parse::read(path, file.as_deref().unwrap_or_default(), settings);
+    fn parse(path: &RelPath, file: Option<String>) -> Source {
+        let (note, layout) = parse::read(path, file.as_deref().unwrap_or_default());
         Source {
             path: path.clone(),
             seen: outline(&note),
@@ -623,10 +601,9 @@ impl Rewrite {
         src: &Source,
         splices: Vec<(Range<usize>, String)>,
         want: &[Seen],
-        settings: &Settings,
     ) -> Result<Rewrite, EditError> {
         let new = spliced(src.text(), splices);
-        let after = parse::note(&src.path, &new, settings);
+        let after = parse::note(&src.path, &new);
         let got = outline(&after);
         let wrong = (0..got.len().max(want.len())).find(|&n| got.get(n) != want.get(n));
         if let Some(n) = wrong {
@@ -683,8 +660,8 @@ fn spliced(text: &str, mut splices: Vec<(Range<usize>, String)>) -> String {
 }
 
 /// The item read from `line` alone.
-fn alone(path: &RelPath, line: &str, settings: &Settings) -> Option<Item> {
-    parse::note(path, line, settings).items.into_iter().next()
+fn alone(path: &RelPath, line: &str) -> Option<Item> {
+    parse::note(path, line).items.into_iter().next()
 }
 
 /// `text` as one line of words, refused when empty or broken over lines.
@@ -711,7 +688,7 @@ fn markdown(path: &RelPath) -> Result<(), EditError> {
 
 /// A change that keeps an item's lines where they are: to its checkbox, or to one field.
 enum Mark {
-    Status(char),
+    Status(Status),
     Field(String, Option<String>),
 }
 
@@ -721,16 +698,9 @@ type Fields = Vec<(String, Option<String>)>;
 /// What a mark does to an item: the status it moves to, then the fields it changes, and the next
 /// occurrence of a recurring task it completes.
 struct Plan {
-    status: Option<char>,
+    status: Option<Status>,
     fields: Fields,
-    next: Option<Next>,
-}
-
-/// A recurring task's next occurrence: the status it starts in, and the fields it changes from
-/// the task's.
-struct Next {
-    status: char,
-    fields: Fields,
+    next: Option<Fields>,
 }
 
 /// The fields a recurring task writes its rule in. `repeat` is how the Tasks plugin's Dataview
@@ -744,7 +714,7 @@ fn recurrence(rule: &str) -> Result<Recurrence, EditError> {
 }
 
 fn plan(item: &Item, mark: &Mark, settings: &Settings, today: Day) -> Result<Plan, EditError> {
-    let symbol = match mark {
+    let to = match mark {
         Mark::Field(name, value) => {
             return Ok(Plan {
                 status: None,
@@ -752,33 +722,29 @@ fn plan(item: &Item, mark: &Mark, settings: &Settings, today: Day) -> Result<Pla
                 next: None,
             });
         }
-        Mark::Status(symbol) => *symbol,
+        Mark::Status(to) => *to,
     };
-    let to = known(settings, symbol)?;
-    let from = item.status.and_then(|s| settings.status(s));
+    let from = item.state;
     // As the Tasks plugin dates a task: the day it became done, or cancelled, written as it
     // becomes so, kept while it stays so, and taken out when it is anything else.
     let mut fields = Vec::new();
-    for (kind, field) in [
-        (StatusKind::Done, "done"),
-        (StatusKind::Cancelled, "cancelled"),
-    ] {
-        if to.kind != kind {
+    for (status, field) in [(Status::Done, "done"), (Status::Cancelled, "cancelled")] {
+        if to != status {
             fields.push((field.to_string(), None));
-        } else if from.is_none_or(|s| s.kind != kind) && settings.done_date {
+        } else if from != Some(status) && settings.done_date {
             fields.push((field.to_string(), Some(today.to_string())));
         }
     }
     // Only becoming done writes the next occurrence, as in the Tasks plugin: not a cancel.
-    let completes = to.kind == StatusKind::Done && from.is_none_or(|s| s.kind != StatusKind::Done);
+    let completes = to == Status::Done && from != Some(Status::Done);
     let mut next = None;
     if completes && let Some(rule) = RECURRING.iter().find_map(|k| item.fields.get(*k)) {
-        let (done, upcoming) = recurs(item, rule, to, settings, today)?;
+        let (done, upcoming) = recurs(item, rule, settings, today)?;
         fields.extend(done);
         next = upcoming;
     }
     Ok(Plan {
-        status: Some(symbol),
+        status: Some(to),
         fields,
         next,
     })
@@ -788,16 +754,15 @@ fn plan(item: &Item, mark: &Mark, settings: &Settings, today: Day) -> Result<Pla
 /// fields its line changes, and its next occurrence, none after its last. With several times a
 /// day, the done line keeps the time it was done at, and the next occurrence is the next time,
 /// which `[next:: …]` names unless it is the first. The next occurrence's dates move as its rule
-/// says, its status is of kind todo, and it has none of the days it was done or cancelled. It is
-/// made today (`➕`) with `Settings::created_date`, and otherwise has no day it was made, as the
-/// Tasks plugin's `createNextOccurrence` writes it.
+/// says, and it has none of the days it was done or cancelled. It is made today (`➕`) with
+/// `Settings::created_date`, and otherwise has no day it was made, as the Tasks plugin's
+/// `createNextOccurrence` writes it.
 fn recurs(
     item: &Item,
     rule: &str,
-    done: &Status,
     settings: &Settings,
     today: Day,
-) -> Result<(Fields, Option<Next>), EditError> {
+) -> Result<(Fields, Option<Fields>), EditError> {
     let rule = recurrence(rule)?;
     let until = item.fields.get(fields::UNTIL);
     let until = until.map(|u| Day::parse(u).map_err(|why| refused(format!("its until: {why}"))));
@@ -826,20 +791,7 @@ fn recurs(
     let made = settings.created_date.then(|| today.to_string());
     let undated = [("done", None), ("cancelled", None), ("created", made)];
     let undated = undated.map(|(name, day)| (name.to_string(), day));
-    let todo = settings
-        .status(done.next)
-        .filter(|s| s.kind == StatusKind::Todo);
-    let todo = todo.or_else(|| {
-        settings
-            .statuses
-            .iter()
-            .find(|s| s.kind == StatusKind::Todo)
-    });
-    let next = Next {
-        status: todo.map_or(' ', |s| s.symbol),
-        fields: dates.chain(at).chain(undated).collect(),
-    };
-    Ok((line, Some(next)))
+    Ok((line, Some(dates.chain(at).chain(undated).collect())))
 }
 
 /// A mark on item `i`: its lines rewritten in place, and a recurring task's next occurrence
@@ -856,17 +808,17 @@ fn restatus(
     let span = lines(src.text(), item.line, item.end_line);
     let changed = changed_lines(&src.text()[span.clone()], &plan)?;
     let mut want = src.seen.clone();
-    want[i] = marked(&src.seen[i], plan.status, &plan.fields, settings);
+    want[i] = marked(&src.seen[i], plan.status, &plan.fields);
     let mut splices = vec![(span.clone(), changed)];
     let mut at = i;
     if let Some(next) = &plan.next {
-        let (line, seen) = occurrence(src, i, next, settings)?;
+        let (line, seen) = occurrence(src, i, next)?;
         splices.push((span.start..span.start, line));
         want.insert(i, seen);
         at = i + 1;
     }
     Ok(Step {
-        note: Rewrite::new(src, splices, &want, settings)?,
+        note: Rewrite::new(src, splices, &want)?,
         at,
         created: plan.next.map(|_| i),
     })
@@ -881,16 +833,11 @@ struct Step {
 }
 
 /// `seen` with the status and fields a change writes.
-fn marked(
-    seen: &Seen,
-    status: Option<char>,
-    fields: &[(String, Option<String>)],
-    settings: &Settings,
-) -> Seen {
+fn marked(seen: &Seen, status: Option<Status>, fields: &[(String, Option<String>)]) -> Seen {
     let mut seen = seen.clone();
     if let Some(to) = status {
-        seen.status = Some(to);
-        seen.done = settings.status(to).map(|s| s.done);
+        seen.status = Some(to.symbol());
+        seen.done = Some(to.done());
     }
     for (name, value) in fields {
         match value {
@@ -901,14 +848,7 @@ fn marked(
     seen
 }
 
-/// Item `i`'s next occurrence as a line: its words on one line with the occurrence's status and
-/// fields, and without the block id, which only one line may have.
-fn occurrence(
-    src: &Source,
-    i: usize,
-    next: &Next,
-    settings: &Settings,
-) -> Result<(String, Seen), EditError> {
+fn occurrence(src: &Source, i: usize, next: &Fields) -> Result<(String, Seen), EditError> {
     let item = &src.note.items[i];
     let layout = &src.layout[i];
     let lead = &src.text()[line_start(src.text(), item.line)..layout.words.start];
@@ -925,18 +865,19 @@ fn occurrence(
     let mut words = layout.written[layout.after_checkbox..end]
         .trim_end()
         .to_string();
-    for (name, value) in &next.fields {
+    for (name, value) in next {
         words = with_field(&words, name, value.as_deref())?;
     }
-    let line = format!("{lead}[{}] {words}{}", next.status, src.eol());
-    let mut seen = marked(&src.seen[i], Some(next.status), &next.fields, settings);
+    let todo = Status::Todo;
+    let line = format!("{lead}[{}] {words}{}", todo.symbol(), src.eol());
+    let mut seen = marked(&src.seen[i], Some(todo), next);
     seen.block_id = None;
     Ok((line, seen))
 }
 
 /// Item `i` with `text` for its words, written on one line after its checkbox, with its fields
 /// and block id after them.
-fn retext(src: &Source, i: usize, text: &str, settings: &Settings) -> Result<Step, EditError> {
+fn retext(src: &Source, i: usize, text: &str) -> Result<Step, EditError> {
     let item = &src.note.items[i];
     let layout = &src.layout[i];
     let text = one_line(text)?;
@@ -953,14 +894,10 @@ fn retext(src: &Source, i: usize, text: &str, settings: &Settings) -> Result<Ste
     } else {
         "-"
     };
-    let read = alone(&src.path, &format!("{marker} {words}"), settings);
+    let read = alone(&src.path, &format!("{marker} {words}"));
     let read = read.filter(|r| r.kind == item.kind && r.status == item.status);
-    let read = read.ok_or_else(|| match (&settings.global_filter, item.kind) {
-        (Some(filter), ItemKind::Task) => refused(format!(
-            "a checkbox is a task in this workspace only when its text holds {filter:?}"
-        )),
-        _ => refused(format!("{text:?} would make it another kind of item")),
-    })?;
+    let read =
+        read.ok_or_else(|| refused(format!("{text:?} would make it another kind of item")))?;
     if read.fields != item.fields || read.block_id != item.block_id {
         return Err(refused(format!(
             "{text:?} holds a field or a block id: set those with set-field"
@@ -970,20 +907,20 @@ fn retext(src: &Source, i: usize, text: &str, settings: &Settings) -> Result<Ste
     want[i].text = read.text;
     want[i].tags = read.tags;
     Ok(Step {
-        note: Rewrite::new(src, vec![(layout.words.clone(), words)], &want, settings)?,
+        note: Rewrite::new(src, vec![(layout.words.clone(), words)], &want)?,
         at: i,
         created: None,
     })
 }
 
 /// Item `i` and everything nested under it, taken out.
-fn delete(src: &Source, i: usize, settings: &Settings) -> Result<Planned, EditError> {
+fn delete(src: &Source, i: usize) -> Result<Planned, EditError> {
     let item = &src.note.items[i];
     in_a_list(item)?;
     let mut want = src.seen.clone();
     want.drain(src.subtree(i));
     let out = (src.taken(i, None), String::new());
-    let note = Rewrite::new(src, vec![out], &want, settings)?;
+    let note = Rewrite::new(src, vec![out], &want)?;
     Ok(Planned {
         item: item.clone(),
         in_note: false,
@@ -994,13 +931,7 @@ fn delete(src: &Source, i: usize, settings: &Settings) -> Result<Planned, EditEr
 }
 
 /// Item `i` and everything nested under it, taken to `to` and indented for where they land.
-fn moved(
-    root: &Path,
-    src: &Source,
-    i: usize,
-    to: &Place,
-    settings: &Settings,
-) -> Result<Planned, EditError> {
+fn moved(root: &Path, src: &Source, i: usize, to: &Place) -> Result<Planned, EditError> {
     in_a_list(&src.note.items[i])?;
     let same = to.path == src.path;
     let read;
@@ -1008,7 +939,7 @@ fn moved(
         src
     } else {
         markdown(&to.path)?;
-        read = Source::read(root, &to.path, settings)?;
+        read = Source::read(root, &to.path)?;
         &read
     };
     let sub = src.subtree(i);
@@ -1042,7 +973,7 @@ fn moved(
         let entries: Vec<Seen> = entries.collect();
         want.drain(sub);
         want.splice(at..at, entries);
-        let note = Rewrite::new(src, vec![(taken, String::new()), put], &want, settings)?;
+        let note = Rewrite::new(src, vec![(taken, String::new()), put], &want)?;
         return Ok(Planned {
             item: note.after.items[at].clone(),
             in_note: true,
@@ -1055,8 +986,8 @@ fn moved(
     there.splice(slot.index..slot.index, entries);
     let mut here = src.seen.clone();
     here.drain(sub);
-    let there = Rewrite::new(dest, vec![put], &there, settings)?;
-    let here = Rewrite::new(src, vec![(taken, String::new())], &here, settings)?;
+    let there = Rewrite::new(dest, vec![put], &there)?;
+    let here = Rewrite::new(src, vec![(taken, String::new())], &here)?;
     Ok(Planned {
         item: there.after.items[slot.index].clone(),
         in_note: true,
@@ -1248,9 +1179,16 @@ fn status_of(item: &Item) -> Result<char, EditError> {
     }
 }
 
-fn known(settings: &Settings, symbol: char) -> Result<&Status, EditError> {
-    let unknown = || refused(format!("[{symbol}] isn't a status this workspace knows"));
-    settings.status(symbol).ok_or_else(unknown)
+fn ticked(item: &Item) -> Result<Status, EditError> {
+    let symbol = status_of(item)?;
+    match Status::of(symbol) {
+        Some(from) if from.done() => Ok(Status::Todo),
+        Some(_) => Ok(Status::Done),
+        None => Err(refused(format!(
+            "lode can't know what [{symbol}] means, so it doesn't tick the task: it ticks only \
+             [ ] todo, [/] doing, [x] done and [-] cancelled"
+        ))),
+    }
 }
 
 /// `lines` is the item's lines with their line endings. Only the checkbox and the fields the
@@ -1262,7 +1200,7 @@ fn changed_lines(lines: &str, plan: &Plan) -> Result<String, EditError> {
         let at = checkbox
             .ok_or_else(|| refused("the item's first line has no checkbox"))?
             .range();
-        out.replace_range(at, to.encode_utf8(&mut [0; 4]));
+        out.replace_range(at, to.symbol().encode_utf8(&mut [0; 4]));
     }
     for (name, value) in &plan.fields {
         out = with_field(&out, name, value.as_deref())?;
@@ -1555,9 +1493,7 @@ fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
 }
 
 /// The workspace's settings, when lode could read every settings file this edit goes by: the
-/// Tasks plugin's always (a done date, which lines are tasks), the inbox's when the edit adds to
-/// it. Writing by the defaults instead would go against what the person set, so the edit is
-/// refused until lode can read them.
+/// Tasks plugin's always, the inbox's when the edit adds to it.
 fn settled(ws: &Workspace, parts: &[SettingsPart]) -> Result<Settings, EditError> {
     let settings = ws.settings();
     match settings.unread.iter().find(|u| parts.contains(&u.part)) {
@@ -1596,8 +1532,8 @@ mod tests {
             text: String::new(),
             level: None,
             status: Some(status),
-            done: Settings::default().status(status).map(|s| s.done),
-            state: None,
+            done: Status::of(status).map(Status::done),
+            state: Status::of(status),
             day: None,
             times: vec![],
             slot: None,
@@ -1632,7 +1568,11 @@ mod tests {
     #[test]
     fn a_tick_writes_the_done_date_and_an_untick_takes_it_out() {
         let open = task(' ', &[("due", "2026-12-10")]);
-        let ticked = edited("- [ ] Pay rent 📅 2026-12-10\n", &open, Mark::Status('x'));
+        let ticked = edited(
+            "- [ ] Pay rent 📅 2026-12-10\n",
+            &open,
+            Mark::Status(Status::Done),
+        );
         assert_eq!(
             ticked.unwrap(),
             "- [x] Pay rent 📅 2026-12-10 ✅ 2026-12-09\n"
@@ -1642,14 +1582,14 @@ mod tests {
         let unticked = edited(
             "- [x] Pay rent ✅ 2026-12-01 📅 2026-12-10\n",
             &done,
-            Mark::Status(' '),
+            Mark::Status(Status::Todo),
         );
         assert_eq!(unticked.unwrap(), "- [ ] Pay rent 📅 2026-12-10\n");
     }
 
     #[test]
     fn a_cancel_writes_the_cancelled_date_and_reopening_takes_it_out() {
-        let cancel = || Mark::Status('-');
+        let cancel = || Mark::Status(Status::Cancelled);
         let open = edited("- [ ] Pay rent\n", &task(' ', &[]), cancel());
         assert_eq!(open.unwrap(), "- [-] Pay rent ❌ 2026-12-09\n");
 
@@ -1661,7 +1601,7 @@ mod tests {
         let reopened = edited(
             "- [-] Pay rent ❌ 2026-12-01\n",
             &cancelled,
-            Mark::Status(' '),
+            Mark::Status(Status::Todo),
         );
         assert_eq!(reopened.unwrap(), "- [ ] Pay rent\n");
     }
@@ -1669,7 +1609,7 @@ mod tests {
     #[test]
     fn the_block_id_the_line_endings_and_the_other_lines_are_kept() {
         let lines = "> - [ ] Pay rent ^rent  \r\n>   by card\r\n";
-        let ticked = edited(lines, &task(' ', &[]), Mark::Status('x'));
+        let ticked = edited(lines, &task(' ', &[]), Mark::Status(Status::Done));
         assert_eq!(
             ticked.unwrap(),
             "> - [x] Pay rent ✅ 2026-12-09 ^rent  \r\n>   by card\r\n"
@@ -1733,7 +1673,7 @@ mod tests {
         let water = edited(
             "- [ ] Water 🔁 every 6 hours\n",
             &recurring,
-            Mark::Status('x'),
+            Mark::Status(Status::Done),
         );
         assert!(matches!(water, Err(EditError::Refused { .. })), "{water:?}");
         let at = edited("- [ ] a\n", &task(' ', &[]), set("time", Some("9am")));
@@ -1741,11 +1681,6 @@ mod tests {
         let till = set("recurrence", Some("every day until 2027-01-01"));
         let till = edited("- [ ] a\n", &task(' ', &[]), till);
         assert!(matches!(till, Err(EditError::Refused { .. })), "{till:?}");
-        let unknown = edited("- [ ] Odd\n", &task(' ', &[]), Mark::Status('?'));
-        assert!(
-            matches!(unknown, Err(EditError::Refused { .. })),
-            "{unknown:?}"
-        );
         for (field, day) in [
             ("due", "soon"),
             ("due", "2026-02-30"),
@@ -1912,6 +1847,35 @@ mod tests {
             "{undone:?}"
         );
         assert_eq!(text(&ws, "n.md"), theirs, "another program's text stays");
+    }
+
+    #[test]
+    fn a_tick_follows_the_four_statuses_and_refuses_a_box_with_another_symbol() {
+        let before = "- [ ] a\n- [/] b\n- [x] c ✅ 2026-12-01\n- [X] d ✅ 2026-12-01\n- [-] e ❌ 2026-12-01\n- [?] f\n";
+        let mut ws = workspace("edit-statuses", &[("n.md", before)]);
+        for task in ["a", "b", "c", "d", "e"] {
+            let it = item(&ws, "n.md", task);
+            apply(&mut ws, &change(&it, Change::Toggle), today()).unwrap();
+        }
+        let ticked =
+            "- [x] a ✅ 2026-12-10\n- [x] b ✅ 2026-12-10\n- [ ] c\n- [ ] d\n- [ ] e\n- [?] f\n";
+        assert_eq!(text(&ws, "n.md"), ticked);
+
+        let odd = item(&ws, "n.md", "f");
+        let refused = apply(&mut ws, &change(&odd, Change::Toggle), today());
+        assert!(
+            matches!(&refused, Err(EditError::Refused { why }) if why.contains("[?]")),
+            "{refused:?}"
+        );
+        assert_eq!(text(&ws, "n.md"), ticked, "nothing written");
+        let retext = Change::SetText {
+            text: "f again".into(),
+        };
+        apply(&mut ws, &change(&odd, retext), today()).unwrap();
+        assert!(
+            text(&ws, "n.md").ends_with("- [?] f again\n"),
+            "other edits work"
+        );
     }
 
     #[test]

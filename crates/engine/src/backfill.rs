@@ -4,7 +4,7 @@
 
 use crate::model::{Happened, Moment, NoteKey, RelPath, Source, fnv};
 use crate::workspace::skipped;
-use crate::{history, parse, settings, write};
+use crate::{history, parse, write};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
@@ -30,7 +30,6 @@ pub fn run(root: &Path) -> io::Result<Backfilled> {
     let root = root.canonicalize()?;
     let prefix = prefix(&root)?;
     let commits = log(&root)?;
-    let settings = settings::load(&root);
     let mut blobs = Blobs::open(&root)?;
     let mut keys: HashMap<RelPath, NoteKey> = HashMap::new();
     let mut moments = Vec::new();
@@ -83,7 +82,7 @@ pub fn run(root: &Path) -> io::Result<Backfilled> {
                         ),
                     };
                     if edited || old.is_none() {
-                        let note = |text: String| parse::note(&to, &text, &settings);
+                        let note = |text: String| parse::note(&to, &text);
                         let new = note(blobs.text(&change.new)?);
                         let old = old.map(note);
                         happened.extend(history::tasks(&to, old.as_ref(), &new));

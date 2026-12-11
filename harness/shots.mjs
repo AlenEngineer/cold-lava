@@ -889,7 +889,7 @@ const SCENARIOS = {
     assert.equal(await page.textContent('[data-count="agenda"]'), "17");
   },
 
-  async undoInProgress(theme) {
+  async undoDoing(theme) {
     fixtures();
     const before = file("Inbox/Field Season.md");
     const page = await open(theme);
