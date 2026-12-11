@@ -684,14 +684,14 @@ fn untrusted(item: &Item, setting: Option<&str>) -> Option<EditError> {
     let whys: Vec<&str> = problems.iter().map(|p| p.why.as_str()).collect();
     Some(refused(format!(
         "fix {} first, by setting or removing {}: {}",
-        listed(&words),
-        listed(&names),
+        joined(&words),
+        joined(&names),
         whys.join("; ")
     )))
 }
 
 /// `a`, `a and b`, `a, b and c`.
-fn listed(words: &[&str]) -> String {
+fn joined(words: &[&str]) -> String {
     match words {
         [] => String::new(),
         [one] => one.to_string(),
