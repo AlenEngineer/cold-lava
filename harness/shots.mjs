@@ -1088,17 +1088,18 @@ const SCENARIOS = {
       await page.waitForSelector(".agenda .row");
       await keys(page, "g", "n");
       await page.waitForSelector("#nrows .nrow");
-      const toFix = await page.evaluate(() => {
-        const rows = [];
-        let under = false;
-        for (const li of document.querySelectorAll("#nrows > li")) {
-          if (li.classList.contains("folder-label")) under = li.textContent === "Links to fix";
-          else if (under) rows.push(`${li.querySelector(".title").textContent}: ${li.querySelector(".where").textContent}`);
-        }
-        return rows;
-      });
+      const toFix = () =>
+        page.evaluate(() => {
+          const rows = [];
+          let under = false;
+          for (const li of document.querySelectorAll("#nrows > li")) {
+            if (li.classList.contains("folder-label")) under = li.textContent === "Links to fix";
+            else if (under) rows.push(`${li.querySelector(".title").textContent}: ${li.querySelector(".where").textContent}`);
+          }
+          return rows;
+        });
       const notes = ["Hydrothermal Vent", "Porphyry Copper", "Lode links", "Comstock Lode", "Kalgoorlie", "Potosí", "Prospecting Trip"];
-      assert.deepEqual(toFix, notes.map((note) => `${note}: ${could}`));
+      assert.deepEqual(await toFix(), notes.map((note) => `${note}: ${could}`));
 
       await page.locator("#nrows .nrow", { hasText: "Lode links" }).first().click();
       await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Lode links");
@@ -1136,6 +1137,17 @@ const SCENARIOS = {
         page.evaluate((name) => [...document.querySelectorAll("#note .props tr")].find((tr) => tr.querySelector("th").textContent === name)?.querySelector("td").textContent, name);
       assert.equal(await property("aliases"), "VeinMother Lode", "aliases are a property like any other");
       await shot(page, "links-by-path", theme);
+
+      const VENT = "Concepts/Hydrothermal Vent.md";
+      const ventToFix = page.locator("#nrows .nrow", { hasText: could }).filter({ hasText: "Hydrothermal Vent" });
+      await ventToFix.click();
+      await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Hydrothermal Vent");
+      writeFileSync(`${EX}/${VENT}`, file(VENT).replace("[[Lode]]", "[[Concepts/Lode]]"));
+      await page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), VENT);
+      await ventToFix.waitFor({ state: "detached" });
+      assert.deepEqual(await toFix(), notes.filter((note) => note !== "Hydrothermal Vent").map((note) => `${note}: ${could}`));
+      assert.equal(await page.textContent("#note h1"), "Hydrothermal Vent", "the page stays on the note whose link was fixed");
+      await shot(page, "links-fixed", theme);
 
       await keys(page, "g", "q");
       await page.waitForSelector(".results tbody tr");
