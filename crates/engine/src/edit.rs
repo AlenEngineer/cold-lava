@@ -135,6 +135,7 @@ impl Changed {
         };
         Planned {
             item: note.after.items[at].clone(),
+            in_note: true,
             note_rev: note.after.rev.clone(),
             created: created.map(|c| note.after.items[c].clone()),
             notes: vec![note],
@@ -194,6 +195,7 @@ pub fn create(
             note_rev: note.after.rev.clone(),
             created: Some(item.clone()),
             item,
+            in_note: true,
             notes: vec![note],
         }
     } else {
@@ -242,6 +244,8 @@ struct Planned {
     /// In the order to write them: a move's destination before its source.
     notes: Vec<Rewrite>,
     item: Item,
+    /// Whether `item` is in the note it wrote: a deleted one is not.
+    in_note: bool,
     note_rev: Rev,
     created: Option<Item>,
 }
@@ -272,10 +276,22 @@ impl Planned {
             });
         }
         files.reverse();
+        // The workspace's copy has what only the whole workspace decides, like `blocked`. It is
+        // read only from the note lode wrote, while that note still holds what lode wrote: a
+        // deleted item's id can pass to a twin, and another program can change the note between
+        // the write and the reload.
+        let note = ws
+            .note(&self.item.path)
+            .filter(|n| self.in_note && n.rev == self.note_rev);
+        let read = |item: Item| {
+            note.and_then(|n| n.items.iter().find(|i| i.id == item.id))
+                .cloned()
+                .unwrap_or(item)
+        };
         Ok(EditResult {
-            item: self.item,
+            item: read(self.item),
             note_rev: self.note_rev,
-            created: self.created,
+            created: self.created.map(read),
             undo: Undo { files },
         })
     }
@@ -480,6 +496,102 @@ impl Seen {
             block_id: item.block_id.clone(),
         }
     }
+
+    /// `the task "Pay rent"`, for a person.
+    fn named(&self) -> String {
+        format!("the {} {:?}", kind_word(self.kind), self.text)
+    }
+
+    /// How this reads unlike `want`, each difference as words for a person.
+    fn unlike(&self, want: &Seen) -> Vec<String> {
+        let Seen {
+            depth,
+            kind,
+            text,
+            level,
+            status,
+            done,
+            fields,
+            tags,
+            block_id,
+        } = self;
+        let Seen {
+            depth: want_depth,
+            kind: want_kind,
+            text: want_text,
+            level: want_level,
+            status: want_status,
+            done: want_done,
+            fields: want_fields,
+            tags: want_tags,
+            block_id: want_block_id,
+        } = want;
+        let mut said = Vec::new();
+        if kind != want_kind {
+            said.push(format!("it would be a {}", kind_word(*kind)));
+        }
+        if depth != want_depth {
+            said.push(format!("it would be nested {depth} deep, not {want_depth}"));
+        }
+        if text != want_text {
+            said.push(format!("its words would be {text:?}"));
+        }
+        if level != want_level {
+            said.push("its heading level would change".into());
+        }
+        if (status, done) != (want_status, want_done) {
+            let marked = |s: Option<char>| s.map_or("none".into(), |c| format!("[{c}]"));
+            said.push(format!(
+                "its status would be {}, not {}",
+                marked(*status),
+                marked(*want_status)
+            ));
+        }
+        let names = fields.keys().chain(want_fields.keys());
+        let names: std::collections::BTreeSet<&String> = names.collect();
+        for name in names {
+            match (fields.get(name), want_fields.get(name)) {
+                (Some(got), None) => said.push(format!("it would gain the field {name} {got}")),
+                (None, Some(_)) => said.push(format!("it would lose the field {name}")),
+                (Some(got), Some(meant)) if got != meant => {
+                    said.push(format!("its {name} would be {got}, not {meant}"))
+                }
+                _ => {}
+            }
+        }
+        if tags != want_tags {
+            let listed = |t: &[String]| match t {
+                [] => "none".to_string(),
+                t => t
+                    .iter()
+                    .map(|t| format!("#{t}"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            };
+            said.push(format!(
+                "its tags would be {}, not {}",
+                listed(tags),
+                listed(want_tags)
+            ));
+        }
+        if block_id != want_block_id {
+            let id = |b: &Option<String>| b.as_ref().map_or("none".into(), |b| format!("^{b}"));
+            said.push(format!(
+                "its block id would be {}, not {}",
+                id(block_id),
+                id(want_block_id)
+            ));
+        }
+        said
+    }
+}
+
+fn kind_word(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Task => "task",
+        ItemKind::Heading => "heading",
+        ItemKind::ListItem => "list item",
+    }
 }
 
 fn outline(note: &Note) -> Vec<Seen> {
@@ -519,15 +631,33 @@ impl Rewrite {
         let wrong = (0..got.len().max(want.len())).find(|&n| got.get(n) != want.get(n));
         if let Some(n) = wrong {
             let why = match (got.get(n), want.get(n)) {
-                (Some(got), Some(want)) => {
-                    format!("item {} would read {got:?}, not {want:?}", n + 1)
-                }
-                (Some(got), None) => format!("{:?} would be an item too", got.text),
-                (None, _) => format!("item {} would be lost", n + 1),
+                (Some(got), Some(want)) => format!(
+                    "{} would read differently: {}",
+                    want.named(),
+                    got.unlike(want).join("; ")
+                ),
+                (Some(got), None) => format!("{} would be read as an item too", got.named()),
+                (None, Some(want)) => format!("{} would be lost", want.named()),
+                (None, None) => unreachable!("`wrong` is a place where the two differ"),
             };
             return Err(EditError::ReadBack {
                 why: format!("{}: {why}", src.path),
             });
+        }
+        let held = |seen: &[Seen], id: &str| {
+            let ids = seen.iter().filter_map(|s| s.block_id.as_deref());
+            ids.filter(|b| *b == id).count()
+        };
+        let ids = got.iter().filter_map(|s| s.block_id.as_deref());
+        if let Some(twice) = ids
+            .clone()
+            .find(|id| held(&got, id) > held(&src.seen, id).max(1))
+        {
+            return Err(refused(format!(
+                "{} already has a block with the id ^{twice}, and a block id names one block in \
+                 a note",
+                src.path
+            )));
         }
         Ok(Rewrite {
             path: src.path.clone(),
@@ -856,6 +986,7 @@ fn delete(src: &Source, i: usize, settings: &Settings) -> Result<Planned, EditEr
     let note = Rewrite::new(src, vec![out], &want, settings)?;
     Ok(Planned {
         item: item.clone(),
+        in_note: false,
         note_rev: note.after.rev.clone(),
         created: None,
         notes: vec![note],
@@ -885,6 +1016,7 @@ fn moved(
     if same && src.holds(i, &slot) {
         return Ok(Planned {
             item: src.note.items[i].clone(),
+            in_note: true,
             note_rev: src.note.rev.clone(),
             created: None,
             notes: Vec::new(),
@@ -913,6 +1045,7 @@ fn moved(
         let note = Rewrite::new(src, vec![(taken, String::new()), put], &want, settings)?;
         return Ok(Planned {
             item: note.after.items[at].clone(),
+            in_note: true,
             note_rev: note.after.rev.clone(),
             created: None,
             notes: vec![note],
@@ -926,6 +1059,7 @@ fn moved(
     let here = Rewrite::new(src, vec![(taken, String::new())], &here, settings)?;
     Ok(Planned {
         item: there.after.items[slot.index].clone(),
+        in_note: true,
         note_rev: there.after.rev.clone(),
         created: None,
         notes: vec![there, here],
@@ -1711,6 +1845,22 @@ mod tests {
         );
         assert_eq!(text(&ws, "n.md"), before, "nothing written");
 
+        let late = "- [ ] alpha 📅 2026-12-12 [p:: 1]  ^blk\n";
+        fs::write(ws.root().join("k.md"), late).unwrap();
+        ws.reload(&rel("k.md"));
+        let alpha = item(&ws, "k.md", "alpha 📅 2026-12-12");
+        let unread = apply(&mut ws, &change(&alpha, field("p", None)), today());
+        let Err(EditError::ReadBack { why }) = unread else {
+            panic!("{unread:?}")
+        };
+        assert_eq!(
+            why,
+            "k.md: the task \"alpha 📅 2026-12-12\" would read differently: its words would \
+             be \"alpha\"; it would gain the field due 2026-12-12",
+            "a read-back refusal says in words what would go wrong"
+        );
+        assert_eq!(text(&ws, "k.md"), late, "nothing written");
+
         let req = CreateRequest {
             place: Some(Place {
                 path: rel("n.md"),
@@ -1837,6 +1987,16 @@ mod tests {
 
         undo(&mut ws, &gone.undo).unwrap();
         assert_eq!(text(&ws, "n.md"), before);
+
+        let twins = "- [ ] a 📅 2026-12-01\n- [ ] a 📅 2026-12-02\n";
+        let mut ws = workspace("edit-delete-twin", &[("n.md", twins)]);
+        let first = ws.note(&rel("n.md")).unwrap().items[0].clone();
+        let gone = apply(&mut ws, &change(&first, Change::Delete), today()).unwrap();
+        assert_eq!(text(&ws, "n.md"), "- [ ] a 📅 2026-12-02\n");
+        assert_eq!(
+            gone.item, first,
+            "the deleted twin, not the one now at its id"
+        );
     }
 
     #[test]
@@ -1903,6 +2063,16 @@ mod tests {
                 today()
             ),
             "dated the day it was made, as the Tasks plugin is set to, unless its words date it"
+        );
+        let req = CreateRequest {
+            place: None,
+            text: "Call Bo again ^bo".into(),
+            changes: Vec::new(),
+        };
+        let twice = create(&mut ws, &req, today());
+        assert!(
+            matches!(&twice, Err(EditError::Refused { why }) if why.contains("^bo")),
+            "a block id the note has is refused: {twice:?}"
         );
     }
 
