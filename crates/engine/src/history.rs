@@ -402,9 +402,11 @@ impl Log {
     }
 }
 
-/// The tasks a change to a note finished or wrote, by id. A task whose words changed reads as
-/// a new id, so only as many tasks count as added as the note gained.
-fn tasks(path: &RelPath, old: Option<&Note>, new: &Note) -> Vec<Happened> {
+/// The tasks a change to a note finished or wrote, by id: the one rule for the live log and
+/// the git history, so `activity` counts a task the same whichever source saw it. A task whose
+/// words changed reads as a new id, so only as many tasks count as added as the note gained,
+/// and a task new to the note isn't counted done.
+pub(crate) fn tasks(path: &RelPath, old: Option<&Note>, new: &Note) -> Vec<Happened> {
     let was: HashMap<_, _> = old
         .iter()
         .flat_map(|note| &note.items)
