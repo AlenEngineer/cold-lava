@@ -4,8 +4,8 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note,
-    Place, Query, RelPath, Slot, Undo, Workspace, agenda, backfill, edit, history, query, recur,
-    render, when,
+    Place, Query, RelPath, SettingsPart, Slot, Undo, Workspace, agenda, backfill, edit, history,
+    query, recur, render, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -212,9 +212,14 @@ fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
 fn open(root: &Path) -> Result<Workspace> {
     let ws = Workspace::open(root)
         .with_context(|| format!("can't read the workspace {}", root.display()))?;
-    for why in &ws.settings().unread {
+    for unread in &ws.settings().unread {
+        let refused = match unread.part {
+            SettingsPart::Tasks => "task edits are refused",
+            SettingsPart::Inbox => "adds to the inbox are refused",
+        };
         eprintln!(
-            "lode: reads go by the defaults, and edits are refused, until lode can read {why}"
+            "lode: reads go by the defaults, and {refused}, until lode can read {}",
+            unread.why
         );
     }
     Ok(ws)

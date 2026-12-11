@@ -421,8 +421,8 @@ async function openFolder(path) {
     closeFirstRun();
     dismissWarnings();
     $("app").hidden = false;
-    for (const why of ws.settings.unread ?? [])
-      toast({ kind: "warn", glyph: "alert", title: "Can't read a settings file: changes are refused until it can", detail: why });
+    for (const { part, why } of ws.settings.unread ?? [])
+      toast({ kind: "warn", glyph: "alert", title: part === "inbox" ? "Can't read a settings file: adding to the inbox is refused until it can" : "Can't read a settings file: task changes are refused until it can", detail: why });
     if (ws.unremembered) toast({ kind: "warn", glyph: "alert", title: "Won't reopen this folder next time", detail: ws.unremembered });
     await refresh();
   } catch (error) {

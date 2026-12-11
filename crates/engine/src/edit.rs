@@ -4,7 +4,7 @@
 use crate::fields;
 use crate::model::{
     self, At, Change, CreateRequest, EditError, EditRequest, EditResult, FileBefore, Item, ItemId,
-    ItemKind, Note, Place, RelPath, Rev, Settings, Status, StatusKind, Undo,
+    ItemKind, Note, Place, RelPath, Rev, Settings, SettingsPart, Status, StatusKind, Undo,
 };
 use crate::parse::{self, Layout};
 use crate::recur::{Occurrence, Recurrence};
@@ -19,7 +19,7 @@ use std::sync::LazyLock;
 use std::{fs, io};
 
 pub fn apply(ws: &mut Workspace, req: &EditRequest) -> Result<EditResult, EditError> {
-    let settings = settled(ws)?;
+    let settings = settled(ws, &[SettingsPart::Tasks])?;
     let src = Source::read(ws.root(), &req.path, &settings)?;
     if src.file.is_none() {
         return Err(EditError::NotFound {
@@ -134,7 +134,11 @@ impl Changed {
 /// which is made when missing. With `Settings::created_date` it is dated `➕` today, unless its
 /// text says when it was made.
 pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, EditError> {
-    let settings = settled(ws)?;
+    let parts: &[SettingsPart] = match req.place {
+        Some(_) => &[SettingsPart::Tasks],
+        None => &[SettingsPart::Tasks, SettingsPart::Inbox],
+    };
+    let settings = settled(ws, parts)?;
     let today = today();
     let place = req.place.clone().unwrap_or_else(|| Place {
         path: settings.inbox.path_on(&today),
@@ -1396,15 +1400,17 @@ fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
     }
 }
 
-/// The workspace's settings, when lode could read every settings file. One it couldn't decides
-/// what an edit writes (a done date, which lines are tasks, the inbox), so writing by the
-/// defaults instead would go against what the person set: the edit is refused until it reads.
-fn settled(ws: &Workspace) -> Result<Settings, EditError> {
+/// The workspace's settings, when lode could read every settings file this edit goes by: the
+/// Tasks plugin's always (a done date, which lines are tasks), the inbox's when the edit adds to
+/// it. Writing by the defaults instead would go against what the person set, so the edit is
+/// refused until lode can read them.
+fn settled(ws: &Workspace, parts: &[SettingsPart]) -> Result<Settings, EditError> {
     let settings = ws.settings();
-    match settings.unread.first() {
+    match settings.unread.iter().find(|u| parts.contains(&u.part)) {
         None => Ok(settings.clone()),
-        Some(why) => Err(refused(format!(
-            "lode couldn't read a settings file, and won't write by the defaults in its place: {why}"
+        Some(unread) => Err(refused(format!(
+            "lode couldn't read a settings file, and won't write by the defaults in its place: {}",
+            unread.why
         ))),
     }
 }

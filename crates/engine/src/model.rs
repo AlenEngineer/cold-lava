@@ -361,9 +361,25 @@ pub struct Settings {
     /// else Obsidian's daily notes when they're set up, else `Inbox.md`.
     pub inbox: Inbox,
     /// The settings files lode couldn't read or follow, each with why: their part of the
-    /// settings is the default.
+    /// settings is the default, and edits that go by that part are refused.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
-    pub unread: Vec<String>,
+    pub unread: Vec<Unread>,
+}
+
+/// A settings file lode couldn't read or follow.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unread {
+    pub part: SettingsPart,
+    pub why: String,
+}
+
+/// What a settings file decides: which lines are tasks and what a change writes into them, or
+/// where a new task goes when no place is given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingsPart {
+    Tasks,
+    Inbox,
 }
 
 impl Default for Settings {

@@ -1,7 +1,7 @@
 //! The workspace's settings, read from Obsidian's files under `.obsidian/` when present, and
 //! from lode's own `.lode.toml`.
 
-use crate::model::{Inbox, RelPath, Settings, Status, StatusKind};
+use crate::model::{Inbox, RelPath, Settings, SettingsPart, Status, StatusKind, Unread};
 use serde::Deserialize;
 use serde_json::Value;
 use std::fs;
@@ -12,11 +12,17 @@ use std::path::Path;
 pub fn load(root: &Path) -> Settings {
     let mut unread = Vec::new();
     let file = ".obsidian/plugins/obsidian-tasks-plugin/data.json";
-    let tasks: Option<Tasks> = read(root, file, &mut unread).and_then(|bytes| {
-        serde_json::from_slice(&bytes)
-            .map_err(|e| unread.push(format!("{file}: {e}")))
-            .ok()
-    });
+    let tasks: Option<Tasks> =
+        read(root, file, SettingsPart::Tasks, &mut unread).and_then(|bytes| {
+            serde_json::from_slice(&bytes)
+                .map_err(|e| {
+                    unread.push(Unread {
+                        part: SettingsPart::Tasks,
+                        why: format!("{file}: {e}"),
+                    })
+                })
+                .ok()
+        });
     let inbox = inbox(root, &mut unread);
     Settings {
         inbox,
@@ -27,12 +33,15 @@ pub fn load(root: &Path) -> Settings {
 
 /// The bytes of the settings file at `path`, `None` when there is none. One lode can't read is
 /// `None` too, and why goes in `unread`.
-fn read(root: &Path, path: &str, unread: &mut Vec<String>) -> Option<Vec<u8>> {
+fn read(root: &Path, path: &str, part: SettingsPart, unread: &mut Vec<Unread>) -> Option<Vec<u8>> {
     match fs::read(root.join(path)) {
         Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
-            unread.push(format!("{path}: {e}"));
+            unread.push(Unread {
+                part,
+                why: format!("{path}: {e}"),
+            });
             None
         }
     }
@@ -40,7 +49,7 @@ fn read(root: &Path, path: &str, unread: &mut Vec<String>) -> Option<Vec<u8>> {
 
 /// `.lode.toml`'s `inbox`, else Obsidian's daily notes when they're set up and on, else
 /// `Inbox.md`.
-fn inbox(root: &Path, unread: &mut Vec<String>) -> Inbox {
+fn inbox(root: &Path, unread: &mut Vec<Unread>) -> Inbox {
     lodes(root, unread)
         .or_else(|| daily_notes(root, unread))
         .unwrap_or_default()
@@ -54,15 +63,18 @@ struct Lode {
 
 /// `inbox = "Inbox.md"` is one note, `inbox = "Journal/{date}.md"` one a day. `.md` is added to
 /// a path without it.
-fn lodes(root: &Path, unread: &mut Vec<String>) -> Option<Inbox> {
-    let bytes = read(root, ".lode.toml", unread)?;
+fn lodes(root: &Path, unread: &mut Vec<Unread>) -> Option<Inbox> {
+    let bytes = read(root, ".lode.toml", SettingsPart::Inbox, unread)?;
     let lode = std::str::from_utf8(&bytes)
         .map_err(|e| e.to_string())
         .and_then(|text| toml::from_str::<Lode>(text).map_err(|e| e.to_string()));
     let path = match lode {
         Ok(lode) => lode.inbox?,
         Err(e) => {
-            unread.push(format!(".lode.toml: {e}"));
+            unread.push(Unread {
+                part: SettingsPart::Inbox,
+                why: format!(".lode.toml: {e}"),
+            });
             return None;
         }
     };
@@ -80,7 +92,10 @@ fn lodes(root: &Path, unread: &mut Vec<String>) -> Option<Inbox> {
     match RelPath::new(&path) {
         Ok(path) => Some(Inbox::Note { path }),
         Err(e) => {
-            unread.push(format!(".lode.toml: inbox {path:?}: {e}"));
+            unread.push(Unread {
+                part: SettingsPart::Inbox,
+                why: format!(".lode.toml: inbox {path:?}: {e}"),
+            });
             None
         }
     }
@@ -97,16 +112,19 @@ struct DailyNotes {
 
 /// A note a day in the folder Obsidian's settings name, called by the date in their format.
 /// `None` when the daily notes plugin is off, or its format has a token strftime can't write.
-fn daily_notes(root: &Path, unread: &mut Vec<String>) -> Option<Inbox> {
+fn daily_notes(root: &Path, unread: &mut Vec<Unread>) -> Option<Inbox> {
     let file = ".obsidian/daily-notes.json";
-    let bytes = read(root, file, unread)?;
+    let bytes = read(root, file, SettingsPart::Inbox, unread)?;
     if core_plugin_off(&root.join(".obsidian"), "daily-notes") {
         return None;
     }
     let daily: DailyNotes = match serde_json::from_slice(&bytes) {
         Ok(daily) => daily,
         Err(e) => {
-            unread.push(format!("{file}: {e}"));
+            unread.push(Unread {
+                part: SettingsPart::Inbox,
+                why: format!("{file}: {e}"),
+            });
             return None;
         }
     };
@@ -115,9 +133,10 @@ fn daily_notes(root: &Path, unread: &mut Vec<String>) -> Option<Inbox> {
         format => format,
     };
     let Some(format) = strftime(format) else {
-        unread.push(format!(
-            "{file}: lode can't name daily notes by the format {format:?}, so the inbox is Inbox.md"
-        ));
+        unread.push(Unread {
+            part: SettingsPart::Inbox,
+            why: format!("{file}: lode can't name daily notes by the format {format:?}"),
+        });
         return None;
     };
     let pattern = match daily.folder.trim().trim_matches('/') {
@@ -364,7 +383,8 @@ mod tests {
             Some("{ \"globalFilter\": "),
         ));
         assert!(
-            matches!(&broken.unread[..], [why] if why.contains("obsidian-tasks-plugin/data.json")),
+            matches!(&broken.unread[..], [u] if u.part == SettingsPart::Tasks
+                && u.why.contains("obsidian-tasks-plugin/data.json")),
             "{:?}",
             broken.unread
         );
@@ -395,6 +415,34 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("n.md")).unwrap(),
             "- [ ] Pack\n"
+        );
+
+        std::fs::remove_file(root.join(".obsidian/plugins/obsidian-tasks-plugin/data.json"))
+            .unwrap();
+        std::fs::write(
+            root.join(".obsidian/daily-notes.json"),
+            r#"{ "format": "Do MMMM YYYY" }"#,
+        )
+        .unwrap();
+        let mut ws = crate::workspace::Workspace::open(&root).unwrap();
+        assert!(
+            matches!(
+                crate::edit::create(
+                    &mut ws,
+                    &crate::model::CreateRequest {
+                        place: None,
+                        text: "Call".into(),
+                        changes: Vec::new(),
+                    }
+                ),
+                Err(crate::model::EditError::Refused { .. })
+            ),
+            "a daily note lode can't name isn't added to as Inbox.md"
+        );
+        assert!(!root.join("Inbox.md").exists());
+        assert!(
+            crate::edit::apply(&mut ws, &tick).is_ok(),
+            "an inbox lode can't read doesn't stop a tick"
         );
         let empty_filter = load(&workspace_with(
             "settings-empty",
