@@ -105,7 +105,7 @@ function nothingOpen(now) {
     : emptyState(
         "check",
         "No tasks yet",
-        `A task is a checkbox line in a note, like ${line}. Write one in Obsidian or any editor and it shows up here.`,
+        `A task is a checkbox line in a note, like ${line}. Write one in your editor and it shows up here.`,
       );
 }
 

@@ -278,9 +278,9 @@ impl Workspace {
 
     /// Applies what the watcher heard, a batch at a time, so a rename's two paths are read
     /// together. A path is read again with everything under it, since a folder moves in or out
-    /// whole, and a note whose links lead elsewhere afterwards is `NoteChanged`. A rescan that fails (the root is gone, or the folder no longer
-    /// opens, as after `.lode.toml` loses `format = 1` beside `.obsidian/`) changes nothing and
-    /// says nothing. A history stopped on a log lode couldn't read starts again first, if it can.
+    /// whole, and a note whose links lead elsewhere afterwards is `NoteChanged`. A rescan that
+    /// fails (the root is gone, or the folder no longer opens, as after `.lode.toml` loses
+    /// `format = 1` beside `.obsidian/`) changes nothing and says nothing. A history stopped on a log lode couldn't read starts again first, if it can.
     pub fn heard(&mut self, news: impl IntoIterator<Item = News>) -> Vec<Event> {
         if let Some(History::Stopped { .. }) = self.history {
             crate::history::start(self);

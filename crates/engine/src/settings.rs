@@ -5,11 +5,12 @@ use serde::Deserialize;
 use std::fs;
 use std::path::Path;
 
-/// `.lode.toml` as written.
+/// `.lode.toml` as written. Only `format` decides whether the folder opens, so it alone is typed
+/// here; every setting is held as any TOML value and checked where it's read, so a wrong one
+/// refuses what it sets and nothing else (docs/mine.md).
 #[derive(Deserialize)]
 pub(crate) struct Lode {
     format: Option<i64>,
-    /// Read as text in `inbox`, so a wrong type refuses adds and nothing else.
     inbox: Option<toml::Value>,
 }
 
