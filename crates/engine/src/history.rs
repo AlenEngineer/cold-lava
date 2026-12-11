@@ -303,16 +303,6 @@ impl History {
         came: &[(RelPath, Meta, Option<FileSeen>)],
     ) -> Vec<(usize, usize)> {
         let mut pairs: Vec<(usize, usize)> = Vec::new();
-        for (c, (_, meta, _)) in came.iter().enumerate() {
-            let key = meta.id.as_ref().and_then(|id| self.state.files.get(id));
-            let Some(key) = key.map(|key| self.state.find(key)) else {
-                continue;
-            };
-            let g = gone.iter().position(|(_, gone)| *gone == key);
-            if let Some(g) = g.filter(|g| !pairs.iter().any(|(paired, _)| paired == g)) {
-                pairs.push((g, c));
-            }
-        }
         let shape = |g: usize| {
             let chain = self.state.chains.get(&gone[g].1);
             chain.and_then(|chain| chain.shape.as_deref())
@@ -321,6 +311,19 @@ impl History {
             let seen = came[c].2.as_ref().and_then(|seen| seen.shape.as_deref());
             matches!((shape(g), seen), (Some(a), Some(b)) if alike(a, b))
         };
+        for (c, (_, meta, _)) in came.iter().enumerate() {
+            let key = meta.id.as_ref().and_then(|id| self.state.files.get(id));
+            let Some(key) = key.map(|key| self.state.find(key)) else {
+                continue;
+            };
+            let g = gone.iter().position(|(_, gone)| *gone == key);
+            // Without a birth time the id is the inode alone, which a new file can take over
+            // once the note's file is deleted: then only text alike says it is the same note.
+            let g = g.filter(|&g| meta.born.is_some() || near(g, c));
+            if let Some(g) = g.filter(|g| !pairs.iter().any(|(paired, _)| paired == g)) {
+                pairs.push((g, c));
+            }
+        }
         let open_g: Vec<usize> = (0..gone.len())
             .filter(|g| !pairs.iter().any(|(paired, _)| paired == g))
             .collect();
