@@ -506,7 +506,7 @@ pub struct DateRange {
 pub struct Summary {
     pub notes: usize,
     pub tasks: usize,
-    /// Tasks whose status the workspace doesn't count as done: what `done: false` finds.
+    /// Tasks that are todo or doing: what `done: false` finds.
     pub open_tasks: usize,
     /// Every tag with the number of notes that have it, most first, then by name.
     pub tags: Vec<TagCount>,

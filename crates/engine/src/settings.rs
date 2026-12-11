@@ -208,6 +208,7 @@ fn strftime(moment: &str) -> Option<String> {
     Some(out)
 }
 
+/// The Tasks plugin's `data.json`, as far as lode reads it.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Tasks {

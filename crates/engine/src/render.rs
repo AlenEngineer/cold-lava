@@ -367,6 +367,7 @@ impl<'t> Page<'t> {
     }
 }
 
+/// A task's checkbox, or a disabled one where a checkbox isn't a task's: it is in a comment.
 fn checkbox(task: Option<&Item>, checked: bool) -> String {
     let whose = match task {
         Some(task) => format!("data-item=\"{}\"", task.id.0),

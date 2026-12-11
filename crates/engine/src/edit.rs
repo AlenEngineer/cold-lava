@@ -73,7 +73,6 @@ fn in_place(
         let step = match change {
             Change::Toggle => restatus(&src, at, &Mark::Status(ticked(item)?), settings, today)?,
             Change::SetStatus { state } => {
-                status_of(item)?;
                 restatus(&src, at, &Mark::Status(*state), settings, today)?
             }
             Change::SetField { name, value } => {
@@ -450,7 +449,6 @@ struct Seen {
     text: String,
     level: Option<u8>,
     status: Option<char>,
-    done: Option<bool>,
     fields: BTreeMap<String, String>,
     tags: Vec<String>,
     block_id: Option<String>,
@@ -464,7 +462,6 @@ impl Seen {
             text: item.text.clone(),
             level: item.level,
             status: item.status,
-            done: item.done,
             fields: item.fields.clone(),
             tags: item.tags.clone(),
             block_id: item.block_id.clone(),
@@ -484,7 +481,6 @@ impl Seen {
             text,
             level,
             status,
-            done,
             fields,
             tags,
             block_id,
@@ -495,7 +491,6 @@ impl Seen {
             text: want_text,
             level: want_level,
             status: want_status,
-            done: want_done,
             fields: want_fields,
             tags: want_tags,
             block_id: want_block_id,
@@ -513,7 +508,7 @@ impl Seen {
         if level != want_level {
             said.push("its heading level would change".into());
         }
-        if (status, done) != (want_status, want_done) {
+        if status != want_status {
             let marked = |s: Option<char>| s.map_or("none".into(), |c| format!("[{c}]"));
             said.push(format!(
                 "its status would be {}, not {}",
@@ -720,19 +715,19 @@ fn plan(item: &Item, mark: &Mark, settings: &Settings, today: Day) -> Result<Pla
         }
         Mark::Status(to) => *to,
     };
-    let from = item.state;
+    let from = item.state.ok_or_else(|| refused("not a task"))?;
     // As the Tasks plugin dates a task: the day it became done, or cancelled, written as it
     // becomes so, kept while it stays so, and taken out when it is anything else.
     let mut fields = Vec::new();
     for (status, field) in [(Status::Done, "done"), (Status::Cancelled, "cancelled")] {
         if to != status {
             fields.push((field.to_string(), None));
-        } else if from != Some(status) && settings.done_date {
+        } else if from != status && settings.done_date {
             fields.push((field.to_string(), Some(today.to_string())));
         }
     }
     // Only becoming done writes the next occurrence, as in the Tasks plugin: not a cancel.
-    let completes = to == Status::Done && from != Some(Status::Done);
+    let completes = to == Status::Done && from != Status::Done;
     let mut next = None;
     if completes && let Some(rule) = RECURRING.iter().find_map(|k| item.fields.get(*k)) {
         let (done, upcoming) = recurs(item, rule, settings, today)?;
@@ -833,7 +828,6 @@ fn marked(seen: &Seen, status: Option<Status>, fields: &[(String, Option<String>
     let mut seen = seen.clone();
     if let Some(to) = status {
         seen.status = Some(to.symbol());
-        seen.done = Some(to.done());
     }
     for (name, value) in fields {
         match value {
@@ -844,6 +838,8 @@ fn marked(seen: &Seen, status: Option<Status>, fields: &[(String, Option<String>
     seen
 }
 
+/// Item `i`'s next occurrence as a line: its words on one line, todo, with the occurrence's
+/// fields, and without the block id, which only one line may have.
 fn occurrence(src: &Source, i: usize, next: &Fields) -> Result<(String, Seen), EditError> {
     let item = &src.note.items[i];
     let layout = &src.layout[i];
@@ -1168,15 +1164,8 @@ fn columns(s: &str) -> usize {
         .fold(0, |c, ch| if ch == '\t' { c + 4 - c % 4 } else { c + 1 })
 }
 
-fn status_of(item: &Item) -> Result<char, EditError> {
-    match item.status {
-        Some(s) if item.kind == ItemKind::Task => Ok(s),
-        _ => Err(refused("not a task")),
-    }
-}
-
 fn ticked(item: &Item) -> Result<Status, EditError> {
-    let symbol = status_of(item)?;
+    let symbol = item.status.ok_or_else(|| refused("not a task"))?;
     match Status::of(symbol) {
         Some(from) if from.done() => Ok(Status::Todo),
         Some(_) => Ok(Status::Done),
@@ -1489,7 +1478,9 @@ fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
 }
 
 /// The workspace's settings, when lode could read every settings file this edit goes by: the
-/// Tasks plugin's always, the inbox's when the edit adds to it.
+/// Tasks plugin's always (the done and created dates), the inbox's when the edit adds to it.
+/// Writing by the defaults instead would go against what the person set, so the edit is
+/// refused until lode can read them.
 fn settled(ws: &Workspace, parts: &[SettingsPart]) -> Result<Settings, EditError> {
     let settings = ws.settings();
     match settings.unread.iter().find(|u| parts.contains(&u.part)) {
