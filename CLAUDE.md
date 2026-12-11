@@ -61,7 +61,8 @@ Set by the operator on 2026-12-10, until lode has a bunch of users.
   (see "Build on what's there" for reshaping).
 - "that's an unnecessary edge case": fix what a person would notice. A case no real workspace
   or action reaches gets no new handling or tests; the PR names it and says why nobody reaches
-  it. This doesn't cover failures a person can hit (bad input, I/O, a file changed underneath)
+  it, and where the code still has to say something (an `expect`, a match arm), the reason sits
+  beside it, as "Errors and green checks" asks. This doesn't cover failures a person can hit (bad input, I/O, a file changed underneath)
   or anything that could lose or half-write a workspace file: those are decided as "Errors and
   green checks" says, and LESSONS.md's refusals stay.
 
