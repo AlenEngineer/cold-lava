@@ -51,10 +51,10 @@ fn inbox(lode: &Result<Option<Lode>, String>, unread: &mut Vec<String>) -> Optio
         Ok(lode) => match &lode.as_ref()?.inbox {
             None => return None,
             Some(toml::Value::String(path)) => path.clone(),
-            Some(other) => {
-                unread.push(format!(
-                    ".lode.toml: inbox is a path in quotes, and {other} isn't one"
-                ));
+            Some(_) => {
+                unread.push(
+                    ".lode.toml: inbox is a path in quotes, like inbox = \"Inbox.md\"".into(),
+                );
                 return None;
             }
         },
@@ -98,7 +98,8 @@ mod tests {
     fn an_inbox_lode_cant_read_refuses_new_tasks_there_and_nothing_else() {
         let root = workspace_with("settings-broken");
         std::fs::write(root.join("n.md"), "- [ ] Pack\n").unwrap();
-        std::fs::write(root.join(".lode.toml"), "inbox = 3\n").unwrap();
+        std::fs::create_dir(root.join(".obsidian")).unwrap();
+        std::fs::write(root.join(".lode.toml"), "format = 1\ninbox = 3\n").unwrap();
         let mut ws = crate::workspace::Workspace::open(&root).unwrap();
         let day = crate::model::Day::parse("2026-12-10").unwrap();
         assert!(
