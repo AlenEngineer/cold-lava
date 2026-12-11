@@ -24,10 +24,11 @@ approved on 2026-12-10 ("do step 1 then"); each later step waits for its own go.
    elsewhere. The contract's names follow the mine: the `recurrence` field (and `repeat`)
    becomes `every`, holding the rule with spaces as `lode repeat` takes it; the status name
    `In Progress` and kind `in-progress` become `doing`; the `non-task` kind goes. `.lode.toml`
-   gains `date`. New behaviour: the engine refuses to open a vault (a folder with `.obsidian/`)
-   as a mine; a task with an unreadable or repeated field is listed and refuses ticks, cancels
-   and other fields until fixed (today only some of these are refused, and an unreadable emoji
-   date is plain text); the id key leaves out every field word.
+   gains `date`. New behaviour: the engine opens only a folder with a `.lode.toml`, and a
+   vault with one from today's lode is read as a mine, so the release notes tell such people to
+   import instead; a task with an unreadable or repeated field is listed and refuses every
+   change to its status or fields until fixed (today only some of these are refused, and an
+   unreadable emoji date is plain text); the id key leaves out every field word.
 3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and
    settings, reports what it couldn't translate, refuses a folder that isn't empty. Never
    writes to the vault. A test imports `example-workspace` and diffs the result against
