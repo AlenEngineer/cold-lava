@@ -543,16 +543,16 @@ pub enum Change {
     /// box holds a symbol that stands for no status. Completing a recurring task also writes its
     /// next occurrence on a new line above it, as the Tasks plugin does (`EditResult::created`).
     Toggle,
-    /// Give a task this status, dated as a tick or a cancel dates it.
-    SetStatus { status: Status },
+    /// Give a task this status, named as `Item::state` names it. Becoming done or cancelled
+    /// writes the day (`✅` or `❌ YYYY-MM-DD`) when `Settings::done_date`, and becoming done
+    /// writes a recurring task's next occurrence, as a tick does.
+    SetStatus { state: Status },
     /// `None` removes the field. A Tasks emoji field is written as its emoji, any other as
     /// `[name:: value]`.
     SetField { name: String, value: Option<String> },
     /// Replace the item's words (`Item::text`). The checkbox, fields and block id stay. The
     /// item's id changes when its key does.
     SetText { text: String },
-    /// Make a task cancelled, writing `❌ YYYY-MM-DD` when `Settings::done_date`.
-    Cancel,
     /// Take out the item's lines and everything nested under it.
     Delete,
     /// Take the item and everything nested under it to `to`, indented for where it lands.

@@ -93,6 +93,33 @@ fn queries_and_refusals_come_back_as_json() {
 }
 
 #[test]
+fn set_status_takes_the_word_an_items_state_holds_and_cancel_sets_cancelled() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-statuses");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("n.md"), "- [ ] a\n- [ ] b\n").unwrap();
+    let root = dir.to_str().unwrap();
+    let tasks = json(&lode(&["query", root, "--tasks"]));
+    let [a, b] = &tasks.as_array().expect("an array of items")[..] else {
+        panic!("{tasks}")
+    };
+    let doing = serde_json::json!({
+        "path": a["path"], "item": a["id"], "rev": a["rev"],
+        "changes": [{"op": "set-status", "state": "doing"}],
+    });
+    let today = Some("2026-12-11");
+    let edit = lode_on(today, &["edit", root, &doing.to_string()]);
+    assert_eq!(edit.status.code(), Some(0), "{edit:?}");
+    let cancel = lode_on(today, &["cancel", root, b["id"].as_str().unwrap()]);
+    assert_eq!(cancel.status.code(), Some(0), "{cancel:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("n.md")).unwrap(),
+        "- [/] a\n- [-] b ❌ 2026-12-11\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn the_summary_and_a_search_come_back_as_json() {
     let summary = json(&lode(&["summary", EXAMPLE]));
     assert!(

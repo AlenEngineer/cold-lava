@@ -65,9 +65,9 @@ like `[?]`, is a todo task that lode refuses to tick, because it can't know what
 means; every other edit works on it. The Tasks plugin's custom statuses and global filter don't
 change any of this.
 
-Besides `toggle`, an edit can `set-status` (`{"op": "set-status", "status": "doing"}`),
-`set-field`, `set-text`, `cancel` or `delete` an item, or `move` it with everything nested
-under it:
+Besides `toggle`, an edit can `set-status` (`{"op": "set-status", "state": "doing"}`, with the
+word an item's `state` holds), `set-field`, `set-text` or `delete` an item, or `move` it with
+everything nested under it:
 
 ```json
 {"op": "move", "to": {"path": "Projects/Trip.md", "at": {"at": "under", "item": "ITEM_ID"}}}

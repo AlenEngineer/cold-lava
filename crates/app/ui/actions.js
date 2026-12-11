@@ -99,7 +99,7 @@ export const ACTIONS = {
     keys: ["Delete", "Backspace"],
     label: "Cancel task",
     verb: "cancelled",
-    change: () => ({ op: "cancel" }),
+    change: () => ({ op: "set-status", state: "cancelled" }),
     said: (before, { item }) => ({
       title: "Task cancelled",
       glyph: "x",

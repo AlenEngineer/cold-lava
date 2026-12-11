@@ -72,13 +72,9 @@ fn in_place(
         let item = &src.note.items[at];
         let step = match change {
             Change::Toggle => restatus(&src, at, &Mark::Status(ticked(item)?), settings, today)?,
-            Change::SetStatus { status } => {
+            Change::SetStatus { state } => {
                 status_of(item)?;
-                restatus(&src, at, &Mark::Status(*status), settings, today)?
-            }
-            Change::Cancel => {
-                status_of(item)?;
-                restatus(&src, at, &Mark::Status(Status::Cancelled), settings, today)?
+                restatus(&src, at, &Mark::Status(*state), settings, today)?
             }
             Change::SetField { name, value } => {
                 let mark = Mark::Field(name.clone(), value.clone());
