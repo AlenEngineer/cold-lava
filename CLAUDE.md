@@ -54,13 +54,16 @@ the scope or when shipped work hasn't been used yet.
 
 ## Starting out
 
-Set by the operator on 2026-12-10, while lode has no users yet.
+Set by the operator on 2026-12-10, until lode has a bunch of users.
 
-- "we should choose the better one and not start dragging stuff, that's only if we have a bunch
-  of users": when a shape changes, pick the better design and move every caller to it. No
-  backward-compatible shims, aliases or old formats kept alongside.
-- "that's an unnecessary edge case": fix what a person would notice. Don't add handling, tests
-  or refusals for cases nobody meets, even when a review or a cleanup turns one up.
+- "we should choose the better one and not start dragging stuff, that's only if we havea bunch
+  of users": no backward-compatible shims, aliases or old formats kept alongside the new shape
+  (see "Build on what's there" for reshaping).
+- "that's an unnecessary edge case": fix what a person would notice. A case no real workspace
+  or action reaches gets no new handling or tests; the PR names it and says why nobody reaches
+  it. This doesn't cover failures a person can hit (bad input, I/O, a file changed underneath)
+  or anything that could lose or half-write a workspace file: those are decided as "Errors and
+  green checks" says, and LESSONS.md's refusals stay.
 
 ## Build on what's there
 
