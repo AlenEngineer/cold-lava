@@ -110,3 +110,24 @@ fn the_summary_and_a_search_come_back_as_json() {
     let hits = json(&lode(&["search", EXAMPLE, "OLYMPUS"]));
     assert_eq!(hits[0]["path"], "Inbox/Loose thought.md", "{hits}");
 }
+
+#[cfg(unix)]
+#[test]
+fn opened_with_a_log_it_cant_read_exits_1_since_nothing_was_logged() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-opened-unread");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.md"), "# A\n").unwrap();
+    let root = dir.to_str().unwrap();
+    assert_eq!(lode(&["history", root]).status.code(), Some(0));
+    let logs = dir.join(".lode/history");
+    let log = std::fs::read_dir(&logs).unwrap().next().unwrap().unwrap();
+    std::fs::set_permissions(log.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
+    let out = lode(&["history", root, "--opened", "a.md"]);
+    std::fs::set_permissions(log.path(), std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("couldn't read"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

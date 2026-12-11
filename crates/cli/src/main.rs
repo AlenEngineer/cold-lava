@@ -490,7 +490,13 @@ fn history_of(args: &[String]) -> Result<ExitCode> {
         (true, Some(_)) => bail!("--backfill and --opened are two commands; give one"),
         (true, None) => print(&json!(backfill::run(&root)?)),
         (false, Some(path)) => {
-            recorded(&root, |ws| history::opened(ws, &path))?.map_err(|e| anyhow!(e))?;
+            let logged = recorded(&root, |ws| {
+                history::opened(ws, &path).map(|()| history::unkept(ws).is_none())
+            })?;
+            // Logging is the command's whole job: when nothing was, why is already on stderr.
+            if !logged.map_err(|e| anyhow!(e))? {
+                return Ok(ExitCode::FAILURE);
+            }
             print(&json!({ "opened": path }))
         }
         (false, None) => print(&json!(recorded(&root, |ws| history::activity(ws))?)),
