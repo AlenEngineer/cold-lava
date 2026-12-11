@@ -42,7 +42,8 @@ pub(crate) struct Log {
 /// Replays the log, catches up on what changed while lode wasn't running, and logs every change
 /// the workspace reads from now on. Running it again adds nothing for what is already logged.
 ///
-/// A log it can't read at all leaves the workspace not recording, and `unkept` says why.
+/// A log it can't read at all leaves the workspace not recording, and `unkept` says why; the
+/// workspace starts again at the next change it hears.
 pub fn start(ws: &mut Workspace) {
     let machine = machine();
     let (state, _, problems) = replay(ws.root(), &machine);
@@ -100,10 +101,7 @@ pub fn activity(ws: &Workspace) -> Activity {
         };
     }
     let mut problems = read.passed;
-    // A stopped history's reason is a log lode couldn't read, said above while it still can't.
-    if let Some(History::Recording(log)) = &ws.history {
-        problems.extend(log.unkept.clone());
-    }
+    problems.extend(unkept(ws).map(str::to_owned));
     let mut days: BTreeMap<String, Day> = BTreeMap::new();
     let mut lives: HashMap<NoteKey, Life> = HashMap::new();
     // A note met by two chains (a scan, then the commits) was made once: on the earliest day.
@@ -866,7 +864,8 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&log, fs::Permissions::from_mode(0o000)).unwrap();
-            let unread = activity(&recording(&dir));
+            let mut stopped = recording(&dir);
+            let unread = activity(&stopped);
             fs::set_permissions(&log, fs::Permissions::from_mode(0o644)).unwrap();
             assert!(
                 unread.notes.is_empty() && unread.days.is_empty(),
@@ -877,6 +876,20 @@ mod tests {
                 "said once: {:?}",
                 unread.problems
             );
+            let problems = activity(&stopped).problems;
+            assert!(
+                problems.iter().any(|why| why.contains("keeps no history")),
+                "the log reads again, but this process isn't recording yet: {problems:?}"
+            );
+
+            fs::write(dir.join("b.md"), "- [ ] Fix the log\n").unwrap();
+            stopped.heard([News::Path(rel("b.md"))]);
+            assert_eq!(unkept(&stopped), None, "recording again");
+            let today = day(
+                &activity(&stopped),
+                &Local::now().format("%Y-%m-%d").to_string(),
+            );
+            assert_eq!(today.tasks_added, 1, "the change that woke it is logged");
         }
     }
 

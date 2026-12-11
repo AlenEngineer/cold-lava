@@ -235,8 +235,11 @@ impl Workspace {
     /// together. A path is read again with everything under it, since a folder moves in or out
     /// whole, and a note whose links lead elsewhere afterwards, or whose tasks are blocked or
     /// unblocked, is `NoteChanged`. A rescan that fails (the root is gone) changes nothing and
-    /// says nothing.
+    /// says nothing. A history stopped on a log lode couldn't read starts again first, if it can.
     pub fn heard(&mut self, news: impl IntoIterator<Item = News>) -> Vec<Event> {
+        if let Some(History::Stopped { .. }) = self.history {
+            crate::history::start(self);
+        }
         let mut paths = BTreeSet::new();
         for news in news {
             let path = match news {
