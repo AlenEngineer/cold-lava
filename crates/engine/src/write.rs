@@ -11,7 +11,7 @@
 
 use crate::model::RelPath;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -120,9 +120,10 @@ pub fn remove(root: &Path, path: &RelPath, expected: &[u8]) -> Result<(), WriteE
     }
 }
 
-/// Adds `bytes` to the end of one of lode's own files under `.lode/` (the history log), made
+/// Adds lines to the end of one of lode's own files under `.lode/` (the history log), made
 /// with its folders when missing. Each call is one write, so lines appended by two processes
-/// don't interleave.
+/// don't interleave. A file that ends partway through a line (a write cut short by a crash or
+/// a sync) gets a newline first, so the torn line doesn't swallow these.
 pub(crate) fn append(root: &Path, path: &str, bytes: &[u8]) -> Result<(), WriteError> {
     let mut at = root.to_path_buf();
     let mut parts = path.split('/').peekable();
@@ -143,8 +144,22 @@ pub(crate) fn append(root: &Path, path: &str, bytes: &[u8]) -> Result<(), WriteE
             Err(e) => return Err(WriteError::Io(e)),
         }
     }
+    let add = |mut file: File| {
+        let torn = file.metadata()?.len() > 0 && {
+            let mut last = [0];
+            file.seek(SeekFrom::End(-1))?;
+            file.read_exact(&mut last)?;
+            last != *b"\n"
+        };
+        let lines = if torn {
+            [b"\n", bytes].concat()
+        } else {
+            bytes.to_vec()
+        };
+        file.write_all(&lines)
+    };
     appending(&at)
-        .and_then(|mut f| f.write_all(bytes))
+        .and_then(add)
         .map_err(|e| match e.raw_os_error() {
             #[cfg(unix)]
             Some(code) if code == rustix::io::Errno::LOOP.raw_os_error() => WriteError::Link,
@@ -155,14 +170,17 @@ pub(crate) fn append(root: &Path, path: &str, bytes: &[u8]) -> Result<(), WriteE
 #[cfg(unix)]
 fn appending(path: &Path) -> io::Result<File> {
     use rustix::fs::{Mode, OFlags, open};
-    let flags =
-        OFlags::WRONLY | OFlags::APPEND | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let flags = OFlags::RDWR | OFlags::APPEND | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     Ok(File::from(open(path, flags, Mode::from_raw_mode(0o644))?))
 }
 
 #[cfg(not(unix))]
 fn appending(path: &Path) -> io::Result<File> {
-    fs::OpenOptions::new().append(true).create(true).open(path)
+    fs::OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(path)
 }
 
 /// The path when nothing is there and no folder it is in is a symlink.
@@ -447,12 +465,23 @@ pub(crate) mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn appending_adds_to_the_end_and_never_through_a_symlink() {
+    fn appending_adds_lines_to_the_end_and_never_through_a_symlink() {
         let root = folder("write-append");
         let log = ".lode/history/m.jsonl";
         append(&root, log, b"one\n").unwrap();
         append(&root, log, b"two\n").unwrap();
         assert_eq!(fs::read(root.join(log)).unwrap(), b"one\ntwo\n");
+        let mut torn = fs::OpenOptions::new()
+            .append(true)
+            .open(root.join(log))
+            .unwrap();
+        torn.write_all(b"{\"cut").unwrap();
+        append(&root, log, b"three\n").unwrap();
+        assert_eq!(
+            fs::read(root.join(log)).unwrap(),
+            b"one\ntwo\n{\"cut\nthree\n",
+            "a torn last line doesn't take the next one with it"
+        );
 
         fs::create_dir(root.join("elsewhere")).unwrap();
         std::os::unix::fs::symlink("elsewhere", root.join(".linked")).unwrap();
@@ -464,7 +493,10 @@ pub(crate) mod tests {
                 "{path}: {refused:?}"
             );
         }
-        assert_eq!(fs::read(root.join(log)).unwrap(), b"one\ntwo\n");
+        assert_eq!(
+            fs::read(root.join(log)).unwrap(),
+            b"one\ntwo\n{\"cut\nthree\n"
+        );
         assert!(names(&root.join("elsewhere")).is_empty());
     }
 }

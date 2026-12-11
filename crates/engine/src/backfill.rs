@@ -2,11 +2,9 @@
 //! `.lode/history/git.jsonl`, made again whole from the history on every run, so the same
 //! history always gives the same file. Work not yet committed is left to the live log.
 
-use crate::model::{
-    Happened, ItemId, ItemKind, Moment, NoteKey, RelPath, Settings, Source, StatusKind, fnv,
-};
+use crate::model::{Happened, Moment, NoteKey, RelPath, Source, fnv};
 use crate::workspace::skipped;
-use crate::{parse, settings, write};
+use crate::{history, parse, settings, write};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
@@ -85,9 +83,10 @@ pub fn run(root: &Path) -> io::Result<Backfilled> {
                         ),
                     };
                     if edited || old.is_none() {
-                        let new = blobs.text(&change.new)?;
-                        let old = old.unwrap_or_default();
-                        happened.extend(tasks(&to, &old, &new, &settings));
+                        let note = |text: String| parse::note(&to, &text, &settings);
+                        let new = note(blobs.text(&change.new)?);
+                        let old = old.map(note);
+                        happened.extend(history::tasks(&to, old.as_ref(), &new));
                     }
                     keys.insert(to, key.clone());
                     (key, happened)
@@ -136,38 +135,6 @@ fn store(written: Result<(), write::WriteError>) -> io::Result<bool> {
 fn mint(sha: &str, path: &RelPath) -> NoteKey {
     let bytes = [sha, path.as_str()].join("\0");
     NoteKey(format!("{:016x}", fnv(bytes.as_bytes())))
-}
-
-/// The tasks written new in `new`, and those ticked done in it, by item id: a task whose
-/// words changed reads as a new one, as it does in a diff.
-fn tasks(path: &RelPath, old: &str, new: &str, settings: &Settings) -> Vec<Happened> {
-    let done = |state: Option<StatusKind>| state == Some(StatusKind::Done);
-    let before: HashMap<ItemId, bool> = parse::note(path, old, settings)
-        .items
-        .into_iter()
-        .filter(|item| item.kind == ItemKind::Task)
-        .map(|item| (item.id, done(item.state)))
-        .collect();
-    let mut happened = Vec::new();
-    for item in parse::note(path, new, settings).items {
-        if item.kind != ItemKind::Task {
-            continue;
-        }
-        let was = before.get(&item.id);
-        if was.is_none() {
-            happened.push(Happened::TaskAdded {
-                path: path.clone(),
-                text: item.text.clone(),
-            });
-        }
-        if done(item.state) && was != Some(&true) {
-            happened.push(Happened::TaskDone {
-                path: path.clone(),
-                text: item.text,
-            });
-        }
-    }
-    happened
 }
 
 /// The workspace path of a repository path, when it is a note under the root.
@@ -511,12 +478,23 @@ mod tests {
         put(
             &repo,
             "vault/Garden.md",
-            &format!("{body}- [x] water plants\n"),
+            &format!("{body}- [x] water plants\n- [ ] buy tomato seeds\n"),
         );
         commit(&repo, 4);
         assert_eq!(run(&root).unwrap().commits, 4);
         let (longer, moments) = read(&root);
         assert!(longer.starts_with(&bytes), "a new commit extends the file");
-        assert_eq!(moments.last().unwrap().note, garden);
+        let last: Vec<(NoteKey, Happened)> = (moments.into_iter().skip(expected.len()))
+            .filter(|m| m.note == garden)
+            .map(|m| (m.note, m.what))
+            .collect();
+        let changed = Happened::Changed {
+            path: rel("Garden.md"),
+        };
+        assert_eq!(
+            last,
+            [(garden, changed)],
+            "a reworded task isn't added, as the live log has it"
+        );
     }
 }

@@ -5,6 +5,7 @@ use crate::fields;
 use crate::model::{
     self, At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, FileBefore, Item,
     ItemId, ItemKind, Note, Place, RelPath, Rev, Settings, SettingsPart, Status, StatusKind, Undo,
+    Unread,
 };
 use crate::parse::{self, Layout};
 use crate::recur::{Occurrence, Recurrence};
@@ -16,6 +17,17 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::{fs, io};
+
+/// What is refused while lode can't read this settings file, and why, as a sentence without a
+/// subject: the refusal of an edit, and what a client says when it opens the workspace. Which
+/// edits go by which file is `apply`'s and `create`'s `settled` call, below.
+pub fn refusing(unread: &Unread) -> String {
+    let refused = match unread.part {
+        SettingsPart::Tasks => "edits and new tasks are refused",
+        SettingsPart::Inbox => "new tasks in the inbox are refused",
+    };
+    format!("{refused} until lode can read {}", unread.why)
+}
 
 /// `req` made on `today`: the day a tick writes as done and a next occurrence counts from.
 pub fn apply(ws: &mut Workspace, req: &EditRequest, today: Day) -> Result<EditResult, EditError> {
@@ -1416,10 +1428,7 @@ fn settled(ws: &Workspace, parts: &[SettingsPart]) -> Result<Settings, EditError
     let settings = ws.settings();
     match settings.unread.iter().find(|u| parts.contains(&u.part)) {
         None => Ok(settings.clone()),
-        Some(unread) => Err(refused(format!(
-            "lode couldn't read a settings file, and won't write by the defaults in its place: {}",
-            unread.why
-        ))),
+        Some(unread) => Err(refused(refusing(unread))),
     }
 }
 

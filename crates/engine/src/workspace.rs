@@ -235,8 +235,11 @@ impl Workspace {
     /// together. A path is read again with everything under it, since a folder moves in or out
     /// whole, and a note whose links lead elsewhere afterwards, or whose tasks are blocked or
     /// unblocked, is `NoteChanged`. A rescan that fails (the root is gone) changes nothing and
-    /// says nothing.
+    /// says nothing. A history stopped on a log lode couldn't read starts again first, if it can.
     pub fn heard(&mut self, news: impl IntoIterator<Item = News>) -> Vec<Event> {
+        if let Some(History::Stopped { .. }) = self.history {
+            crate::history::start(self);
+        }
         let mut paths = BTreeSet::new();
         for news in news {
             let path = match news {
@@ -286,13 +289,15 @@ impl Workspace {
     /// The note at `path` as it is before it is read again, for the history; `None` when the
     /// workspace doesn't record.
     fn before(&self, path: &RelPath) -> Option<(RelPath, Option<Note>)> {
-        self.history.as_ref()?;
+        let Some(History::Recording(_)) = self.history else {
+            return None;
+        };
         Some((path.clone(), self.notes.get(path).cloned()))
     }
 
     fn noted(&mut self, before: Vec<(RelPath, Option<Note>)>) {
-        if let Some(history) = &mut self.history {
-            history.noted(&self.root, &self.notes, before);
+        if let Some(History::Recording(log)) = &mut self.history {
+            log.noted(&self.root, &self.notes, &self.settings, before);
         }
     }
 
@@ -416,6 +421,20 @@ fn found(root: &Path, path: &RelPath) -> Found {
     match fs::read(&abs).map(String::from_utf8) {
         Ok(Ok(text)) => Found::Note(text),
         _ => Found::File,
+    }
+}
+
+/// The note at `path` read as if it were at `read_as`, so its items' ids are the ones they would
+/// have there; `None` when there is no note at `path`.
+pub(crate) fn note_as(
+    root: &Path,
+    path: &RelPath,
+    read_as: &RelPath,
+    settings: &Settings,
+) -> Option<Note> {
+    match found(root, path) {
+        Found::Note(text) => Some(parse::note(read_as, &text, settings)),
+        Found::Nothing | Found::File => None,
     }
 }
 

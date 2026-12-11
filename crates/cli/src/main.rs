@@ -4,8 +4,8 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
-    Note, Place, Query, RelPath, SettingsPart, Slot, Undo, Workspace, agenda, backfill, edit,
-    history, query, recur, render, when,
+    Note, Place, Query, RelPath, Slot, Undo, Workspace, agenda, backfill, edit, history, query,
+    recur, render, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -127,10 +127,8 @@ fn run(args: &[String]) -> Result<ExitCode> {
             let (root, rest) = split(words, 1)?;
             let req: EditRequest =
                 serde_json::from_str(&rest[0]).context("EDIT isn't an edit request")?;
-            let mut ws = recording(&root)?;
-            let result = edit::apply(&mut ws, &req, today()?);
-            kept(&ws);
-            edited(result)
+            let today = today()?;
+            edited(recorded(&root, |ws| edit::apply(ws, &req, today))?)
         }
         "toggle" | "cancel" | "delete" => {
             let (root, rest) = split(words, 1)?;
@@ -146,19 +144,14 @@ fn run(args: &[String]) -> Result<ExitCode> {
             let (root, rest) = split(words, 1)?;
             let req: CreateRequest =
                 serde_json::from_str(&rest[0]).context("CREATE isn't a create request")?;
-            let mut ws = recording(&root)?;
-            let result = edit::create(&mut ws, &req, today()?);
-            kept(&ws);
-            edited(result)
+            let today = today()?;
+            edited(recorded(&root, |ws| edit::create(ws, &req, today))?)
         }
         "undo" => {
             let (root, rest) = split(words, 1)?;
             let undo: Undo = serde_json::from_str(&rest[0])
                 .context("UNDO isn't an undo, the `undo` of an edit's result")?;
-            let mut ws = recording(&root)?;
-            let result = edit::undo(&mut ws, &undo);
-            kept(&ws);
-            match result {
+            match recorded(&root, |ws| edit::undo(ws, &undo))? {
                 Ok(()) => {
                     let paths: Vec<&RelPath> = undo.files.iter().map(|f| &f.path).collect();
                     print(&json!({ "undone": paths }))
@@ -167,26 +160,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
             }
         }
         "watch" => watch(&split(words, 0)?.0),
-        "history" => {
-            let (flags, words): (Vec<String>, Vec<String>) =
-                words.iter().cloned().partition(|w| w == "--backfill");
-            if let Some(at) = words.iter().position(|w| w == "--opened") {
-                let rest = [&words[..at], &words[at + 1..]].concat();
-                let (root, path) = split(&rest, 1)?;
-                let path =
-                    RelPath::new(path[0].as_str()).map_err(|e| anyhow!("bad path: {}", e.0))?;
-                let mut ws = recording(&root)?;
-                history::opened(&mut ws, &path);
-                kept(&ws);
-                return print(&json!({ "opened": path }));
-            }
-            let root = split(&words, 0)?.0;
-            if flags.is_empty() {
-                print(&json!(history::activity(&recording(&root)?)))
-            } else {
-                print(&json!(backfill::run(&root)?))
-            }
-        }
+        "history" => history_of(words),
         "repeat" => repeat(words, today),
         other => bail!("no command {other:?}; see `lode help`"),
     }
@@ -218,28 +192,31 @@ fn open(root: &Path) -> Result<Workspace> {
     let ws = Workspace::open(root)
         .with_context(|| format!("can't read the workspace {}", root.display()))?;
     for unread in &ws.settings().unread {
-        let refused = match unread.part {
-            SettingsPart::Tasks => "edits and adds are refused",
-            SettingsPart::Inbox => "adds to the inbox are refused",
-        };
-        eprintln!("lode: {refused} until lode can read {}", unread.why);
+        eprintln!("lode: {}", edit::refusing(unread));
     }
     Ok(ws)
 }
 
-/// The workspace, logging what happened to its notes: what changed since lode last saw it, and
-/// what this command changes.
-fn recording(root: &Path) -> Result<Workspace> {
+/// `run` on the workspace, logging what happened to its notes: what changed since lode last saw
+/// it, and what `run` changes. Says on stderr when that isn't being kept in the history: the
+/// change itself went through, so the exit code stays the change's.
+fn recorded<T>(root: &Path, run: impl FnOnce(&mut Workspace) -> T) -> Result<T> {
     let mut ws = open(root)?;
     history::start(&mut ws);
-    Ok(ws)
+    let done = run(&mut ws);
+    kept(&ws, &mut None);
+    Ok(done)
 }
 
-/// Says on stderr when what happened isn't being kept in the history: the change itself went
-/// through, so the exit code stays the change's.
-fn kept(ws: &Workspace) {
-    if let Some(why) = history::unkept(ws) {
-        eprintln!("lode: {}", why.strip_prefix("lode ").unwrap_or(why));
+/// Says on stderr why what happens isn't kept in the history, when that isn't what was `said`
+/// last.
+fn kept(ws: &Workspace, said: &mut Option<String>) {
+    let why = history::unkept(ws);
+    if why != said.as_deref() {
+        if let Some(why) = why {
+            eprintln!("lode: {why}");
+        }
+        *said = why.map(str::to_owned);
     }
 }
 
@@ -431,21 +408,20 @@ fn line(item: &Item) -> String {
 
 /// The change to the item with this id, as it is now.
 fn by_id(root: &Path, id: ItemId, change: Change, today: Day) -> Result<ExitCode> {
-    let mut ws = recording(root)?;
-    let Some(item) = ws.item(&id) else {
-        return edited(Err(EditError::NotFound {
-            what: format!("item {}", id.0),
-        }));
-    };
-    let req = EditRequest {
-        path: item.path.clone(),
-        item: id,
-        rev: item.rev.clone(),
-        changes: vec![change],
-    };
-    let result = edit::apply(&mut ws, &req, today);
-    kept(&ws);
-    edited(result)
+    edited(recorded(root, |ws| {
+        let Some(item) = ws.item(&id) else {
+            return Err(EditError::NotFound {
+                what: format!("item {}", id.0),
+            });
+        };
+        let req = EditRequest {
+            path: item.path.clone(),
+            item: id,
+            rev: item.rev.clone(),
+            changes: vec![change],
+        };
+        edit::apply(ws, &req, today)
+    })?)
 }
 
 /// `[ROOT] TEXT [--to PATH] [--under ID]`: `--under` a heading is last in its section, under
@@ -463,37 +439,70 @@ fn add(args: &[String], today: Day) -> Result<ExitCode> {
         }
     }
     let (root, rest) = split(&words, 1)?;
-    let mut ws = recording(&root)?;
-    let place = match (to, under) {
-        (to, Some(id)) => {
-            let notes = ws
-                .notes()
-                .filter(|n| to.as_ref().is_none_or(|to| &n.path == to));
-            let Some(item) = notes.flat_map(|n| &n.items).find(|i| i.id == id) else {
-                return edited(Err(EditError::NotFound {
-                    what: format!("item {}", id.0),
-                }));
-            };
-            let at = match item.kind {
-                ItemKind::Heading => At::InSection { heading: id },
-                _ => At::Under { item: id },
-            };
-            Some(Place {
-                path: item.path.clone(),
-                at,
-            })
+    edited(recorded(&root, |ws| {
+        let place = match (to, under) {
+            (to, Some(id)) => {
+                let notes = ws
+                    .notes()
+                    .filter(|n| to.as_ref().is_none_or(|to| &n.path == to));
+                let Some(item) = notes.flat_map(|n| &n.items).find(|i| i.id == id) else {
+                    return Err(EditError::NotFound {
+                        what: format!("item {}", id.0),
+                    });
+                };
+                let at = match item.kind {
+                    ItemKind::Heading => At::InSection { heading: id },
+                    _ => At::Under { item: id },
+                };
+                Some(Place {
+                    path: item.path.clone(),
+                    at,
+                })
+            }
+            (Some(path), None) => Some(Place { path, at: At::End }),
+            (None, None) => None,
+        };
+        let req = CreateRequest {
+            place,
+            text: rest[0].clone(),
+            changes: Vec::new(),
+        };
+        edit::create(ws, &req, today)
+    })?)
+}
+
+/// `[ROOT] [--backfill | --opened PATH]`: the history read back, or one of the two instead.
+fn history_of(args: &[String]) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let (mut backfill, mut opened) = (false, None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--backfill" => backfill = true,
+            "--opened" => {
+                let path = args.next().context("--opened needs the note's PATH")?;
+                opened =
+                    Some(RelPath::new(path.as_str()).map_err(|e| anyhow!("bad path: {}", e.0))?);
+            }
+            _ => words.push(arg.clone()),
         }
-        (Some(path), None) => Some(Place { path, at: At::End }),
-        (None, None) => None,
-    };
-    let req = CreateRequest {
-        place,
-        text: rest[0].clone(),
-        changes: Vec::new(),
-    };
-    let result = edit::create(&mut ws, &req, today);
-    kept(&ws);
-    edited(result)
+    }
+    let root = split(&words, 0)?.0;
+    match (backfill, opened) {
+        (true, Some(_)) => bail!("--backfill and --opened are two commands; give one"),
+        (true, None) => print(&json!(backfill::run(&root)?)),
+        (false, Some(path)) => {
+            let logged = recorded(&root, |ws| {
+                history::opened(ws, &path).map(|()| history::unkept(ws).is_none())
+            })?;
+            // Logging is the command's whole job: when nothing was, why is already on stderr.
+            if !logged.map_err(|e| anyhow!(e))? {
+                return Ok(ExitCode::FAILURE);
+            }
+            print(&json!({ "opened": path }))
+        }
+        (false, None) => print(&json!(recorded(&root, |ws| history::activity(ws))?)),
+    }
 }
 
 /// `RULE [--times T] [--from DAY] [-n N]`: the rule's words may come unquoted. Without `--from`,
@@ -548,7 +557,10 @@ fn edited(result: Result<EditResult, EditError>) -> Result<ExitCode> {
 /// Starts watching before reading, so no change made during the scan is missed.
 fn watch(root: &Path) -> Result<ExitCode> {
     let (_watcher, news) = Watcher::new(root).context("can't watch the workspace")?;
-    let mut ws = recording(root)?;
+    let mut ws = open(root)?;
+    history::start(&mut ws);
+    let mut said = None;
+    kept(&ws, &mut said);
     let mut out = io::stdout().lock();
     while let Ok(first) = news.recv() {
         let burst: Vec<_> = std::iter::once(first).chain(news.try_iter()).collect();
@@ -556,6 +568,7 @@ fn watch(root: &Path) -> Result<ExitCode> {
             writeln!(out, "{}", serde_json::to_string(&event)?)?;
             out.flush()?;
         }
+        kept(&ws, &mut said);
     }
     bail!("the watcher stopped")
 }

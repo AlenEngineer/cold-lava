@@ -959,7 +959,8 @@ pub struct Activity {
     pub notes: Vec<NoteActivity>,
     /// The workspace has git history, so `lode history --backfill` can read its past.
     pub git: bool,
-    /// What lode couldn't read of the logs or write to its own, so the counts may be short.
+    /// What lode couldn't read of the logs or write to its own, so the counts may be short. A
+    /// log it couldn't read at all leaves `days` and `notes` empty.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub problems: Vec<String>,
 }
