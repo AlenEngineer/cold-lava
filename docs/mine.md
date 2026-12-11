@@ -10,41 +10,46 @@ and LESSONS.md is what the importer translates.
 
 ## A folder with a `.lode.toml` is a mine
 
-- Notes are `.md` files anywhere in the folder. Every other file is an attachment.
-- `.lode.toml` sits at the root. It may be empty. Opening an empty folder as a mine writes one.
+- Notes are `.md` files anywhere in the folder. Every other file is an attachment, and lode never
+  reads what is inside one: a task line in a `.csv` is not a task.
+- `.lode.toml` sits at the root. It may be empty. When the app opens a folder without one, it
+  asks before writing one.
 - `.lode/` holds lode's own data, such as the history log. A person never edits it.
-- Names starting with `.` are not notes or attachments.
+- lode skips names starting with `.` and folders named `node_modules`.
 
 ## Settings are `.lode.toml`
 
 | Key | Value | Default |
 | --- | --- | --- |
 | `inbox` | Where `lode add` writes: one note (`"Inbox.md"`) or a note a day (`"Journal/{date}.md"`). `.md` is added when missing. | `"Inbox.md"` |
+| `date` | How `{date}` in `inbox` is written, in the tokens Obsidian's daily notes use (`YYYY`, `MM`, `DD`, `ddd`, ...). It may hold `/`. | `"YYYY-MM-DD"` |
 
-No other file holds settings.
+No other file holds settings. When lode can't read `.lode.toml`, it says why and uses the
+defaults, as it does today.
 
 ## Notes are Markdown
 
-The rules for code, tags, frontmatter and block ids are the ones lode reads today:
-
 - Code blocks, inline code, math and HTML comments hold no links, tags or tasks.
-- A tag is `#` then letters, digits, `_`, `-` and `/`. It is not all digits (`#42`) and does not
-  follow a word character (`a#b`).
-- Frontmatter is YAML between `---` lines at the top. `tags` adds tags and `aliases` adds names
-  the note is linked by. Every other key is a property.
-- `^block-id` at the end of a line names that line. lode never moves or removes one.
+- A tag is `#` then letters, digits, `_`, `-` and `/`. It is not all digits (`#42`), and it does
+  not follow a word character (`a#b`) or a `\`, or sit inside a URL.
+- Frontmatter is YAML between `---` lines at the top. Every key is a property. `tags` also adds
+  tags.
+- `%%` is text. Obsidian's `%%comments%%` mean nothing in a mine.
+- `^block-id` at the end of a line names that line. An edit to the line keeps it. Moving the line
+  carries it, and deleting the line deletes it.
 
 ## Links resolve by path or by a name only one note has
 
 A link is `[[target]]`, `[[target|shown text]]`, `[[target#Heading]]`, `[[target#^block-id]]`,
-an embed `![[target]]`, or a Markdown link `[text](path)`.
+an embed `![[target]]`, or a Markdown link `[text](path)`. `[[#Heading]]` links into the same
+note.
 
 lode resolves `target` in this order, ignoring case:
 
 1. A path from the mine's root, with or without `.md`: `[[Projects/Assay Log]]`.
 2. A path relative to the linking note's folder, when it starts with `./` or `../`.
-3. A note whose file name or alias is `target`, or an attachment whose file name is `target`,
-   when exactly one has it.
+3. A note whose file name is `target`, or an attachment whose file name is `target`, when
+   exactly one has it.
 
 A name two or more notes share resolves to none of them. lode lists the link as ambiguous with
 the notes it could mean, and the person writes the path. A Markdown link resolves by step 1 or 2
@@ -61,15 +66,18 @@ Every list item that starts with a checkbox is a task. The symbol in the box is 
 | `- [x] Pack the kit` | done (lode also reads `[X]`) |
 | `- [-] Pack the kit` | cancelled |
 
-Ticking a todo or doing task makes it done. Ticking a done or cancelled task makes it todo and
-takes away its `done:` or `cancelled:` date. A box with any other symbol is a todo task that lode
-does not change. lode says why when asked to.
+- Ticking a todo or doing task makes it done and adds `done:` with today's date.
+- Cancelling a task makes it cancelled and adds `cancelled:` with today's date.
+- Ticking a done or cancelled task makes it todo and removes its `done:` or `cancelled:`.
+- A box with any other symbol, such as `[?]`, is a todo task. lode refuses to tick it, because it
+  can't know what the symbol means. Other edits work as on any task.
 
-## Fields are `name:value` words
+## Fields are `name:value` words on the task's line
 
-A field is one word of the task's text: a field name, a colon, and a value with no spaces.
-Fields can sit anywhere after the checkbox. lode writes a new field at the end of the line,
-before a `^block-id`, and changes an existing field where it is.
+A field is one word of the task's first line: a field name, a colon, and a value with no spaces,
+with a space or the line's start or end on each side. Fields can sit anywhere after the checkbox.
+A word inside a link or inline code is never a field. lode writes a new field at the end of the
+line, before a `^block-id`, and changes an existing field where it is.
 
 | Field | Value | Example |
 | --- | --- | --- |
@@ -87,15 +95,21 @@ before a `^block-id`, and changes an existing field where it is.
 
 - `every` takes the rules `lode repeat` follows, without the leading "every": `every:day`,
   `every:2-weeks`, `every:weekday`, `every:month-on-the-last-friday`, `every:week-when-done`.
+  lode writes rules lowercase, with nothing after a comma: `every:week-on-tuesday,friday`.
 - Ticking a task with `every` works as it does today: lode writes the next occurrence above it
   and marks this one done.
 - lode does not write `created` on new tasks. The history log records when a task first
   appeared. lode reads `created` when a person or the importer wrote it.
-- A word with a field name, a colon and a value lode can't read (`due:friday`) is text. lode
-  lists the task as having a field it couldn't read. A second field of the same name is the
-  same.
+- Names are lowercase. `Due:2026-12-12` is text, and so is `next:` with nothing after it.
 - Write `due:2026-12-12` as text inside inline code: `` `due:2026-12-12` ``.
-- Names are lowercase. `Due:2026-12-12` is text.
+
+A field lode can't trust stops edits to its task:
+
+- A field word whose value lode can't read (`due:friday`, `due:2026-12-12,`) stays text.
+- When a name appears twice on a line, the first counts.
+- In both cases lode lists the task with the field it couldn't read or the repeated name. It
+  refuses to tick or change that task until the person fixes the line. Without that refusal, a
+  tick could drop an `every` rule nobody saw was unreadable.
 
 The same task in a vault and in a mine:
 
@@ -113,9 +127,14 @@ Each of these is a vault feature. The importer translates it or reports it.
 
 | Vault | In a mine |
 | --- | --- |
-| `.obsidian/` settings (daily notes, templates, graph) | The daily notes folder and format become `inbox`. The rest is reported and not copied. |
+| Daily notes settings | `inbox` and `date`. |
+| The templates folder | Not copied, and reported. A template's empty task would show as an open task. |
+| Other `.obsidian/` settings (graph, plugins) | Not copied, and reported. |
 | The Tasks plugin's emoji fields | `name:value` fields. |
 | `🆔`, `⛔` and `🏁` (task ids, dependencies, on completion) | No field. Left as text and reported. |
-| The Tasks plugin's custom statuses and global filter | The four statuses above. Every checkbox item is a task. |
+| The Tasks plugin's custom statuses | Each becomes the status of its type: todo `[ ]`, in progress `[/]`, done `[x]`, cancelled `[-]`. A non-task status stays as written and is reported. |
+| The Tasks plugin's global filter | None. Every checkbox item is a task. |
 | Dataview fields, `[key:: value]` | `time`, `next` and `until` become fields. Others stay as text and are reported. |
-| A link to a name several notes share, resolved shallowest first | Ambiguous until the person writes the path. |
+| Links by a shared name, a partial path (`[[Sub/Note]]`), a `/`-rooted path, or a Markdown link by name | Rewritten to the path of the note Obsidian resolved them to. |
+| `aliases` in frontmatter | A property. lode doesn't resolve a link by an alias, in a vault or a mine. |
+| `%%comments%%`, and plugin data kept in them (Kanban settings) | Copied as text, and reported. |

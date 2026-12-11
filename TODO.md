@@ -14,20 +14,20 @@ CLAUDE.md).
 ## The mine: lode as its own app
 
 Direction set by the operator on 2026-12-10 (see "Direction" in CLAUDE.md): lode becomes its own
-app, its home will be a mine, and a vault comes in through a one-way importer. The plan below is a
-proposal, not a go; the operator approves it and the format calls first.
+app, its home will be a mine, and a vault comes in through a one-way importer. Step 1 was
+approved on 2026-12-10 ("do step 1 then"); each later step waits for its own go.
 
-1. **The mine format.** Done: `docs/mine.md`, and `example-mine/`, the example workspace
-   translated by its rules. Approved by the operator on 2026-12-10 ("do step 1 then"); the
-   coordinator decided the details: `priority:high` words, `every:` rules with `-` for spaces,
-   no `created:` on new tasks, a shared name resolves to nothing.
+1. **The mine format** is `docs/mine.md`, with `example-mine/` (#518).
 2. **The engine reads and writes a mine.** Obsidian parsing (Tasks emoji, plugin statuses,
    `.obsidian/` settings, Obsidian link rules) moves out of the core into the importer.
-   `example-workspace` becomes the importer's test vault; a new example mine replaces it
-   elsewhere.
+   `example-workspace` becomes the importer's test vault; `example-mine` replaces it
+   elsewhere. The contract's names follow the mine: `recurrence` (and the `repeat` alias)
+   becomes `every`, `In Progress` becomes `doing`. `.lode.toml` gains `date`.
 3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and
    settings, reports what it couldn't translate, refuses a folder that isn't empty. Never
-   writes to the vault.
+   writes to the vault. A test imports `example-workspace` and diffs the result against
+   `example-mine`, so the two can't drift. The test vault first gains lines with `[time::]`,
+   `[until::]`, a `^block-id`, a custom status and a daily-notes format other than `YYYY-MM-DD`.
 4. **The app.** First run offers "open a mine" or "import a vault"; the person names the
    folder (lode suggests the vault's name). The harness moves to the example mine.
 5. **Issues.** Close or rewrite what assumed lode lives in a vault (#507's settings parts,
@@ -110,9 +110,6 @@ first-run preview and undo. After the review works: a wrong rule writes for the 
 - **History.** Edits made while lode was closed count as changes but log no tasks; the scan
   could log done tasks from their ✅ dates. A rename seen in two watcher bursts logs a remove
   and a create, and the next restart doesn't repair it.
-- **Tasks compatibility (for the importer, once the mine lands).** lode refuses to tick a
-  task with an unknown status like `[?]`, which Tasks ticks to `x`. Several fields written in one
-  edit land in the order sent, not Tasks' order.
 - **Picker.** `[next::]` stays on the line when the times change.
 - **Scale (10k notes).** Open, queries, search, edits and the watcher meet their budgets. Still
   over: the History view's engine time (0.5 to 0.7 s; keep the replayed history and update it,
