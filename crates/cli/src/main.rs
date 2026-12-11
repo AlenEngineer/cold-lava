@@ -214,13 +214,10 @@ fn open(root: &Path) -> Result<Workspace> {
         .with_context(|| format!("can't read the workspace {}", root.display()))?;
     for unread in &ws.settings().unread {
         let refused = match unread.part {
-            SettingsPart::Tasks => "task edits are refused",
+            SettingsPart::Tasks => "edits and adds are refused",
             SettingsPart::Inbox => "adds to the inbox are refused",
         };
-        eprintln!(
-            "lode: reads go by the defaults, and {refused}, until lode can read {}",
-            unread.why
-        );
+        eprintln!("lode: {refused} until lode can read {}", unread.why);
     }
     Ok(ws)
 }
