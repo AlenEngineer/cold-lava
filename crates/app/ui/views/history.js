@@ -65,7 +65,7 @@ export function draw(main) {
 /** What lode couldn't read of the logs or write to its own, above the counts it makes short. */
 function unread(problems) {
   if (!problems.length) return null;
-  const text = h("div", { class: "grow" }, h("b", { text: "Some of the history is missing" }), problems.map((why) => h("p", { text: why })));
+  const text = h("div", { class: "grow" }, h("b", { text: "Can't show all of the history" }), problems.map((why) => h("p", { text: why })));
   return h("div", { class: "early" }, icon("alert"), text);
 }
 
