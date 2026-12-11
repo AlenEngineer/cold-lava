@@ -4,19 +4,21 @@ A mine is the folder lode keeps a person's notes in. The person names it. This f
 reads and writes in a mine. `example-mine/` is a mine made from `example-workspace/` by these
 rules.
 
-lode moves to the mine in step 2 of "The mine" in `TODO.md`. Today it reads a task's statuses and
-fields as this file says, takes its settings only from `.lode.toml`, and opens no folder that holds
-`.obsidian/` unless its `.lode.toml` says `format = 1`. Until the rest of step 2 lands, it opens any
-other folder and reads links and `%%` the Obsidian way LESSONS.md describes. Where this file and
-LESSONS.md disagree, this file is the mine and LESSONS.md is what the importer translates.
+lode moves to the mine in step 2 of "The mine" in `TODO.md`. Today it opens only a mine, found by
+the table below, reads a task's statuses and fields as this file says, and takes its settings only
+from `.lode.toml`. `lode init` makes a mine; `lode import` and the app's offers come in later
+steps. Until the rest of step 2 lands, lode reads no `date` setting, falls back to `Inbox.md` from
+a daily inbox path it refuses, and reads links and `%%` the Obsidian way LESSONS.md describes.
+Where this file and LESSONS.md disagree, this file is the mine and LESSONS.md is what the importer
+translates.
 
 ## A folder whose `.lode.toml` says `format = 1` is a mine
 
 - Notes are `.md` files anywhere in the folder. Every other file is an attachment, and lode never
   reads what is inside one: a task line in a `.csv` is not a task.
-- `.lode.toml` sits at the root and holds `format = 1`. Today's lode never writes that key, so a
-  vault that has a `.lode.toml` from before the mine is still not a mine. The engine opens only a
-  mine.
+- `.lode.toml` sits at the root and holds `format = 1`. lode before the mine never wrote that
+  key, so a vault or a workspace with a `.lode.toml` from before the mine is not a mine. The engine
+  opens only a mine.
 - lode finds a folder's mine the way git finds a repository. It looks for the nearest
   `.lode.toml` at the folder or above it, and for the nearest `.obsidian/` at the folder or above
   it. What it finds decides, the first row that matches answering:
