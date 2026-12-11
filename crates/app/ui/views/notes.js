@@ -289,8 +289,8 @@ function ownLine(li) {
 }
 
 /**
- * Shows the fields render.rs marked in a task's line as the agenda's chips, in place of each field;
- * the file keeps them. A field left as written gets no chip.
+ * Shows the fields render.rs marked in a task's line as the agenda's chips, in place of each field
+ * and the space before it; the file keeps them. A field left as written gets no chip.
  */
 function chips(own, task) {
   const written = own.querySelectorAll(".task-field");
@@ -298,6 +298,8 @@ function chips(own, task) {
   const names = new Set();
   for (const field of written) {
     names.add(field.dataset.field);
+    const before = field.previousSibling;
+    if (before?.nodeType === Node.TEXT_NODE) before.data = before.data.trimEnd();
     field.remove();
   }
   const fields = Object.fromEntries(Object.entries(task.fields ?? {}).filter(([name]) => names.has(name)));
