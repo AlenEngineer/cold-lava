@@ -1,0 +1,187 @@
+# The mine format
+
+A mine is the folder lode keeps a person's notes in. The person names it. This file is what lode
+reads and writes in a mine. `example-mine/` is a mine made from `example-workspace/` by these
+rules.
+
+Until the engine reads a mine (step 2 of "The mine" in `TODO.md`), lode reads the Obsidian
+flavour that LESSONS.md describes. Where this file and LESSONS.md disagree, this file is the mine
+and LESSONS.md is what the importer translates.
+
+## A folder whose `.lode.toml` says `format = 1` is a mine
+
+- Notes are `.md` files anywhere in the folder. Every other file is an attachment, and lode never
+  reads what is inside one: a task line in a `.csv` is not a task.
+- `.lode.toml` sits at the root and holds `format = 1`. Today's lode never writes that key, so a
+  vault that has a `.lode.toml` from before the mine is still not a mine. The engine opens only a
+  mine.
+- lode finds a folder's mine the way git finds a repository. It looks for the nearest
+  `.lode.toml` at the folder or above it, and for the nearest `.obsidian/` at the folder or above
+  it. What it finds decides, the first row that matches answering:
+
+  | Found | lode |
+  | --- | --- |
+  | A `.lode.toml` that isn't valid TOML, or has a `format` other than `1` | Opens nothing, and names the file and the line to fix. |
+  | A `.lode.toml` with `format = 1` | Opens that folder's mine, so a subfolder opens the mine it is in. |
+  | A `.lode.toml` without `format`, or `.obsidian/` | Opens nothing. It is a workspace from before the mine or a vault: lode names the folder to run `lode import` on: the one holding `.obsidian/` when it found one, else the one holding the `.lode.toml`. For a `.lode.toml` without `format`, it adds: if this was a mine, put back `format = 1`. |
+  | Nothing | Opens nothing, and says to run `lode init`. |
+
+  The app offers the same.
+- Two commands make a mine, and both write `format = 1`: `lode init FOLDER` and `lode import
+  VAULT MINE`. The app asks before either. Both refuse a `FOLDER` or `MINE` for which the table
+  finds anything, with that row's message (for a mine: the folder of the mine it is in), and
+  `lode import` also refuses a `MINE` inside `VAULT`. So neither writes into a
+  vault, and no mine is made inside another.
+- `VAULT` is a folder for which the table finds a `.lode.toml` without `format`, `.obsidian/`, or
+  nothing.
+- lode leaves out of a mine any subfolder with its own `.lode.toml`, and lists the folders it
+  left out. Opening that subfolder gets its own answer from the table.
+- A mine someone moves into a vault by hand is still a mine, and lode writes to it. Nobody does
+  this yet, so nothing stops it.
+- A mine someone also opens in Obsidian gets an `.obsidian/` folder. It stays a mine, and lode
+  skips that folder as it skips every name starting with `.`.
+- `.lode/` holds lode's own data, such as the history log. A person never edits it.
+- lode skips names starting with `.`, folders named `node_modules`, symlinks, and subfolders with
+  their own `.lode.toml`.
+
+## Settings are `.lode.toml`
+
+| Key | Value | Default |
+| --- | --- | --- |
+| `format` | `1`. Required. Any other value, or none, and the folder is not a mine. | none |
+| `inbox` | Where `lode add` writes: one note (`"Inbox.md"`) or a note a day (`"Journal/{date}.md"`). `.md` is added when missing. | `"Inbox.md"` |
+| `date` | How `{date}` in `inbox` is written: `YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DDDD`, `DDD`, `DD`, `D`, `dddd`, `ddd`, `d`, `E`, `WW`, `W`, `GGGG`, text in `[brackets]`, and anything that isn't an ASCII letter as itself. It may hold `/`. Any other ASCII letter makes `date` unreadable. | `"YYYY-MM-DD"` |
+
+No other file holds settings. When `.lode.toml` isn't valid TOML, lode doesn't open the folder
+and says why. When it can't read `inbox` or `date` (a wrong type, a path it refuses, a token
+`date` doesn't have), it says why and refuses to add to the inbox until it can, so a task never
+lands in a note the person didn't set. Today lode reads no `date`, and does this for `inbox`
+except a daily path it refuses (`/Journal/{date}`), which falls back to `Inbox.md`.
+
+## Notes are Markdown
+
+- Code blocks, inline code, math and HTML comments hold no links, tags or tasks.
+- A tag is `#` then letters (Unicode letters count), digits, `_`, `-` and `/`. It is not all
+  digits (`#42`), and it does not follow a word character (`a#b`) or a `\`, or sit inside a URL.
+- Frontmatter is YAML between `---` lines at the top. Every key is a property. `tags` also adds
+  tags.
+- `%%` is text. Obsidian's `%%comments%%` mean nothing in a mine.
+- `^block-id` at the end of a line names that line. An edit to the line keeps it. Moving the line
+  carries it, and deleting the line deletes it.
+
+## Links resolve by path or by a name only one note has
+
+A link is `[[target]]`, `[[target|shown text]]`, `[[target#Heading]]`, `[[target#^block-id]]`,
+an embed `![[target]]`, or a Markdown link `[text](path)`. `[[#Heading]]` links into the same
+note.
+
+lode resolves `target` in this order, ignoring case:
+
+1. A path from the mine's root, with or without `.md`: `[[Projects/Assay Log]]`.
+2. A path relative to the linking note's folder, when it starts with `./` or `../`.
+3. A note whose file name is `target`, or an attachment whose file name is `target`, when
+   exactly one has it.
+
+A target that is a path from the root is that note, even when another note has the same file
+name: `[[Lode]]` is `Lode.md` when the root has one. Otherwise, a name two or more notes share
+resolves to none of them. lode lists the link as ambiguous with the notes it could mean, and
+the person writes the path. A Markdown link resolves by step 1 or 2 only, its path
+percent-decoded.
+
+## Tasks are checkbox list items
+
+Every list item that starts with a checkbox is a task. The symbol in the box is its status:
+
+| Line | Status |
+| --- | --- |
+| `- [ ] Pack the kit` | todo |
+| `- [/] Pack the kit` | doing |
+| `- [x] Pack the kit` | done (lode also reads `[X]`) |
+| `- [-] Pack the kit` | cancelled |
+
+- Ticking a todo or doing task makes it done and adds `done:` with today's date.
+- Cancelling a task makes it cancelled and adds `cancelled:` with today's date.
+- Ticking a done or cancelled task makes it todo and removes its `done:` or `cancelled:`.
+- A box with any other symbol, such as `[?]`, is a todo task. lode refuses to tick it, because it
+  can't know what the symbol means. Other edits work as on any task.
+
+## Fields are `name:value` words on the task's line
+
+A field is one word of the task's first line: a field name, a colon, and a value with no spaces,
+with a space or the line's start or end on each side. Fields can sit anywhere after the checkbox.
+A word inside a link or inline code is never a field. lode writes a new field at the end of the
+line, before a `^block-id`, and changes an existing field where it is.
+
+| Field | Value | Example |
+| --- | --- | --- |
+| `due` | a day, `YYYY-MM-DD` | `due:2026-12-12` |
+| `scheduled` | a day | `scheduled:2026-12-13` |
+| `start` | a day | `start:2026-12-15` |
+| `created` | a day | `created:2026-12-01` |
+| `done` | a day | `done:2026-12-05` |
+| `cancelled` | a day | `cancelled:2026-12-03` |
+| `priority` | `highest`, `high`, `medium`, `low`, `lowest` | `priority:high` |
+| `every` | a repeat rule, its spaces written as `-` | `every:week-on-tuesday,friday` |
+| `until` | the last day a repeating task comes back | `until:2027-03-01` |
+| `time` | `HH:MM`, a span `HH:MM-HH:MM`, or several joined by `,` | `time:09:00,21:00` |
+| `next` | which of a task's times it is at now | `next:21:00` |
+
+- `every` takes the rules `lode repeat` follows, without the leading "every": `every:day`,
+  `every:2-weeks`, `every:weekday`, `every:month-on-the-last-friday`, `every:week-when-done`.
+  lode writes rules lowercase, with nothing after a comma: `every:week-on-tuesday,friday`.
+- Ticking a task with `every` works as it does today: lode writes the next occurrence above it
+  and marks this one done.
+- lode does not write `created` on new tasks. The history log records when a task first
+  appeared. lode reads `created` when a person or the importer wrote it.
+- Names are lowercase. `Due:2026-12-12` is text, and so is `next:` with nothing after it. Both
+  are common in prose ("Note: call Bob"), so lode says nothing about them.
+- Write `due:2026-12-12` as text inside inline code: `` `due:2026-12-12` ``.
+
+A field lode can't trust stops edits to its task:
+
+- A field word whose value lode can't read (`due:friday`, `due:2026-12-12,`) is not read as a
+  field.
+- When a name appears twice on a line, the first counts.
+- In both cases lode lists the task with each field it couldn't read or each repeated name. It
+  refuses every change to the task's status or fields until the line is fixed. Without that
+  refusal, a tick could drop an `every` rule nobody saw was unreadable.
+- Setting or removing a field with a problem is the fix, one field at a time. Setting writes the
+  value at the first word with that name and removes the others. Changing the task's text keeps
+  its field words. Deleting or moving the task works as usual.
+- A task's id leaves out every field word, readable or not, so fixing a field doesn't change the
+  id. A word inside a link or inline code is not a field word and stays in the id.
+
+The same task in a vault and in a mine:
+
+| Vault | Mine |
+| --- | --- |
+| `- [ ] Book the rental truck 🔺 📅 2026-12-09` | `- [ ] Book the rental truck priority:highest due:2026-12-09` |
+| `- [ ] Check the weather ⏳ 2026-12-13 📅 2026-12-14` | `- [ ] Check the weather scheduled:2026-12-13 due:2026-12-14` |
+| `- [ ] Log every sample in [[Assay Log]] 🔁 every day 📅 2026-12-15` | `- [ ] Log every sample in [[Assay Log]] every:day due:2026-12-15` |
+| `- [-] Visit a working mine ❌ 2026-12-03` | `- [-] Visit a working mine cancelled:2026-12-03` |
+| `- [ ] Take the pills [time:: 09:00, 21:00] 🔁 every day ⏳ 2026-12-09` | `- [ ] Take the pills time:09:00,21:00 every:day scheduled:2026-12-09` |
+
+## What a mine doesn't have
+
+Each of these is a vault feature, or lode's own data from before the mine. The importer
+translates it or reports it. It also copies the vault's `.lode/history`, whose note paths are the
+same in the mine, and keeps every file's modified time, so the history doesn't see every note as
+changed on the day of the import. A note the importer doesn't copy, such as a template, shows in
+the history as removed that day.
+
+| Vault | In a mine |
+| --- | --- |
+| A daily notes folder with a leading or trailing `/` | Written without it, as lode reads it today. |
+| A subfolder with its own `.lode.toml` | Its notes are copied with the rest. Its settings and its `.lode/history` are reported, not copied. |
+| `.lode.toml` from before the mine | Its `inbox` carries over, and wins over the daily notes settings, as it does today. An `inbox` lode refuses today, or one it falls back from to `Inbox.md` (`/Journal/{date}`), is reported, and the importer writes `inbox = "Inbox.md"`. Its `{date}` is `YYYY-MM-DD`, so the importer writes no `date` with it. |
+| Daily notes settings, when no `.lode.toml` sets `inbox` | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`) is reported, and the importer writes `inbox = "Inbox.md"`, so the person sees where tasks go. |
+| The templates folder | Not copied, and reported. A template's empty task would show as an open task. |
+| Other `.obsidian/` settings (graph, plugins) | Not copied, and reported. |
+| The Tasks plugin's emoji fields | `name:value` fields. A value the mine can't read (`📅 friday`) is copied as `due:friday` and reported, and lode lists the task until it is fixed. |
+| `🆔`, `⛔` and `🏁` (task ids, dependencies, on completion) | No field. Left as text and reported. |
+| The Tasks plugin's custom statuses | Each becomes the status of its type: todo `[ ]`, in progress `[/]`, done `[x]`, cancelled `[-]`. A line with a non-task status becomes a plain list item without its box, and is reported. |
+| The Tasks plugin's global filter | None. Every checkbox item is a task. |
+| Dataview fields, `[key:: value]` and `(key:: value)` | One whose name is a mine field becomes that field. The Tasks plugin's Dataview names `completion` and `repeat` become `done` and `every`. Its value is translated as the emoji's are: spaces after a comma go, and a repeat rule loses its leading `every`, is lowercased and takes `-` for spaces. A value still unreadable after that is copied as a field word with `-` for spaces and reported, and lode lists the task until it is fixed. Others stay as text and are reported. |
+| Links by a shared name, a partial path (`[[Sub/Note]]`), a `/`-rooted path, or a Markdown link by name | Rewritten to the path of the note Obsidian resolved them to. |
+| `aliases` in frontmatter | A property. lode doesn't resolve a link by an alias, in a vault or a mine. |
+| `%%comments%%`, and plugin data kept in them (Kanban settings) | Copied as text, and reported. |

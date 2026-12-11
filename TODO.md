@@ -14,27 +14,33 @@ CLAUDE.md).
 ## The mine: lode as its own app
 
 Direction set by the operator on 2026-12-10 (see "Direction" in CLAUDE.md): lode becomes its own
-app, its home will be a mine, and a vault comes in through a one-way importer. The plan below is a
-proposal, not a go; the operator approves it and the format calls first.
+app, its home will be a mine, and a vault comes in through a one-way importer. Step 1 was
+approved on 2026-12-10 ("do step 1 then"); each later step waits for its own go.
 
-1. **The mine format.** A short spec plus a sample mine. Calls for the operator, with the
-   coordinator's recommendation:
-   - Task lines: keep `- [ ]` / `- [x]`; statuses are lode's own fixed set (todo, doing, done,
-     cancelled).
-   - Dates, repeats, priority: one plain-word syntax any editor reads (todo.txt style,
-     `due:2026-12-11`) instead of Tasks emoji. Prototype on real lines before settling.
-   - Links: `[[wikilinks]]`, resolved by path or a unique note name.
-   - Settings and inbox: the mine's `.lode.toml`, as today; the inbox is `Inbox.md` unless set.
-     No Obsidian settings files.
+1. **The mine format** is `docs/mine.md`, with `example-mine/` (#518).
 2. **The engine reads and writes a mine.** Obsidian parsing (Tasks emoji, plugin statuses,
    `.obsidian/` settings, Obsidian link rules) moves out of the core into the importer.
-   `example-workspace` becomes the importer's test vault; a new example mine replaces it
-   elsewhere.
-3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and
-   settings, reports what it couldn't translate, refuses a folder that isn't empty. Never
-   writes to the vault.
+   `example-workspace` becomes the importer's test vault; `example-mine` replaces it elsewhere, in
+   the harness and CLAUDE.md's commands. Everything that writes or teaches a `.lode.toml` gains
+   `format = 1`: `harness/fixtures.py`, `tools/scale/generate.py`, the README and `lode --help`.
+   The contract's names follow the mine: the `recurrence` field (and `repeat`) becomes `every`,
+   holding the rule with spaces as `lode repeat` takes it; the status name `In Progress` and kind
+   `in-progress` become `doing`; the `non-task` kind goes. `.lode.toml` gains `format` and `date`.
+   New behaviour: the engine finds the mine by walking up from the folder, opens only a mine, and
+   says what to do otherwise, and `lode init` makes one; a daily `inbox` path lode refuses stops
+   adds instead of falling back to `Inbox.md`; a task with an unreadable or repeated field is
+   listed and refuses every change to its status or fields, except setting or removing that field,
+   until fixed (today only some of these are refused, and an unreadable emoji date is plain text);
+   the id key leaves out every field word.
+3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and settings,
+   reports what it couldn't translate, refuses a folder that isn't empty or that `docs/mine.md`
+   says no mine may be made in. Never writes to the vault. Copies `.lode/history` and keeps
+   modified times. A test imports `example-workspace` and diffs the result against `example-mine`,
+   so the two can't drift. The test vault first gains lines with `[time::]`, `[until::]`, Tasks'
+   Dataview fields, a `^block-id`, a custom and a non-task status, a link by a shared name, and a
+   daily-notes format other than `YYYY-MM-DD`.
 4. **The app.** First run offers "open a mine" or "import a vault"; the person names the
-   folder (lode suggests the vault's name). The harness moves to the example mine.
+   folder (lode suggests the vault's name).
 5. **Issues.** Close or rewrite what assumed lode lives in a vault (#507's settings parts,
    #511, #513's git-style move); triage the pre-rebuild issues #456-#485 on their own.
 
@@ -61,8 +67,8 @@ whether it predicted what the person did next. That replay also sets the default
 
 1. **Survival analysis (Kaplan–Meier) on task lifetimes, for drift.** "A task open after 3
    weeks has an 8% chance of being done here." Reschedules feed the hazard rate.
-2. **Community detection (Louvain/Leiden) on links and shared tags, for areas.** The areas
-   notes actually form, offered beside folders.
+2. **Community detection (Louvain/Leiden) on links and shared tags, for areas.** The areas notes
+   actually form, offered beside folders.
 3. **PageRank and HITS on the link graph, for cemented vs dormant.** Authorities that are rarely
    edited but well referenced are cemented. Combine with each note's edit rate under a
    Gamma-Poisson prior, so thin evidence stays quiet.
@@ -115,9 +121,6 @@ first-run preview and undo. After the review works: a wrong rule writes for the 
 - **History.** Edits made while lode was closed count as changes but log no tasks; the scan
   could log done tasks from their ✅ dates. A rename seen in two watcher bursts logs a remove
   and a create, and the next restart doesn't repair it.
-- **Tasks compatibility (for the importer, once the mine lands).** lode refuses to tick a
-  task with an unknown status like `[?]`, which Tasks ticks to `x`. Several fields written in one
-  edit land in the order sent, not Tasks' order.
 - **Picker.** `[next::]` stays on the line when the times change.
 - **Scale (10k notes).** Open, queries, search, edits and the watcher meet their budgets. Still
   over: the History view's engine time (0.5 to 0.7 s; keep the replayed history and update it,
