@@ -54,8 +54,12 @@ impl fmt::Display for Unopened {
 
 impl std::error::Error for Unopened {}
 
-/// Refuses a folder lode doesn't open: one that holds `.obsidian/` is an Obsidian vault.
+/// Refuses a folder lode doesn't open: one that holds `.obsidian/` is an Obsidian vault, unless
+/// its `.lode.toml` says `format = 1`, which makes it a mine someone also opens in Obsidian.
 pub(crate) fn not_a_vault(root: &Path) -> Result<(), Unopened> {
+    if settings::is_mine(root) {
+        return Ok(());
+    }
     match root.join(".obsidian").try_exists() {
         Ok(false) => Ok(()),
         Ok(true) => Err(Unopened::Vault(root.to_path_buf())),

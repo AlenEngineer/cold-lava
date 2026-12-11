@@ -397,7 +397,7 @@ export const emptyWorkspace = () =>
   emptyState(
     "inbox",
     "No notes in this folder yet",
-    `lode reads every .md file in ${S.ws.root} and its subfolders (hidden folders are skipped). Write a note in your editor and it shows up here at once.`,
+    `lode reads every .md file in ${S.ws.root} and its subfolders (hidden folders like .obsidian are skipped). Write a note in Obsidian or any editor and it shows up here at once.`,
     h("button", { class: "btn", type: "button", onclick: () => askForFolder(S.ws.root) }, icon("folder", "sm"), "Choose another folder"),
   );
 

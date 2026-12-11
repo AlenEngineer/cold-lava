@@ -121,6 +121,13 @@ fn an_obsidian_vault_is_refused_and_nothing_is_written_into_it() {
         std::fs::read_to_string(vault.join("Trip.md")).unwrap(),
         trip
     );
+    std::fs::write(vault.join(".lode.toml"), "format = 1\n").unwrap();
+    let out = lode_on(Some("2026-12-11"), &["query", root]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "a mine also opened in Obsidian opens"
+    );
     std::fs::remove_dir_all(&vault).unwrap();
 }
 

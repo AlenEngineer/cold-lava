@@ -13,6 +13,15 @@ pub fn load(root: &Path) -> Settings {
     Settings { inbox, unread }
 }
 
+/// Whether `.lode.toml` says `format = 1`, which makes the folder a mine (docs/mine.md). A file
+/// lode can't read doesn't make it one; `load` reports why.
+pub(crate) fn is_mine(root: &Path) -> bool {
+    fs::read_to_string(root.join(".lode.toml"))
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .is_some_and(|table| table.get("format") == Some(&toml::Value::Integer(1)))
+}
+
 /// `.lode.toml`.
 #[derive(Deserialize)]
 struct Lode {
