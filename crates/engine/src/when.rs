@@ -1,8 +1,7 @@
 //! When a task happens, as one value: its days, its times and how it repeats. A client edits
-//! it (the app's picker does); this module reads it from a task's fields, words its rule as the
-//! Tasks plugin does, and says what saving it writes.
+//! it (the app's picker does); this module reads it from a task's fields, words its rule for a
+//! person, and says what saving it writes.
 
-use crate::edit;
 use crate::fields;
 use crate::model::{Day, EditError, Item, ItemKind, Slot};
 use crate::recur::Recurrence;
@@ -43,8 +42,8 @@ pub enum Rule {
         /// A monthly rule's day; none means its date's own.
         #[serde(default)]
         on: Option<MonthOn>,
-        /// The rule as the Tasks plugin words it, for showing. Filled in by lode; what a client
-        /// sends here is not read.
+        /// The rule worded for showing: `every 2 weeks on Monday, Thursday`. Filled in by lode;
+        /// what a client sends here is not read.
         #[serde(default)]
         text: String,
     },
@@ -118,7 +117,7 @@ impl Rule {
         .worded()
     }
 
-    /// As the Tasks plugin words it: `every 2 weeks on Monday, Thursday`.
+    /// As a person reads it, and as `lode repeat` takes it: `every 2 weeks on Monday, Thursday`.
     pub fn text(&self) -> String {
         let Rule::Built {
             unit,
@@ -208,8 +207,8 @@ impl When {
             let value = item.fields.get(name)?;
             Day::parse(value).is_ok().then(|| value.clone())
         };
-        let (rule, when_done) = (item.fields.get(rule_field(Some(item))))
-            .map_or((None, false), |value| Rule::read(value));
+        let (rule, when_done) =
+            (item.fields.get(fields::EVERY)).map_or((None, false), |value| Rule::read(value));
         let when = When {
             due: day("due"),
             scheduled: day("scheduled"),
@@ -223,21 +222,21 @@ impl When {
     }
 
     /// Every field it writes, with its value or `None` for none, in the order they are written:
-    /// the engine adds a new field at the end of the line, so lode's own (Dataview's form) go
-    /// first and the Tasks plugin's last, in the order it writes them.
+    /// a new field goes at the end of the line, so a task's times and how it repeats come before
+    /// its days.
     fn fields(&self) -> [(&'static str, Option<String>); 6] {
         let times: Vec<String> = self.times.iter().map(Slot::to_string).collect();
         let rule = self.rule.as_ref();
         [
-            (fields::TIME, (!times.is_empty()).then(|| times.join(", "))),
-            (fields::UNTIL, rule.and(self.until.clone())),
+            (fields::TIME, (!times.is_empty()).then(|| times.join(","))),
             (
-                "recurrence",
+                fields::EVERY,
                 rule.map(|r| match self.when_done {
                     true => format!("{} when done", r.text()),
                     false => r.text(),
                 }),
             ),
+            (fields::UNTIL, rule.and(self.until.clone())),
             ("start", self.start.clone()),
             ("scheduled", self.scheduled.clone()),
             ("due", self.due.clone()),
@@ -272,44 +271,32 @@ pub struct Writes {
 pub fn writes(item: Option<&Item>, mut now: When) -> Result<Writes, EditError> {
     now.rule = now.rule.map(Rule::worded);
     let was = item.and_then(When::of).unwrap_or_default().fields();
-    let field = rule_field(item);
     let changes: Vec<FieldChange> = (now.fields().into_iter().zip(was))
         .filter(|((_, value), (_, was))| value != was)
         .map(|((name, value), (_, was))| FieldChange {
-            name: if name == "recurrence" { field } else { name }.into(),
+            name: name.into(),
             value,
             was,
         })
         .collect();
+    let word = |name: &str, value: &str| match fields::write(name, value) {
+        Ok(value) => Ok(format!("{name}:{}", value.word)),
+        Err(why) => Err(EditError::Refused { why }),
+    };
+    let (mut set, mut out) = (Vec::new(), Vec::new());
     for change in &changes {
-        if let Some(value) = &change.value {
-            edit::check(&change.name, value)?;
+        match (&change.value, &change.was) {
+            (Some(value), _) => set.push(word(&change.name, value)?),
+            (None, Some(was)) => out.push(word(&change.name, was)?),
+            (None, None) => {}
         }
     }
-    let written = |name: &str, value: &Option<String>| {
-        value.as_deref().map(|value| edit::written(name, value))
-    };
     Ok(Writes {
-        set: (changes.iter())
-            .filter_map(|c| written(&c.name, &c.value))
-            .collect(),
-        out: (changes.iter())
-            .filter(|c| c.value.is_none())
-            .filter_map(|c| written(&c.name, &c.was))
-            .collect(),
+        set,
+        out,
         when: now,
         changes,
     })
-}
-
-/// The field `item` holds its rule in: `🔁`, or `[repeat:: ]` as the Tasks plugin's Dataview
-/// format writes it when that's the one there.
-fn rule_field(item: Option<&Item>) -> &'static str {
-    let has = |name| item.is_some_and(|i| i.fields.contains_key(name));
-    match has("recurrence") || !has("repeat") {
-        true => "recurrence",
-        false => "repeat",
-    }
 }
 
 #[cfg(test)]
@@ -367,7 +354,7 @@ mod tests {
     #[test]
     fn saving_writes_only_what_changed_in_the_tasks_field_and_order() {
         let dir = crate::write::tests::folder("when-writes");
-        let line = "- [ ] Water the plants [repeat:: every week] 📅 2026-12-10\n";
+        let line = "- [ ] Water the plants every:week due:2026-12-10\n";
         fs::write(dir.join("n.md"), line).unwrap();
         let ws = Workspace::open(&dir).unwrap();
         let item = &ws.notes().next().unwrap().items[0];
@@ -386,19 +373,19 @@ mod tests {
         };
         let w = writes(Some(item), now).unwrap();
         let names: Vec<&str> = w.changes.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["time", "repeat", "scheduled", "due"]);
+        assert_eq!(names, ["time", "every", "scheduled", "due"]);
         assert_eq!(
             w.set,
             [
-                "[time:: 09:00]",
-                "[repeat:: every 2 weeks on Monday, Thursday]",
-                "⏳ 2026-12-11"
+                "time:09:00",
+                "every:2-weeks-on-monday,thursday",
+                "scheduled:2026-12-11"
             ]
         );
-        assert_eq!(w.out, ["📅 2026-12-10"]);
+        assert_eq!(w.out, ["due:2026-12-10"]);
 
         let new = writes(None, was.clone()).unwrap();
-        assert_eq!(new.set, ["🔁 every week", "📅 2026-12-10"]);
+        assert_eq!(new.set, ["every:week", "due:2026-12-10"]);
         assert!(writes(Some(item), was.clone()).unwrap().changes.is_empty());
 
         let rule = |unit, every, days: Vec<u8>, on| Some(Rule::built(unit, every, days, on));

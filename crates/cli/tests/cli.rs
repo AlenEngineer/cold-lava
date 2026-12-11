@@ -1,7 +1,7 @@
 use serde_json::Value;
 use std::process::{Command, Output};
 
-const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../example-workspace");
+const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../example-mine");
 
 fn lode(args: &[&str]) -> Output {
     lode_on(None, args)
@@ -114,7 +114,7 @@ fn set_status_takes_the_word_an_items_state_holds_and_cancel_sets_cancelled() {
     assert_eq!(cancel.status.code(), Some(0), "{cancel:?}");
     assert_eq!(
         std::fs::read_to_string(dir.join("n.md")).unwrap(),
-        "- [/] a\n- [-] b ❌ 2026-12-11\n"
+        "- [/] a\n- [-] b cancelled:2026-12-11\n"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }

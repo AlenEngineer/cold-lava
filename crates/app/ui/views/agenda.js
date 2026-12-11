@@ -95,7 +95,7 @@ export function draw(main) {
 }
 
 function nothingOpen(now) {
-  const line = `“- [ ] Call the observatory 📅 ${now}”`;
+  const line = `“- [ ] Call the observatory due:${now}”`;
   return S.summary.tasks
     ? emptyState(
         "check",

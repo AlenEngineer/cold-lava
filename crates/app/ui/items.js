@@ -84,7 +84,7 @@ export const GROUPS = [
 /** Every open task in an agenda (agenda.rs), in its groups' order. */
 export const tasksOf = (agenda) => agenda.groups.flatMap((g) => g.items);
 
-/** The Tasks plugin's priorities: their icon and where they sort, none between medium and low. */
+/** A task's priorities: their icon and where they sort, none between medium and low. */
 const PRIORITY = { highest: ["p-up2", 0], high: ["p-up2", 1], medium: ["p-up", 2], low: ["p-down", 4], lowest: ["p-down2", 5] };
 export const priorityRank = (item) => PRIORITY[item.fields?.priority]?.[1] ?? 3;
 
@@ -101,8 +101,8 @@ export const STATUS = {
   cancelled: { name: "Cancelled", check: "cancelled", split: "s-canc" },
 };
 
-/** How often the task recurs: the Tasks plugin's 🔁, or `repeat` as its Dataview format writes it. */
-const recurrence = (item) => item.fields?.recurrence ?? item.fields?.repeat;
+/** How the task repeats, as the date picker words it, when its fields say it does. */
+export const repeats = ({ fields, when }) => (fields?.every && when?.rule ? `${when.rule.text}${when.when_done ? " when done" : ""}` : null);
 
 export const titleOf = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]*$/, "");
 
@@ -209,7 +209,7 @@ export function dateCell(item, group) {
 }
 
 /** Fields a row shows in its own place, or that say what its checkbox says. */
-const SHOWN = new Set(["due", "scheduled", "start", "priority", "recurrence", "repeat", "created", "time", "id"]);
+const SHOWN = new Set(["due", "scheduled", "start", "priority", "every", "created", "time"]);
 
 /** What a row says besides the task's words: its status, when, how it repeats, its other fields. */
 function about(item, { where, group, unstarted }) {
@@ -217,15 +217,15 @@ function about(item, { where, group, unstarted }) {
   const field = (title, glyph, ...text) => h("span", { class: "field", title }, icon(glyph, "sm"), text);
   if (item.state === "doing") sub.push(h("span", { class: "field", text: STATUS.doing.name }));
   const start = isoDate(item.fields?.start);
-  if (unstarted && start) sub.push(field(`Starts ${start} (🛫)`, "start", `Starts ${shortDate(start)}`));
+  if (unstarted && start) sub.push(field(`Starts ${start}`, "start", `Starts ${shortDate(start)}`));
   if (item.times?.length) sub.push(field("Time of day", "clock", item.times.map(slotText).join(", ")));
   const due = group && isoDate(item.fields?.due);
   if (due && due !== planned(item)?.iso) {
     const late = due < today() && !item.done;
     sub.push(h("span", { class: `field${late ? " late" : ""}`, title: `Due ${due}` }, h("span", { class: "k", text: "due" }), shortDate(due)));
   }
-  const repeats = recurrence(item);
-  if (repeats) sub.push(field("Repeats", "repeat", repeats));
+  const rule = repeats(item);
+  if (rule) sub.push(field("Repeats", "repeat", rule));
   for (const [k, v] of Object.entries(item.fields ?? {})) {
     const dated = (k === "done" || k === "cancelled") && isoDate(v);
     if (SHOWN.has(k) || (dated && where)) continue;
@@ -236,7 +236,7 @@ function about(item, { where, group, unstarted }) {
 
 /**
  * A task's fields in a note's page, as the agenda shows them: its days in words, then what a row
- * says besides them. The line in the file keeps its emoji.
+ * says besides them. The line in the file keeps its field words.
  */
 export function fieldChips(item) {
   const days = [...DAYS, ["created", "Created"]].flatMap(([field, word]) => {

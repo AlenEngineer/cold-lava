@@ -59,7 +59,7 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
         && q.started.is_none_or(|by| started(item, by))
 }
 
-/// Whether `item` is a task that has started by `by`: it has no start date (`🛫`), or one on or
+/// Whether `item` is a task that has started by `by`: it has no start date (`start:`), or one on or
 /// before `by`.
 pub fn started(item: &Item, by: Day) -> bool {
     let start = item

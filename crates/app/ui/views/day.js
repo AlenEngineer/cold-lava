@@ -1,7 +1,7 @@
 // Day: one day planned by the hour. The tasks planned for it with a time stand on a timeline, side
 // by side where they overlap, with the free time between them; the others are listed beside it.
 // plan.js works out where everything goes and this draws it. Moving a block, with Alt+↑/↓ or the
-// mouse, rewrites the task's [time::] field; those keys never move a task in its note here. Today
+// mouse, rewrites the task's time: field; those keys never move a task in its note here. Today
 // also lists the open tasks planned for days gone by, since today is the first day they can be done.
 
 import { act, edit, menu, nudge, rewriting, setting } from "../actions.js";
@@ -17,6 +17,7 @@ import {
   plain,
   priorityIcon,
   readSections,
+  repeats,
   slotText,
   showAll,
   someOf,
@@ -188,7 +189,7 @@ function block(b, p) {
         "div",
         { class: "when" },
         h("span", { class: "mono", text: slotText(slot) }),
-        item.fields?.recurrence ? h("span", { title: `Repeats ${item.fields.recurrence}` }, icon("repeat", "sm")) : null,
+        repeats(item) ? h("span", { title: `Repeats ${repeats(item)}` }, icon("repeat", "sm")) : null,
         priorityIcon(item),
         h("span", { class: "in", text: titleOf(item.path) }),
       ),

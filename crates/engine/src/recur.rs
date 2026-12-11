@@ -1,6 +1,6 @@
-//! Repeating tasks. A task repeats by a rule of the Tasks plugin's (`🔁 every week on Monday`);
-//! lode's own `[time:: 09:00, 21:00]` makes it recur at several times a day, and
-//! `[until:: 2027-03-01]` ends it. Completing a task and previewing a rule both step through
+//! Repeating tasks. A task repeats by its `every` rule (`every:week-on-monday`), the Tasks
+//! plugin's rules as lode reads them; `time:09:00,21:00` makes it recur at several times a day,
+//! and `until:2027-03-01` ends it. Completing a task and previewing a rule both step through
 //! `Occurrence::next`.
 
 use crate::model::{Day, Slot};
@@ -58,11 +58,12 @@ impl Recurrence {
         let every = words.every()?;
         match words.next() {
             None => Ok(Recurrence { every, when_done }),
-            Some("until") => Err(
-                "the Tasks plugin's rules don't end on a day: write the end as [until:: YYYY-MM-DD]"
-                    .into(),
-            ),
-            Some("for") => Err("the Tasks plugin's rules don't stop after a number of times".into()),
+            Some("until") => {
+                Err("a rule doesn't end on a day: write the end as until:YYYY-MM-DD".into())
+            }
+            Some("for") => {
+                Err("the Tasks plugin's rules don't stop after a number of times".into())
+            }
             Some(word) => Err(unread(word)),
         }
     }
@@ -242,8 +243,7 @@ impl<'r> Words<'r> {
             }
             "hour" | "minute" => {
                 return Err(
-                    "several times a day are times, [time:: 09:00, 21:00], beside a daily rule"
-                        .into(),
+                    "several times a day are times, time:09:00,21:00, beside a daily rule".into(),
                 );
             }
             _ if weekday(unit).is_some() => {

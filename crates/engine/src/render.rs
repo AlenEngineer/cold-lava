@@ -19,11 +19,13 @@ use std::sync::LazyLock;
 pub fn note(ws: &Workspace, path: &RelPath) -> Option<Rendered> {
     let text = ws.text(path)?;
     let (note, layout) = parse::read(path, &text);
-    let mut fields: Vec<(&str, Range<usize>)> = (note.items.iter().zip(&layout))
-        .filter(|(item, _)| item.kind == ItemKind::Task)
-        .flat_map(|(_, layout)| layout.fields.iter())
-        .map(|(name, at)| (name.as_str(), at.clone()))
-        .collect();
+    let held = |layout: &parse::Layout| {
+        let fields = layout.fields.iter().filter(|f| f.read);
+        fields
+            .map(|f| (f.name, layout.in_note(&f.at)))
+            .collect::<Vec<_>>()
+    };
+    let mut fields: Vec<(&str, Range<usize>)> = layout.iter().flat_map(held).collect();
     fields.sort_by_key(|(_, at)| at.start);
     let page = Page {
         ws,
@@ -444,8 +446,8 @@ mod tests {
         let text = concat!(
             "---\ntags: [trip]\n---\n",
             "# Packing\n",
-            "- [ ] Pack the 📅 tent [time:: 09:00] #trip ⏫ 📅 2026-12-10\n",
-            "- [/] Call the ranger\n  [due:: 2026-12-11]\n",
+            "- [ ] Pack the `due:2026-12-01` tent time:09:00 #trip priority:high due:2026-12-10 due:2026-12-12\n",
+            "- [/] Call the ranger\n  due:2026-12-11\n",
             "  - [x] Find the number\n",
             "\n%%\n- [ ] Not a task in a comment\n%%\n",
         );
@@ -478,12 +480,11 @@ mod tests {
         assert_eq!(
             fields,
             [
-                ("time", "[time:: 09:00]"),
-                ("priority", "⏫"),
-                ("due", "📅 2026-12-10"),
-                ("due", "[due:: 2026-12-11]")
+                ("time", "time:09:00"),
+                ("priority", "priority:high"),
+                ("due", "due:2026-12-10")
             ],
-            "only the fields the Tasks plugin reads, on any line: {html}"
+            "only the fields the task holds, on its first line: {html}"
         );
         assert!(!html.contains("[/]"), "the checkbox as text: {html}");
         assert!(!html.contains("tags:"), "the frontmatter: {html}");

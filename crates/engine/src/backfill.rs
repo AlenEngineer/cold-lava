@@ -377,7 +377,7 @@ mod tests {
         put(
             &repo,
             "vault/Garden.md",
-            &format!("{body}- [x] water plants ✅ 2026-01-02\n- [ ] buy seeds\n"),
+            &format!("{body}- [x] water plants done:2026-01-02\n- [ ] buy seeds\n"),
         );
         commit(&repo, 2);
         fs::remove_file(repo.join("vault/Old.md")).unwrap();

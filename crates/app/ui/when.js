@@ -7,7 +7,7 @@ import { close, head, keys, open } from "./dialogs.js";
 import { h, icon, kbd } from "./dom.js";
 import { addDays, dayOf, daysFrom, isoOf, longDate, monthOf, shortDate, today, weekStart } from "./items.js";
 
-/** The days of the week as the Tasks plugin names them, Monday first as the calendar has them. */
+/** The days of the week, Monday first as the calendar has them. */
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 /** 0 for Monday. */
@@ -48,7 +48,7 @@ const same = (a, b) => a.day === b.day && a.nth === b.nth && a.weekday === b.wee
 
 const pad = (n) => String(n).padStart(2, "0");
 
-/** Times as `[time:: ]` holds them, such as `09:00`, `09:00-10:15` or `09:00, 21:00`. */
+/** Times as the picker shows them, such as `09:00`, `09:00-10:15` or `09:00, 21:00`. */
 const spans = (times) => times.map((t) => (t.end ? `${t.start}-${t.end}` : t.start)).join(", ");
 
 /** A time of day typed as `9`, `09`, `9:30`, `930`, `9.30` or `9pm`, as `HH:MM`; null when it isn't one. */

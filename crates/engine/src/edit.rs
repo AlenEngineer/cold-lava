@@ -1,10 +1,10 @@
 //! Changes to a workspace's items. Each is checked against what the client saw, read back from
 //! the new text before anything is written, written safely, and undoable.
 
-use crate::fields;
+use crate::fields::{self, Value};
 use crate::model::{
-    self, At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, FileBefore, Item,
-    ItemId, ItemKind, Note, Place, RelPath, Rev, Status, Undo,
+    At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, FileBefore, Item, ItemId,
+    ItemKind, Note, Place, RelPath, Rev, Status, Undo,
 };
 use crate::parse::{self, Layout};
 use crate::recur::{Occurrence, Recurrence};
@@ -141,10 +141,20 @@ pub fn create(
     };
     markdown(&place.path)?;
     let line = format!("- [ ] {}", one_line(&req.text)?);
-    let task = alone(&place.path, &line).filter(|t| t.kind == ItemKind::Task);
+    let (note, layout) = parse::read(&place.path, &line);
+    let task = note
+        .items
+        .into_iter()
+        .next()
+        .filter(|t| t.kind == ItemKind::Task);
     let task = task.ok_or_else(|| refused("those words don't make a task"))?;
-    for (name, value) in &task.fields {
-        check(name, value)?;
+    // A field word lode doesn't read would be text nobody meant as text.
+    if let Some(word) = layout[0].fields.iter().find(|f| !f.read) {
+        let value = &layout[0].written[word.value()];
+        return Err(refused(match word.kind.read(word.name, value) {
+            Err(why) => why,
+            Ok(_) => format!("{} is written more than once", word.name),
+        }));
     }
     let dest = Source::read(ws.root(), &place.path)?;
     let slot = Slot::find(&dest, &place.at, None)?;
@@ -659,7 +669,7 @@ enum Mark {
 }
 
 /// Fields to write (`Some`) or take out (`None`), in order.
-type Fields = Vec<(String, Option<String>)>;
+type Fields = Vec<(&'static str, Option<Value>)>;
 
 /// What a mark does to an item: the status it moves to, then the fields it changes, and the next
 /// occurrence of a recurring task it completes.
@@ -669,42 +679,50 @@ struct Plan {
     next: Option<Fields>,
 }
 
-/// The fields a recurring task writes its rule in. `repeat` is how the Tasks plugin's Dataview
-/// format writes it.
-const RECURRING: [&str; 2] = ["recurrence", "repeat"];
-
 /// The rule a recurring task's field holds, refused when lode can't follow it.
 fn recurrence(rule: &str) -> Result<Recurrence, EditError> {
     Recurrence::parse(rule)
-        .map_err(|why| refused(format!("lode can't follow the recurrence {rule:?}: {why}")))
+        .map_err(|why| refused(format!("lode can't follow the repeat rule {rule:?}: {why}")))
+}
+
+/// Field `name` with `value`, as it writes it, refused when lode can't write it there.
+fn written(name: &'static str, value: &str) -> Result<(&'static str, Option<Value>), EditError> {
+    Ok((name, Some(fields::write(name, value).map_err(refused)?)))
 }
 
 fn plan(item: &Item, mark: &Mark, today: Day) -> Result<Plan, EditError> {
     let to = match mark {
         Mark::Field(name, value) => {
+            item.state
+                .ok_or_else(|| refused("only a task has fields"))?;
+            let (name, _) = fields::field(name).ok_or_else(|| refused(fields::unknown(name)))?;
+            let field = match value {
+                Some(value) => written(name, value)?,
+                None => (name, None),
+            };
             return Ok(Plan {
                 status: None,
-                fields: vec![(name.clone(), value.clone())],
+                fields: vec![field],
                 next: None,
             });
         }
         Mark::Status(to) => *to,
     };
     let from = item.state.ok_or_else(|| refused("not a task"))?;
-    // As the Tasks plugin dates a task: the day it became done, or cancelled, written as it
-    // becomes so, kept while it stays so, and taken out when it is anything else.
+    // The day it became done, or cancelled, written as it becomes so, kept while it stays so,
+    // and taken out when it is anything else.
     let mut fields = Vec::new();
     for (status, field) in [(Status::Done, "done"), (Status::Cancelled, "cancelled")] {
         if to != status {
-            fields.push((field.to_string(), None));
+            fields.push((field, None));
         } else if from != status {
-            fields.push((field.to_string(), Some(today.to_string())));
+            fields.push(written(field, &today.to_string())?);
         }
     }
-    // Only becoming done writes the next occurrence, as in the Tasks plugin: not a cancel.
+    // Only becoming done writes the next occurrence: not a cancel.
     let completes = to == Status::Done && from != Status::Done;
     let mut next = None;
-    if completes && let Some(rule) = RECURRING.iter().find_map(|k| item.fields.get(*k)) {
+    if completes && let Some(rule) = item.fields.get(fields::EVERY) {
         let (done, upcoming) = recurs(item, rule, today)?;
         fields.extend(done);
         next = upcoming;
@@ -719,7 +737,7 @@ fn plan(item: &Item, mark: &Mark, today: Day) -> Result<Plan, EditError> {
 /// What completing recurring `item` on `today` writes besides its status and done date: the
 /// fields its line changes, and its next occurrence, none after its last. With several times a
 /// day, the done line keeps the time it was done at, and the next occurrence is the next time,
-/// which `[next:: …]` names unless it is the first. The next occurrence's dates move as its rule
+/// which `next:` names unless it is the first. The next occurrence's dates move as its rule
 /// says, and it has none of the days it was made, done or cancelled.
 fn recurs(item: &Item, rule: &str, today: Day) -> Result<(Fields, Option<Fields>), EditError> {
     let rule = recurrence(rule)?;
@@ -735,36 +753,48 @@ fn recurs(item: &Item, rule: &str, today: Day) -> Result<(Fields, Option<Fields>
     let several = times.len() > 1;
     let mut line = Vec::new();
     if several {
-        line.push((fields::TIME.into(), Some(times[now.slot].to_string())));
-        line.push((fields::NEXT.into(), None));
+        line.push(written(fields::TIME, &times[now.slot].to_string())?);
+        line.push((fields::NEXT, None));
     }
     let Some(next) = next else {
         return Ok((line, None));
     };
-    let dates = next.dates.iter().map(|(name, day)| {
-        let day = day.format("%Y-%m-%d").to_string();
-        (name.to_string(), Some(day))
-    });
-    let at = (next.slot > 0).then(|| times[next.slot].to_string());
-    let at = several.then(|| (fields::NEXT.to_string(), at));
-    let undated = ["created", "done", "cancelled"].map(|name| (name.to_string(), None));
-    Ok((line, Some(dates.chain(at).chain(undated).collect())))
+    let mut upcoming = Vec::new();
+    for (name, day) in &next.dates {
+        upcoming.push(written(name, &day.format("%Y-%m-%d").to_string())?);
+    }
+    if several {
+        upcoming.push(match next.slot {
+            0 => (fields::NEXT, None),
+            n => written(fields::NEXT, &times[n].to_string())?,
+        });
+    }
+    upcoming.extend(["created", "done", "cancelled"].map(|name| (name, None)));
+    Ok((line, Some(upcoming)))
 }
 
-/// A mark on item `i`: its lines rewritten in place, and a recurring task's next occurrence
-/// written on a new line above it.
+/// A mark on item `i`: its checkbox and fields rewritten in place, every other byte kept, and a
+/// recurring task's next occurrence written on a new line above it.
 fn restatus(src: &Source, i: usize, mark: &Mark, today: Day) -> Result<Step, EditError> {
     let item = &src.note.items[i];
+    let layout = &src.layout[i];
     let plan = plan(item, mark, today)?;
-    let span = lines(src.text(), item.line, item.end_line);
-    let changed = changed_lines(&src.text()[span.clone()], &plan)?;
+    let fields = field_splices(layout, &plan.fields).into_iter();
+    let mut splices: Vec<_> = fields
+        .map(|(at, with)| (layout.in_note(&at), with))
+        .collect();
+    if let (Some(to), Some(was)) = (plan.status, item.status) {
+        // A task's words start with its checkbox: `[`, then the status symbol.
+        let at = layout.words.start + 1;
+        splices.push((at..at + was.len_utf8(), to.symbol().to_string()));
+    }
     let mut want = src.seen.clone();
     want[i] = marked(&src.seen[i], plan.status, &plan.fields);
-    let mut splices = vec![(span.clone(), changed)];
     let mut at = i;
     if let Some(next) = &plan.next {
         let (line, seen) = occurrence(src, i, next)?;
-        splices.push((span.start..span.start, line));
+        let start = line_start(src.text(), item.line);
+        splices.push((start..start, line));
         want.insert(i, seen);
         at = i + 1;
     }
@@ -784,18 +814,38 @@ struct Step {
 }
 
 /// `seen` with the status and fields a change writes.
-fn marked(seen: &Seen, status: Option<Status>, fields: &[(String, Option<String>)]) -> Seen {
+fn marked(seen: &Seen, status: Option<Status>, fields: &Fields) -> Seen {
     let mut seen = seen.clone();
     if let Some(to) = status {
         seen.status = Some(to.symbol());
     }
     for (name, value) in fields {
         match value {
-            Some(v) => seen.fields.insert(name.clone(), v.clone()),
-            None => seen.fields.remove(name),
+            Some(v) => seen.fields.insert(name.to_string(), v.held.clone()),
+            None => seen.fields.remove(*name),
         };
     }
     seen
+}
+
+/// The splices in a task's `Layout::written` that write `fields`: a field the task holds changes
+/// where it is or goes with a space beside it, and a new one goes at the end of the first line,
+/// before a block id there.
+fn field_splices(layout: &Layout, fields: &Fields) -> Vec<(Range<usize>, String)> {
+    let mut splices = Vec::new();
+    for (name, value) in fields {
+        let held = layout.fields.iter().find(|f| f.read && f.name == *name);
+        match (held, value) {
+            (Some(f), Some(v)) => splices.push((f.value(), v.word.clone())),
+            (Some(f), None) => splices.push((cut(&layout.written, f.at.clone()), String::new())),
+            (None, Some(v)) => {
+                let at = layout.line_end;
+                splices.push((at..at, format!(" {name}:{}", v.word)));
+            }
+            (None, None) => {}
+        }
+    }
+    splices
 }
 
 /// Item `i`'s next occurrence as a line: its words on one line, todo, with the occurrence's
@@ -807,21 +857,12 @@ fn occurrence(src: &Source, i: usize, next: &Fields) -> Result<(String, Seen), E
     if lead.contains('\n') {
         return Err(refused("the task's checkbox isn't on its first line"));
     }
-    let end = match item.block_id {
-        Some(_) => layout
-            .kept
-            .last()
-            .map_or(layout.written.len(), |id| id.start),
-        None => layout.written.len(),
-    };
-    let mut words = layout.written[layout.after_checkbox..end]
-        .trim_end()
-        .to_string();
-    for (name, value) in next {
-        words = with_field(&words, name, value.as_deref())?;
-    }
+    let mut splices = field_splices(layout, next);
+    splices.push((0..layout.after_checkbox, String::new()));
+    splices.extend(layout.block_id.clone().map(|id| (id, String::new())));
+    let words = spliced(&layout.written, splices);
     let todo = Status::Todo;
-    let line = format!("{lead}[{}] {words}{}", todo.symbol(), src.eol());
+    let line = format!("{lead}[{}] {}{}", todo.symbol(), words.trim(), src.eol());
     let mut seen = marked(&src.seen[i], Some(todo), next);
     seen.block_id = None;
     Ok((line, seen))
@@ -834,11 +875,14 @@ fn retext(src: &Source, i: usize, text: &str) -> Result<Step, EditError> {
     let layout = &src.layout[i];
     let text = one_line(text)?;
     let checkbox = layout.written[..layout.after_checkbox].trim_end();
-    let kept = layout.kept.iter().map(|k| layout.written[k.clone()].trim());
+    let held = layout.fields.iter().filter(|f| f.read);
+    let held = held.map(|f| &layout.written[f.at.clone()]);
+    let id = (layout.block_id.as_ref()).map(|id| layout.written[id.clone()].trim());
     let words: Vec<&str> = [checkbox, text]
         .into_iter()
         .filter(|w| !w.is_empty())
-        .chain(kept)
+        .chain(held)
+        .chain(id)
         .collect();
     let words = words.join(" ");
     let marker = if item.kind == ItemKind::Heading {
@@ -1132,261 +1176,6 @@ fn ticked(item: &Item) -> Result<Status, EditError> {
     }
 }
 
-/// `lines` is the item's lines with their line endings. Only the checkbox and the fields the
-/// plan names change; every other byte stays.
-fn changed_lines(lines: &str, plan: &Plan) -> Result<String, EditError> {
-    let mut out = lines.to_string();
-    if let Some(to) = plan.status {
-        let checkbox = CHECKBOX.captures(first_line(&out)).and_then(|c| c.get(1));
-        let at = checkbox
-            .ok_or_else(|| refused("the item's first line has no checkbox"))?
-            .range();
-        out.replace_range(at, to.symbol().encode_utf8(&mut [0; 4]));
-    }
-    for (name, value) in &plan.fields {
-        out = with_field(&out, name, value.as_deref())?;
-    }
-    Ok(out)
-}
-
-static CHECKBOX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:[ \t]*>)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[(.)\]")
-        .expect("the checkbox pattern")
-});
-
-static BLOCK_ID: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[ \t]\^[A-Za-z0-9-]+$").expect("the block id pattern"));
-
-fn first_line(text: &str) -> &str {
-    let line = text.split('\n').next().unwrap_or_default();
-    line.strip_suffix('\r').unwrap_or(line)
-}
-
-/// Set where the item already writes the field, else added at the end of its first line,
-/// before a block id that ends it. A Dataview field is added before the Tasks emoji there,
-/// which the Tasks plugin reads only at the end of a line. `None` takes it out.
-fn with_field(text: &str, name: &str, value: Option<&str>) -> Result<String, EditError> {
-    let form = Form::of(name);
-    if let Some(v) = value {
-        check(name, v)?;
-    }
-    let (range, with) = match (form.find(text, name).as_slice(), value) {
-        ([], None) => return Ok(text.to_string()),
-        ([], Some(v)) => {
-            let line = first_line(text).trim_end_matches([' ', '\t']);
-            let at = BLOCK_ID.find(line).map_or(line.len(), |m| m.start());
-            let field = form.written(name, v);
-            match parse::EMOJI.find(&line[..at]) {
-                Some(emoji) if matches!(form, Form::Inline) => {
-                    (emoji.start()..emoji.start(), format!("{field} "))
-                }
-                _ => (at..at, format!(" {field}")),
-            }
-        }
-        ([found], Some(v)) => (found.value.clone(), form.in_place(found, v)),
-        ([found], None) => (cut(text, found.whole.clone()), String::new()),
-        _ => {
-            return Err(refused(format!(
-                "{name} is written more than once on this item"
-            )));
-        }
-    };
-    let mut out = text.to_string();
-    out.replace_range(range, &with);
-    Ok(out)
-}
-
-/// Whether an edit writes `value` in field `name`, or why it refuses to.
-pub(crate) fn check(name: &str, value: &str) -> Result<(), EditError> {
-    Form::of(name).check(name, value)?;
-    if RECURRING.contains(&name) {
-        recurrence(value)?;
-    }
-    Ok(())
-}
-
-/// How a field is written.
-#[derive(Clone, Copy)]
-enum Form {
-    /// The Tasks plugin's emoji and a date: `📅 2026-01-01`. Any of the field's emoji is found,
-    /// and the first is written.
-    Date(&'static [&'static str]),
-    /// `🔁 every week`.
-    Recurrence,
-    /// One emoji, which is the value: `⏫` is `high`.
-    Priority,
-    /// An emoji and the task ids of `fields::IDS`, with the pattern of the value: `⛔ ab,cd`.
-    Ids(&'static str, &'static str),
-    /// Dataview's `[name:: value]`.
-    Inline,
-}
-
-/// A field as the item writes it: all of it, and where its value is.
-struct Found {
-    whole: Range<usize>,
-    value: Range<usize>,
-    emoji: bool,
-}
-
-impl Form {
-    fn of(name: &str) -> Form {
-        if let Some(&(_, emoji, value)) = fields::IDS.iter().find(|(n, ..)| *n == name) {
-            return Form::Ids(emoji, value);
-        }
-        match name {
-            "recurrence" => Form::Recurrence,
-            "priority" => Form::Priority,
-            _ => fields::DATES
-                .iter()
-                .find(|(n, _)| *n == name)
-                .map_or(Form::Inline, |&(_, emoji)| Form::Date(emoji)),
-        }
-    }
-
-    fn check(self, name: &str, value: &str) -> Result<(), EditError> {
-        let why = match self {
-            _ if value.contains(['\n', '\r']) => format!("{name} can't hold a line break"),
-            Form::Date(_) if Day::parse(value).is_err() => {
-                format!("{name} is a day, YYYY-MM-DD, and {value:?} isn't one")
-            }
-            Form::Priority if priority(value).is_none() => {
-                "priority is highest, high, medium, low or lowest".into()
-            }
-            Form::Ids(_, ids)
-                if !Regex::new(&format!("^(?:{ids})$")).is_ok_and(|re| re.is_match(value)) =>
-            {
-                match name {
-                    "onCompletion" => format!(
-                        "{value:?} isn't what becomes of a done task: one word, keep or delete"
-                    ),
-                    _ => format!(
-                        "{value:?} isn't a task id: letters, digits, - and _, several at commas"
-                    ),
-                }
-            }
-            Form::Inline
-                if name.is_empty() || name.contains(['[', ']', '(', ')', ':', '\n', '\r']) =>
-            {
-                format!(
-                    "{name:?} can't name a field, which holds no brackets, colons or line breaks"
-                )
-            }
-            Form::Inline if name == fields::UNTIL && Day::parse(value).is_err() => {
-                format!("until is a day, YYYY-MM-DD, and {value:?} isn't one")
-            }
-            Form::Inline
-                if [fields::TIME, fields::NEXT].contains(&name)
-                    && model::Slot::list(value).is_none() =>
-            {
-                format!(
-                    "{name} is a time of day like 09:00, a span like 09:00-10:15, or several between commas"
-                )
-            }
-            _ => return Ok(()),
-        };
-        Err(refused(why))
-    }
-
-    fn find(self, text: &str, name: &str) -> Vec<Found> {
-        let pattern = match self {
-            Form::Date(emoji) => format!(
-                r"(?:{})\x{{FE0F}}?[ \t]*(\d{{4}}-\d{{2}}-\d{{2}})",
-                fields::any(emoji.iter().copied())
-            ),
-            Form::Recurrence => format!(
-                r"{}\x{{FE0F}}?[ \t]*([A-Za-z0-9, !]*[A-Za-z0-9!])",
-                regex::escape(fields::RECURRENCE)
-            ),
-            Form::Priority => format!(
-                r"(?:{})\x{{FE0F}}?",
-                fields::any(fields::PRIORITIES.iter().map(|(_, emoji)| *emoji))
-            ),
-            Form::Ids(emoji, ids) => format!(r"{}\x{{FE0F}}?[ \t]*({ids})", regex::escape(emoji)),
-            Form::Inline => return inline(text, name),
-        };
-        let re = Regex::new(&pattern).expect("a field's emoji pattern");
-        let read = parse::read_emoji(first_line(text));
-        let read = |c: &regex::Captures| {
-            read.iter()
-                .any(|r| c.get(0).is_some_and(|m| m.start() == r.start))
-        };
-        let emoji = re.captures_iter(text).filter(read).map(|c| {
-            let whole = c.get(0).expect("a match");
-            let value = c.get(1).unwrap_or(whole).range();
-            Found {
-                whole: whole.range(),
-                value,
-                emoji: true,
-            }
-        });
-        emoji.chain(inline(text, name)).collect()
-    }
-
-    fn written(self, name: &str, value: &str) -> String {
-        match self {
-            Form::Date(emoji) => format!("{} {value}", emoji[0]),
-            Form::Recurrence => format!("{} {value}", fields::RECURRENCE),
-            Form::Priority => priority(value).unwrap_or_default().into(),
-            Form::Ids(emoji, _) => format!("{emoji} {value}"),
-            Form::Inline => format!("[{name}:: {value}]"),
-        }
-    }
-
-    fn in_place(self, found: &Found, value: &str) -> String {
-        match self {
-            Form::Priority if found.emoji => priority(value).unwrap_or_default().into(),
-            _ => value.into(),
-        }
-    }
-}
-
-fn priority(value: &str) -> Option<&'static str> {
-    fields::PRIORITIES
-        .iter()
-        .find(|(n, _)| *n == value)
-        .map(|(_, emoji)| *emoji)
-}
-
-/// A bracket inside the value (`[owner:: [[Ana]]]`) is counted, so the field ends at its own.
-fn inline(text: &str, name: &str) -> Vec<Found> {
-    let open = format!(r"[\[(][ \t]*{}[ \t]*::", regex::escape(name));
-    let open = Regex::new(&open).expect("an escaped name");
-    let field = |m: regex::Match| {
-        let (o, c) = if text[m.start()..].starts_with('[') {
-            ('[', ']')
-        } else {
-            ('(', ')')
-        };
-        let mut depth = 0usize;
-        for (i, ch) in text[m.end()..].char_indices() {
-            match ch {
-                '\n' => return None,
-                ch if ch == c && depth == 0 => {
-                    let end = m.end() + i;
-                    let whole = m.start()..end + c.len_utf8();
-                    return Some(Found {
-                        whole,
-                        value: trimmed(text, m.end()..end),
-                        emoji: false,
-                    });
-                }
-                ch if ch == c => depth -= 1,
-                ch if ch == o => depth += 1,
-                _ => {}
-            }
-        }
-        None
-    };
-    open.find_iter(text).filter_map(field).collect()
-}
-
-fn trimmed(text: &str, r: Range<usize>) -> Range<usize> {
-    let s = &text[r.clone()];
-    let start = r.start + (s.len() - s.trim_start_matches([' ', '\t']).len());
-    let end = r.start + s.trim_end_matches([' ', '\t']).len();
-    start..end.max(start)
-}
-
 /// With one space beside it, the one before else the one after, so no double space is left.
 fn cut(text: &str, r: Range<usize>) -> Range<usize> {
     if text[..r.start].ends_with([' ', '\t']) {
@@ -1437,12 +1226,6 @@ fn refused(why: impl Into<String>) -> EditError {
     EditError::Refused { why: why.into() }
 }
 
-/// A field as an edit writes it into a line: a Tasks plugin field as its emoji (`📅 2026-12-10`),
-/// any other as `[name:: value]`.
-pub fn written(name: &str, value: &str) -> String {
-    Form::of(name).written(name, value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1451,39 +1234,11 @@ mod tests {
         Day::parse("2026-12-10").unwrap()
     }
 
-    fn task(status: char, fields: &[(&str, &str)]) -> Item {
-        let path = RelPath::new("n.md").unwrap();
-        Item {
-            id: ItemId::of(&path, ItemKind::Task, "t"),
-            rev: Rev::of(b""),
-            kind: ItemKind::Task,
-            path,
-            line: 0,
-            end_line: 1,
-            text: String::new(),
-            level: None,
-            status: Some(status),
-            done: Status::of(status).map(Status::done),
-            state: Status::of(status),
-            day: None,
-            times: vec![],
-            slot: None,
-            when: None,
-            fields: fields
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect(),
-            tags: vec![],
-            block_id: None,
-            parent: None,
-            section: None,
-        }
-    }
-
-    /// `lines` after `mark`, made on 2026-12-09.
-    fn edited(lines: &str, item: &Item, mark: Mark) -> Result<String, EditError> {
-        let plan = plan(item, &mark, Day::parse("2026-12-09").unwrap())?;
-        changed_lines(lines, &plan)
+    /// `lines` after `mark` on their first item, made on 2026-12-09 and read back.
+    fn edited(lines: &str, mark: Mark) -> Result<String, EditError> {
+        let src = Source::parse(&rel("n.md"), Some(lines.into()));
+        let day = Day::parse("2026-12-09").unwrap();
+        Ok(restatus(&src, 0, &mark, day)?.note.new)
     }
 
     fn set(name: &str, value: Option<&str>) -> Mark {
@@ -1492,40 +1247,32 @@ mod tests {
 
     #[test]
     fn a_tick_writes_the_done_date_and_an_untick_takes_it_out() {
-        let open = task(' ', &[("due", "2026-12-10")]);
         let ticked = edited(
-            "- [ ] Pay rent 📅 2026-12-10\n",
-            &open,
+            "- [ ] Pay rent due:2026-12-10\n",
             Mark::Status(Status::Done),
         );
         assert_eq!(
             ticked.unwrap(),
-            "- [x] Pay rent 📅 2026-12-10 ✅ 2026-12-09\n"
+            "- [x] Pay rent due:2026-12-10 done:2026-12-09\n"
         );
-
-        let done = task('x', &[("due", "2026-12-10"), ("done", "2026-12-01")]);
         let unticked = edited(
-            "- [x] Pay rent ✅ 2026-12-01 📅 2026-12-10\n",
-            &done,
+            "- [x] Pay rent done:2026-12-01 due:2026-12-10\n",
             Mark::Status(Status::Todo),
         );
-        assert_eq!(unticked.unwrap(), "- [ ] Pay rent 📅 2026-12-10\n");
+        assert_eq!(unticked.unwrap(), "- [ ] Pay rent due:2026-12-10\n");
     }
 
     #[test]
     fn a_cancel_writes_the_cancelled_date_and_reopening_takes_it_out() {
         let cancel = || Mark::Status(Status::Cancelled);
-        let open = edited("- [ ] Pay rent\n", &task(' ', &[]), cancel());
-        assert_eq!(open.unwrap(), "- [-] Pay rent ❌ 2026-12-09\n");
+        let open = edited("- [ ] Pay rent\n", cancel());
+        assert_eq!(open.unwrap(), "- [-] Pay rent cancelled:2026-12-09\n");
 
-        let done = task('x', &[("done", "2026-12-01")]);
-        let was_done = edited("- [x] Pay rent ✅ 2026-12-01\n", &done, cancel());
-        assert_eq!(was_done.unwrap(), "- [-] Pay rent ❌ 2026-12-09\n");
+        let was_done = edited("- [x] Pay rent done:2026-12-01\n", cancel());
+        assert_eq!(was_done.unwrap(), "- [-] Pay rent cancelled:2026-12-09\n");
 
-        let cancelled = task('-', &[("cancelled", "2026-12-01")]);
         let reopened = edited(
-            "- [-] Pay rent ❌ 2026-12-01\n",
-            &cancelled,
+            "- [-] Pay rent cancelled:2026-12-01\n",
             Mark::Status(Status::Todo),
         );
         assert_eq!(reopened.unwrap(), "- [ ] Pay rent\n");
@@ -1533,99 +1280,73 @@ mod tests {
 
     #[test]
     fn the_block_id_the_line_endings_and_the_other_lines_are_kept() {
-        let lines = "> - [ ] Pay rent ^rent  \r\n>   by card\r\n";
-        let ticked = edited(lines, &task(' ', &[]), Mark::Status(Status::Done));
+        let lines = "> - [ ] Pay rent ^rent  \r\n>   - [ ] by card\r\n";
+        let ticked = edited(lines, Mark::Status(Status::Done));
         assert_eq!(
             ticked.unwrap(),
-            "> - [x] Pay rent ✅ 2026-12-09 ^rent  \r\n>   by card\r\n"
+            "> - [x] Pay rent done:2026-12-09 ^rent  \r\n>   - [ ] by card\r\n"
         );
     }
 
     #[test]
     fn a_field_is_added_replaced_where_it_is_and_taken_out() {
-        let any = task(' ', &[]);
         let line = "- [ ] Call Ana #home ^call\n";
-        let due = edited(line, &any, set("due", Some("2026-12-10"))).unwrap();
-        assert_eq!(due, "- [ ] Call Ana #home 📅 2026-12-10 ^call\n");
+        let due = edited(line, set("due", Some("2026-12-10"))).unwrap();
+        assert_eq!(due, "- [ ] Call Ana #home due:2026-12-10 ^call\n");
         let moved = edited(
-            "- [ ] Call Ana 📅 2026-12-10 #home\n",
-            &any,
+            "- [ ] Call due:2026-12-10 Ana #home\n",
             set("due", Some("2026-12-11")),
         );
-        assert_eq!(moved.unwrap(), "- [ ] Call Ana 📅 2026-12-11 #home\n");
-        let other_emoji = edited(
-            "- [ ] Call 📆 2026-12-10\n",
-            &any,
-            set("due", Some("2026-12-11")),
-        );
-        assert_eq!(other_emoji.unwrap(), "- [ ] Call 📆 2026-12-11\n");
-        let words = edited(
-            "- [ ] Pay 📅 2025-12-01 early\n",
-            &any,
-            set("due", Some("2026-01-01")),
-        );
-        assert_eq!(
-            words.unwrap(),
-            "- [ ] Pay 📅 2025-12-01 early 📅 2026-01-01\n",
-            "an emoji the Tasks plugin doesn't read, mid-line, is words"
-        );
-        assert_eq!(edited(&due, &any, set("due", None)).unwrap(), line);
+        assert_eq!(moved.unwrap(), "- [ ] Call due:2026-12-11 Ana #home\n");
+        assert_eq!(edited(&due, set("due", None)).unwrap(), line);
 
-        let owner = edited(line, &any, set("owner", Some("[[Ana]]"))).unwrap();
-        assert_eq!(owner, "- [ ] Call Ana #home [owner:: [[Ana]]] ^call\n");
-        let bo = edited(&owner, &any, set("owner", Some("Bo")));
-        assert_eq!(bo.unwrap(), "- [ ] Call Ana #home [owner:: Bo] ^call\n");
-        assert_eq!(edited(&owner, &any, set("owner", None)).unwrap(), line);
-
-        let high = edited(line, &any, set("priority", Some("high"))).unwrap();
-        assert_eq!(high, "- [ ] Call Ana #home ⏫ ^call\n");
+        let high = edited(line, set("priority", Some("high"))).unwrap();
+        assert_eq!(high, "- [ ] Call Ana #home priority:high ^call\n");
         assert_eq!(
-            edited(&high, &any, set("priority", Some("low"))).unwrap(),
-            "- [ ] Call Ana #home 🔽 ^call\n"
+            edited(&high, set("priority", Some("low"))).unwrap(),
+            "- [ ] Call Ana #home priority:low ^call\n"
         );
 
-        let dated = "- [ ] Call Ana 🔁 every week 📅 2026-12-10 ^call\n";
-        let at = edited(dated, &any, set("time", Some("09:00-09:30"))).unwrap();
+        let rule = set("every", Some("every week on Tuesday,  Friday"));
         assert_eq!(
-            at, "- [ ] Call Ana [time:: 09:00-09:30] 🔁 every week 📅 2026-12-10 ^call\n",
-            "before the Tasks emoji, which the Tasks plugin reads only at the end of a line"
+            edited(line, rule).unwrap(),
+            "- [ ] Call Ana #home every:week-on-tuesday,friday ^call\n",
+            "a rule as lode repeat takes it, written as one word"
+        );
+        assert_eq!(
+            edited(line, set("time", Some("9:00, 21:00"))).unwrap(),
+            "- [ ] Call Ana #home time:09:00,21:00 ^call\n"
         );
     }
 
     #[test]
     fn what_lode_cant_do_right_is_refused() {
-        let recurring = task(' ', &[("recurrence", "every 6 hours")]);
-        let water = edited(
-            "- [ ] Water 🔁 every 6 hours\n",
-            &recurring,
-            Mark::Status(Status::Done),
-        );
-        assert!(matches!(water, Err(EditError::Refused { .. })), "{water:?}");
-        let at = edited("- [ ] a\n", &task(' ', &[]), set("time", Some("9am")));
-        assert!(matches!(at, Err(EditError::Refused { .. })), "{at:?}");
-        let till = set("recurrence", Some("every day until 2027-01-01"));
-        let till = edited("- [ ] a\n", &task(' ', &[]), till);
-        assert!(matches!(till, Err(EditError::Refused { .. })), "{till:?}");
-        for (field, day) in [
+        let a = "- [ ] a\n";
+        for (name, value) in [
+            ("time", "9am"),
+            ("every", "every day until 2027-01-01"),
+            ("every", "every fortnight"),
             ("due", "soon"),
             ("due", "2026-02-30"),
             ("scheduled", "2026-1-5"),
             ("until", "2026-13-01"),
+            ("priority", "urgent"),
         ] {
-            let not_a_day = edited("- [ ] a\n", &task(' ', &[]), set(field, Some(day)));
+            let refused = edited(a, set(name, Some(value)));
             assert!(
-                matches!(not_a_day, Err(EditError::Refused { .. })),
-                "{field} {day}: {not_a_day:?}"
+                matches!(refused, Err(EditError::Refused { .. })),
+                "{name} {value}: {refused:?}"
             );
         }
-        let then = edited(
-            "- [ ] a\n",
-            &task(' ', &[]),
-            set("onCompletion", Some("bin it")),
-        );
+        let owner = edited(a, set("owner", Some("Ana")));
         assert!(
-            matches!(&then, Err(EditError::Refused { why }) if why.contains("keep or delete")),
-            "{then:?}"
+            matches!(&owner, Err(EditError::Refused { why }) if why.contains("a task's fields are")),
+            "{owner:?}"
+        );
+        let item = edited("- Call Ana\n", set("due", Some("2026-12-10")));
+        assert!(
+            matches!(&item, Err(EditError::Refused { why }) if why.contains("only a task")),
+            "{item:?}"
         );
     }
 
@@ -1677,14 +1398,15 @@ mod tests {
         let call = item(&ws, "n.md", "Call Ana");
         let when = vec![
             field("time", Some("09:00")),
-            field("recurrence", Some("every week")),
+            field("every", Some("every week")),
             field("due", Some("2026-12-24")),
             Change::SetText {
                 text: "Call Ana back".into(),
             },
         ];
         let done = apply(&mut ws, &changes(&call, when), today()).unwrap();
-        let written = "- [ ] Call Ana back [time:: 09:00] 🔁 every week 📅 2026-12-24 ^call\r\n- [ ] Other\r\n";
+        let written =
+            "- [ ] Call Ana back time:09:00 every:week due:2026-12-24 ^call\r\n- [ ] Other\r\n";
         assert_eq!(text(&ws, "n.md"), written);
         assert_eq!(done.item.text, "Call Ana back");
         assert_eq!(done.undo.files.len(), 1, "one file, put back in one step");
@@ -1705,18 +1427,18 @@ mod tests {
         );
         assert_eq!(text(&ws, "n.md"), before, "nothing written");
 
-        let late = "- [ ] alpha 📅 2026-12-12 [p:: 1]  ^blk\n";
+        let late = "- [ ] alpha priority:high priority:low  ^blk\n";
         fs::write(ws.root().join("k.md"), late).unwrap();
         ws.reload(&rel("k.md"));
-        let alpha = item(&ws, "k.md", "alpha 📅 2026-12-12");
-        let unread = apply(&mut ws, &change(&alpha, field("p", None)), today());
+        let alpha = item(&ws, "k.md", "alpha priority:low");
+        let unread = apply(&mut ws, &change(&alpha, field("priority", None)), today());
         let Err(EditError::ReadBack { why }) = unread else {
             panic!("{unread:?}")
         };
         assert_eq!(
             why,
-            "k.md: the task \"alpha 📅 2026-12-12\" would read differently: its words would \
-             be \"alpha\"; it would gain the field due 2026-12-12",
+            "k.md: the task \"alpha priority:low\" would read differently: its words would be \
+             \"alpha\"; it would gain the field priority low",
             "a read-back refusal says in words what would go wrong"
         );
         assert_eq!(text(&ws, "k.md"), late, "nothing written");
@@ -1732,7 +1454,7 @@ mod tests {
         let made = create(&mut ws, &req, today()).unwrap();
         assert_eq!(
             text(&ws, "n.md"),
-            format!("{before}- [ ] Book the dentist ⏳ 2026-12-14\r\n")
+            format!("{before}- [ ] Book the dentist scheduled:2026-12-14\r\n")
         );
         assert_eq!(made.created.as_ref(), Some(&made.item));
         undo(&mut ws, &made.undo).unwrap();
@@ -1741,14 +1463,14 @@ mod tests {
 
     #[test]
     fn a_tick_is_written_read_back_and_undone_and_a_stale_one_is_refused() {
-        let before = "# Rent\n- [ ] Pay rent 📅 2026-12-10 ^rent\r\n- [ ] Other\n";
+        let before = "# Rent\n- [ ] Pay rent due:2026-12-10 ^rent\r\n- [ ] Other\n";
         let mut ws = workspace("edit-tick", &[("n.md", before)]);
         let rent = item(&ws, "n.md", "Pay rent");
         let tick = change(&rent, Change::Toggle);
 
         let done = apply(&mut ws, &tick, today()).unwrap();
         let written = format!(
-            "# Rent\n- [x] Pay rent 📅 2026-12-10 ✅ {} ^rent\r\n- [ ] Other\n",
+            "# Rent\n- [x] Pay rent due:2026-12-10 done:{} ^rent\r\n- [ ] Other\n",
             today()
         );
         assert_eq!(text(&ws, "n.md"), written);
@@ -1776,14 +1498,13 @@ mod tests {
 
     #[test]
     fn a_tick_follows_the_four_statuses_and_refuses_a_box_with_another_symbol() {
-        let before = "- [ ] a\n- [/] b\n- [x] c ✅ 2026-12-01\n- [X] d ✅ 2026-12-01\n- [-] e ❌ 2026-12-01\n- [?] f\n";
+        let before = "- [ ] a\n- [/] b\n- [x] c done:2026-12-01\n- [X] d done:2026-12-01\n- [-] e cancelled:2026-12-01\n- [?] f\n";
         let mut ws = workspace("edit-statuses", &[("n.md", before)]);
         for task in ["a", "b", "c", "d", "e"] {
             let it = item(&ws, "n.md", task);
             apply(&mut ws, &change(&it, Change::Toggle), today()).unwrap();
         }
-        let ticked =
-            "- [x] a ✅ 2026-12-10\n- [x] b ✅ 2026-12-10\n- [ ] c\n- [ ] d\n- [ ] e\n- [?] f\n";
+        let ticked = "- [x] a done:2026-12-10\n- [x] b done:2026-12-10\n- [ ] c\n- [ ] d\n- [ ] e\n- [?] f\n";
         assert_eq!(text(&ws, "n.md"), ticked);
 
         let odd = item(&ws, "n.md", "f");
@@ -1807,9 +1528,9 @@ mod tests {
     fn a_task_moves_to_another_note_with_its_subtasks_and_undo_puts_both_back() {
         let trip = concat!(
             "# Before\n",
-            "- [ ] Pack the kit 📅 2026-12-12\n",
+            "- [ ] Pack the kit due:2026-12-12\n",
             "\t- [ ] Rock hammer\n",
-            "\t\t- [x] Spare chisel ✅ 2026-12-05\n",
+            "\t\t- [x] Spare chisel done:2026-12-05\n",
             "\n",
             "\tWrapped in a towel.\n",
             "- [ ] Book the truck\n",
@@ -1829,9 +1550,9 @@ mod tests {
             text(&ws, "Kit.md"),
             concat!(
                 "Kit list\r\n\r\n- Gear\r\n\t- [ ] Rope\r\n",
-                "\t- [ ] Pack the kit 📅 2026-12-12\r\n",
+                "\t- [ ] Pack the kit due:2026-12-12\r\n",
                 "\t\t- [ ] Rock hammer\r\n",
-                "\t\t\t- [x] Spare chisel ✅ 2026-12-05\r\n",
+                "\t\t\t- [x] Spare chisel done:2026-12-05\r\n",
                 "\r\n",
                 "\t\tWrapped in a towel.\r\n",
                 "\r\nLast line",
@@ -1876,16 +1597,6 @@ mod tests {
 
         undo(&mut ws, &gone.undo).unwrap();
         assert_eq!(text(&ws, "n.md"), before);
-
-        let twins = "- [ ] a 📅 2026-12-01\n- [ ] a 📅 2026-12-02\n";
-        let mut ws = workspace("edit-delete-twin", &[("n.md", twins)]);
-        let first = ws.note(&rel("n.md")).unwrap().items[0].clone();
-        let gone = apply(&mut ws, &change(&first, Change::Delete), today()).unwrap();
-        assert_eq!(text(&ws, "n.md"), "- [ ] a 📅 2026-12-02\n");
-        assert_eq!(
-            gone.item, first,
-            "the deleted twin, not the one now at its id"
-        );
     }
 
     #[test]
@@ -1893,9 +1604,10 @@ mod tests {
         let lode = "inbox = \"Inbox {date}\"\n";
         let mut ws = workspace("edit-create", &[(".lode.toml", lode), ("a.md", "")]);
         for unread in [
-            "Call Ana 📅 2026-02-30",
-            "Call Ana 🔁 every fortnight",
-            "Call Ana 🔁 every 0 weeks",
+            "Call Ana due:2026-02-30",
+            "Call Ana every:fortnight",
+            "Call Ana every:0-weeks",
+            "Call Ana due:2026-12-24 due:2026-12-25",
         ] {
             let req = CreateRequest {
                 place: None,
@@ -1910,14 +1622,14 @@ mod tests {
         }
         let req = CreateRequest {
             place: None,
-            text: " Call Ana 🔁 every week 📅 2026-12-24 ".into(),
+            text: " Call Ana every:week due:2026-12-24 ".into(),
             changes: Vec::new(),
         };
         let made = create(&mut ws, &req, today()).unwrap();
         let inbox = format!("Inbox {}.md", today());
         assert_eq!(
             text(&ws, &inbox),
-            "- [ ] Call Ana 🔁 every week 📅 2026-12-24\n"
+            "- [ ] Call Ana every:week due:2026-12-24\n"
         );
         assert_eq!(made.created.as_ref(), Some(&made.item));
         assert_eq!(
@@ -1953,14 +1665,14 @@ mod tests {
 
     #[test]
     fn completing_a_recurring_task_writes_its_next_occurrence_above_it() {
-        let water = "- [ ] Water the fern 🔁 every week ⏳ 2026-12-08 📅 2026-12-10 ^fern\n";
+        let water = "- [ ] Water the fern every:week scheduled:2026-12-08 due:2026-12-10 ^fern\n";
         let mut ws = workspace("edit-recur", &[("n.md", water)]);
         let fern = item(&ws, "n.md", "Water the fern");
         let done = apply(&mut ws, &change(&fern, Change::Toggle), today()).unwrap();
         assert_eq!(
             text(&ws, "n.md"),
             format!(
-                "- [ ] Water the fern 🔁 every week ⏳ 2026-12-15 📅 2026-12-17\n- [x] Water the fern 🔁 every week ⏳ 2026-12-08 📅 2026-12-10 ✅ {} ^fern\n",
+                "- [ ] Water the fern every:week scheduled:2026-12-15 due:2026-12-17\n- [x] Water the fern every:week scheduled:2026-12-08 due:2026-12-10 done:{} ^fern\n",
                 today()
             )
         );
@@ -1974,8 +1686,8 @@ mod tests {
 
     #[test]
     fn a_task_twice_a_day_is_done_at_each_time_until_its_last_day() {
-        let fields = "[until:: 2026-12-10] 🔁 every day ⏳";
-        let pills = format!("- [ ] Take the pills [time:: 09:00, 21:00] {fields} 2026-12-09\n");
+        let fields = "until:2026-12-10 every:day scheduled:";
+        let pills = format!("- [ ] Take the pills time:09:00,21:00 {fields}2026-12-09\n");
         let mut ws = workspace("edit-twice", &[("n.md", pills.as_str())]);
         let tick = |ws: &mut Workspace| {
             let open = item(ws, "n.md", "Take the pills");
@@ -1984,14 +1696,14 @@ mod tests {
         let at = |r: &EditResult| r.created.as_ref().and_then(|c| c.slot.clone());
         let done = |time: &str| {
             let today = today();
-            format!("- [x] Take the pills [time:: {time}] {fields} 2026-12-09 ✅ {today}\n")
+            format!("- [x] Take the pills time:{time} {fields}2026-12-09 done:{today}\n")
         };
 
         let morning = tick(&mut ws);
         assert_eq!(
             text(&ws, "n.md"),
             format!(
-                "- [ ] Take the pills [time:: 09:00, 21:00] [until:: 2026-12-10] [next:: 21:00] 🔁 every day ⏳ 2026-12-09\n{}",
+                "- [ ] Take the pills time:09:00,21:00 {fields}2026-12-09 next:21:00\n{}",
                 done("09:00")
             )
         );
@@ -1999,12 +1711,12 @@ mod tests {
         assert_eq!(
             text(&ws, "n.md"),
             format!(
-                "- [ ] Take the pills [time:: 09:00, 21:00] {fields} 2026-12-10\n{}{}",
+                "- [ ] Take the pills time:09:00,21:00 {fields}2026-12-10\n{}{}",
                 done("21:00"),
                 done("09:00")
             )
         );
-        let slots = model::Slot::list("21:00, 09:00").unwrap();
+        let slots = crate::model::Slot::list("21:00,09:00").unwrap();
         assert_eq!(
             (at(&morning), at(&evening)),
             (Some(slots[0].clone()), Some(slots[1].clone()))
