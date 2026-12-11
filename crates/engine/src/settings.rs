@@ -9,7 +9,8 @@ use std::path::Path;
 #[derive(Deserialize)]
 pub(crate) struct Lode {
     format: Option<i64>,
-    inbox: Option<String>,
+    /// Read as text in `inbox`, so a wrong type refuses adds and nothing else.
+    inbox: Option<toml::Value>,
 }
 
 impl Lode {
@@ -46,7 +47,16 @@ pub(crate) fn load(lode: &Result<Option<Lode>, String>) -> Settings {
 /// when lode can't read it, which then goes in `unread`.
 fn inbox(lode: &Result<Option<Lode>, String>, unread: &mut Vec<String>) -> Option<Inbox> {
     let path = match lode {
-        Ok(lode) => lode.as_ref()?.inbox.clone()?,
+        Ok(lode) => match &lode.as_ref()?.inbox {
+            None => return None,
+            Some(toml::Value::String(path)) => path.clone(),
+            Some(other) => {
+                unread.push(format!(
+                    ".lode.toml: inbox is a path in quotes, and {other} isn't one"
+                ));
+                return None;
+            }
+        },
         Err(e) => {
             unread.push(e.clone());
             return None;
