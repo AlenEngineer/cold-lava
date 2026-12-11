@@ -67,13 +67,6 @@ pub(crate) fn read(path: &RelPath, text: &str) -> (Note, Vec<Layout>) {
     for name in walk.tags {
         push_new(&mut tags, name);
     }
-    let aliases = strings(properties.get("aliases"))
-        .into_iter()
-        .map(str::trim);
-    let aliases = aliases
-        .filter(|a| !a.is_empty())
-        .map(String::from)
-        .collect();
     let (items, layout) = items(path, &lines, walk.found);
     let note = Note {
         path: path.clone(),
@@ -83,7 +76,6 @@ pub(crate) fn read(path: &RelPath, text: &str) -> (Note, Vec<Layout>) {
         links: walk.links,
         properties,
         tags,
-        aliases,
     };
     (note, layout)
 }
@@ -211,10 +203,8 @@ struct Walk<'t> {
     /// The open headings, outermost first: those a new heading may be under.
     headings: Vec<usize>,
     section: Option<usize>,
-    /// Inside `%% … %%`.
-    comment: bool,
-    /// Text not yet searched for tags and `%%`, and the item whose words it is. pulldown-cmark
-    /// cuts text at `_`, `[` and entities, so each stretch of it is searched whole.
+    /// Text not yet searched for tags, and the item whose words it is. pulldown-cmark cuts text
+    /// at `_`, `[` and entities, so each stretch of it is searched whole.
     pending: Option<(Range<usize>, Option<usize>)>,
 }
 
@@ -249,8 +239,8 @@ struct Words {
 
 #[derive(Clone, Copy)]
 enum Frame {
-    /// A list item or a heading; `None` when it starts in a comment, and then all in it is out.
-    Item(Option<usize>),
+    /// A list item or a heading.
+    Item(usize),
     /// A list item's first paragraph, whose words are the item's.
     FirstParagraph(usize),
     /// A link or an image, with the link whose display its text is.
@@ -273,7 +263,6 @@ impl<'t> Walk<'t> {
             frames: Vec::new(),
             headings: Vec::new(),
             section: None,
-            comment: false,
             pending: None,
         };
         for (event, at) in events(src) {
@@ -308,13 +297,11 @@ impl<'t> Walk<'t> {
             Tag::Heading { level, .. } => self.open(Some(level as u8), at.start),
             Tag::Item => self.open(None, at.start),
             Tag::Paragraph => match self.frames.last() {
-                Some(&Frame::Item(Some(i))) if !self.found[i].words.done => {
-                    Frame::FirstParagraph(i)
-                }
+                Some(&Frame::Item(i)) if !self.found[i].words.done => Frame::FirstParagraph(i),
                 _ => self.block(),
             },
             Tag::List(_) => {
-                if let Some(&Frame::Item(Some(i))) = self.frames.last() {
+                if let Some(&Frame::Item(i)) = self.frames.last() {
                     let line = self.lines.of(at.start);
                     self.found[i].end_line.get_or_insert(line);
                 }
@@ -355,7 +342,7 @@ impl<'t> Walk<'t> {
 
     fn end(&mut self, at: Range<usize>) {
         match self.frames.pop() {
-            Some(Frame::Item(Some(i))) => {
+            Some(Frame::Item(i)) => {
                 let line = self.lines.of(at.end.saturating_sub(1).max(at.start)) + 1;
                 let found = &mut self.found[i];
                 found.words.done = true;
@@ -375,11 +362,8 @@ impl<'t> Walk<'t> {
     }
 
     fn open(&mut self, level: Option<u8>, at: usize) -> Frame {
-        if self.comment || self.frames.iter().any(|f| matches!(f, Frame::Item(None))) {
-            return Frame::Item(None);
-        }
         let parent = self.frames.iter().rev().find_map(|f| match f {
-            Frame::Item(i) => *i,
+            Frame::Item(i) => Some(*i),
             _ => None,
         });
         let mut up = None;
@@ -407,12 +391,12 @@ impl<'t> Walk<'t> {
             self.headings.push(i);
             self.section = Some(i);
         }
-        Frame::Item(Some(i))
+        Frame::Item(i)
     }
 
     /// A block starts: the words of the item it is in end before it.
     fn block(&mut self) -> Frame {
-        if let Some(&Frame::Item(Some(i))) = self.frames.last() {
+        if let Some(&Frame::Item(i)) = self.frames.last() {
             self.found[i].words.done = true;
         }
         Frame::Block
@@ -456,7 +440,7 @@ impl<'t> Walk<'t> {
             .copied()
             .find(|f| !matches!(f, Frame::Inline | Frame::Link(_)))?
         {
-            Frame::Item(Some(i)) | Frame::FirstParagraph(i) if !self.found[i].words.done => Some(i),
+            Frame::Item(i) | Frame::FirstParagraph(i) if !self.found[i].words.done => Some(i),
             _ => None,
         }
     }
@@ -494,12 +478,9 @@ impl<'t> Walk<'t> {
         }
     }
 
-    /// Records a link or an image starting at `at`, unless it is in a comment or leads out of
-    /// the workspace. Returns the link whose display is the text inside it.
+    /// Records a link or an image starting at `at`, unless it leads out of the workspace. Returns
+    /// the link whose display is the text inside it.
     fn link(&mut self, link_type: LinkType, dest: &str, embed: bool, at: usize) -> Option<usize> {
-        if self.comment {
-            return None;
-        }
         let (link, shown) = as_link(link_type, dest, embed)?;
         self.links.push(Link {
             line: self.lines.of(at),
@@ -513,7 +494,7 @@ impl<'t> Walk<'t> {
         let Some((at, owner)) = self.pending.take() else {
             return;
         };
-        for tag in tags(self.src, at, &mut self.comment) {
+        for tag in tags(self.src, at) {
             let name = self.src[tag.start + 1..tag.end].to_string();
             if let Some(owner) = owner {
                 push_new(&mut self.found[owner].tags, name.clone());
@@ -570,7 +551,7 @@ pub(crate) fn as_link(link_type: LinkType, dest: &str, embed: bool) -> Option<(L
         embed,
         form,
         line: 0,
-        resolved: None,
+        resolution: None,
     };
     Some((link, shown))
 }
@@ -590,27 +571,9 @@ pub(crate) fn sized(alt: &str) -> (&str, Option<(&str, Option<&str>)>) {
     }
 }
 
-/// Where the tags in `src[at]` are written, each `#name`, outside `%%` comments. `comment` says
-/// whether a comment is open where `at` starts, and is left saying whether one is where it
-/// ends.
-pub(crate) fn tags(src: &str, at: Range<usize>, comment: &mut bool) -> Vec<Range<usize>> {
-    let mut found = Vec::new();
-    let mut from = at.start;
-    for (i, _) in src[at.clone()].match_indices("%%") {
-        if !*comment {
-            found.extend(tags_in(src, from..at.start + i));
-        }
-        *comment = !*comment;
-        from = at.start + i + 2;
-    }
-    if !*comment {
-        found.extend(tags_in(src, from..at.end));
-    }
-    found
-}
-
-/// `#name`, not after a word character or a `\`, and not in a URL.
-fn tags_in(src: &str, at: Range<usize>) -> impl Iterator<Item = Range<usize>> {
+/// Where the tags in `src[at]` are written: each `#name`, not after a word character or a `\`,
+/// and not in a URL.
+pub(crate) fn tags(src: &str, at: Range<usize>) -> impl Iterator<Item = Range<usize>> {
     let text = &src[at.clone()];
     let urls: Vec<Range<usize>> = URL.find_iter(text).map(|m| m.range()).collect();
     text.match_indices('#').filter_map(move |(i, _)| {
@@ -1087,20 +1050,25 @@ mod tests {
     }
 
     #[test]
-    fn code_math_and_comments_hold_no_links_tags_or_tasks() {
+    fn code_math_and_html_comments_hold_no_links_tags_or_tasks_and_double_percent_is_text() {
         let note = read(concat!(
             "```\n- [ ] fenced [[Fenced]] #fenced\n```\n\n",
             "`[[Inline]] #inline` $[[Math]] #math$ <!-- [[Html]] #html -->\n\n",
-            "%%\n- [ ] commented [[Commented]] #commented\n%%\n\n",
-            "Said %% [[Aside]] #aside %% aloud [[Real]] #real\n\n",
+            "%%\n- [ ] Planned in a comment [[Aside]] #aside\n\n%%\n\n",
             "- [ ] Real task `set due:2026-12-12 here`\n",
         ));
         let texts: Vec<&str> = note.items.iter().map(|i| i.text.as_str()).collect();
-        assert_eq!(texts, ["Real task `set due:2026-12-12 here`"]);
-        assert!(note.items[0].fields.is_empty());
+        assert_eq!(
+            texts,
+            [
+                "Planned in a comment [[Aside]] #aside",
+                "Real task `set due:2026-12-12 here`"
+            ]
+        );
+        assert!(note.items[1].fields.is_empty());
         let targets: Vec<&str> = note.links.iter().map(|l| l.target.as_str()).collect();
-        assert_eq!(targets, ["Real"]);
-        assert_eq!(note.tags, ["real"]);
+        assert_eq!(targets, ["Aside"]);
+        assert_eq!(note.tags, ["aside"]);
     }
 
     #[test]
@@ -1141,7 +1109,7 @@ mod tests {
                 ("Table", None, Some("piped"), false, LinkForm::Wiki, 3),
             ]
         );
-        assert!(note.links.iter().all(|l| l.resolved.is_none()));
+        assert!(note.links.iter().all(|l| l.resolution.is_none()));
     }
 
     #[test]
@@ -1165,15 +1133,14 @@ mod tests {
     }
 
     #[test]
-    fn frontmatter_gives_properties_tags_and_aliases() {
+    fn frontmatter_gives_properties_and_tags() {
         let note = read(concat!(
-            "---\ntags: [project, \"#work/q3\"]\naliases: Big Plan\nrating: 5\n---\n",
+            "---\ntags: [project, \"#work/q3\"]\nrating: 5\n---\n",
             "# Plan #draft #project\n",
         ));
         assert_eq!(note.tags, ["project", "work/q3", "draft"]);
-        assert_eq!(note.aliases, ["Big Plan"]);
         assert_eq!(note.properties["rating"], 5);
-        assert_eq!((note.title.as_str(), note.items[0].line), ("Note", 5));
+        assert_eq!((note.title.as_str(), note.items[0].line), ("Note", 4));
         assert_eq!(read("---\ntags: a, b c\n---\n").tags, ["a", "b", "c"]);
 
         let bad = read("---\ntags: [unclosed\n---\n#inline\n");

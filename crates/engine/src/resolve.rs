@@ -1,67 +1,75 @@
-//! Obsidian's link resolution: a link's target to the file it leads to.
+//! A link's target to the file it leads to, by docs/mine.md's rules.
 //!
-//! Case never matters, and a note may be named without `.md`. A target leads to the shallowest
-//! file whose path ends with it (of several as deep, the first by path), so a path from the
-//! root wins over a name. `./` and `../` lead from the linking note's folder, and `/` from the
-//! root, to that path only. An empty target (`[[#Heading]]`) is the linking note itself.
+//! Case never matters, and a note may be named without `.md`. Three steps are tried in order, and
+//! the first that names any file answers: a path from the root; a path from the linking note's
+//! folder, when the target starts with `./` or `../`; the name of a note or an attachment, for a
+//! wikilink only. One file named is where the link leads; two or more leave it ambiguous. An
+//! empty target (`[[#Heading]]`) is the linking note itself.
 
-use crate::model::RelPath;
+use crate::model::{Link, LinkForm, RelPath, Resolution};
 use std::collections::HashMap;
 
+/// Files by what a link may call them, lowercased (a path or a file name, and a note's also
+/// without `.md`): one file or more each, sorted by path.
+type Called = HashMap<String, Vec<RelPath>>;
+
 pub struct Resolver {
-    /// By the last part a link names (a file's name, lowercased; a note's also without `.md`):
-    /// the files it may lead to, each with the path a link names it by, shallowest first, then
-    /// by path.
-    by_name: HashMap<String, Vec<(String, RelPath)>>,
+    paths: Called,
+    names: Called,
 }
 
 impl Resolver {
     /// Over every file in the workspace (notes and attachments).
     pub fn new<'a>(files: impl IntoIterator<Item = &'a RelPath>) -> Self {
-        let mut by_name: HashMap<String, Vec<(String, RelPath)>> = HashMap::new();
+        let (mut paths, mut names) = (Called::new(), Called::new());
         for file in files {
             let path = file.as_str().to_lowercase();
-            let without_md = path
+            let note = path
                 .strip_suffix(".md")
                 .filter(|_| file.extension() == Some("md"));
-            for named in [Some(path.as_str()), without_md].into_iter().flatten() {
-                let name = named.rsplit('/').next().unwrap_or(named);
-                let files = by_name.entry(name.to_string()).or_default();
-                files.push((named.to_string(), file.clone()));
+            for path in [Some(path.as_str()), note].into_iter().flatten() {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                paths
+                    .entry(path.to_string())
+                    .or_default()
+                    .push(file.clone());
+                names
+                    .entry(name.to_string())
+                    .or_default()
+                    .push(file.clone());
             }
         }
-        for files in by_name.values_mut() {
-            files.sort_by(|(_, a), (_, b)| depth(a).cmp(&depth(b)).then_with(|| a.cmp(b)));
+        for files in paths.values_mut().chain(names.values_mut()) {
+            files.sort();
         }
-        Resolver { by_name }
+        Resolver { paths, names }
     }
 
-    /// The file a link written in `from` with this target (no subpath) leads to.
-    pub fn resolve(&self, from: &RelPath, target: &str) -> Option<RelPath> {
-        let target = target.trim();
+    /// Where `link`, written in the note at `from`, leads; `None` when no file answers it.
+    pub fn resolve(&self, from: &RelPath, link: &Link) -> Option<Resolution> {
+        let target = link.target.trim();
         if target.is_empty() {
-            return Some(from.clone());
+            return Some(Resolution::Resolved(from.clone()));
         }
-        let (path, exact) = if let Some(rest) = target.strip_prefix('/') {
-            (normalize("", rest)?, true)
-        } else if target.starts_with("./") || target.starts_with("../") {
-            (normalize(from.parent().unwrap_or(""), target)?, true)
-        } else {
-            (target.to_string(), false)
-        };
-        let path = path.to_lowercase();
-        let tail = format!("/{path}");
-        let name = path.rsplit('/').next().unwrap_or(&path);
-        let files = self.by_name.get(name)?;
-        let found = files
-            .iter()
-            .find(|(named, _)| *named == path || (!exact && named.ends_with(&tail)));
-        found.map(|(_, file)| file.clone())
+        let relative = target.starts_with("./") || target.starts_with("../");
+        let from_folder = relative.then(|| normalize(from.parent().unwrap_or(""), target));
+        let steps = [
+            (&self.paths, Some(target.to_string())),
+            (&self.paths, from_folder.flatten()),
+            (
+                &self.names,
+                (link.form == LinkForm::Wiki).then(|| target.to_string()),
+            ),
+        ];
+        let found = steps.into_iter().find_map(|(called, key)| {
+            let key = key?.to_lowercase();
+            called.get(&key)
+        })?;
+        Some(match &found[..] {
+            [file] => Resolution::Resolved(file.clone()),
+            files => Resolution::Ambiguous(files.to_vec()),
+        })
     }
-}
-
-fn depth(path: &RelPath) -> usize {
-    path.as_str().matches('/').count()
 }
 
 /// `rel` followed from the folder `dir`: `None` when it leaves the workspace.
@@ -81,64 +89,99 @@ fn normalize(dir: &str, rel: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::model::{RelPath, Resolution};
+    use crate::workspace::Workspace;
+    use std::fs;
+
+    fn rel(path: &str) -> RelPath {
+        RelPath::new(path).unwrap()
+    }
 
     #[test]
-    fn resolves_like_obsidian() {
-        let files = [
-            "Note.md",
-            "Projects/Note.md",
-            "Work/Sub/Plan.md",
-            "Archive/Plan.md",
-            "b/Deep.md",
-            "a/Deep.md",
-            "x/y/Deep.md",
-            "Notes/Trip.md",
-            "Notes/ticket.pdf",
-            "Maps/deep/map.pdf",
-        ]
-        .map(|f| RelPath::new(f).unwrap());
-        let resolver = Resolver::new(&files);
-        let trip = RelPath::new("Notes/Trip.md").unwrap();
-        let cases = [
-            ("Note", Some("Note.md"), "the shallowest of a name"),
+    fn a_target_leads_by_a_root_path_a_relative_path_or_a_name_only_one_file_has() {
+        let to = |path: &str| Some(Resolution::Resolved(rel(path)));
+        let either = |paths: &[&str]| {
+            Some(Resolution::Ambiguous(
+                paths.iter().map(|p| rel(p)).collect(),
+            ))
+        };
+        let rows = [
             (
-                "deep",
-                Some("a/Deep.md"),
-                "of as deep, the first by path, in any case",
+                "[[Lode]]",
+                to("Lode.md"),
+                "a root path, before a note elsewhere with the name",
             ),
             (
-                "Projects/Note",
-                Some("Projects/Note.md"),
-                "a path from the root before a name",
+                "[[concepts/lode.MD]]",
+                to("Concepts/Lode.md"),
+                "a root path in any case",
             ),
-            ("projects/note.md", Some("Projects/Note.md"), "with `.md`"),
-            ("Sub/Plan", Some("Work/Sub/Plan.md"), "the end of a path"),
-            ("Missing/Plan", None, "a folder that isn't there"),
-            ("./ticket.pdf", Some("Notes/ticket.pdf"), "beside the note"),
             (
-                "../Maps/deep/map.pdf",
-                Some("Maps/deep/map.pdf"),
-                "up from the note",
+                "[[Assay]]",
+                either(&["Mines/Assay.md", "Notes/Assay.md"]),
+                "a name two notes have leads to neither",
             ),
-            ("./Note", None, "a relative path, never a name"),
-            ("../../outside.pdf", None, "out of the workspace"),
-            ("/Notes/Trip", Some("Notes/Trip.md"), "from the root"),
             (
-                "MAP.PDF",
-                Some("Maps/deep/map.pdf"),
-                "an attachment by name",
+                "[[Assay Log]]",
+                to("Projects/Assay Log.md"),
+                "a name one note has",
             ),
-            ("map", None, "only `.md` may be left out"),
-            ("", Some("Notes/Trip.md"), "a heading in the note itself"),
+            (
+                "[[MAP.PDF]]",
+                to("Maps/deep/map.pdf"),
+                "an attachment's name",
+            ),
+            ("[[map]]", None, "only a note's `.md` may be left out"),
+            ("[[Sub/Plan]]", None, "the end of a path is no path"),
+            (
+                "[[./ticket.pdf]]",
+                to("Notes/ticket.pdf"),
+                "from the note's folder",
+            ),
+            (
+                "[[../Maps/deep/map.pdf]]",
+                to("Maps/deep/map.pdf"),
+                "up from it",
+            ),
+            (
+                "[[#Packing]]",
+                to("Notes/Trip.md"),
+                "a heading in the note itself",
+            ),
+            (
+                "[x](My%20Note.md)",
+                to("My Note.md"),
+                "a Markdown link by a root path",
+            ),
+            ("[x](Beside.md)", None, "a Markdown link never by a name"),
         ];
-        for (target, want, rule) in cases {
-            let got = resolver.resolve(&trip, target);
-            assert_eq!(
-                got.as_ref().map(RelPath::as_str),
-                want,
-                "{target:?}: {rule}"
-            );
+        let dir = crate::write::tests::folder("resolve-table");
+        let trip: Vec<&str> = rows.iter().map(|(written, ..)| *written).collect();
+        let trip = trip.join("\n");
+        let files = [
+            (".lode.toml", "format = 1\n"),
+            ("Notes/Trip.md", trip.as_str()),
+            ("Lode.md", ""),
+            ("Concepts/Lode.md", ""),
+            ("Mines/Assay.md", ""),
+            ("Notes/Assay.md", ""),
+            ("Projects/Assay Log.md", ""),
+            ("Maps/deep/map.pdf", ""),
+            ("Work/Sub/Plan.md", ""),
+            ("Notes/ticket.pdf", ""),
+            ("Notes/Beside.md", ""),
+            ("My Note.md", ""),
+        ];
+        for (path, text) in files {
+            let at = dir.join(path);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, text).unwrap();
+        }
+        let ws = Workspace::open(&dir).unwrap();
+        let links = &ws.note(&rel("Notes/Trip.md")).unwrap().links;
+        assert_eq!(links.len(), rows.len(), "{links:#?}");
+        for ((written, want, rule), link) in rows.iter().zip(links) {
+            assert_eq!(&link.resolution, want, "{written}: {rule}");
         }
     }
 }

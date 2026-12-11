@@ -4,8 +4,8 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
-    Note, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit, fields,
-    history, query, recur, render, when,
+    Link, Note, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit,
+    fields, history, query, recur, render, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -19,6 +19,9 @@ format = 1, and leaves a vault as it is.
 
   lode notes [ROOT]               every note, without its items and links
   lode links [ROOT]               each note's links, as the files they lead to, by note
+      --ambiguous                  instead, each link that leads to no file because two or more
+                                   have the name it gives, with the note it is in; the link's
+                                   `ambiguous` lists those files, and writing a path picks one
   lode note [ROOT] PATH           one note and the links to it
   lode render [ROOT] PATH         one note as HTML for reading
   lode summary [ROOT]             counts, tags, folders and today's inbox note
@@ -106,7 +109,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
     match command.as_str() {
         "help" => usage(),
         "notes" => notes(&split(words, 0)?.0),
-        "links" => print(&json!(open(&split(words, 0)?.0)?.links())),
+        "links" => links(words),
         "note" => {
             let (root, rest) = split(words, 1)?;
             note(&root, &RelPath::new(rest[0].as_str())?)
@@ -244,17 +247,34 @@ fn notes(root: &Path) -> Result<ExitCode> {
     print(&json!(notes))
 }
 
+/// `[ROOT] [--ambiguous]`: each note's links as the files they lead to, or instead the links that
+/// lead to none because two or more files have the name they give.
+fn links(args: &[String]) -> Result<ExitCode> {
+    let ambiguous = args.iter().any(|a| a == "--ambiguous");
+    let words: Vec<String> = (args.iter())
+        .filter(|a| *a != "--ambiguous")
+        .cloned()
+        .collect();
+    let ws = open(&split(&words, 0)?.0)?;
+    if ambiguous {
+        print(&in_notes(ws.ambiguous()))
+    } else {
+        print(&json!(ws.links()))
+    }
+}
+
 fn note(root: &Path, path: &RelPath) -> Result<ExitCode> {
     let ws = open(root)?;
     let note = ws
         .note(path)
         .with_context(|| format!("no note {path} in the workspace"))?;
-    let backlinks: Vec<Value> = ws
-        .backlinks(path)
-        .into_iter()
-        .map(|(from, link)| json!({ "from": from, "link": link }))
-        .collect();
-    print(&json!({ "note": note, "backlinks": backlinks }))
+    print(&json!({ "note": note, "backlinks": in_notes(ws.backlinks(path)) }))
+}
+
+/// Each link as `{"from": PATH, "link": LINK}`, with the note it is in.
+fn in_notes(links: Vec<(RelPath, Link)>) -> Value {
+    let links = (links.into_iter()).map(|(from, link)| json!({ "from": from, "link": link }));
+    Value::Array(links.collect())
 }
 
 /// `[ROOT] [QUERY] [FLAGS]`: each flag sets its conditions over the QUERY's and the flags'

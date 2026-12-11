@@ -6,10 +6,11 @@
 //! `<span class="task-field" data-field="name">`, so a client can show them its own way. The page, the note's own
 //! HTML in it, is then cleaned to what a reader needs.
 
-use crate::model::{Item, ItemKind, RelPath, Rendered};
+use crate::model::{Item, ItemKind, RelPath, Rendered, Resolution};
 use crate::parse::{self, Lines};
 use crate::workspace::Workspace;
 use pulldown_cmark::{CowStr, Event, LinkType, Tag, TagEnd, html};
+use serde_json::Value;
 use std::iter::Peekable;
 use std::ops::Range;
 use std::slice;
@@ -35,7 +36,6 @@ pub fn note(ws: &Workspace, path: &RelPath) -> Option<Rendered> {
         items: note.items.iter().peekable(),
         out: Vec::new(),
         text: Vec::new(),
-        comment: false,
         verbatim: 0,
         checkbox: None,
         cut: None,
@@ -79,8 +79,11 @@ static CLEAN: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
         .add_tag_attributes("input", ["checked", "disabled", "data-item"])
         .set_tag_attribute_value("input", "type", "checkbox")
         .add_tag_attributes("li", ["data-item"])
-        .add_tag_attributes("a", ["data-path", "data-subpath", "data-tag"])
-        .add_allowed_classes("a", ["external", "unresolved", "tag"])
+        .add_tag_attributes(
+            "a",
+            ["data-path", "data-subpath", "data-tag", "data-ambiguous"],
+        )
+        .add_allowed_classes("a", ["external", "unresolved", "ambiguous", "tag"])
         .add_allowed_classes("span", ["task-field"])
         .add_tag_attributes("span", ["data-field"])
         .add_tag_attributes("img", ["data-path"])
@@ -105,8 +108,6 @@ struct Page<'t> {
     /// The text read since the last other event, each piece with where it is written: searched
     /// for tags as one, as `parse` searches it.
     text: Vec<(CowStr<'t>, Range<usize>)>,
-    /// Inside `%% … %%`, where `parse` reads nothing.
-    comment: bool,
     /// Inside a code block or a link, whose text holds no tags.
     verbatim: usize,
     /// The task whose checkbox comes before its first words.
@@ -121,9 +122,11 @@ struct Page<'t> {
 enum Leads {
     /// A file in the workspace, and the heading or block in it.
     File(RelPath, Option<String>),
+    /// None of these files, which all have the name it gives.
+    Ambiguous(Vec<RelPath>),
     /// Out of the workspace.
     Out(String),
-    /// No file has that name, or `parse` reads no link there (it's in a comment).
+    /// No file has that path or name.
     Nowhere,
 }
 
@@ -137,6 +140,11 @@ impl Leads {
                     a += &format!(" data-subpath=\"{}\"", escaped(subpath));
                 }
                 a + ">"
+            }
+            Leads::Ambiguous(files) => {
+                let files: Value = files.iter().map(|file| file.as_str()).collect();
+                let files = escaped(&files.to_string());
+                format!("<a class=\"ambiguous\" data-ambiguous=\"{files}\">")
             }
             Leads::Out(url) => format!("<a class=\"external\" href=\"{}\">", escaped(url)),
             Leads::Nowhere => "<a class=\"unresolved\">".into(),
@@ -171,7 +179,7 @@ impl<'t> Page<'t> {
                 && !matches!(event, Event::Start(Tag::Paragraph))
             {
                 self.checkbox = None;
-                self.raw(checkbox(Some(task), task.done == Some(true)));
+                self.raw(checkbox(task));
                 if let Event::TaskListMarker(_) = event {
                     continue;
                 }
@@ -233,14 +241,13 @@ impl<'t> Page<'t> {
                 dest_url,
                 ..
             }) => self.leads(*link_type, dest_url).link(),
-            Event::TaskListMarker(checked) => checkbox(None, *checked),
             _ => return self.out.push(event),
         };
         self.raw(html);
     }
 
     /// The item `parse` read where an item (or a heading) starts at `at`: the next one, when it
-    /// starts on that line and is of that kind. One in a comment has none.
+    /// starts on that line and is of that kind.
     fn item(&mut self, at: &Range<usize>, heading: bool) -> Option<&'t Item> {
         let line = self.lines.of(at.start);
         while self.items.next_if(|item| item.line < line).is_some() {}
@@ -249,12 +256,10 @@ impl<'t> Page<'t> {
     }
 
     fn leads(&self, link_type: LinkType, dest: &str) -> Leads {
-        if self.comment {
-            return Leads::Nowhere;
-        }
         match parse::as_link(link_type, dest, false) {
-            Some((link, _)) => match self.ws.resolve(self.path, &link.target) {
-                Some(path) => Leads::File(path, link.subpath),
+            Some((link, _)) => match self.ws.resolve(self.path, &link) {
+                Some(Resolution::Resolved(path)) => Leads::File(path, link.subpath),
+                Some(Resolution::Ambiguous(files)) => Leads::Ambiguous(files),
                 None => Leads::Nowhere,
             },
             None if link_type == LinkType::Email => Leads::Out(format!("mailto:{dest}")),
@@ -304,7 +309,7 @@ impl<'t> Page<'t> {
             return;
         };
         let mut marks = Vec::new();
-        for tag in parse::tags(src, first.start..last.end, &mut self.comment) {
+        for tag in parse::tags(src, first.start..last.end) {
             marks.push((tag.start, Mark::Tag(&src[tag.start + 1..tag.end])));
             marks.push((tag.end, Mark::TagEnd));
         }
@@ -369,14 +374,17 @@ impl<'t> Page<'t> {
     }
 }
 
-/// A task's checkbox, or a disabled one where a checkbox isn't a task's: it is in a comment.
-fn checkbox(task: Option<&Item>, checked: bool) -> String {
-    let whose = match task {
-        Some(task) => format!("data-item=\"{}\"", task.id.0),
-        None => "disabled".into(),
+/// A task's checkbox, ticked when the task is done.
+fn checkbox(task: &Item) -> String {
+    let checked = if task.done == Some(true) {
+        " checked"
+    } else {
+        ""
     };
-    let checked = if checked { " checked" } else { "" };
-    format!("<input type=\"checkbox\" {whose}{checked}>")
+    format!(
+        "<input type=\"checkbox\" data-item=\"{}\"{checked}>",
+        task.id.0
+    )
 }
 
 /// Where the task's checkbox is written as text at `at`, `[c]` and the space after it, when
@@ -449,7 +457,6 @@ mod tests {
             "- [ ] Pack the `due:2026-12-01` tent time:09:00 #trip priority:high due:2026-12-10 due:2026-12-12\n",
             "- [/] Call the ranger\n  due:2026-12-11\n",
             "  - [x] Find the number\n",
-            "\n%%\n- [ ] Not a task in a comment\n%%\n",
         );
         let ws = workspace("render-ids", &[("Plan.md", text)]);
         let html = page(&ws, "Plan.md");
@@ -488,13 +495,12 @@ mod tests {
         );
         assert!(!html.contains("[/]"), "the checkbox as text: {html}");
         assert!(!html.contains("tags:"), "the frontmatter: {html}");
-        assert!(tags_with(&html, "disabled")[0].starts_with("<input"));
     }
 
     #[test]
     fn a_link_leads_where_the_note_says_and_an_image_shows() {
         let text = concat!(
-            "See [[Gear|the gear]], [[Nowhere]] and [the site](https://example.com).\n\n",
+            "See [[Gear|the gear]], [[Nowhere]], [[Tent]] and [the site](https://example.com).\n\n",
             "![[map.png|300]] ![[Gear]]\n",
         );
         let ws = workspace(
@@ -502,12 +508,14 @@ mod tests {
             &[
                 ("Plan.md", text),
                 ("Lists/Gear.md", "# Gear\n"),
+                ("Lists/Tent.md", "# Tent\n"),
+                ("Shop/Tent.md", "# Tent\n"),
                 ("map.png", ""),
             ],
         );
         let html = page(&ws, "Plan.md");
         let note = ws.note(&RelPath::new("Plan.md").unwrap()).unwrap();
-        let gear = note.links[0].resolved.as_ref().unwrap();
+        let gear = note.links[0].resolved().unwrap();
         assert_eq!(gear.as_str(), "Lists/Gear.md");
         let to_gear = tags_with(&html, &format!("data-path=\"{gear}\""));
         assert!(
@@ -517,6 +525,13 @@ mod tests {
         assert!(
             html.contains("<a class=\"unresolved\">Nowhere</a>"),
             "{html}"
+        );
+        let either = "[&quot;Lists/Tent.md&quot;,&quot;Shop/Tent.md&quot;]";
+        assert!(
+            html.contains(&format!(
+                "<a class=\"ambiguous\" data-ambiguous=\"{either}\">Tent</a>"
+            )),
+            "a name two notes have leads to neither, and says which: {html}"
         );
         let out = tags_with(&html, "href=\"https://example.com\"");
         assert!(out[0].contains("class=\"external\""), "{html}");

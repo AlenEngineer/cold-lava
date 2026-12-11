@@ -119,7 +119,6 @@ mod tests {
             title: path.stem().into(),
             properties: Default::default(),
             tags: tags.iter().map(|t| t.to_string()).collect(),
-            aliases: Vec::new(),
             links: Vec::new(),
             items: Vec::new(),
         }

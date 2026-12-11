@@ -82,7 +82,7 @@ def notes(search=None):
     open_by_path = Counter(i["path"] for i in lode("query", root(), json.dumps({"kind": "task", "done": False})))
     rows = []
     for n in lode("notes", root()):
-        key = fold("\n".join([n["path"], *n.get("aliases", []), *n.get("tags", [])]))
+        key = fold("\n".join([n["path"], *n.get("tags", [])]))
         if all(w in key for w in words):
             folder = n["path"].rsplit("/", 1)[0] if "/" in n["path"] else None
             rows.append({"path": n["path"], "title": n["title"], "folder": folder, "tags": n.get("tags", []), "open": open_by_path[n["path"]]})
@@ -145,6 +145,7 @@ COMMANDS = {
     "summary": lambda: lode("summary", root()),
     "notes": notes,
     "links": lambda: lode("links", root()),
+    "ambiguous": lambda: [[f["from"], f["link"]] for f in lode("links", root(), "--ambiguous")],
     "search": lambda text: lode("search", root(), text),
     "note": note,
     "render": render,

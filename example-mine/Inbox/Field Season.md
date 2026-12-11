@@ -16,9 +16,3 @@ kanban-plugin: basic
 ## Done
 
 - [x] Renew the park permit
-
-%% kanban:settings
-```
-{"kanban-plugin":"basic"}
-```
-%%
