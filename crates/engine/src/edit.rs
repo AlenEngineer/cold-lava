@@ -675,10 +675,7 @@ fn recurs(
     let Some(next) = next else {
         return Ok((line, None));
     };
-    let dates = next.dates.iter().map(|(name, day)| {
-        let day = day.format("%Y-%m-%d").to_string();
-        (name.to_string(), Some(day))
-    });
+    let dates = (next.dates.iter()).map(|(name, day)| (name.to_string(), Some(day.to_string())));
     let at = (next.slot > 0).then(|| times[next.slot].to_string());
     let at = several.then(|| (fields::NEXT.to_string(), at));
     let made = settings.created_date.then(|| today.to_string());

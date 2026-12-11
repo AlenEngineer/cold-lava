@@ -358,15 +358,11 @@ fn month(word: &str) -> Option<Month> {
     word.parse().ok()
 }
 
-fn date(s: &str) -> Option<NaiveDate> {
-    Day::parse(s).ok().map(Day::date)
-}
-
 /// An occurrence of a repeating task: its dates (due, scheduled and start, those it is written
 /// with) and, when it has several times a day, the one it is at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Occurrence {
-    pub dates: Vec<(&'static str, NaiveDate)>,
+    pub dates: Vec<(&'static str, Day)>,
     pub slot: usize,
 }
 
@@ -379,8 +375,8 @@ impl Occurrence {
         let mut dates = Vec::new();
         for name in DATES {
             if let Some(value) = fields.get(name) {
-                let day =
-                    date(value).ok_or_else(|| format!("its {name} date {value:?} isn't a day"))?;
+                let day = Day::parse(value)
+                    .map_err(|_| format!("its {name} date {value:?} isn't a day"))?;
                 dates.push((name, day));
             }
         }
@@ -399,7 +395,7 @@ impl Occurrence {
         until: Option<NaiveDate>,
         today: NaiveDate,
     ) -> Result<Option<Occurrence>, String> {
-        let day = self.dates.first().map_or(today, |&(_, day)| day);
+        let day = self.dates.first().map_or(today, |&(_, day)| day.date());
         let (day, next) = if self.slot + 1 < times {
             let next = Occurrence {
                 dates: self.dates.clone(),
@@ -412,7 +408,9 @@ impl Occurrence {
                 (rule.after(from)).ok_or_else(|| format!("it lands on no day after {from}"))?;
             let past = || "its next occurrence is past the calendar's end".to_string();
             let moved = self.dates.iter().map(|&(name, date)| {
-                let date = date.checked_add_signed(lands - day).ok_or_else(past)?;
+                let date = (date.date().checked_add_signed(lands - day))
+                    .and_then(Day::of)
+                    .ok_or_else(past)?;
                 Ok((name, date))
             });
             let dates = moved.collect::<Result<_, String>>()?;
@@ -430,14 +428,13 @@ impl Occurrence {
 /// completing it, each time on its own day, writes one after another.
 pub fn preview(rule: &str, times: &[Slot], from: Day, count: usize) -> Result<Vec<String>, String> {
     let rule = Recurrence::parse(rule)?;
-    let from = from.date();
     let mut at = Occurrence {
         dates: vec![("due", from)],
         slot: 0,
     };
     let mut shown = Vec::new();
     while shown.len() < count {
-        let Some(next) = at.next(&rule, times.len(), None, at.dates[0].1)? else {
+        let Some(next) = at.next(&rule, times.len(), None, at.dates[0].1.date())? else {
             break;
         };
         let day = next.dates[0].1;
@@ -455,7 +452,7 @@ mod tests {
     use super::*;
 
     fn day(s: &str) -> NaiveDate {
-        date(s).unwrap()
+        Day::parse(s).unwrap().date()
     }
 
     /// The next occurrence's dates, done on `today`.
