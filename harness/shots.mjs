@@ -915,6 +915,58 @@ const SCENARIOS = {
     assert.deepEqual((await calls()).filter(([c]) => c === "open_in_obsidian").at(-1), ["open_in_obsidian", { path: ASH }]);
   },
 
+  async refusedField(theme) {
+    fixtures();
+    writeFileSync(`${EX}/${SEASON}`, file(SEASON).replace("#trip due:2026-12-12", "#trip every:fortnightly due:2026-12-12"));
+    writeFileSync(`${EX}/${PLAN}`, file(PLAN).replace("time:16:00-16:30 scheduled:2026-12-09", "time:16:00-16:30 scheduled:2026-12-09 priority:urgent"));
+    const before = file(SEASON);
+    const why = `lode can't follow the repeat rule "every fortnightly": lode doesn't read "fortnightly" there`;
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    const mark = page.locator(".agenda .row", { hasText: "Pack the gas masks" }).locator(".problems");
+    assert.equal(await mark.textContent(), `every:fortnightly${why}`, "the task shows the field word lode can't trust, and why");
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "x");
+    await page.waitForSelector(".toast.warn");
+    assert.deepEqual(await toastTitles(page), ["Not ticked: lode can't make this change"]);
+    assert.equal(await page.textContent(".toast.warn .d"), `Fix every:fortnightly first, by setting or removing every: ${why}.`);
+    assert.equal(file(SEASON), before, "a refusal writes nothing");
+    await mark.evaluate((m) => m.scrollIntoView({ block: "center" }));
+    await shot(page, "refused-field", theme);
+    await page.click(".toast.warn .x");
+
+    await keys(page, "g", "q");
+    await page.click(".presets button:text-is('Fields to fix')");
+    await page.waitForFunction(() => document.querySelectorAll(".results tbody tr").length === 2);
+    const found = await page.evaluate(() => [...document.querySelectorAll(".results tbody .t-text")].map((t) => t.textContent));
+    assert.deepEqual(found.sort(), [`Pack the gas masks #tripevery:fortnightly${why}`, "Test the camp stovepriority:urgentpriority is highest, high, medium, low or lowest"]);
+    await shot(page, "refused-field-query", theme);
+    await keys(page, "g", "d");
+    await page.waitForSelector(".dayview .block");
+    const block = page.locator(".dayview .block", { hasText: "Test the camp stove" });
+    assert.equal(await block.locator(".problems").innerText(), "priority:urgent", "a block has room for the word, and its title says why");
+    await shot(page, "refused-field-day", theme);
+
+    await keys(page, "g", "a");
+    await page.waitForSelector(".agenda .row");
+    await pickRow(page, "Pack the gas masks");
+    await keys(page, "d");
+    await page.waitForSelector("#when-day:focus");
+    await page.click('.when .units button:text-is("Weekly")');
+    assert.deepEqual(await tokens(page), ["every:week"]);
+    await keys(page, "Enter");
+    const titled = (start) => [...document.querySelectorAll(".toast .t")].some((t) => t.textContent.startsWith(start));
+    await page.waitForFunction(titled, "Due Sat 12 Dec");
+    assert.match(file(SEASON), /\n- \[ \] Pack the gas masks #trip every:week due:2026-12-12\n/, "setting the field writes it in place of the word lode couldn't trust");
+    await page.waitForFunction(() => {
+      const row = [...document.querySelectorAll(".agenda .row")].find((r) => r.textContent.includes("Pack the gas masks"));
+      return row && !row.querySelector(".problems");
+    });
+    await keys(page, "u");
+    await page.waitForFunction(titled, "Put back");
+    assert.equal(file(SEASON), before, "undo puts the word back");
+  },
+
   async render(theme) {
     fixtures();
     const page = await open(theme, { height: 1000 });
@@ -1374,7 +1426,11 @@ const SCENARIOS = {
     assert.match(line("Book the motel"), /dueMon 14 Dec.*startsSat 12 Dec/);
     const ends = await page.evaluate(() => [...document.querySelectorAll("#note .page li.task > .own > .chips")].map((c) => c.previousSibling?.textContent ?? ""));
     assert.ok(!ends.some((t) => /\s$/.test(t)), "no space is left before the chips, which a done task would strike through");
-    assert.match(line("Unread"), /^Unread due:friday enddueWed 16 Dec$/, "a field word lode can't read stays as written, with no chip");
+    assert.equal(
+      line("Unread"),
+      `Unread due:friday enddueWed 16 Decdue:fridaydue is a day, YYYY-MM-DD, and "friday" isn't one`,
+      "a field word lode can't read stays as written, with no chip, and is marked with the reason",
+    );
     assert.equal(file(PLAN), before, "the note's file keeps its fields");
     await shot(page, "render-chips", theme);
   },

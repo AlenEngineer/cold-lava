@@ -235,6 +235,18 @@ function about(item, { where, group, unstarted }) {
 }
 
 /**
+ * The field words the engine can't trust on a task (`Item::problems`), each as written with the
+ * engine's reason; null when there are none. Until they are fixed the engine refuses to tick the
+ * task or change its fields, and says how to fix it.
+ */
+export function problems(item) {
+  if (!item.problems?.length) return null;
+  const one = ({ word, why }) =>
+    h("span", { class: "field problem", title: `${word}: ${why}` }, icon("alert", "sm"), mono(word), h("span", { class: "why", text: why }));
+  return h("span", { class: "problems" }, item.problems.map(one));
+}
+
+/**
  * A task's fields in a note's page, as the agenda shows them: its days in words, then what a row
  * says besides them. The line in the file keeps its field words.
  */
@@ -272,7 +284,7 @@ export function showAll(key, list, noun) {
  * group it is in, or the Day view's (`day`). `unstarted`: it starts after today.
  */
 export function taskRow(item, { where, group, unstarted } = {}) {
-  const sub = about(item, { where, group, unstarted });
+  const sub = [problems(item), ...about(item, { where, group, unstarted })].filter(Boolean);
   const kinds = ["row", item.done && "done", unstarted && "unstarted", !where && "bare", !where && item.parent && "child"];
   const row = h(
     "li",
