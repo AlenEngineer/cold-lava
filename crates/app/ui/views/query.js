@@ -13,6 +13,7 @@ import {
   itemText,
   priorityIcon,
   priorityRank,
+  problems,
   showAll,
   someOf,
   STATUS,
@@ -102,6 +103,7 @@ function presets() {
     ["Due this week", { kind: "task", done: false, dates: { due: { after: now, before: addDays(now, 7) } } }],
     ["Done this week", { kind: "task", state: "done", dates: { done: { after: weekStart(now), before: now } } }],
     ["Cancelled", CANCELLED],
+    S.summary.problem_tasks > 0 && ["Fields to fix", { kind: "task", problems: true }],
     tag && [`#${tag}`, { kind: "task", tag }],
   ];
   return h(
@@ -420,7 +422,7 @@ function row(item, mixed) {
       { class: "c" },
       item.kind === "task" ? checkbox(item) : h("span", { class: "kindtag", text: item.kind === "heading" ? `H${item.level}` : "•" }),
     ),
-    h("td", { class: `t-text${item.done ? " done-text" : ""}` }, rewriting(item) ?? itemText(item)),
+    h("td", { class: `t-text${item.done ? " done-text" : ""}` }, rewriting(item) ?? [itemText(item), problems(item)]),
     h(
       "td",
       { class: "t-note" },

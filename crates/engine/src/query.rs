@@ -58,6 +58,7 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
         && q.dates.iter().all(dated)
         && q.state.is_none_or(|state| item.state == Some(state))
         && q.started.is_none_or(|by| started(item, by))
+        && (!q.problems || !item.problems.is_empty())
 }
 
 /// Whether `item` is a task that has started by `by`: it has no start date (`start:`), or one on or
@@ -103,6 +104,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
+            problems: Vec::new(),
             tags: tags.iter().map(|t| t.to_string()).collect(),
             block_id: None,
             parent: None,
@@ -154,6 +156,14 @@ mod tests {
             )
         };
         let pack = item(&path, ItemKind::Task, "Pack", &[("due", "someday")], &[]);
+        let water = Item {
+            problems: vec![crate::model::FieldProblem {
+                field: "due".into(),
+                word: "due:friday".into(),
+                why: "due is a day, YYYY-MM-DD, and \"friday\" isn't one".into(),
+            }],
+            ..item(&path, ItemKind::Task, "Water", &[], &[])
+        };
         let paid = Item {
             done: Some(true),
             state: Some(Status::Done),
@@ -241,6 +251,9 @@ mod tests {
             (&hike, r#"{"started":"2026-12-11"}"#, true),
             (&flight, r#"{"started":"2026-12-01"}"#, true),
             (&heading, r#"{"started":"2026-12-01"}"#, false),
+            (&water, r#"{"problems":true}"#, true),
+            (&flight, r#"{"problems":true}"#, false),
+            (&flight, r#"{"problems":false}"#, true),
             (
                 &flight,
                 r#"{"kind":"task","tag":"travel","dates":{"due":{"before":"2026-12-31"}},"text":"flight"}"#,

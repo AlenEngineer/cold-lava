@@ -5,7 +5,9 @@
 //! fields as `fields` names them) and the item is keyed.
 
 use crate::fields;
-use crate::model::{Item, ItemId, ItemKind, Link, LinkForm, Note, RelPath, Rev, Slot, Status};
+use crate::model::{
+    FieldProblem, Item, ItemId, ItemKind, Link, LinkForm, Note, RelPath, Rev, Slot, Status,
+};
 use crate::render::image_type;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use regex::Regex;
@@ -684,8 +686,8 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>) -> (Vec<Item>, Vec<La
         let base = match (&parts.block_id, f.level, f.parent) {
             (Some(id), _, _) => format!("^{id}"),
             (None, Some(_), _) => heading_path.clone(),
-            (None, None, Some(parent)) => format!("{}\n{}", keys[parent], parts.key),
-            (None, None, None) => parts.key.clone(),
+            (None, None, Some(parent)) => format!("{}\n{}", keys[parent], parts.text),
+            (None, None, None) => parts.text.clone(),
         };
         // Items with one key are numbered in file order: the first gets `key`, the next ones
         // `key.1`, `key.2` and so on. A number whose id an item above already has is skipped,
@@ -756,6 +758,7 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>) -> (Vec<Item>, Vec<La
             slot,
             when: None,
             fields: parts.fields,
+            problems: parts.problems,
             tags: f.tags,
             block_id: parts.block_id,
             parent,
@@ -781,18 +784,17 @@ fn times(time: Option<&String>, next: Option<&String>) -> (Vec<Slot>, Option<Slo
     (times, slot)
 }
 
-/// What an item's words hold: the checkbox, the block id and a task's fields taken out, the rest
-/// its text.
+/// What an item's words hold: the checkbox, the block id and a task's field words taken out, the
+/// rest its text.
 struct Parts {
     /// A list item's checkbox, when the item is a task.
     task: Option<char>,
     block_id: Option<String>,
     fields: BTreeMap<String, String>,
-    /// The words without the checkbox, the fields the task holds and the block id.
+    problems: Vec<FieldProblem>,
+    /// The words without the checkbox, every field word, read or not, and the block id: what
+    /// keys the item, so that fixing a field doesn't change its id.
     text: String,
-    /// `text` without every field word, read or not: what keys the item, so that fixing a field
-    /// doesn't change its id.
-    key: String,
     written: String,
     after_checkbox: usize,
     words: Vec<fields::Word>,
@@ -825,21 +827,20 @@ impl Parts {
             }
             None => Default::default(),
         };
-        let held = found.iter().filter(|f| f.held()).map(|f| f.at.clone());
-        let mut cuts: Vec<Range<usize>> = held.chain(block_at.clone()).collect();
+        let mut cuts: Vec<Range<usize>> = (found.iter().map(|f| f.at.clone()))
+            .chain(block_at.clone())
+            .collect();
         if from > 0 {
             cuts.push(0..from);
         }
         let text = without(&written, &mut cuts);
-        cuts.extend(found.iter().filter(|f| !f.held()).map(|f| f.at.clone()));
-        let key = without(&written, &mut cuts);
-        let collapsed = |s: String| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         Parts {
             task,
             block_id,
             fields,
-            text: collapsed(text),
-            key: collapsed(key),
+            problems: found.iter().filter_map(|f| f.problem(&written)).collect(),
+            text,
             line_end: mask[..first].trim_end().len().max(from.min(first)),
             written,
             after_checkbox: from,
@@ -993,17 +994,35 @@ mod tests {
                     "Pay early Note: call Bob https://example.com",
                     fields(&[("due", "2026-12-01")])
                 ),
-                (
-                    "Water due:friday due:2026-01-03 Due:2026-01-04 priority:urgent",
-                    fields(&[("due", "2026-01-02")])
-                ),
+                ("Water Due:2026-01-04", fields(&[("due", "2026-01-02")])),
                 (
                     "Read [[Guide|by due:2026-01-02 latest]]",
                     fields(&[("scheduled", "2026-01-05")])
                 ),
                 ("Two lines due:2026-01-02", fields(&[])),
             ],
-            "a value lode can't read, a name twice, a capital, a link and a second line are text"
+            "a capital, a link and a second line are text, and no field word is"
+        );
+        let problems: Vec<_> = (note.items.iter())
+            .flat_map(|i| &i.problems)
+            .map(|p| (p.field.as_str(), p.word.as_str(), p.why.as_str()))
+            .collect();
+        assert_eq!(
+            problems,
+            [
+                (
+                    "due",
+                    "due:friday",
+                    "due is a day, YYYY-MM-DD, and \"friday\" isn't one"
+                ),
+                ("due", "due:2026-01-03", "due is written more than once"),
+                (
+                    "priority",
+                    "priority:urgent",
+                    "priority is highest, high, medium, low or lowest"
+                ),
+            ],
+            "a value lode can't read and a name written again are the task's problems"
         );
     }
 
@@ -1034,9 +1053,11 @@ mod tests {
                 slots(&["09:00"], Some("09:00")),
             ]
         );
+        let typo = &note.items[2];
         assert_eq!(
-            note.items[2].text, "Typo time:25:00",
-            "a time lode can't read is text"
+            (typo.text.as_str(), typo.problems[0].word.as_str()),
+            ("Typo", "time:25:00"),
+            "a time lode can't read is a problem, not text"
         );
     }
 

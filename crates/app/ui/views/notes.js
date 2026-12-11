@@ -5,7 +5,7 @@ import { menu, rewriting } from "../actions.js";
 import * as api from "../api.js";
 import { S, emptyWorkspace, external, keep, openNote, openPath, paintSel, placeAt, placeName, queryTag, refresh, select, travel } from "../app.js";
 import { emptyState, fold, h, hints, icon, kbd, mono, plural, viewHead } from "../dom.js";
-import { checkbox, failed, fieldChips, titleOf } from "../items.js";
+import { checkbox, failed, fieldChips, problems, titleOf } from "../items.js";
 
 /** The list's rows in order: every note, or when searching, the notes found by name, then the lines found by their words. */
 export function rows() {
@@ -251,7 +251,11 @@ function article(items, rendered) {
     const own = li.querySelector(":scope > .own");
     const editing = rewriting(task);
     if (editing) own.replaceChildren(check, ...editing);
-    else if (own) chips(own, task);
+    else if (own) {
+      chips(own, task);
+      const marks = problems(task);
+      if (marks) own.append(marks);
+    }
     li.classList.add("task");
     li.classList.toggle("done", Boolean(task.done));
     Object.assign(li.dataset, { key: task.id, path: task.path });

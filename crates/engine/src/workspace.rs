@@ -199,6 +199,7 @@ impl Workspace {
             notes: self.notes.len(),
             tasks: tasks.len(),
             open_tasks: tasks.iter().filter(|t| t.done == Some(false)).count(),
+            problem_tasks: tasks.iter().filter(|t| !t.problems.is_empty()).count(),
             tags,
             folders: folders.into_iter().map(String::from).collect(),
             inbox: self.settings.inbox.path_on(today),
@@ -280,7 +281,8 @@ impl Workspace {
     /// together. A path is read again with everything under it, since a folder moves in or out
     /// whole, and a note whose links lead elsewhere afterwards is `NoteChanged`. A rescan that
     /// fails (the root is gone, or the folder no longer opens, as after `.lode.toml` loses
-    /// `format = 1` beside `.obsidian/`) changes nothing and says nothing. A history stopped on a log lode couldn't read starts again first, if it can.
+    /// `format = 1` beside `.obsidian/`) changes nothing and says nothing. A history stopped on
+    /// a log lode couldn't read starts again first, if it can.
     pub fn heard(&mut self, news: impl IntoIterator<Item = News>) -> Vec<Event> {
         if let Some(History::Stopped { .. }) = self.history {
             crate::history::start(self);

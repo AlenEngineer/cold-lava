@@ -2,7 +2,7 @@
 //! and editing one both go by this table and this word rule, so a field and its value are known
 //! in one place.
 
-use crate::model::{Day, Slot};
+use crate::model::{Day, FieldProblem, Slot};
 use crate::parse::HIDDEN;
 use crate::recur::Recurrence;
 use std::collections::BTreeMap;
@@ -170,6 +170,21 @@ pub(crate) enum Outcome {
 impl Word {
     pub fn held(&self) -> bool {
         matches!(self.outcome, Outcome::Held)
+    }
+
+    /// What the task lists for this word when it doesn't hold the field. `line` is the text its
+    /// place counts in.
+    pub fn problem(&self, line: &str) -> Option<FieldProblem> {
+        let why = match &self.outcome {
+            Outcome::Held => return None,
+            Outcome::Unreadable(why) => why.clone(),
+            Outcome::Repeated => format!("{} is written more than once", self.name),
+        };
+        Some(FieldProblem {
+            field: self.name.to_string(),
+            word: line[self.at.clone()].to_string(),
+            why,
+        })
     }
 }
 

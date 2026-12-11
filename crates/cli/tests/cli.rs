@@ -185,6 +185,38 @@ fn the_summary_and_a_search_come_back_as_json() {
     assert_eq!(hits[0]["path"], "Inbox/Loose thought.md", "{hits}");
 }
 
+#[test]
+fn tasks_with_a_field_lode_cant_trust_are_found_counted_and_shown_with_why() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-problems");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let note = "- [ ] Water the fern every:fortnightly\n- [ ] Pack due:2026-12-12\n";
+    std::fs::write(dir.join("n.md"), note).unwrap();
+    let root = dir.to_str().unwrap();
+    let found = json(&lode(&["query", root, "--problems"]));
+    let [fern] = &found.as_array().expect("an array of items")[..] else {
+        panic!("{found}")
+    };
+    assert_eq!(
+        (&fern["text"], &fern["problems"][0]["word"]),
+        (&"Water the fern".into(), &"every:fortnightly".into())
+    );
+    let shown = lode(&["query", root, "--problems", "--text-output"]);
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    assert!(
+        shown.starts_with(
+            "n.md:1  [ ] Water the fern  (fix every:fortnightly: lode can't follow the repeat rule"
+        ),
+        "{shown}"
+    );
+    let summary = json(&lode_on(Some("2026-12-11"), &["summary", root]));
+    assert_eq!(
+        (&summary["tasks"], &summary["problem_tasks"]),
+        (&2.into(), &1.into())
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn opened_with_a_log_it_cant_read_exits_1_since_nothing_was_logged() {

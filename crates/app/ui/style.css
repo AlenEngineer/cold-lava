@@ -308,6 +308,12 @@ button.chip:hover { background: var(--sel); color: var(--text); }
 .prio.low, .prio.lowest { color: var(--text-3); }
 .field { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; }
 .field .k { color: var(--text-3); }
+.field.problem { display: inline; color: var(--warn); }
+.field.problem + .field.problem { margin-left: 10px; }
+.field.problem .icon { vertical-align: -2px; margin-right: 4px; }
+.field.problem .mono { font-size: 12px; white-space: nowrap; margin-right: 6px; }
+.t-text .problems, .page .task .own > .problems { display: block; margin-top: 1px; }
+.block .problems .why { display: none; }
 
 /* ---------- empty / notices ---------- */
 .empty { max-width: 460px; margin: 64px auto; text-align: center; color: var(--text-2); padding: 0 16px; }

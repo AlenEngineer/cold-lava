@@ -156,8 +156,9 @@ pub struct Item {
     /// 0-based, exclusive. A list item's lines include its continuation lines but not its
     /// children; a heading is one line.
     pub end_line: u32,
-    /// The item's words: markers, checkbox, the fields a task holds and the block id taken out;
-    /// tags, links and a field word lode doesn't read stay as written.
+    /// The item's words: markers, checkbox, a task's field words, read or not, and the block id
+    /// taken out; tags and links stay as written. A change to a task's words keeps its field
+    /// words, and its id goes by these words, so fixing a field keeps the id.
     pub text: String,
     /// Headings only: 1 to 6.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -190,9 +191,14 @@ pub struct Item {
     /// Tasks only: the fields written on the task's first line as `name:value` words, each name
     /// one of `fields::FIELDS` and each value as written, except `every`, held as `lode repeat`
     /// takes it (`every:week-on-monday` holds `every week on monday`). A word whose value lode
-    /// can't read, or whose name a word before it has, is text.
+    /// can't read, or whose name a word before it has, is in `problems` instead.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub fields: BTreeMap<String, String>,
+    /// Tasks only: the field words lode can't trust, in the order written. Until there are none,
+    /// lode changes neither the task's status nor its fields, except to set or remove a field
+    /// named here, which fixes it.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub problems: Vec<FieldProblem>,
     /// Without `#`, in the order written.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub tags: Vec<String>,
@@ -205,6 +211,18 @@ pub struct Item {
     /// The nearest heading above, at any level.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<ItemId>,
+}
+
+/// A field word on a task's first line that lode doesn't read as the field: its value isn't one
+/// lode can read (`due:friday`), or a word before it holds the field (docs/mine.md).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldProblem {
+    /// The field's name, one of `fields::FIELDS`.
+    pub field: String,
+    /// As written: `due:friday`.
+    pub word: String,
+    /// Why lode doesn't read it, for a person.
+    pub why: String,
 }
 
 /// A time of day, or a span of one, as `HH:MM` (24 hours).
@@ -451,6 +469,8 @@ pub struct Query {
     pub state: Option<Status>,
     /// Tasks that have started by this day: no `start`, or `start` on or before it.
     pub started: Option<Day>,
+    /// Only tasks with a field lode can't trust (`Item::problems`).
+    pub problems: bool,
     pub limit: Option<usize>,
 }
 
@@ -471,6 +491,8 @@ pub struct Summary {
     pub tasks: usize,
     /// Tasks that are todo or doing: what `done: false` finds.
     pub open_tasks: usize,
+    /// Tasks with a field lode can't trust: what `problems: true` finds.
+    pub problem_tasks: usize,
     /// Every tag with the number of notes that have it, most first, then by name.
     pub tags: Vec<TagCount>,
     /// Every folder with a note in it or under it, sorted.
@@ -496,7 +518,9 @@ pub struct Hit {
     pub text: String,
 }
 
-/// One change to one item.
+/// One change to one item. While a task has a problem (`Item::problems`), every change to its
+/// status or fields is refused, except setting or removing a field the problem names, which fixes
+/// it: without that, a tick could drop an `every` rule nobody saw lode couldn't read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum Change {
@@ -508,11 +532,12 @@ pub enum Change {
     /// writes the day (`done:` or `cancelled:YYYY-MM-DD`), and becoming done writes a recurring
     /// task's next occurrence, as a tick does.
     SetStatus { state: Status },
-    /// A task's field, one of `fields::FIELDS`, set where the task holds it, else added at the
-    /// end of its first line as `name:value`; `None` takes it out. `every` takes a rule as
-    /// `lode repeat` does, `every week on Tuesday, Friday`, and writes `every:week-on-tuesday,friday`.
+    /// A task's field, one of `fields::FIELDS`, written as `name:value` at the first word with
+    /// its name, whose other words go, else at the end of its first line; `None` takes out every
+    /// word with its name. `every` takes a rule as `lode repeat` does, `every week on Tuesday,
+    /// Friday`, and writes `every:week-on-tuesday,friday`.
     SetField { name: String, value: Option<String> },
-    /// Replace the item's words (`Item::text`). The checkbox, fields and block id stay. The
+    /// Replace the item's words (`Item::text`). The checkbox, field words and block id stay. The
     /// item's id changes when its key does. Words that set a field or a block id, or hold a
     /// field word lode can't read or a field written twice, are refused.
     SetText { text: String },
