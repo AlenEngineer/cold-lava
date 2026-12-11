@@ -9,8 +9,8 @@ use live::{Live, Opened, folder_name};
 use lode_engine::agenda::Agenda;
 use lode_engine::when::{When, Writes};
 use lode_engine::{
-    Activity, CreateRequest, EditError, EditRequest, EditResult, Hit, Item, ItemId, Link, Note,
-    Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, search_key,
+    Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, Item, ItemId, Link,
+    Note, Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, search_key,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
@@ -83,7 +83,7 @@ async fn open_workspace(
 
 #[tauri::command]
 async fn summary(live: State<'_, Live>) -> Result<Summary, String> {
-    live.with(|ws| ws.summary())
+    live.with(|ws| Ok(ws.summary(Day::today()?)))?
 }
 
 /// One line of the notes list.
@@ -178,38 +178,43 @@ async fn query(live: State<'_, Live>, q: Query) -> Result<Vec<Item>, String> {
     live.with(|ws| lode_engine::query::run(ws, &q))
 }
 
-/// What saving `when` writes to the task `item`, or to a new one.
+/// What saving `when` writes to the task `item`, or to a new one; refused as saving it would be.
 #[tauri::command]
 async fn when_writes(
     live: State<'_, Live>,
     item: Option<ItemId>,
     when: When,
-) -> Result<Writes, String> {
+) -> Result<Writes, EditError> {
     live.with(|ws| {
         let found = match &item {
-            Some(id) => Some(ws.item(id).ok_or("That task isn't there any more.")?),
+            Some(id) => Some(ws.item(id).ok_or_else(|| EditError::NotFound {
+                what: "That task isn't there any more.".into(),
+            })?),
             None => None,
         };
-        Ok(lode_engine::when::writes(found, when))
-    })?
+        lode_engine::when::writes(found, when)
+    })
+    .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
-/// The open tasks `q` finds, in the agenda's groups as of `today` (YYYY-MM-DD): the window's
-/// today, so the groups and the dates beside them agree.
+/// The open tasks `q` finds, in the agenda's groups as of `today`: the window's today, so the
+/// groups and the dates beside them agree.
 #[tauri::command]
-async fn agenda(live: State<'_, Live>, q: Query, today: String) -> Result<Agenda, String> {
-    live.with(|ws| lode_engine::agenda::agenda(ws, &q, &today))?
+async fn agenda(live: State<'_, Live>, q: Query, today: Day) -> Result<Agenda, String> {
+    live.with(|ws| lode_engine::agenda::agenda(ws, &q, today))
 }
 
 #[tauri::command]
 async fn edit(live: State<'_, Live>, req: EditRequest) -> Result<EditResult, EditError> {
-    live.with(|ws| lode_engine::edit::apply(ws, &req))
+    let today = Day::today().map_err(|why| EditError::Refused { why })?;
+    live.with(|ws| lode_engine::edit::apply(ws, &req, today))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
 #[tauri::command]
 async fn create(live: State<'_, Live>, req: CreateRequest) -> Result<EditResult, EditError> {
-    live.with(|ws| lode_engine::edit::create(ws, &req))
+    let today = Day::today().map_err(|why| EditError::Refused { why })?;
+    live.with(|ws| lode_engine::edit::create(ws, &req, today))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
@@ -241,15 +246,15 @@ async fn opened(live: State<'_, Live>, path: RelPath) -> Result<(), String> {
 }
 
 /// The next `count` days, with their times, a task repeating by `rule` at `times` happens on
-/// after `from` (YYYY-MM-DD); `Err` says why lode can't follow the rule.
+/// after `from`; `Err` says why lode can't follow the rule.
 #[tauri::command]
 async fn preview_repeat(
     rule: String,
     times: Vec<Slot>,
-    from: String,
+    from: Day,
     count: usize,
 ) -> Result<Vec<String>, String> {
-    lode_engine::recur::preview(&rule, &times, &from, count)
+    lode_engine::recur::preview(&rule, &times, from, count)
 }
 
 #[tauri::command]

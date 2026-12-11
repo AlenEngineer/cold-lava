@@ -3,7 +3,7 @@
 //! `[until:: 2027-03-01]` ends it. Completing a task and previewing a rule both step through
 //! `Occurrence::next`.
 
-use crate::model::Slot;
+use crate::model::{Day, Slot};
 use crate::when::{MonthOn, Rule, Unit};
 use chrono::{Datelike, Days, Month, Months, NaiveDate, Weekday};
 use std::collections::BTreeMap;
@@ -359,7 +359,7 @@ fn month(word: &str) -> Option<Month> {
 }
 
 fn date(s: &str) -> Option<NaiveDate> {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()
+    Day::parse(s).ok().map(Day::date)
 }
 
 /// An occurrence of a repeating task: its dates (due, scheduled and start, those it is written
@@ -428,14 +428,9 @@ impl Occurrence {
 ///
 /// A task written for `from` is at its first time; the occurrences after it are the ones that
 /// completing it, each time on its own day, writes one after another.
-pub fn preview(
-    rule: &str,
-    times: &[Slot],
-    from: &str,
-    count: usize,
-) -> Result<Vec<String>, String> {
+pub fn preview(rule: &str, times: &[Slot], from: Day, count: usize) -> Result<Vec<String>, String> {
     let rule = Recurrence::parse(rule)?;
-    let from = date(from).ok_or_else(|| format!("{from:?} isn't a day, YYYY-MM-DD"))?;
+    let from = from.date();
     let mut at = Occurrence {
         dates: vec![("due", from)],
         slot: 0,
@@ -553,11 +548,11 @@ mod tests {
     fn a_task_at_several_times_recurs_at_each_until_its_last_day() {
         let twice = Slot::list("09:00, 21:00").unwrap();
         assert_eq!(
-            preview("every day", &twice, "2026-12-09", 3).unwrap(),
+            preview("every day", &twice, Day::parse("2026-12-09").unwrap(), 3).unwrap(),
             ["2026-12-09 21:00", "2026-12-10 09:00", "2026-12-10 21:00"]
         );
         assert_eq!(
-            preview("every month", &[], "2027-01-31", 3).unwrap(),
+            preview("every month", &[], Day::parse("2027-01-31").unwrap(), 3).unwrap(),
             ["2027-02-28", "2027-03-28", "2027-04-28"],
             "each occurrence counts from the one before, as ticking them would"
         );
@@ -595,6 +590,5 @@ mod tests {
         ] {
             assert!(Recurrence::parse(rule).is_err(), "{rule}");
         }
-        assert!(preview("every day", &[], "soon", 1).is_err());
     }
 }

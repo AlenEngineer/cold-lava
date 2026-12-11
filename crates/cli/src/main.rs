@@ -3,9 +3,9 @@
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
-    At, Change, CreateRequest, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note,
-    Place, Query, RelPath, Slot, Undo, Workspace, agenda, backfill, edit, history, query, recur,
-    render, when,
+    At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
+    Note, Place, Query, RelPath, Slot, Undo, Workspace, agenda, backfill, edit, history, query,
+    recur, render, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -37,11 +37,13 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
   lode agenda [ROOT] [QUERY]      the open tasks a query finds (all when left out), as the
                                   agenda groups them as of today: overdue, today, the next 7
                                   days, later, undated, each in its order, with the tasks that
-                                  start after today and the counts; takes the query's flags
+                                  start after today and the counts; takes the query's flags, and
+                                  with --limit N keeps the first N in that order, counting all
   lode when [ROOT] WHEN           what saving a When (a task's days, times and repeat, as an
                                   item's `when` holds them) writes to a new task, without writing:
                                   the When with its rule worded, each field that changes and the
-                                  fields as the line will hold them
+                                  fields as the line will hold them; one that saving would refuse
+                                  prints its refusal and exits with 2
       --item ID                    what it writes to that task instead
   lode add [ROOT] TEXT            a new task at the end of today's inbox note
       --to PATH                    at the end of the note at PATH instead, made when missing
@@ -73,7 +75,9 @@ The inbox is `.lode.toml`'s `inbox` (`inbox = \"Inbox.md\"`, or `\"Journal/{date
 note a day), else Obsidian's daily note when that is set up, else Inbox.md.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
 Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
-LODE_TODAY=YYYY-MM-DD makes lode take that day as today.
+LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
+anything else, the commands that use today fail (summary, agenda, edit, toggle, cancel,
+delete, add, create, and repeat without --from) and the others, help among them, still work.
 ";
 
 fn main() -> ExitCode {
@@ -95,6 +99,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         return usage();
     }
+    let today = || Day::today().map_err(|e| anyhow!(e));
     match command.as_str() {
         "help" => usage(),
         "notes" => notes(&split(words, 0)?.0),
@@ -110,19 +115,20 @@ fn run(args: &[String]) -> Result<ExitCode> {
                 .with_context(|| format!("no note {path} in the workspace"))?;
             print(&json!(page))
         }
-        "summary" => print(&json!(open(&split(words, 0)?.0)?.summary())),
+        "summary" => print(&json!(open(&split(words, 0)?.0)?.summary(today()?))),
         "search" => {
             let (root, rest) = split(words, 1)?;
             print(&json!(open(&root)?.search(&rest[0])))
         }
         "query" => query_items(words),
-        "agenda" => agenda_items(words),
+        "agenda" => agenda_items(words, today()?),
         "when" => when_writes(words),
         "edit" => {
             let (root, rest) = split(words, 1)?;
             let req: EditRequest =
                 serde_json::from_str(&rest[0]).context("EDIT isn't an edit request")?;
-            edited(recorded(&root, |ws| edit::apply(ws, &req))?)
+            let today = today()?;
+            edited(recorded(&root, |ws| edit::apply(ws, &req, today))?)
         }
         "toggle" | "cancel" | "delete" => {
             let (root, rest) = split(words, 1)?;
@@ -131,14 +137,15 @@ fn run(args: &[String]) -> Result<ExitCode> {
                 "cancel" => Change::Cancel,
                 _ => Change::Delete,
             };
-            by_id(&root, ItemId(rest[0].clone()), change)
+            by_id(&root, ItemId(rest[0].clone()), change, today()?)
         }
-        "add" => add(words),
+        "add" => add(words, today()?),
         "create" => {
             let (root, rest) = split(words, 1)?;
             let req: CreateRequest =
                 serde_json::from_str(&rest[0]).context("CREATE isn't a create request")?;
-            edited(recorded(&root, |ws| edit::create(ws, &req))?)
+            let today = today()?;
+            edited(recorded(&root, |ws| edit::create(ws, &req, today))?)
         }
         "undo" => {
             let (root, rest) = split(words, 1)?;
@@ -154,7 +161,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
         }
         "watch" => watch(&split(words, 0)?.0),
         "history" => history_of(words),
-        "repeat" => repeat(words),
+        "repeat" => repeat(words, today),
         other => bail!("no command {other:?}; see `lode help`"),
     }
 }
@@ -254,10 +261,10 @@ fn query_items(args: &[String]) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The open tasks a query finds, in the agenda's groups as of today.
-fn agenda_items(args: &[String]) -> Result<ExitCode> {
+/// The open tasks a query finds, in the agenda's groups as of `today`.
+fn agenda_items(args: &[String], today: Day) -> Result<ExitCode> {
     let (root, q, text_output) = parsed_query(args)?;
-    let agenda = agenda::agenda(&open(&root)?, &q, &edit::today()).map_err(|e| anyhow!(e))?;
+    let agenda = agenda::agenda(&open(&root)?, &q, today);
     if !text_output {
         return print(&json!(agenda));
     }
@@ -295,7 +302,10 @@ fn when_writes(args: &[String]) -> Result<ExitCode> {
         Some(id) => Some(ws.item(id).with_context(|| format!("no item {}", id.0))?),
         None => None,
     };
-    print(&json!(when::writes(item, now)))
+    match when::writes(item, now) {
+        Ok(writes) => print(&json!(writes)),
+        Err(refused) => print(&json!(refused)).map(|_| ExitCode::from(2)),
+    }
 }
 
 /// The workspace, the Query and `--text-output` that a query's words give.
@@ -360,16 +370,6 @@ fn parsed_query(args: &[String]) -> Result<(PathBuf, Query, bool)> {
     let mut query = Value::Object(query);
     merge(&mut query, flags);
     let q: Query = serde_json::from_value(query).context("not a query")?;
-    let ends = q
-        .dates
-        .values()
-        .flat_map(|r| r.after.iter().chain(&r.before));
-    for day in ends.chain(&q.started) {
-        ensure!(
-            query::date(day) == Some(day.as_str()),
-            "{day} isn't a date (YYYY-MM-DD)"
-        );
-    }
     Ok((root, q, text_output))
 }
 
@@ -405,7 +405,7 @@ fn line(item: &Item) -> String {
 }
 
 /// The change to the item with this id, as it is now.
-fn by_id(root: &Path, id: ItemId, change: Change) -> Result<ExitCode> {
+fn by_id(root: &Path, id: ItemId, change: Change, today: Day) -> Result<ExitCode> {
     edited(recorded(root, |ws| {
         let Some(item) = ws.item(&id) else {
             return Err(EditError::NotFound {
@@ -418,13 +418,13 @@ fn by_id(root: &Path, id: ItemId, change: Change) -> Result<ExitCode> {
             rev: item.rev.clone(),
             changes: vec![change],
         };
-        edit::apply(ws, &req)
+        edit::apply(ws, &req, today)
     })?)
 }
 
 /// `[ROOT] TEXT [--to PATH] [--under ID]`: `--under` a heading is last in its section, under
 /// any other item last among those nested under it.
-fn add(args: &[String]) -> Result<ExitCode> {
+fn add(args: &[String], today: Day) -> Result<ExitCode> {
     let mut words = Vec::new();
     let (mut to, mut under) = (None, None);
     let mut args = args.iter();
@@ -465,7 +465,7 @@ fn add(args: &[String]) -> Result<ExitCode> {
             text: rest[0].clone(),
             changes: Vec::new(),
         };
-        edit::create(ws, &req)
+        edit::create(ws, &req, today)
     })?)
 }
 
@@ -497,10 +497,11 @@ fn history_of(args: &[String]) -> Result<ExitCode> {
     }
 }
 
-/// `RULE [--times T] [--from DAY] [-n N]`: the rule's words may come unquoted.
-fn repeat(args: &[String]) -> Result<ExitCode> {
+/// `RULE [--times T] [--from DAY] [-n N]`: the rule's words may come unquoted. Without `--from`,
+/// the task is on `today`, which is read only then.
+fn repeat(args: &[String], today: impl Fn() -> Result<Day>) -> Result<ExitCode> {
     let mut rule = Vec::new();
-    let (mut times, mut from, mut count) = (Vec::new(), edit::today(), 5);
+    let (mut times, mut from, mut count) = (Vec::new(), None, 5);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
@@ -513,7 +514,7 @@ fn repeat(args: &[String]) -> Result<ExitCode> {
                     )
                 })?;
             }
-            "--from" => from = value()?.clone(),
+            "--from" => from = Some(Day::parse(value()?).map_err(|e| anyhow!("--from {e}"))?),
             "-n" => {
                 let n = value()?;
                 count = n.parse().with_context(|| format!("-n {n}"))?;
@@ -526,7 +527,11 @@ fn repeat(args: &[String]) -> Result<ExitCode> {
         !rule.is_empty(),
         "lode repeat needs a RULE; see `lode help`"
     );
-    match recur::preview(&rule.join(" "), &times, &from, count) {
+    let from = match from {
+        Some(day) => day,
+        None => today()?,
+    };
+    match recur::preview(&rule.join(" "), &times, from, count) {
         Ok(days) => print(&json!(days)),
         Err(why) => print(&json!(EditError::Refused { why })).map(|_| ExitCode::from(2)),
     }
