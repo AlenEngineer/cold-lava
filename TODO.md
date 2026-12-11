@@ -30,8 +30,7 @@ approved on 2026-12-10 ("do step 1 then"); each later step waits for its own go.
    says what to do otherwise, and `lode init` makes one; a daily `inbox` path lode refuses stops
    adds instead of falling back to `Inbox.md`; a task with an unreadable or repeated field is
    listed and refuses every change to its status or fields, except setting or removing that field,
-   until fixed (today only some of these are refused, and an unreadable emoji date is plain text);
-   the id key leaves out every field word.
+   until fixed; the id key leaves out every field word.
 3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and settings,
    reports what it couldn't translate, refuses a folder that isn't empty or that `docs/mine.md`
    says no mine may be made in. Never writes to the vault. Copies `.lode/history` and keeps
