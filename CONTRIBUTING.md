@@ -5,7 +5,11 @@ with the `check` job of `.github/workflows/ci.yml` passing. Agents run the whole
 below with the `ship` skill.
 
 1. **Order.** Only work the owner asked for: CLAUDE.md's working agreement says discussing an idea is not a go, and `TODO.md` lists ideas, none of them a go. Say in the PR if the work depends on another PR.
-2. **Check locally what you touched**: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test -p CRATE` for the crates changed. A change to the app's UI (`crates/app/ui`) also runs the harness on the scenarios it touches, `node harness/shots.mjs OUT_DIR SCENARIO,...`, which needs `target/debug/lode` built and runs one at a time on a machine. CI runs the full suite.
+2. **Check locally what you touched**: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test -p CRATE` for the crates changed. A change to the app's UI (`crates/app/ui`) also runs the harness on the scenarios it touches, `node harness/shots.mjs OUT_DIR SCENARIO,...`, which runs the binary `LODE` names (else `target/debug/lode`) and runs one at a time on a machine. CI runs the full suite.
+
+   Never share one `CARGO_TARGET_DIR` between worktrees: it has handed a check another worktree's
+   build, so the check passed or failed on code that wasn't the branch's. If you set
+   `CARGO_TARGET_DIR`, set `LODE=$CARGO_TARGET_DIR/debug/lode` for the harness too.
 3. **Open the PR** from the template (`.github/pull_request_template.md`). The title is one
    line a user would understand, because the release notes are written from the titles. A
    user-visible change updates the README in the same PR.
