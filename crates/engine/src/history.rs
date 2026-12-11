@@ -28,21 +28,46 @@ pub(crate) struct History {
     state: State,
     /// Why the last moment couldn't be written to the log, until one is.
     unkept: Option<String>,
+    /// A log couldn't be read, so nothing is logged.
+    stopped: bool,
 }
 
 /// Replays the log, catches up on what changed while lode wasn't running, and logs every change
 /// the workspace reads from now on. Running it again adds nothing for what is already logged.
+///
+/// A log it can't read at all leaves the workspace not recording: catching up without it would
+/// log every note as new again. `activity` says why, and so does `unkept`.
 pub fn start(ws: &mut Workspace) {
     let machine = machine();
-    let (state, _, _) = replay(ws.root(), &machine);
+    let (state, _, problems) = replay(ws.root(), &machine);
+    let log = format!("{FOLDER}/{machine}.jsonl");
+    if let Some(unread) = problems.iter().find(|p| p.starts_with(UNREAD)) {
+        ws.history = Some(History {
+            log,
+            state,
+            unkept: Some(format!("{unread}, so lode keeps no history until it can")),
+            stopped: true,
+        });
+        return;
+    }
     let mut history = History {
-        log: format!("{FOLDER}/{machine}.jsonl"),
+        log,
         state,
         unkept: None,
+        stopped: false,
     };
     history.catch_up(ws.root(), ws.notes().map(|note| &note.path));
     ws.history = Some(history);
 }
+
+/// Why what happens to the notes isn't being kept, when it isn't: a log lode couldn't read, or
+/// the last moment it couldn't write. For a client to say after a change.
+pub fn unkept(ws: &Workspace) -> Option<&str> {
+    ws.history.as_ref().and_then(|h| h.unkept.as_deref())
+}
+
+/// How a problem with reading a whole log starts.
+const UNREAD: &str = "lode couldn't read";
 
 /// Logs that the note at `path` was opened in lode. Nothing when the workspace isn't recording
 /// or there is no note there.
@@ -350,6 +375,9 @@ impl History {
         file: Option<FileSeen>,
         what: Happened,
     ) {
+        if self.stopped {
+            return;
+        }
         let moment = Moment {
             at: stamp(at),
             note,
@@ -539,7 +567,7 @@ fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>, Vec<String>
         Ok(entries) => Some(entries),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
-            problems.push(format!("lode couldn't read {FOLDER}: {e}"));
+            problems.push(format!("{UNREAD} {FOLDER}: {e}"));
             None
         }
     };
@@ -553,14 +581,18 @@ fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>, Vec<String>
         .collect();
     names.sort();
     for name in names {
-        let text = match fs::read_to_string(folder.join(&name)) {
-            Ok(text) => text,
+        let bytes = match fs::read(folder.join(&name)) {
+            Ok(bytes) => bytes,
             Err(e) => {
-                problems.push(format!("lode couldn't read {FOLDER}/{name}: {e}"));
+                problems.push(format!("{UNREAD} {FOLDER}/{name}: {e}"));
                 continue;
             }
         };
-        let lines: Vec<&str> = text.lines().collect();
+        // A line that isn't UTF-8 is passed over like any other line that isn't a moment.
+        let lines: Vec<&str> = (bytes.split(|b| *b == b'\n'))
+            .filter(|line| !line.is_empty())
+            .map(|line| std::str::from_utf8(line).unwrap_or(""))
+            .collect();
         let some: Vec<&[&str]> = lines.chunks(256).collect();
         let read = par_map(&some, |lines| {
             // A line cut short by a crash or a sync in progress is passed over.
@@ -782,6 +814,28 @@ mod tests {
         let problems = activity(&ws).problems;
         assert!(
             matches!(&problems[..], [why] if why.contains("symlink")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn a_log_line_that_isnt_utf8_is_passed_over_and_nothing_is_logged_again() {
+        let dir = crate::write::tests::folder("history-utf8");
+        fs::write(dir.join("a.md"), "# A\n").unwrap();
+        recording(&dir);
+        let log = dir.join(FOLDER).join(format!("{}.jsonl", machine()));
+        let mut bytes = fs::read(&log).unwrap();
+        bytes.extend(b"\xff\xfe garbage\n");
+        fs::write(&log, &bytes).unwrap();
+        let ws = recording(&dir);
+        assert_eq!(
+            fs::read(&log).unwrap(),
+            bytes,
+            "the restart logs nothing new"
+        );
+        let problems = activity(&ws).problems;
+        assert!(
+            matches!(&problems[..], [why] if why.contains("passed over")),
             "{problems:?}"
         );
     }

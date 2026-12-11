@@ -422,7 +422,7 @@ async function openFolder(path) {
     dismissWarnings();
     $("app").hidden = false;
     for (const why of ws.settings.unread ?? [])
-      toast({ kind: "warn", glyph: "alert", title: "Went by the default settings", detail: why });
+      toast({ kind: "warn", glyph: "alert", title: "Can't read a settings file: changes are refused until it can", detail: why });
     if (ws.unremembered) toast({ kind: "warn", glyph: "alert", title: "Won't reopen this folder next time", detail: ws.unremembered });
     await refresh();
   } catch (error) {

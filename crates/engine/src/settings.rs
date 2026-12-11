@@ -375,6 +375,27 @@ mod tests {
             },
             Settings::default()
         );
+        let root = workspace_with("settings-broken-edit", Some("{ \"setDoneDate\": fal"));
+        std::fs::write(root.join("n.md"), "- [ ] Pack\n").unwrap();
+        let mut ws = crate::workspace::Workspace::open(&root).unwrap();
+        let task = ws.notes().next().unwrap().items[0].clone();
+        let tick = crate::model::EditRequest {
+            path: task.path.clone(),
+            item: task.id.clone(),
+            rev: task.rev.clone(),
+            changes: vec![crate::model::Change::Toggle],
+        };
+        assert!(
+            matches!(
+                crate::edit::apply(&mut ws, &tick),
+                Err(crate::model::EditError::Refused { .. })
+            ),
+            "an edit isn't written by defaults the person may have changed"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("n.md")).unwrap(),
+            "- [ ] Pack\n"
+        );
         let empty_filter = load(&workspace_with(
             "settings-empty",
             Some(r#"{ "globalFilter": "" }"#),

@@ -19,7 +19,7 @@ use std::sync::LazyLock;
 use std::{fs, io};
 
 pub fn apply(ws: &mut Workspace, req: &EditRequest) -> Result<EditResult, EditError> {
-    let settings = ws.settings().clone();
+    let settings = settled(ws)?;
     let src = Source::read(ws.root(), &req.path, &settings)?;
     if src.file.is_none() {
         return Err(EditError::NotFound {
@@ -134,7 +134,7 @@ impl Changed {
 /// which is made when missing. With `Settings::created_date` it is dated `➕` today, unless its
 /// text says when it was made.
 pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, EditError> {
-    let settings = ws.settings().clone();
+    let settings = settled(ws)?;
     let today = today();
     let place = req.place.clone().unwrap_or_else(|| Place {
         path: settings.inbox.path_on(&today),
@@ -1393,6 +1393,19 @@ fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
         WriteError::Io(e) => EditError::Io {
             why: format!("{path}: {e}"),
         },
+    }
+}
+
+/// The workspace's settings, when lode could read every settings file. One it couldn't decides
+/// what an edit writes (a done date, which lines are tasks, the inbox), so writing by the
+/// defaults instead would go against what the person set: the edit is refused until it reads.
+fn settled(ws: &Workspace) -> Result<Settings, EditError> {
+    let settings = ws.settings();
+    match settings.unread.first() {
+        None => Ok(settings.clone()),
+        Some(why) => Err(refused(format!(
+            "lode couldn't read a settings file, and won't write by the defaults in its place: {why}"
+        ))),
     }
 }
 

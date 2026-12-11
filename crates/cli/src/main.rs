@@ -122,7 +122,10 @@ fn run(args: &[String]) -> Result<ExitCode> {
             let (root, rest) = split(words, 1)?;
             let req: EditRequest =
                 serde_json::from_str(&rest[0]).context("EDIT isn't an edit request")?;
-            edited(edit::apply(&mut recording(&root)?, &req))
+            let mut ws = recording(&root)?;
+            let result = edit::apply(&mut ws, &req);
+            kept(&ws);
+            edited(result)
         }
         "toggle" | "cancel" | "delete" => {
             let (root, rest) = split(words, 1)?;
@@ -138,13 +141,19 @@ fn run(args: &[String]) -> Result<ExitCode> {
             let (root, rest) = split(words, 1)?;
             let req: CreateRequest =
                 serde_json::from_str(&rest[0]).context("CREATE isn't a create request")?;
-            edited(edit::create(&mut recording(&root)?, &req))
+            let mut ws = recording(&root)?;
+            let result = edit::create(&mut ws, &req);
+            kept(&ws);
+            edited(result)
         }
         "undo" => {
             let (root, rest) = split(words, 1)?;
             let undo: Undo = serde_json::from_str(&rest[0])
                 .context("UNDO isn't an undo, the `undo` of an edit's result")?;
-            match edit::undo(&mut recording(&root)?, &undo) {
+            let mut ws = recording(&root)?;
+            let result = edit::undo(&mut ws, &undo);
+            kept(&ws);
+            match result {
                 Ok(()) => {
                     let paths: Vec<&RelPath> = undo.files.iter().map(|f| &f.path).collect();
                     print(&json!({ "undone": paths }))
@@ -161,7 +170,9 @@ fn run(args: &[String]) -> Result<ExitCode> {
                 let (root, path) = split(&rest, 1)?;
                 let path =
                     RelPath::new(path[0].as_str()).map_err(|e| anyhow!("bad path: {}", e.0))?;
-                history::opened(&mut recording(&root)?, &path);
+                let mut ws = recording(&root)?;
+                history::opened(&mut ws, &path);
+                kept(&ws);
                 return print(&json!({ "opened": path }));
             }
             let root = split(&words, 0)?.0;
@@ -202,7 +213,9 @@ fn open(root: &Path) -> Result<Workspace> {
     let ws = Workspace::open(root)
         .with_context(|| format!("can't read the workspace {}", root.display()))?;
     for why in &ws.settings().unread {
-        eprintln!("lode: went by the defaults for {why}");
+        eprintln!(
+            "lode: reads go by the defaults, and edits are refused, until lode can read {why}"
+        );
     }
     Ok(ws)
 }
@@ -213,6 +226,14 @@ fn recording(root: &Path) -> Result<Workspace> {
     let mut ws = open(root)?;
     history::start(&mut ws);
     Ok(ws)
+}
+
+/// Says on stderr when what happened isn't being kept in the history: the change itself went
+/// through, so the exit code stays the change's.
+fn kept(ws: &Workspace) {
+    if let Some(why) = history::unkept(ws) {
+        eprintln!("lode: {}", why.strip_prefix("lode ").unwrap_or(why));
+    }
 }
 
 fn notes(root: &Path) -> Result<ExitCode> {
@@ -420,8 +441,9 @@ fn by_id(root: &Path, id: ItemId, change: Change) -> Result<ExitCode> {
         rev: item.rev.clone(),
         changes: vec![change],
     };
-    history::start(&mut ws);
-    edited(edit::apply(&mut ws, &req))
+    let result = edit::apply(&mut ws, &req);
+    kept(&ws);
+    edited(result)
 }
 
 /// `[ROOT] TEXT [--to PATH] [--under ID]`: `--under` a heading is last in its section, under
@@ -467,7 +489,9 @@ fn add(args: &[String]) -> Result<ExitCode> {
         text: rest[0].clone(),
         changes: Vec::new(),
     };
-    edited(edit::create(&mut ws, &req))
+    let result = edit::create(&mut ws, &req);
+    kept(&ws);
+    edited(result)
 }
 
 /// `RULE [--times T] [--from DAY] [-n N]`: the rule's words may come unquoted.
