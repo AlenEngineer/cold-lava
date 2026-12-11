@@ -1,5 +1,6 @@
 //! Finding items.
 
+use crate::fields;
 use crate::model::{DateRange, Day, Item, ItemKind, Note, Query, search_key};
 use crate::workspace::Workspace;
 
@@ -47,7 +48,6 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
             }
         }
     };
-    let task = item.kind == ItemKind::Task;
     q.kind.is_none_or(|kind| item.kind == kind)
         && q.done.is_none_or(|done| item.done == Some(done))
         && q.tag.as_deref().is_none_or(tagged)
@@ -57,17 +57,15 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
         && q.fields.iter().all(holds)
         && q.dates.iter().all(dated)
         && q.state.is_none_or(|state| item.state == Some(state))
-        && q.blocked
-            .is_none_or(|blocked| task && item.blocked == blocked)
         && q.started.is_none_or(|by| started(item, by))
 }
 
-/// Whether `item` is a task that has started by `by`: it has no start date (`🛫`), or one on or
+/// Whether `item` is a task that has started by `by`: it has no start date (`start:`), or one on or
 /// before `by`.
 pub fn started(item: &Item, by: Day) -> bool {
     let start = item
         .fields
-        .get("start")
+        .get(fields::START)
         .and_then(|start| Day::starting(start));
     item.kind == ItemKind::Task && start.is_none_or(|start| start <= by)
 }
@@ -101,7 +99,6 @@ mod tests {
             times: vec![],
             slot: None,
             when: None,
-            blocked: false,
             fields: fields
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -144,7 +141,6 @@ mod tests {
         let hike = Item {
             state: Some(Status::Doing),
             day: Some("2026-12-12".into()),
-            blocked: true,
             ..item(
                 &path,
                 ItemKind::Task,
@@ -241,10 +237,6 @@ mod tests {
             (&hike, r#"{"state":"doing","done":false}"#, true),
             (&paid, r#"{"state":"done"}"#, true),
             (&heading, r#"{"state":"todo"}"#, false),
-            (&hike, r#"{"blocked":true}"#, true),
-            (&flight, r#"{"blocked":true}"#, false),
-            (&flight, r#"{"blocked":false}"#, true),
-            (&heading, r#"{"blocked":false}"#, false),
             (&hike, r#"{"started":"2026-12-10"}"#, false),
             (&hike, r#"{"started":"2026-12-11"}"#, true),
             (&flight, r#"{"started":"2026-12-01"}"#, true),

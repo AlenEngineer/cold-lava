@@ -203,9 +203,7 @@ button.pill:hover { border-color: var(--border-strong); }
 .row .sub { display: flex; gap: 8px; align-items: center; margin-top: 1px; font-size: 12.5px; color: var(--text-3);
   min-width: 0; flex-wrap: wrap; }
 .row.child { margin-left: 26px; }
-.row.blocked .text { color: var(--text-2); }
 .row.unstarted { opacity: 0.62; }
-.field.blocked { color: var(--warn); }
 .field.late, .field.late .k { color: var(--danger); }
 .row.done .text { color: var(--text-3); text-decoration: line-through; text-decoration-color: var(--text-3); }
 .row.ticking .text { color: var(--text-3); text-decoration: line-through; }
@@ -262,8 +260,6 @@ button.pill:hover { border-color: var(--border-strong); }
 .block.short .when .in { display: none; }
 .block.done { background: var(--chip); border-color: var(--border); border-left-color: var(--text-3); }
 .block.done .text { color: var(--text-3); text-decoration: line-through; }
-.block.blocked { border-left-style: dashed;
-  background: repeating-linear-gradient(-45deg, var(--accent-soft) 0 7px, color-mix(in srgb, var(--accent-soft) 45%, var(--surface)) 7px 14px); }
 .block.editing { height: auto; min-height: calc(var(--len) * var(--px) - 2px); overflow: visible; z-index: 5; }
 .block.flash { animation: flash 1.2s ease; }
 .block.shake { animation: shake 320ms ease; }

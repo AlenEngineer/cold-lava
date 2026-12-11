@@ -156,8 +156,8 @@ pub struct Item {
     /// 0-based, exclusive. A list item's lines include its continuation lines but not its
     /// children; a heading is one line.
     pub end_line: u32,
-    /// The item's words: markers, checkbox, field annotations and the block id taken out;
-    /// tags and links stay as written.
+    /// The item's words: markers, checkbox, the fields a task holds and the block id taken out;
+    /// tags, links and a field word lode doesn't read stay as written.
     pub text: String,
     /// Headings only: 1 to 6.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -175,24 +175,22 @@ pub struct Item {
     /// (YYYY-MM-DD). The agenda, the Day view and `Query::dates["day"]` all go by it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub day: Option<String>,
-    /// Times of day from `[time:: 09:00]`, `[time:: 09:00-10:15]` or `[time:: 09:00, 21:00]`,
-    /// in the order written. A repeating task with several times recurs at each of them.
+    /// Times of day from `time:09:00`, `time:09:00-10:15` or `time:09:00,21:00`, in the order
+    /// written. A repeating task with several times recurs at each of them.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub times: Vec<Slot>,
-    /// With `times`: the one this line is at, which `[next:: 21:00]` names when it isn't the
-    /// first. Completing a repeating task at one of several times writes the next one.
+    /// With `times`: the one this line is at, which `next:21:00` names when it isn't the first.
+    /// Completing a repeating task at one of several times writes the next one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slot: Option<Slot>,
     /// Tasks only: when it happens (its days, times and repeat) as one value, `None` when it has
     /// none of them. From `fields` and `times`; `when::writes` says what saving another writes.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub when: Option<crate::when::When>,
-    /// Tasks only: a task its `⛔` names by `🆔` is still open somewhere in the workspace.
-    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
-    pub blocked: bool,
-    /// Fields written on the item: Dataview `[key:: value]` / `(key:: value)` and the Tasks
-    /// plugin's emoji, read as `due`, `scheduled`, `start`, `created`, `done`, `cancelled`,
-    /// `recurrence`, `priority` (`highest`, `high`, `medium`, `low`, `lowest`).
+    /// Tasks only: the fields written on the task's first line as `name:value` words, each name
+    /// one of `fields::FIELDS` and each value as written, except `every`, held as `lode repeat`
+    /// takes it (`every:week-on-monday` holds `every week on monday`). A word whose value lode
+    /// can't read, or whose name a word before it has, is text.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub fields: BTreeMap<String, String>,
     /// Without `#`, in the order written.
@@ -218,7 +216,7 @@ pub struct Slot {
 }
 
 impl Slot {
-    /// The times a `[time:: …]` field holds: `09:00`, `09:00-10:15`, or several of those between
+    /// The times a `time:` field holds: `09:00`, `09:00-10:15`, or several of those between
     /// commas. `None` when one isn't a time of day (`9:00` reads as `09:00`) or one is there twice.
     pub fn list(value: &str) -> Option<Vec<Slot>> {
         let mut slots: Vec<Slot> = Vec::new();
@@ -251,7 +249,7 @@ fn hhmm(s: &str) -> Option<String> {
     (h < 24 && m < 60).then(|| format!("{h:02}:{m:02}"))
 }
 
-/// As `[time:: …]` writes it: `09:00`, or `09:00-10:15`.
+/// As `time:` writes it: `09:00`, or `09:00-10:15`.
 impl fmt::Display for Slot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.start)?;
@@ -351,49 +349,16 @@ impl Status {
     }
 }
 
-/// What this workspace's changes write, and where a new task goes. From `.obsidian/` when
-/// present, and `.lode.toml`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Where a new task goes in this workspace. From `.lode.toml`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
-    /// Write the day a change completes a task (`✅ YYYY-MM-DD`) or cancels it
-    /// (`❌ YYYY-MM-DD`). Reopening always takes either out, as the Tasks plugin does.
-    pub done_date: bool,
-    /// Write `➕ YYYY-MM-DD` on a task lode creates (the Tasks plugin's `setCreatedDate`).
-    pub created_date: bool,
     /// From `.lode.toml`'s `inbox` (`"Inbox.md"`, or `"Journal/{date}.md"` for a daily note),
-    /// else Obsidian's daily notes when they're set up, else `Inbox.md`.
+    /// else `Inbox.md`.
     pub inbox: Inbox,
-    /// The settings files lode couldn't read or follow, each with why: their part of the
-    /// settings is the default, and edits that go by that part are refused.
+    /// The settings files lode couldn't read or follow, each with why: the inbox is the
+    /// default, and a new task that would go there is refused.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
-    pub unread: Vec<Unread>,
-}
-
-/// A settings file lode couldn't read or follow.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Unread {
-    pub part: SettingsPart,
-    pub why: String,
-}
-
-/// What a settings file decides: what a change writes into a task, or where a new task goes
-/// when no place is given.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SettingsPart {
-    Tasks,
-    Inbox,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Settings {
-            done_date: true,
-            created_date: false,
-            inbox: Inbox::default(),
-            unread: Vec::new(),
-        }
-    }
+    pub unread: Vec<String>,
 }
 
 /// A day, written `YYYY-MM-DD`: four digits, two, two, and a day the calendar has. Every day lode
@@ -484,8 +449,6 @@ pub struct Query {
     pub dates: BTreeMap<String, DateRange>,
     /// Tasks with this status.
     pub state: Option<Status>,
-    /// Tasks that are blocked (`Item::blocked`), or that aren't.
-    pub blocked: Option<bool>,
     /// Tasks that have started by this day: no `start`, or `start` on or before it.
     pub started: Option<Day>,
     pub limit: Option<usize>,
@@ -512,8 +475,6 @@ pub struct Summary {
     pub tags: Vec<TagCount>,
     /// Every folder with a note in it or under it, sorted.
     pub folders: Vec<String>,
-    /// As in `Settings`.
-    pub done_date: bool,
     /// Where a task with no place goes today.
     pub inbox: RelPath,
 }
@@ -541,17 +502,19 @@ pub struct Hit {
 pub enum Change {
     /// Tick a task: todo and doing become done, done and cancelled become todo. Refused when its
     /// box holds a symbol that stands for no status. Completing a recurring task also writes its
-    /// next occurrence on a new line above it, as the Tasks plugin does (`EditResult::created`).
+    /// next occurrence on a new line above it (`EditResult::created`).
     Toggle,
     /// Give a task this status, named as `Item::state` names it. Becoming done or cancelled
-    /// writes the day (`✅` or `❌ YYYY-MM-DD`) when `Settings::done_date`, and becoming done
-    /// writes a recurring task's next occurrence, as a tick does.
+    /// writes the day (`done:` or `cancelled:YYYY-MM-DD`), and becoming done writes a recurring
+    /// task's next occurrence, as a tick does.
     SetStatus { state: Status },
-    /// `None` removes the field. A Tasks emoji field is written as its emoji, any other as
-    /// `[name:: value]`.
+    /// A task's field, one of `fields::FIELDS`, set where the task holds it, else added at the
+    /// end of its first line as `name:value`; `None` takes it out. `every` takes a rule as
+    /// `lode repeat` does, `every week on Tuesday, Friday`, and writes `every:week-on-tuesday,friday`.
     SetField { name: String, value: Option<String> },
     /// Replace the item's words (`Item::text`). The checkbox, fields and block id stay. The
-    /// item's id changes when its key does.
+    /// item's id changes when its key does. Words that set a field or a block id, or hold a
+    /// field word lode can't read or a field written twice, are refused.
     SetText { text: String },
     /// Take out the item's lines and everything nested under it.
     Delete,
@@ -595,8 +558,9 @@ pub struct EditRequest {
     pub changes: Vec<Change>,
 }
 
-/// A new task. Its line is `- [ ] ` and `text` as written, so `text` may hold Tasks fields
-/// (`📅 2026-12-24`), tags and links.
+/// A new task. Its line is `- [ ] ` and `text` as written, so `text` may hold fields
+/// (`due:2026-12-24`), tags and links. A field word lode can't read, or a field written twice,
+/// is refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateRequest {
     /// `None`: at the end of today's inbox note (`Settings::inbox`), made when missing.
@@ -646,12 +610,8 @@ pub enum Inbox {
     /// One note, always.
     Note { path: RelPath },
     /// One note per day: `pattern` with `{date}` standing for today as `YYYY-MM-DD`, like
-    /// `Journal/{date}.md`, or as `format` says when there is one (strftime, like `%d.%m.%Y`).
-    Daily {
-        pattern: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        format: Option<String>,
-    },
+    /// `Journal/{date}.md`.
+    Daily { pattern: String },
 }
 
 impl Inbox {
@@ -660,24 +620,10 @@ impl Inbox {
     pub fn path_on(&self, day: Day) -> RelPath {
         match self {
             Inbox::Note { path } => path.clone(),
-            Inbox::Daily { pattern, format } => {
-                let date = match format {
-                    None => Some(day.to_string()),
-                    Some(format) => formatted(day, format),
-                };
-                date.and_then(|date| RelPath::new(pattern.replace("{date}", &date)).ok())
-                    .unwrap_or_else(|| RelPath("Inbox.md".into()))
-            }
+            Inbox::Daily { pattern } => RelPath::new(pattern.replace("{date}", &day.to_string()))
+                .unwrap_or_else(|_| RelPath("Inbox.md".into())),
         }
     }
-}
-
-/// `day` written as the strftime `format` says, or `None` when the format is wrong.
-fn formatted(day: Day, format: &str) -> Option<String> {
-    use std::fmt::Write;
-    let mut out = String::new();
-    write!(out, "{}", day.date().format(format)).ok()?;
-    Some(out)
 }
 
 impl Default for Inbox {

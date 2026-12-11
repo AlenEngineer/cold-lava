@@ -119,9 +119,9 @@ first-run preview and undo. After the review works: a wrong rule writes for the 
   app's own file. Whether quick add dates new tasks today, so they show under Today. Clear the
   bar's Undo line when its tab closes.
 - **History.** Edits made while lode was closed count as changes but log no tasks; the scan
-  could log done tasks from their ✅ dates. A rename seen in two watcher bursts logs a remove
+  could log done tasks from their `done:` dates. A rename seen in two watcher bursts logs a remove
   and a create, and the next restart doesn't repair it.
-- **Picker.** `[next::]` stays on the line when the times change.
+- **Picker.** `next:` stays on the line when the times change.
 - **Scale (10k notes).** Open, queries, search, edits and the watcher meet their budgets. Still
   over: the History view's engine time (0.5 to 0.7 s; keep the replayed history and update it,
   instead of replaying each call), the Notes list (0.59 s; a cap or a virtual list, a product

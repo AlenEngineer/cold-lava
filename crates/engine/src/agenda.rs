@@ -37,7 +37,7 @@ pub struct Agenda {
     pub today: Day,
     /// Every group, in `GROUPS` order, empty ones too, each with its tasks in the order shown.
     pub groups: Vec<Grouped>,
-    /// The tasks among `groups` that start after today (`🛫`): they wait out of sight until
+    /// The tasks among `groups` that start after today (`start:`): they wait out of sight until
     /// asked for, and count only in `Tally::waiting`.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub waiting: Vec<ItemId>,
@@ -101,12 +101,12 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
         let at = GROUPS.iter().position(|g| *g == group);
         groups[at.unwrap_or(GROUPS.len() - 1)].items.push(item);
     }
-    // In a group: tasks that have started before those that haven't, those free to do before
-    // the blocked, then by day (except today's and the undated, which have one or none), then
-    // by priority. Stable, so tasks alike stay in the order of their notes and lines.
+    // In a group: tasks that have started before those that haven't, then by day (except
+    // today's and the undated, which have one or none), then by priority. Stable, so tasks
+    // alike stay in the order of their notes and lines.
     for grouped in &mut groups {
         let by_day = matches!(grouped.group, Group::Overdue | Group::Week | Group::Later);
-        let key = |item: &Item| (waiting.contains(&item.id), item.blocked);
+        let key = |item: &Item| waiting.contains(&item.id);
         grouped.items.sort_by(|a, b| {
             let days = if by_day {
                 a.day.cmp(&b.day)
@@ -144,12 +144,12 @@ pub fn group(item: &Item, today: Day) -> Group {
     }
 }
 
-/// Where a task sorts by its priority, as the Tasks plugin sorts them: highest first, and one
-/// without a priority between medium and low.
+/// Where a task sorts by its priority: highest first, and one without a priority between medium
+/// and low.
 pub fn rank(item: &Item) -> usize {
-    let at = |p: &str| fields::PRIORITIES.iter().position(|(name, _)| *name == p);
+    let at = |p: &str| fields::PRIORITIES.iter().position(|name| *name == p);
     let medium = at("medium").unwrap_or(2);
-    match item.fields.get("priority").and_then(|p| at(p)) {
+    match item.fields.get(fields::PRIORITY).and_then(|p| at(p)) {
         Some(n) if n <= medium => n,
         Some(n) => n + 1,
         None => medium + 1,
@@ -165,15 +165,15 @@ mod tests {
     fn open_tasks_fall_in_their_groups_in_order_and_later_starts_wait() {
         let dir = crate::write::tests::folder("agenda");
         let tasks = [
-            "- [ ] Old low 📅 2026-12-01 🔽",
-            "- [ ] Older 📅 2026-11-30",
-            "- [ ] Today plain ⏳ 2026-12-10",
-            "- [ ] Today high ⏳ 2026-12-10 ⏫",
-            "- [ ] In a week 📅 2026-12-17",
-            "- [ ] In eight days 📅 2026-12-18",
+            "- [ ] Old low due:2026-12-01 priority:low",
+            "- [ ] Older due:2026-11-30",
+            "- [ ] Today plain scheduled:2026-12-10",
+            "- [ ] Today high scheduled:2026-12-10 priority:high",
+            "- [ ] In a week due:2026-12-17",
+            "- [ ] In eight days due:2026-12-18",
             "- [ ] Someday",
-            "- [ ] Not yet 🛫 2026-12-12 📅 2026-12-13",
-            "- [x] Done ✅ 2026-12-09 📅 2026-12-01",
+            "- [ ] Not yet start:2026-12-12 due:2026-12-13",
+            "- [x] Done done:2026-12-09 due:2026-12-01",
         ];
         fs::write(dir.join("n.md"), tasks.join("\n") + "\n").unwrap();
         let ws = Workspace::open(&dir).unwrap();

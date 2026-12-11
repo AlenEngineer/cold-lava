@@ -1,7 +1,6 @@
 //! The file watcher: what changed under the root, as workspace paths.
 
-use crate::model::{RelPath, Settings};
-use crate::settings;
+use crate::model::RelPath;
 use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use std::collections::HashSet;
 use std::iter;
@@ -13,7 +12,7 @@ use std::thread;
 pub enum News {
     /// This file may have been added, changed or removed.
     Path(RelPath),
-    /// Settings changed or the watcher lost track: read everything again.
+    /// `.lode.toml` changed or the watcher lost track: read everything again.
     Rescan,
 }
 
@@ -23,9 +22,8 @@ pub struct Watcher {
 }
 
 impl Watcher {
-    /// Watches `root` and everything under it, following no symlink. A change under
-    /// `.obsidian/` or to `.lode.toml` is `Rescan` when the settings read from there changed
-    /// (the first such change always is); any other hidden path is not news.
+    /// Watches `root` and everything under it, following no symlink. A change to `.lode.toml`
+    /// is `Rescan`; any other hidden path is not news.
     pub fn new(root: &Path) -> notify::Result<(Watcher, Receiver<News>)> {
         let root = root.canonicalize()?;
         let (heard, raw) = mpsc::channel();
@@ -42,11 +40,9 @@ impl Watcher {
 /// Passes on what notify heard a batch at a time (whatever arrived while the last batch was
 /// passed on), each piece of news once per batch. Ends when the watcher or the receiver goes.
 fn forward(root: &Path, raw: &Receiver<notify::Result<notify::Event>>, tell: &Sender<News>) {
-    let mut settings: Option<Settings> = None;
-    let settings_file = |rel: &Path| rel.starts_with(".obsidian") || rel == Path::new(".lode.toml");
+    let settings_file = |rel: &Path| rel == Path::new(".lode.toml");
     while let Ok(first) = raw.recv() {
         let mut batch = Vec::new();
-        let mut set = false;
         for heard in iter::once(first).chain(raw.try_iter()) {
             match heard {
                 Err(_) => batch.push(News::Rescan),
@@ -56,21 +52,12 @@ fn forward(root: &Path, raw: &Receiver<notify::Result<notify::Event>>, tell: &Se
                 Ok(event) => {
                     for path in &event.paths {
                         if path.strip_prefix(root).is_ok_and(settings_file) {
-                            set = true;
+                            batch.push(News::Rescan);
                         } else if let Some(path) = RelPath::from_fs(root, path) {
                             batch.push(News::Path(path));
                         }
                     }
                 }
-            }
-        }
-        // Obsidian rewrites files in `.obsidian` on every click (`workspace.json`): only a
-        // change to the settings is worth reading everything again.
-        if set {
-            let now = settings::load(root);
-            if settings.as_ref() != Some(&now) {
-                settings = Some(now);
-                batch.push(News::Rescan);
             }
         }
         let mut told = HashSet::new();

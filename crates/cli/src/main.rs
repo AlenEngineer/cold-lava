@@ -4,8 +4,8 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
-    Note, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit, history,
-    query, recur, render, when,
+    Note, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit, fields,
+    history, query, recur, render, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -14,6 +14,8 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` when left out.
+lode opens no folder holding .obsidian/, an Obsidian vault, unless its .lode.toml says
+format = 1, and leaves a vault as it is.
 
   lode notes [ROOT]               every note, without its items and links
   lode links [ROOT]               each note's links, as the files they lead to, by note
@@ -30,7 +32,6 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
       --on DAY                     tasks planned for DAY, as --date day:DAY
       --due-before DAY  --due-after DAY  --done-before DAY  --done-after DAY
       --state STATUS               tasks whose status is todo, doing, done or cancelled
-      --blocked  --unblocked       tasks waiting, or not, for an open task their ⛔ names
       --started DAY                tasks with no start date, or one on or before DAY
       --text-output                one line per item, for people
   lode agenda [ROOT] [QUERY]      the open tasks a query finds (all when left out), as the
@@ -71,7 +72,7 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
       --opened PATH                instead, log that the note at PATH was opened
 
 The inbox is `.lode.toml`'s `inbox` (`inbox = \"Inbox.md\"`, or `\"Journal/{date}.md\"` for a
-note a day), else Obsidian's daily note when that is set up, else Inbox.md.
+note a day), else Inbox.md.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
 Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
 LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
@@ -194,13 +195,12 @@ fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
     Ok((root, rest))
 }
 
-/// The workspace at `root`. A settings file lode couldn't read is said on stderr, since its part
-/// of the settings is the default.
+/// The workspace at `root`. A settings file lode couldn't read is said on stderr, since the inbox
+/// is then the default.
 fn open(root: &Path) -> Result<Workspace> {
-    let ws = Workspace::open(root)
-        .with_context(|| format!("can't read the workspace {}", root.display()))?;
-    for unread in &ws.settings().unread {
-        eprintln!("lode: {}", edit::refusing(unread));
+    let ws = Workspace::open(root)?;
+    for why in &ws.settings().unread {
+        eprintln!("lode: {}", edit::refusing(why));
     }
     Ok(ws)
 }
@@ -352,13 +352,11 @@ fn parsed_query(args: &[String]) -> Result<(PathBuf, Query, bool)> {
                 let day = value()?;
                 range("day", json!({ "after": day, "before": day }))
             }
-            "--due-before" => range("due", json!({ "before": value()? })),
-            "--due-after" => range("due", json!({ "after": value()? })),
-            "--done-before" => range("done", json!({ "before": value()? })),
-            "--done-after" => range("done", json!({ "after": value()? })),
+            "--due-before" => range(fields::DUE, json!({ "before": value()? })),
+            "--due-after" => range(fields::DUE, json!({ "after": value()? })),
+            "--done-before" => range(fields::DONE, json!({ "before": value()? })),
+            "--done-after" => range(fields::DONE, json!({ "after": value()? })),
             "--state" => json!({ "state": value()? }),
-            "--blocked" => json!({ "blocked": true }),
-            "--unblocked" => json!({ "blocked": false }),
             "--started" => json!({ "started": value()? }),
             "--limit" => {
                 let n = value()?;
@@ -405,7 +403,7 @@ fn line(item: &Item) -> String {
     };
     let due = item
         .fields
-        .get("due")
+        .get(fields::DUE)
         .map(|d| format!("  due {d}"))
         .unwrap_or_default();
     let line = format!("{}:{}  {mark}{}{due}", item.path, item.line + 1, item.text);

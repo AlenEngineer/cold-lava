@@ -95,7 +95,7 @@ export function draw(main) {
 }
 
 function nothingOpen(now) {
-  const line = `“- [ ] Call the observatory 📅 ${now}”`;
+  const line = `“- [ ] Call the observatory due:${now}”`;
   return S.summary.tasks
     ? emptyState(
         "check",
@@ -105,7 +105,7 @@ function nothingOpen(now) {
     : emptyState(
         "check",
         "No tasks yet",
-        `A task is a checkbox line in a note, like ${line}. Write one in Obsidian or any editor and it shows up here.`,
+        `A task is a checkbox line in a note, like ${line}. Write one in your editor and it shows up here.`,
       );
 }
 

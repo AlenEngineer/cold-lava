@@ -38,7 +38,7 @@ export const bandOf = (days) => BANDS.findIndex((band) => days < band.upTo);
 export function ago(days) {
   if (days <= 0) return "today";
   if (days === 1) return "yesterday";
-  const [n, unit] = days < 14 ? [days, "day"] : days < 61 ? [Math.round(days / 7), "week"] : days < 730 ? [Math.round(days / 30.44), "month"] : [Math.floor(days / 365.25), "year"];
+  const [n, unit] = days < 14 ? [days, "day"] : days < 61 ? [Math.round(days / 7), "week"] : days < 730 ? [Math.round(days / 30.44), "month"] : [Math.floor(days / 365), "year"];
   return `${n} ${unit}${n === 1 ? "" : "s"} ago`;
 }
 

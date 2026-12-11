@@ -1,7 +1,7 @@
 use serde_json::Value;
 use std::process::{Command, Output};
 
-const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../example-workspace");
+const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../example-mine");
 
 fn lode(args: &[&str]) -> Output {
     lode_on(None, args)
@@ -93,6 +93,53 @@ fn queries_and_refusals_come_back_as_json() {
 }
 
 #[test]
+fn an_obsidian_vault_is_refused_and_nothing_is_written_into_it() {
+    let vault = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-vault");
+    let _ = std::fs::remove_dir_all(&vault);
+    std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+    let trip = "- [ ] Pack the kit 📅 2026-12-12\n";
+    std::fs::write(vault.join("Trip.md"), trip).unwrap();
+    let root = vault.to_str().unwrap();
+    for args in [
+        &["query", root][..],
+        &["toggle", root, "0000000000000000"],
+        &["add", root, "Call Ana"],
+        &["history", root, "--backfill"],
+    ] {
+        let out = lode_on(Some("2026-12-11"), args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("is an Obsidian vault"), "{args:?}: {said}");
+    }
+    let mut names: Vec<String> = std::fs::read_dir(&vault)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, [".obsidian", "Trip.md"], "nothing new in the vault");
+    assert_eq!(
+        std::fs::read_to_string(vault.join("Trip.md")).unwrap(),
+        trip
+    );
+    std::fs::write(vault.join(".lode.toml"), "format = 1\n").unwrap();
+    let out = lode_on(Some("2026-12-11"), &["query", root]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "a mine also opened in Obsidian opens"
+    );
+    std::fs::write(vault.join(".lode.toml"), "format = \n").unwrap();
+    let out = lode_on(Some("2026-12-11"), &["query", root]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        said.contains(".lode.toml"),
+        "names the file it can't read: {said}"
+    );
+    std::fs::remove_dir_all(&vault).unwrap();
+}
+
+#[test]
 fn set_status_takes_the_word_an_items_state_holds_and_cancel_sets_cancelled() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-statuses");
     let _ = std::fs::remove_dir_all(&dir);
@@ -114,7 +161,7 @@ fn set_status_takes_the_word_an_items_state_holds_and_cancel_sets_cancelled() {
     assert_eq!(cancel.status.code(), Some(0), "{cancel:?}");
     assert_eq!(
         std::fs::read_to_string(dir.join("n.md")).unwrap(),
-        "- [/] a\n- [-] b ❌ 2026-12-11\n"
+        "- [/] a\n- [-] b cancelled:2026-12-11\n"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }

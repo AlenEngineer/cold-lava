@@ -1,8 +1,8 @@
 //! A note's text read into a `Note`: frontmatter, tags, links, items with their ids and revs.
 //!
 //! One walk over pulldown-cmark's events finds where each item's lines and words are, the
-//! links and the inline tags. Then each item's words are read (checkbox, block id, fields)
-//! and the item is keyed.
+//! links and the inline tags. Then each item's words are read (checkbox, block id, a task's
+//! fields as `fields` names them) and the item is keyed.
 
 use crate::fields;
 use crate::model::{Item, ItemId, ItemKind, Link, LinkForm, Note, RelPath, Rev, Slot, Status};
@@ -24,21 +24,28 @@ pub fn note(path: &RelPath, text: &str) -> Note {
 pub(crate) struct Layout {
     /// The note's bytes from the item's first word (a task's checkbox) to the end of its last.
     pub words: Range<usize>,
-    /// The words as written, a space for each line break between them.
+    /// The words as written, a space for each line break between them: the first line as the
+    /// note holds it from `words.start`.
     pub written: String,
     /// Where the words after the checkbox start in `written`; 0 when there is none.
     pub after_checkbox: usize,
-    /// Each field and the block id in `written`, in the order written.
-    pub kept: Vec<Range<usize>>,
-    /// Each field's name and where the note's text holds it, in the order written; one written
-    /// across a line break is left out.
-    pub fields: Vec<Placed>,
+    /// A task's field words, in the order written.
+    pub fields: Vec<fields::Word>,
+    /// The block id in `written`, with the space before it.
+    pub block_id: Option<Range<usize>>,
+    /// Where a new field goes in `written`: after the first line's last word, before a block id
+    /// that ends the line.
+    pub line_end: usize,
     /// The line after the item and everything nested in it, blank lines at its end left out.
     pub end: u32,
 }
 
-/// A field's name and where it is written.
-pub(crate) type Placed = (String, Range<usize>);
+impl Layout {
+    /// Where the note's text holds `at`, a stretch of the first line in `written`.
+    pub fn in_note(&self, at: &Range<usize>) -> Range<usize> {
+        self.words.start + at.start..self.words.start + at.end
+    }
+}
 
 /// `note`, with the layout of each of its items, in the order of `Note::items`.
 pub(crate) fn read(path: &RelPath, text: &str) -> (Note, Vec<Layout>) {
@@ -226,8 +233,8 @@ struct Found {
     up: Option<usize>,
 }
 
-/// Where an item's words are written: a stretch of the source per line, and the code, math
-/// and HTML among them, in which nothing is read.
+/// Where an item's words are written: a stretch of the source per line, and the code, math,
+/// HTML and links among them, in which nothing is read.
 #[derive(Default)]
 struct Words {
     lines: Vec<Range<usize>>,
@@ -320,7 +327,7 @@ impl<'t> Walk<'t> {
                 dest_url,
                 ..
             } => {
-                self.word(at.start..at.start);
+                self.linked(&at);
                 Frame::Link(self.link(link_type, &dest_url, false, at.start))
             }
             Tag::Image {
@@ -328,7 +335,7 @@ impl<'t> Walk<'t> {
                 dest_url,
                 ..
             } => {
-                self.word(at.start..at.start);
+                self.linked(&at);
                 Frame::Link(self.link(link_type, &dest_url, true, at.start))
             }
             Tag::Emphasis
@@ -469,6 +476,14 @@ impl<'t> Walk<'t> {
             self.found[i].words.hidden.push(at.clone());
         }
         self.word(at);
+    }
+
+    /// A link or an image starts: it is among the item's words, and no field is read in it.
+    fn linked(&mut self, at: &Range<usize>) {
+        if let Some(i) = self.owner() {
+            self.found[i].words.hidden.push(at.clone());
+        }
+        self.word(at.start..at.start);
     }
 
     fn line_break(&mut self) {
@@ -669,8 +684,8 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>) -> (Vec<Item>, Vec<La
         let base = match (&parts.block_id, f.level, f.parent) {
             (Some(id), _, _) => format!("^{id}"),
             (None, Some(_), _) => heading_path.clone(),
-            (None, None, Some(parent)) => format!("{}\n{}", keys[parent], parts.text),
-            (None, None, None) => parts.text.clone(),
+            (None, None, Some(parent)) => format!("{}\n{}", keys[parent], parts.key),
+            (None, None, None) => parts.key.clone(),
         };
         // Items with one key are numbered in file order: the first gets `key`, the next ones
         // `key.1`, `key.2` and so on. A number whose id an item above already has is skipped,
@@ -708,10 +723,9 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>) -> (Vec<Item>, Vec<La
             words,
             written: parts.written,
             after_checkbox: parts.after_checkbox,
-            kept: parts.kept,
-            fields: (parts.fields_at.into_iter())
-                .filter_map(|(name, at)| Some((name, in_text(&f.words.lines, &at)?)))
-                .collect(),
+            fields: parts.words,
+            block_id: parts.block_at,
+            line_end: parts.line_end,
             end: last,
         });
         let parent = f.parent.map(|p| items[p].id.clone());
@@ -734,14 +748,13 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>) -> (Vec<Item>, Vec<La
             done: state.map(Status::done),
             state,
             day: parts.task.and(
-                (parts.fields.get("scheduled"))
-                    .or(parts.fields.get("due"))
+                (parts.fields.get(fields::SCHEDULED))
+                    .or(parts.fields.get(fields::DUE))
                     .cloned(),
             ),
             times,
             slot,
             when: None,
-            blocked: false,
             fields: parts.fields,
             tags: f.tags,
             block_id: parts.block_id,
@@ -757,8 +770,8 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>) -> (Vec<Item>, Vec<La
     (items, layout)
 }
 
-/// The times a `[time:: …]` value writes, none when it doesn't hold times of day, and the one
-/// the item is at: the one its `[next:: …]` names, else the first.
+/// The times a `time:` field holds, none without one, and the one the item is at: the one its
+/// `next:` names, else the first.
 fn times(time: Option<&String>, next: Option<&String>) -> (Vec<Slot>, Option<Slot>) {
     let times = time.and_then(|v| Slot::list(v)).unwrap_or_default();
     let slot = match next.and_then(|v| Slot::list(v)).as_deref() {
@@ -768,20 +781,23 @@ fn times(time: Option<&String>, next: Option<&String>) -> (Vec<Slot>, Option<Slo
     (times, slot)
 }
 
-/// What an item's words hold: the checkbox, the block id and the fields taken out, the rest
+/// What an item's words hold: the checkbox, the block id and a task's fields taken out, the rest
 /// its text.
 struct Parts {
     /// A list item's checkbox, when the item is a task.
     task: Option<char>,
     block_id: Option<String>,
     fields: BTreeMap<String, String>,
+    /// The words without the checkbox, the fields the task holds and the block id.
     text: String,
+    /// `text` without every field word, read or not: what keys the item, so that fixing a field
+    /// doesn't change its id.
+    key: String,
     written: String,
     after_checkbox: usize,
-    /// The fields and the block id in `written`, in order.
-    kept: Vec<Range<usize>>,
-    /// Each field's name and where it is in `written`, in order.
-    fields_at: Vec<Placed>,
+    words: Vec<fields::Word>,
+    block_at: Option<Range<usize>>,
+    line_end: usize,
 }
 
 impl Parts {
@@ -795,56 +811,53 @@ impl Parts {
         }
         let mut to = mask.len();
         let mut block_id = None;
-        let mut kept = Vec::new();
+        let mut block_at = None;
         if let Some(id) = BLOCK_ID.captures(&mask[from..]) {
             to = from + id.get(0).map_or(0, |m| m.start());
             block_id = Some(id[1].to_string());
-            kept.push(to..mask.len());
+            block_at = Some(to..mask.len());
         }
-        // The Tasks plugin reads a task's first line, and only after a space as a block id.
-        let mut tail = words.lines.first().map_or(mask.len(), |line| line.len());
-        if mask[to..].starts_with(' ') {
-            tail = tail.min(to);
-        }
-        let (fields, fields_at) = fields(&written, &mask, from..to, tail.max(from));
-        kept.extend(fields_at.iter().map(|(_, at)| at.clone()));
-        kept.sort_by_key(|k| k.start);
-        let mut cuts = kept.clone();
+        let first = words.lines.first().map_or(0, |line| line.len()).min(to);
+        let (fields, found) = match task {
+            Some(_) => {
+                let at = from.min(first);
+                fields::words(&mask[at..first], at)
+            }
+            None => Default::default(),
+        };
+        let held = found.iter().filter(|f| f.held()).map(|f| f.at.clone());
+        let mut cuts: Vec<Range<usize>> = held.chain(block_at.clone()).collect();
         if from > 0 {
             cuts.push(0..from);
         }
         let text = without(&written, &mut cuts);
+        cuts.extend(found.iter().filter(|f| !f.held()).map(|f| f.at.clone()));
+        let key = without(&written, &mut cuts);
+        let collapsed = |s: String| s.split_whitespace().collect::<Vec<_>>().join(" ");
         Parts {
             task,
             block_id,
             fields,
-            text: text.split_whitespace().collect::<Vec<_>>().join(" "),
+            text: collapsed(text),
+            key: collapsed(key),
+            line_end: mask[..first].trim_end().len().max(from.min(first)),
             written,
             after_checkbox: from,
-            kept,
-            fields_at,
+            words: found,
+            block_at,
         }
     }
 }
 
-/// Where `at`, a stretch of the words as `Words::written` writes them, is in the note's text;
-/// `None` when it crosses a line break, which `written` writes as one space.
-fn in_text(lines: &[Range<usize>], at: &Range<usize>) -> Option<Range<usize>> {
-    let mut from = 0;
-    for line in lines {
-        let to = from + line.len();
-        if at.start >= from && at.end <= to {
-            return Some(line.start + at.start - from..line.start + at.end - from);
-        }
-        from = to + 1;
-    }
-    None
-}
+/// What `Words::written` puts for each byte of code, math, HTML and links, which no rule reads.
+pub(crate) const HIDDEN: char = '\u{1}';
 
 impl Words {
     /// The words as written, a space between lines, and the same with every byte of code,
-    /// math and HTML a `\u{1}`, which no rule reads. Byte offsets in the two agree.
+    /// math, HTML and links `HIDDEN`. Byte offsets in the two agree.
     fn written(&self, src: &str) -> (String, String) {
+        let mut hidden = self.hidden.clone();
+        hidden.sort_by_key(|h| h.start);
         let (mut written, mut mask) = (String::new(), String::new());
         for (n, line) in self.lines.iter().enumerate() {
             if n > 0 {
@@ -852,15 +865,15 @@ impl Words {
                 mask.push(' ');
             }
             written.push_str(&src[line.clone()]);
+            // A link or code can go on over a line break, and one can be inside another.
             let mut at = line.start;
-            for hidden in self
-                .hidden
-                .iter()
-                .filter(|h| h.start >= line.start && h.end <= line.end)
-            {
-                mask.push_str(&src[at..hidden.start]);
-                mask.extend(std::iter::repeat_n('\u{1}', hidden.len()));
-                at = hidden.end;
+            for h in &hidden {
+                let (start, end) = (h.start.max(at), h.end.min(line.end));
+                if start < end {
+                    mask.push_str(&src[at..start]);
+                    mask.extend(std::iter::repeat_n(HIDDEN, end - start));
+                    at = end;
+                }
             }
             mask.push_str(&src[at..line.end]);
         }
@@ -875,198 +888,6 @@ static CHECKBOX: LazyLock<Regex> =
 /// `^id` ending the words, after a space or alone.
 static BLOCK_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|\s)\^([A-Za-z0-9-]+)\s*$").expect("the block id pattern"));
-
-/// A Tasks emoji field: a date, a rule or a priority.
-pub(crate) static EMOJI: LazyLock<Regex> = LazyLock::new(|| {
-    let dated = fields::DATES
-        .iter()
-        .flat_map(|(_, emoji)| emoji.iter().copied());
-    let priority = fields::PRIORITIES.iter().map(|(_, emoji)| *emoji);
-    let pattern = format!(
-        r"(?<dated>{})\x{{FE0F}}?\s*(?<date>[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})|{}\x{{FE0F}}?\s*(?<every>[a-zA-Z0-9, !]*[a-zA-Z0-9,!])|(?<priority>{})\x{{FE0F}}?",
-        fields::any(dated),
-        regex::escape(fields::RECURRENCE),
-        fields::any(priority),
-    );
-    let ids = fields::IDS
-        .iter()
-        .enumerate()
-        .map(|(n, (_, emoji, value))| {
-            format!(r"|{}\x{{FE0F}}?\s*(?<id{n}>{value})", regex::escape(emoji))
-        });
-    let pattern = pattern + &ids.collect::<String>();
-    Regex::new(&pattern).expect("the Tasks emoji pattern")
-});
-
-struct Field {
-    at: Range<usize>,
-    name: String,
-    value: String,
-}
-
-/// Each of `fields::TRAILING` with its pattern, which matches only at the end of the text.
-static TRAILING: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
-    let date = "([0-9]{4}-[0-9]{2}-[0-9]{2})";
-    let pattern = |name: &str| match name {
-        "#" => r#"(?:^|\s)#[^ !@#$%^&*(),.?":{}|<>]+$"#.to_string(),
-        "priority" => {
-            let emoji = fields::PRIORITIES.iter().map(|(_, emoji)| *emoji);
-            format!(r"({})\x{{FE0F}}?$", fields::any(emoji))
-        }
-        "recurrence" => format!(
-            r"{}\x{{FE0F}}? *([a-zA-Z0-9, !]+)$",
-            regex::escape(fields::RECURRENCE)
-        ),
-        _ => match fields::IDS.iter().find(|(n, ..)| *n == name) {
-            Some((_, emoji, value)) => format!(r"{}\x{{FE0F}}? *({value})$", regex::escape(emoji)),
-            // Every other name in `fields::TRAILING` is a date's.
-            None => {
-                let (_, emoji) = fields::DATES
-                    .iter()
-                    .find(|(n, _)| *n == name)
-                    .expect("a date");
-                format!(
-                    r"(?:{})\x{{FE0F}}? *{date}$",
-                    fields::any(emoji.iter().copied())
-                )
-            }
-        },
-    };
-    (fields::TRAILING.iter())
-        .map(|&name| {
-            (
-                name,
-                Regex::new(&pattern(name)).expect("a trailing field's pattern"),
-            )
-        })
-        .collect()
-});
-
-/// The Dataview fields in `range` of the words and the Tasks emoji fields ending its first
-/// `tail` bytes, and each one's name and place, in order. The emoji count only where the Tasks
-/// plugin reads them: it takes fields and steps over tags from the end of the line, trying each
-/// kind in turn, until a pass takes nothing. Of two with one name, the first written counts.
-fn fields(
-    written: &str,
-    mask: &str,
-    range: Range<usize>,
-    tail: usize,
-) -> (BTreeMap<String, String>, Vec<Placed>) {
-    let mut found = dataview(written, mask, range.clone());
-    found.extend(trailing(mask, range.start, tail));
-    found.sort_by_key(|f| f.at.start);
-    let mut fields = BTreeMap::new();
-    let mut at = Vec::new();
-    for f in found {
-        fields.entry(f.name.clone()).or_insert(f.value);
-        at.push((f.name, f.at));
-    }
-    (fields, at)
-}
-
-/// Where the Tasks emoji fields the Tasks plugin reads are in `line`, the first line of a task
-/// as written, so that an edit changes only those, and a field written mid-line stays words.
-pub(crate) fn read_emoji(line: &str) -> Vec<Range<usize>> {
-    let id = BLOCK_ID.find(line).map(|m| m.start());
-    let tail = id.filter(|&at| line[at..].starts_with(' '));
-    let found = trailing(line, 0, tail.unwrap_or(line.len()));
-    found.into_iter().map(|f| f.at).collect()
-}
-
-/// The Tasks emoji fields ending `mask[start..tail]`, read from the end as the Tasks plugin
-/// reads them.
-fn trailing(mask: &str, start: usize, tail: usize) -> Vec<Field> {
-    let range = start..tail;
-    let mut found = Vec::new();
-    let mut end = tail;
-    // The Tasks plugin gives up after 21 passes.
-    for _ in 0..21 {
-        let mut matched = false;
-        for (name, pattern) in TRAILING.iter() {
-            let head = mask[range.start..end].trim_end();
-            let Some(c) = pattern.captures(head) else {
-                continue;
-            };
-            let whole = c.get(0).expect("a match");
-            end = range.start + whole.start();
-            matched = true;
-            let value = c.get(1).map_or("", |v| v.as_str().trim());
-            let value = match *name {
-                "#" => continue,
-                "priority" => (fields::PRIORITIES.iter())
-                    .find(|(_, emoji)| *emoji == value)
-                    .map_or("", |(value, _)| value),
-                _ => value,
-            };
-            found.push(Field {
-                at: range.start + whole.start()..range.start + whole.end(),
-                name: name.to_string(),
-                value: value.to_string(),
-            });
-        }
-        if !matched {
-            break;
-        }
-    }
-    found
-}
-
-/// `[name:: value]` and `(name:: value)` in `range`, found in the mask so that brackets in
-/// code don't count, and read from the words as written.
-fn dataview(written: &str, mask: &str, range: Range<usize>) -> Vec<Field> {
-    let bytes = mask.as_bytes();
-    let mut fields = Vec::new();
-    let mut i = range.start;
-    while i < range.end {
-        let (open, close) = match bytes[i] {
-            b'[' => (b'[', b']'),
-            b'(' => (b'(', b')'),
-            _ => {
-                i += 1;
-                continue;
-            }
-        };
-        let mut depth = 0usize;
-        let end = (i..range.end).find(|&j| {
-            if bytes[j] == open {
-                depth += 1;
-            } else if bytes[j] == close {
-                depth -= 1;
-            }
-            depth == 0
-        });
-        match end.and_then(|end| field(written, mask, i..end + 1)) {
-            Some(field) => {
-                i = field.at.end;
-                fields.push(field);
-            }
-            None => i += 1,
-        }
-    }
-    fields
-}
-
-/// The field a bracketed stretch is, when a name comes before `::`.
-fn field(written: &str, mask: &str, at: Range<usize>) -> Option<Field> {
-    let inside = at.start + 1..at.end - 1;
-    let colons = inside.start + mask[inside.clone()].find("::")?;
-    let name = written.get(trimmed(mask, inside.start..colons))?;
-    let value = written.get(trimmed(mask, colons + 2..inside.end))?;
-    if name.is_empty() || name.contains(['[', ']', '(', ')', ':']) {
-        return None;
-    }
-    Some(Field {
-        at,
-        name: name.to_string(),
-        value: value.to_string(),
-    })
-}
-
-fn trimmed(s: &str, at: Range<usize>) -> Range<usize> {
-    let text = &s[at.clone()];
-    let start = at.start + text.len() - text.trim_start().len();
-    start..(at.start + text.trim_end().len()).max(start)
-}
 
 /// `s` with `cuts` taken out, a space for each.
 fn without(s: &str, cuts: &mut [Range<usize>]) -> String {
@@ -1103,9 +924,9 @@ mod tests {
     #[test]
     fn a_task_reads_its_status_fields_tags_and_block_id() {
         let note = read(concat!(
-            "- [x] Pay rent [owner:: me] 📅 2026-05-01 ⏫ #home ✅ 2026-04-30 ^rent\n",
-            "- [/] Call the landlord 🔁 every month\n",
-            "- Plain item\n",
+            "- [x] Pay rent due:2026-05-01 priority:high #home done:2026-04-30 ^rent\n",
+            "- [/] Call the landlord every:week-on-tuesday,friday\n",
+            "- Plain item due:2026-05-01\n",
         ));
         let [rent, call, plain] = &note.items[..] else {
             panic!("{:#?}", note.items)
@@ -1113,7 +934,6 @@ mod tests {
         assert_eq!(rent.kind, ItemKind::Task);
         assert_eq!(rent.text, "Pay rent #home");
         let rent_fields = [
-            ("owner", "me"),
             ("due", "2026-05-01"),
             ("priority", "high"),
             ("done", "2026-04-30"),
@@ -1121,10 +941,19 @@ mod tests {
         assert_eq!(rent.fields, fields(&rent_fields));
         assert_eq!(rent.tags, ["home"]);
         assert_eq!(rent.block_id.as_deref(), Some("rent"));
-        assert_eq!(call.fields, fields(&[("recurrence", "every month")]));
+        assert_eq!(
+            call.fields,
+            fields(&[("every", "every week on tuesday, friday")]),
+            "a rule held as lode repeat takes it"
+        );
         assert_eq!(
             (plain.kind, plain.status, plain.state, plain.done),
             (ItemKind::ListItem, None, None, None)
+        );
+        assert_eq!(
+            (plain.text.as_str(), plain.fields.len()),
+            ("Plain item due:2026-05-01", 0),
+            "only a task has fields"
         );
 
         let boxes = read("- [ ] a\n- [/] b\n- [x] c\n- [X] d\n- [-] e\n- [?] f\n");
@@ -1147,12 +976,12 @@ mod tests {
     }
 
     #[test]
-    fn tasks_emoji_count_only_where_the_tasks_plugin_reads_them() {
+    fn a_field_is_a_word_of_a_tasks_first_line_that_lode_reads() {
         let note = read(concat!(
-            "- [ ] Pay 📅 2025-12-01 early ⏫\n",
-            "- [ ] Water 📅 2026-01-02 #home 🏁 delete\n",
-            "- [ ] Tabbed 📅\t2026-01-02 #home\n",
-            "- [ ] Before a tabbed block id 📅 2026-01-02\t^ref\n",
+            "- [ ] due:2026-12-01 Pay early Note: call Bob https://example.com\n",
+            "- [ ] Water due:friday due:2026-01-02 due:2026-01-03 Due:2026-01-04 priority:urgent\n",
+            "- [ ] Read [[Guide|by due:2026-01-02 latest]]\tscheduled:2026-01-05\n",
+            "- [ ] Two lines\n  due:2026-01-02\n",
         ));
         let read: Vec<_> = (note.items.iter())
             .map(|i| (i.text.as_str(), i.fields.clone()))
@@ -1160,24 +989,31 @@ mod tests {
         assert_eq!(
             read,
             [
-                ("Pay 📅 2025-12-01 early", fields(&[("priority", "high")])),
                 (
-                    "Water #home",
-                    fields(&[("due", "2026-01-02"), ("onCompletion", "delete")])
+                    "Pay early Note: call Bob https://example.com",
+                    fields(&[("due", "2026-12-01")])
                 ),
-                ("Tabbed 📅 2026-01-02 #home", fields(&[])),
-                ("Before a tabbed block id 📅 2026-01-02", fields(&[])),
-            ]
+                (
+                    "Water due:friday due:2026-01-03 Due:2026-01-04 priority:urgent",
+                    fields(&[("due", "2026-01-02")])
+                ),
+                (
+                    "Read [[Guide|by due:2026-01-02 latest]]",
+                    fields(&[("scheduled", "2026-01-05")])
+                ),
+                ("Two lines due:2026-01-02", fields(&[])),
+            ],
+            "a value lode can't read, a name twice, a capital, a link and a second line are text"
         );
     }
 
     #[test]
     fn times_of_day_are_read_from_the_time_field() {
         let note = read(concat!(
-            "- [ ] Pills [time:: 9:00, 21:00] [next:: 21:00] 🔁 every day\n",
-            "- [ ] Meeting 📅 2026-12-10 [time:: 14:00 - 15:30]\n",
-            "- [ ] Typo [time:: 25:00]\n",
-            "- [ ] Moved [time:: 09:00] [next:: 21:00]\n",
+            "- [ ] Pills time:9:00,21:00 next:21:00 every:day\n",
+            "- [ ] Meeting due:2026-12-10 time:14:00-15:30\n",
+            "- [ ] Typo time:25:00\n",
+            "- [ ] Moved time:09:00 next:21:00\n",
         ));
         let read: Vec<_> = (note.items.iter())
             .map(|i| {
@@ -1198,15 +1034,18 @@ mod tests {
                 slots(&["09:00"], Some("09:00")),
             ]
         );
-        assert_eq!(note.items[2].fields["time"], "25:00", "kept as written");
+        assert_eq!(
+            note.items[2].text, "Typo time:25:00",
+            "a time lode can't read is text"
+        );
     }
 
     #[test]
-    fn ids_hold_across_a_tick_a_field_change_and_lines_added_above() {
-        let before = read("# Home\n- [ ] Pay rent 📅 2026-05-01\n  - [ ] Find the IBAN\n");
+    fn ids_hold_across_a_tick_a_field_fixed_and_lines_added_above() {
+        let before = read("# Home\n- [ ] Pay rent due:may\n  - [ ] Find the IBAN\n");
         let after = read(concat!(
             "Pushed down.\n\n",
-            "# Home\n- [x] Pay rent 📅 2026-05-03 ✅ 2026-05-02\n  - [ ] Find the IBAN\n",
+            "# Home\n- [x] Pay rent due:2026-05-03 done:2026-05-02\n  - [ ] Find the IBAN\n",
         ));
         let ids = |n: &Note| n.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&before), ids(&after));
@@ -1233,10 +1072,10 @@ mod tests {
             "`[[Inline]] #inline` $[[Math]] #math$ <!-- [[Html]] #html -->\n\n",
             "%%\n- [ ] commented [[Commented]] #commented\n%%\n\n",
             "Said %% [[Aside]] #aside %% aloud [[Real]] #real\n\n",
-            "- [ ] Real task `[due:: never]`\n",
+            "- [ ] Real task `set due:2026-12-12 here`\n",
         ));
         let texts: Vec<&str> = note.items.iter().map(|i| i.text.as_str()).collect();
-        assert_eq!(texts, ["Real task `[due:: never]`"]);
+        assert_eq!(texts, ["Real task `set due:2026-12-12 here`"]);
         assert!(note.items[0].fields.is_empty());
         let targets: Vec<&str> = note.links.iter().map(|l| l.target.as_str()).collect();
         assert_eq!(targets, ["Real"]);
@@ -1355,7 +1194,7 @@ mod tests {
 
     #[test]
     fn every_example_note_reads() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../example-workspace");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../example-mine");
         let mut notes = BTreeMap::new();
         for entry in walkdir::WalkDir::new(&root) {
             let entry = entry.unwrap();
@@ -1390,7 +1229,7 @@ mod tests {
                 (
                     ItemKind::Task,
                     Some(false),
-                    fields(&[("recurrence", "every week"), ("scheduled", "2026-11-09")])
+                    fields(&[("every", "every week"), ("scheduled", "2026-11-09")])
                 ),
             ]
         );

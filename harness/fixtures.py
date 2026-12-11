@@ -1,11 +1,11 @@
-"""Test-only: a copy of example-workspace with the design's sample tasks, a note to render with
-a table and an image, a note of pasted HTML, a task that repeats by a rule the engine can't
-follow, a day planned by the hour (9 December), an inbox at Inbox.md, and an empty folder.
-Besides: `fresh`, a git repository lode has kept no history of, and `big`, 1,000 linked notes.
-The example workspace and `big` get about fourteen months of history as moments in
-.lode/history/, read back by the real `lode history`; `fresh` has its history only in git.
+"""Test-only: a copy of example-mine with the design's sample tasks, a note to render with a
+table and an image, a note of pasted HTML, a task that repeats by a rule the picker can't build,
+a task whose box lode can't tick, a day planned by the hour (9 December), an inbox at Inbox.md,
+and an empty folder. Besides: `fresh`, a git repository lode has kept no history of, and `big`,
+1,000 linked notes. The example mine and `big` get about fourteen months of history as moments
+in .lode/history/, read back by the real `lode history`; `fresh` has its history only in git.
 
-Run from anywhere; writes harness/ws/{example-workspace,empty,fresh,big}.
+Run from anywhere; writes harness/ws/{example-mine,empty,fresh,big}.
 """
 
 import datetime
@@ -30,20 +30,20 @@ kanban-plugin: basic
 
 ## To do
 
-- [ ] Book the flight to [[Kīlauea]] #trip ⏫ 📅 2026-12-09
-- [ ] Pack the gas masks #trip 📅 2026-12-12
-- [ ] Renew the travel insurance #admin ⏫ 📅 2026-12-05
-- [ ] Email the observatory about access to the lava lake viewpoint, and ask whether the Crater Rim Drive closure is still in place after the summit collapse #trip 📅 2026-12-09
-- [ ] Plan a week at [[Yellowstone]] #trip 🔽 📅 2027-03-01
+- [ ] Book the flight to [[Kīlauea]] #trip priority:high due:2026-12-09
+- [ ] Pack the gas masks #trip due:2026-12-12
+- [ ] Renew the travel insurance #admin priority:high due:2026-12-05
+- [ ] Email the observatory about access to the lava lake viewpoint, and ask whether the Crater Rim Drive closure is still in place after the summit collapse #trip due:2026-12-09
+- [ ] Plan a week at [[Yellowstone]] #trip priority:low due:2027-03-01
 
 ## Doing
 
-- [/] Read up on [[Pāhoehoe]] and [[ʻAʻā]] #reading 📅 2026-12-11
+- [/] Read up on [[Pāhoehoe]] and [[ʻAʻā]] #reading due:2026-12-11
 
 ## Done
 
-- [x] Renew the park permit #admin ✅ 2026-12-02
-- [-] Buy a second tripod ❌ 2026-12-01
+- [x] Renew the park permit #admin done:2026-12-02
+- [-] Buy a second tripod cancelled:2026-12-01
 
 %% kanban:settings
 ```
@@ -75,11 +75,11 @@ note yet. The numbers are in `Eruptions.csv`. #talk
 
 ## Tasks
 
-- [ ] Finish the [[Katia and Maurice Krafft]] film notes #reading 🔽 📅 2026-12-15
-- [x] Sketch the [[Subduction Zone]] diagram #diagram ✅ 2026-12-07
-- [ ] Draft the VEI comparison table for the talk [talk:: school visit] 🔼 📅 2026-12-14
+- [ ] Finish the [[Katia and Maurice Krafft]] film notes #reading priority:low due:2026-12-15
+- [x] Sketch the [[Subduction Zone]] diagram #diagram done:2026-12-07
+- [ ] Draft the VEI comparison table for the talk priority:medium due:2026-12-14
     - [ ] Pick three eruptions per step
-    - [x] Check [[Krakatoa]] numbers ✅ 2026-12-08
+    - [x] Check [[Krakatoa]] numbers done:2026-12-08
 - [ ] Find a source for the 1980 death toll #source
 
 ## Ideas
@@ -130,23 +130,23 @@ def vei_scale(x, y):
 
 
 APPEND = {
-    "People/Pliny the Younger.md": "\n## Reading\n\n- [/] Read both letters to Tacitus #reading\n- [x] Find a translation ✅ 2026-11-28\n",
-    "Volcanoes/Eyjafjallajökull.md": "\n- [ ] Add photos of the 2010 ash plume\n- [ ] Check the ash advisory 🔁 every fortnight on Monday 📅 2026-12-14\n",
-    "Volcanoes/Krakatoa.md": "\n## To check\n\n- [ ] Read the Royal Society report on [[Krakatoa]] #source 🔼 📅 2026-11-20\n",
-    "Volcanoes/Mount Fuji.md": "\n## Next\n\n- [ ] Compare [[Mount Fuji]] with [[Mount St. Helens]] before and after 1980 #reading 📅 2027-01-08\n",
-    "Concepts/Subduction Zone.md": "\n- [x] Draw the cross-section #diagram ✅ 2026-12-07\n",
+    "People/Pliny the Younger.md": "\n## Reading\n\n- [/] Read both letters to Tacitus #reading\n- [x] Find a translation done:2026-11-28\n",
+    "Volcanoes/Eyjafjallajökull.md": "\n- [?] Add photos of the 2010 ash plume\n- [ ] Check the ash advisory every:month-on-the-1st-and-15th due:2026-12-14\n",
+    "Volcanoes/Krakatoa.md": "\n## To check\n\n- [ ] Read the Royal Society report on [[Krakatoa]] #source priority:medium due:2026-11-20\n",
+    "Volcanoes/Mount Fuji.md": "\n## Next\n\n- [ ] Compare [[Mount Fuji]] with [[Mount St. Helens]] before and after 1980 #reading due:2027-01-08\n",
+    "Concepts/Subduction Zone.md": "\n- [x] Draw the cross-section #diagram done:2026-12-07\n",
     "Journal/2026-12-09.md": """
 ## Plan
 
-- [ ] Call the assay office about the sample fees [time:: 08:00] ⏳ 2026-12-09
-- [ ] Log the weather [time:: 09:00, 21:00] 🔁 every day ⏳ 2026-12-09
-- [ ] Sort the sample bags [time:: 10:30-12:00] ⏳ 2026-12-09
-- [ ] Video call with the assay lab [time:: 13:00-14:00] ⏳ 2026-12-09
-- [ ] Load the truck [time:: 13:30-14:30] ⏳ 2026-12-09
-- [ ] Buy fuel for the camp stove 🆔 fuel ⏳ 2026-12-09
-- [ ] Test the camp stove [time:: 16:00-16:30] ⛔ fuel ⏳ 2026-12-09
-- [ ] Draft the claim application ⏳ 2026-12-09 📅 2026-12-11
-- [ ] Book the motel in Virginia City 🛫 2026-12-12 📅 2026-12-14
+- [ ] Call the assay office about the sample fees time:08:00 scheduled:2026-12-09
+- [ ] Log the weather time:09:00,21:00 every:day scheduled:2026-12-09
+- [ ] Sort the sample bags time:10:30-12:00 scheduled:2026-12-09
+- [ ] Video call with the assay lab time:13:00-14:00 scheduled:2026-12-09
+- [ ] Load the truck time:13:30-14:30 scheduled:2026-12-09
+- [ ] Buy fuel for the camp stove scheduled:2026-12-09
+- [ ] Test the camp stove time:16:00-16:30 scheduled:2026-12-09
+- [ ] Draft the claim application scheduled:2026-12-09 due:2026-12-11
+- [ ] Book the motel in Virginia City start:2026-12-12 due:2026-12-14
 """,
 }
 
@@ -184,8 +184,6 @@ LIVES = {
     "Mines/Comstock Lode.md": "faded",
     "Mines/Kalgoorlie.md": "old",
     "Mines/Potosí.md": "old",
-    "Templates/Daily.md": "settled",
-    "Templates/Volcano.md": "old",
     "Concepts/Subduction Zone.md": "steady",
     "Concepts/Volcanic Explosivity Index.md": "steady",
     "Concepts/Lava.md": "faded",
@@ -305,7 +303,7 @@ def fresh():
             dest = ws / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             if not dest.exists():
-                shutil.copy(REPO / "example-workspace" / path, dest)
+                shutil.copy(REPO / "example-mine" / path, dest)
             else:
                 with open(dest, "a") as f:
                     f.write(f"\nWritten on {d}.\n")
@@ -355,21 +353,23 @@ def lives(path, rnd):
 
 def main():
     """Writes everything afresh but `fresh` and `big`, which nothing writes to and which take a while to make."""
-    for made in ("example-workspace", "empty"):
+    for made in ("example-mine", "empty", "vault"):
         shutil.rmtree(WS / made, ignore_errors=True)
-    ex = WS / "example-workspace"
+    ex = WS / "example-mine"
     # Only the tracked notes: lode run on the repo's copy leaves this machine's .lode/ there.
-    shutil.copytree(REPO / "example-workspace", ex, ignore=shutil.ignore_patterns(".lode"))
-    (ex / ".lode.toml").write_text('inbox = "Inbox.md"\n')
+    shutil.copytree(REPO / "example-mine", ex, ignore=shutil.ignore_patterns(".lode"))
+    (ex / ".lode.toml").write_text('format = 1\ninbox = "Inbox.md"\n')
     (WS / "empty").mkdir()
+    (WS / "vault/.obsidian").mkdir(parents=True)
+    (WS / "vault/Trip.md").write_text("- [ ] Pack the kit 📅 2026-12-12\n")
     (ex / "Inbox/Field Season.md").write_text(FIELD_SEASON)
     (ex / "Journal/2026-12-08.md").write_text(JOURNAL)
     (ex / "Inbox/Pasted page.md").write_text(PASTED)
     (ex / "Volcanoes/vei-scale.png").write_bytes(png(488, 200, vei_scale))
     old = ex / "Journal/2026-11-05.md"
     text = old.read_text()
-    assert "⏳ 2026-11-09" in text
-    old.write_text(text.replace("⏳ 2026-11-09", "⏳ 2026-12-09"))
+    assert "scheduled:2026-11-09" in text
+    old.write_text(text.replace("scheduled:2026-11-09", "scheduled:2026-12-09"))
     for path, more in APPEND.items():
         with open(ex / path, "a") as f:
             f.write(more)

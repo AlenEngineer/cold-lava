@@ -23,19 +23,20 @@ on `main` (`git show main:crates/engine/src/<file>`); read it for the rule, port
 
 - An item's id is FNV-1a of `path \0 kind \0 key`. Key: its `^block-id` when it has one; for
   a heading, the path of headings above it plus its own text; otherwise its text (without
-  status, fields and block id) under its parent's key. The nth repeat of a key gets `.n`
-  (n from 1) appended.
+  status, field words, readable or not, and block id) under its parent's key. The nth repeat
+  of a key gets `.n` (n from 1) appended.
 - Twins (items with the same key) can swap addresses when one above is removed: an edit held
   by id can land on the wrong twin. The rev (hash of the item's lines) catches it only when
   the lines differ. Refuse an edit whose rev doesn't match.
-- Ticking a task changes its text (`✅ date`): the key must not include fields, or the id
-  moves on every tick.
+- Ticking a task changes its text (`done:` and the date): the key must not include fields, or
+  the id moves on every tick.
 - An edit to a line keeps its `^block-id`. Moving the line carries it; deleting the line deletes it.
 
 ## Markdown, the way Obsidian reads it
 
-How the engine reads a vault today, and what the importer will translate once the mine lands
-(see Direction in CLAUDE.md).
+What the importer will translate from a vault (see Direction in CLAUDE.md). The engine reads a
+task's fields as docs/mine.md says, `name:value` words; the rest of this list it still reads
+as Obsidian does, until the mine's own rules for it land.
 
 - Code blocks, inline code, math and HTML comments hold no links, tags or tasks.
 - A tag is `#` then letters, digits, `_`, `-`, `/`; not all digits (`#42` is not a tag);
@@ -49,7 +50,9 @@ How the engine reads a vault today, and what the importer will translate once th
   its text. Statuses and what toggling does come from the Tasks plugin's `data.json`. The
   engine reads neither: every checkbox item is a task, with one of the mine's four statuses.
 - Tasks emoji: 📅 due, ⏳ scheduled, 🛫 start, ➕ created, ✅ done, ❌ cancelled, 🔁 recurrence,
-  ⏫🔼🔽🔺⏬ priority. Dataview fields: `[key:: value]`, `(key:: value)`.
+  ⏫🔼🔽🔺⏬ priority; 🆔 and ⛔ tie a task to those it waits for. Dataview fields:
+  `[key:: value]`, `(key:: value)`. The engine reads none of them: docs/mine.md says what each
+  becomes in a mine.
 - Recurring tasks: toggling one in Obsidian writes a new line for the next occurrence, and lode
   does the same. A rule lode can't follow is refused rather than half done.
 

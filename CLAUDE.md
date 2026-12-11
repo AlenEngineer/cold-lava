@@ -17,10 +17,13 @@ earths"; "let people decide the name by themselves").
 - In the app a lode folder is a mine, as Obsidian says vault, and the person names the folder.
   In the code `workspace` stays the word (coordinator's call), and its rules (writes only
   through `write.rs`) cover a mine.
-- Until the mine lands, the engine reads Obsidian-flavoured Markdown: the crates below and
-  LESSONS.md's "Markdown, the way Obsidian reads it" describe that. New work doesn't go deeper
-  into Obsidian's features (coordinator's call). `docs/mine.md` is the mine's format (step 1 of
-  the plan in TODO.md); the later steps each wait for a go.
+- The engine moves to the mine in step 2 of the plan in TODO.md. It reads a task's statuses and
+  fields as `docs/mine.md` says, takes its settings only from `.lode.toml`, and opens no folder
+  that holds `.obsidian/` unless its `.lode.toml` says `format = 1`. Until the rest of step 2
+  lands, it opens any other folder and reads links and `%%` as LESSONS.md's "Markdown, the way
+  Obsidian reads it" says. New work doesn't go deeper into Obsidian's features (coordinator's
+  call). `docs/mine.md` is the mine's format (step 1 of the plan in TODO.md); the later steps
+  each wait for a go.
 
 Read `LESSONS.md` before touching the engine. The old project (cold-lava) is in git
 history, last at commit `baa45eb`; nothing from it comes back without a reason a user would
@@ -29,10 +32,10 @@ notice.
 ## Crates
 
 - `crates/engine` (`lode-engine`): `model.rs` is the contract every client sees as JSON;
-  `parse` (text → `Note`), `fields` (the Tasks plugin's emoji, which `parse` and `edit` both
-  go by), `resolve` (Obsidian link rules), `workspace` (scan, backlinks, reload, summary,
-  full-text search), `watch`, `settings` (`.obsidian/`), `write` (the only write), `edit`
-  (one change to one item, read back), `query`. No UI dependencies.
+  `parse` (text → `Note`), `fields` (a mine's task fields, docs/mine.md, which `parse` and
+  `edit` both go by), `resolve` (Obsidian link rules), `workspace` (scan, backlinks, reload,
+  summary, full-text search), `watch`, `settings` (`.lode.toml`), `write` (the only write),
+  `edit` (one change to one item, read back), `query`. No UI dependencies.
 - `crates/cli` (`lode`): JSON in and out, for scripts and extensions.
 - `crates/app` (`lode-app`): the Tauri desktop app, a client of the engine.
 
@@ -42,7 +45,7 @@ notice.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo run -p lode -- query example-workspace --tasks --open --text-output
+cargo run -p lode -- query example-mine --tasks --open --text-output
 ```
 
 ## Working agreement

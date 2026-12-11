@@ -1,8 +1,9 @@
-//! Repeating tasks. A task repeats by a rule of the Tasks plugin's (`🔁 every week on Monday`);
-//! lode's own `[time:: 09:00, 21:00]` makes it recur at several times a day, and
-//! `[until:: 2027-03-01]` ends it. Completing a task and previewing a rule both step through
+//! Repeating tasks. A task repeats by its `every` rule (`every:week-on-monday`), the Tasks
+//! plugin's rules as lode reads them; `time:09:00,21:00` makes it recur at several times a day,
+//! and `until:2027-03-01` ends it. Completing a task and previewing a rule both step through
 //! `Occurrence::next`.
 
+use crate::fields;
 use crate::model::{Day, Slot};
 use crate::when::{MonthOn, Rule, Unit};
 use chrono::{Datelike, Days, Month, Months, NaiveDate, Weekday};
@@ -58,11 +59,12 @@ impl Recurrence {
         let every = words.every()?;
         match words.next() {
             None => Ok(Recurrence { every, when_done }),
-            Some("until") => Err(
-                "the Tasks plugin's rules don't end on a day: write the end as [until:: YYYY-MM-DD]"
-                    .into(),
-            ),
-            Some("for") => Err("the Tasks plugin's rules don't stop after a number of times".into()),
+            Some("until") => {
+                Err("a rule doesn't end on a day: write the end as until:YYYY-MM-DD".into())
+            }
+            Some("for") => {
+                Err("the Tasks plugin's rules don't stop after a number of times".into())
+            }
             Some(word) => Err(unread(word)),
         }
     }
@@ -242,8 +244,7 @@ impl<'r> Words<'r> {
             }
             "hour" | "minute" => {
                 return Err(
-                    "several times a day are times, [time:: 09:00, 21:00], beside a daily rule"
-                        .into(),
+                    "several times a day are times, time:09:00,21:00, beside a daily rule".into(),
                 );
             }
             _ if weekday(unit).is_some() => {
@@ -371,10 +372,11 @@ pub struct Occurrence {
 }
 
 /// The dates an occurrence moves, in the order the Tasks plugin picks the one it counts from.
-const DATES: [&str; 3] = ["due", "scheduled", "start"];
+const DATES: [&str; 3] = [fields::DUE, fields::SCHEDULED, fields::START];
 
 impl Occurrence {
-    /// The occurrence a task's fields write, at the `slot`th of its times.
+    /// The occurrence a task's fields write, at the `slot`th of its times. `Err` names a date
+    /// that isn't a day, which a task lode read never holds: `Kind::read` holds only a day there.
     pub fn of(fields: &BTreeMap<String, String>, slot: usize) -> Result<Occurrence, String> {
         let mut dates = Vec::new();
         for name in DATES {
@@ -432,7 +434,7 @@ pub fn preview(rule: &str, times: &[Slot], from: Day, count: usize) -> Result<Ve
     let rule = Recurrence::parse(rule)?;
     let from = from.date();
     let mut at = Occurrence {
-        dates: vec![("due", from)],
+        dates: vec![(fields::DUE, from)],
         slot: 0,
     };
     let mut shown = Vec::new();

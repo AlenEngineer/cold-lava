@@ -34,8 +34,8 @@ export function moved(slots, i, by) {
 }
 
 const last = (yes) => (yes ? 1 : 0);
-/** Open before done, waiting on nothing before blocked, then by priority. */
-const order = (a, b) => last(a.done) - last(b.done) || last(a.blocked) - last(b.blocked) || priorityRank(a) - priorityRank(b);
+/** Open before done, then by priority. */
+const order = (a, b) => last(a.done) - last(b.done) || priorityRank(a) - priorityRank(b);
 
 /**
  * The plan of `date` from the tasks planned for it (`Item::day`), open and done: `blocks`, one for

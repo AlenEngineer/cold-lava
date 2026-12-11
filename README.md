@@ -1,11 +1,14 @@
 # lode
 
-Your Markdown notes as data. Keep writing in Obsidian or your editor; lode reads the workspace
-into tasks, headings and list items with stable ids, so scripts, the CLI and the desktop app can
-query them and make small, safe edits like ticking a task.
+Your Markdown notes as data. lode reads a mine, the folder you keep your notes in
+([docs/mine.md](docs/mine.md)), into tasks, headings and list items with stable ids, so scripts,
+the CLI and the desktop app can query them and make small, safe edits like ticking a task. Keep
+writing the notes in your editor. lode opens no folder that holds `.obsidian/`, an Obsidian
+vault, unless its `.lode.toml` says `format = 1`, and leaves a vault as it is; `lode import`
+will bring a vault into a mine once it's built.
 
 ```bash
-lode query example-workspace '{"kind":"task","done":false}'
+lode query example-mine '{"kind":"task","done":false}'
 ```
 
 ## Install
@@ -39,7 +42,7 @@ if tasks:
 With the `rev`, lode refuses the edit if the task's line changed after the query. An edit's
 `changes` are made in order and saved as one write with one undo, or not at all when lode
 refuses one of them: `[{"op": "set-field", "name": "due", "value": "2026-12-24"}, {"op":
-"set-field", "name": "recurrence", "value": "every week"}]` dates a task and makes it repeat.
+"set-field", "name": "every", "value": "every week"}]` dates a task and makes it repeat.
 `lode toggle ITEM_ID` does the same without that check, and `lode cancel ITEM_ID` and
 `lode delete ITEM_ID` cancel or take out an item that way. `lode watch` prints one JSON line
 per change, for a program that keeps running. `lode summary` counts the notes, tasks and tags
@@ -52,18 +55,15 @@ field and includes both end days, so `{"dates": {"due": {"after": "2026-12-01", 
 date in that field match too. Any field that holds a date works. The field `day` is the day a
 task is planned for, which is its scheduled date, or its due date when it has none.
 `"started": "2026-12-09"` keeps the tasks that have no start date or start by that day.
-`"state"` is a task's status (`todo`, `doing`, `done` or `cancelled`), and `"blocked": true`
-finds the tasks that wait, with `⛔ ID`, for an open task marked `🆔 ID` in any note. On the
-command line, these are `--date due:2026-12-01..2026-12-31` (either end may be left out),
-`--missing FIELD`, `--on DAY` for `--date day:DAY`, `--started DAY`, `--state STATUS`, and
-`--blocked` or `--unblocked`.
+`"state"` is a task's status (`todo`, `doing`, `done` or `cancelled`). On the command line,
+these are `--date due:2026-12-01..2026-12-31` (either end may be left out), `--missing FIELD`,
+`--on DAY` for `--date day:DAY`, `--started DAY` and `--state STATUS`.
 
 Every list item that starts with a checkbox is a task, and the symbol in the box is its status:
 `[ ]` todo, `[/]` doing, `[x]` done (`[X]` too) and `[-]` cancelled. Ticking a todo or doing task
 makes it done, and ticking a done or cancelled one makes it todo. A box with any other symbol,
 like `[?]`, is a todo task that lode refuses to tick, because it can't know what the symbol
-means; every other edit works on it. The Tasks plugin's custom statuses and global filter don't
-change any of this.
+means; every other edit works on it.
 
 Besides `toggle`, an edit can `set-status` (`{"op": "set-status", "state": "doing"}`, with the
 word an item's `state` holds), `set-field`, `set-text` or `delete` an item, or `move` it with
@@ -76,38 +76,35 @@ everything nested under it:
 `at` is also `before`, `after`, `end`, or `in-section` with a `heading`. Each edit's result
 holds an `undo`. `lode undo UNDO` puts every file back, and refuses when one changed since.
 
-`lode add "Call Ana 📅 2026-12-24"` writes a new task at the end of today's inbox note, with
-`➕` and today's date when the Tasks plugin is set to date the tasks it adds. The
+`lode add "Call Ana due:2026-12-24"` writes a new task at the end of today's inbox note. The
 inbox is `inbox = "Inbox.md"` in a `.lode.toml` at the workspace root, or a note a day with
-`inbox = "Journal/{date}.md"`. Without one, it is Obsidian's daily note when that core plugin is
-set up, else `Inbox.md`. `--to PATH` and `--under ID` put the task elsewhere, and
-`lode create` takes a whole `CreateRequest`.
+`inbox = "Journal/{date}.md"`, and `Inbox.md` without one. `--to PATH` and `--under ID` put the
+task elsewhere, and `lode create` takes a whole `CreateRequest`.
 
-## lode's own fields
+## A task's fields
 
-lode reads and writes the Tasks plugin's emoji (`📅` due, `⏳` scheduled, `🔁` how a task
-repeats), so Obsidian keeps working. Where they stop, lode writes Dataview fields,
-`[name:: value]`: plain text in any editor, and text Obsidian leaves alone.
+A field is a `name:value` word on a task's first line, plain text in any editor:
+`- [ ] Book the rental truck priority:highest due:2026-12-09`. The names are `due`, `scheduled`,
+`start`, `created`, `done`, `cancelled`, `priority`, `every`, `until`, `time` and `next`;
+[docs/mine.md](docs/mine.md) says what each holds. A word whose value lode can't read, like
+`due:friday`, is text. `lode add` and `set-text` refuse to write one, or a field name twice, and
+say to write it inside inline code to keep it as text. lode changes a field where it is and
+writes a new one at the end of the line, before a `^block-id`. An item's `fields` hold `every`
+as `lode repeat` takes it: `every:week-on-tuesday,friday` is `every week on tuesday, friday`.
 
-- `[time:: 09:00]` is the time of day a task is at; `[time:: 09:00-10:15]` is a span.
-- `[until:: 2027-03-01]` is the last day a repeating task comes back. The Tasks plugin's rules
-  can't end on a day, so the end is a field of its own.
+- `time:09:00` is the time of day a task is at; `time:09:00-10:15` is a span.
+- `until:2027-03-01` is the last day a repeating task comes back.
 - Several times a day are a daily (or coarser) rule with several times:
 
   ```markdown
-  - [ ] Take the pills [time:: 09:00, 21:00] 🔁 every day ⏳ 2026-12-09
+  - [ ] Take the pills time:09:00,21:00 every:day scheduled:2026-12-09
   ```
 
-  Ticking it leaves a done line for the time it was done at, `[time:: 09:00]`, and above it the
-  task again with `[next:: 21:00]`, the time it is at now. Ticking that one moves the task to
-  09:00 the next day. Obsidian knows no times: ticking there moves the task a day.
+  Ticking it leaves a done line for the time it was done at, `time:09:00`, and above it the
+  task again with `next:21:00`, the time it is at now. Ticking that one moves the task to
+  09:00 the next day.
 
-lode writes its fields before the Tasks emoji, because the Tasks plugin reads its fields only at
-the end of a line. lode follows the Tasks plugin's rules: `every 3 days`, `every weekday`,
-`every week on Tuesday, Friday`, `every 2 weeks`, `every month on the last Friday`,
-`every January on the 15th`, `every year`, each with or without `when done`.
-`lode repeat "every month on the 1st" --times 09:00` prints the next days a rule lands on, or
-why lode can't follow it.
-
-`tools/tasks-oracle` checks this against the Tasks plugin's own code: it reads thousands of task
-lines and repeat rules with both and lists where they differ.
+lode follows these rules: `every:3-days`, `every:weekday`, `every:week-on-tuesday,friday`,
+`every:2-weeks`, `every:month-on-the-last-friday`, `every:january-on-the-15th`, `every:year`,
+each with or without `-when-done`. `lode repeat "every month on the 1st" --times 09:00` prints
+the next days a rule lands on, or why lode can't follow it.

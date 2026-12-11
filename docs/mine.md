@@ -4,8 +4,11 @@ A mine is the folder lode keeps a person's notes in. The person names it. This f
 reads and writes in a mine. `example-mine/` is a mine made from `example-workspace/` by these
 rules.
 
-Until the engine reads a mine (step 2 of "The mine" in `TODO.md`), lode reads the Obsidian
-flavour that LESSONS.md describes. Where this file and LESSONS.md disagree, this file is the mine
+lode moves to the mine in step 2 of "The mine" in `TODO.md`. Today it reads a task's statuses and
+fields as this file says, takes its settings only from `.lode.toml`, and opens no folder that
+holds `.obsidian/` unless its `.lode.toml` says `format = 1`. Until the rest of step 2
+lands, it opens any other folder, lists no field it can't read, and reads links and `%%` the
+Obsidian way LESSONS.md describes. Where this file and LESSONS.md disagree, this file is the mine
 and LESSONS.md is what the importer translates.
 
 ## A folder whose `.lode.toml` says `format = 1` is a mine
@@ -171,9 +174,9 @@ the history as removed that day.
 
 | Vault | In a mine |
 | --- | --- |
-| A daily notes folder with a leading or trailing `/` | Written without it, as lode reads it today. |
+| A daily notes folder with a leading or trailing `/` | Written without it. |
 | A subfolder with its own `.lode.toml` | Its notes are copied with the rest. Its settings and its `.lode/history` are reported, not copied. |
-| `.lode.toml` from before the mine | Its `inbox` carries over, and wins over the daily notes settings, as it does today. An `inbox` lode refuses today, or one it falls back from to `Inbox.md` (`/Journal/{date}`), is reported, and the importer writes `inbox = "Inbox.md"`. Its `{date}` is `YYYY-MM-DD`, so the importer writes no `date` with it. |
+| `.lode.toml` from before the mine | Its `inbox` carries over, and wins over the daily notes settings. An `inbox` lode refuses today, or one it falls back from to `Inbox.md` (`/Journal/{date}`), is reported, and the importer writes `inbox = "Inbox.md"`. Its `{date}` is `YYYY-MM-DD`, so the importer writes no `date` with it. |
 | Daily notes settings, when no `.lode.toml` sets `inbox` | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`) is reported, and the importer writes `inbox = "Inbox.md"`, so the person sees where tasks go. |
 | The templates folder | Not copied, and reported. A template's empty task would show as an open task. |
 | Other `.obsidian/` settings (graph, plugins) | Not copied, and reported. |

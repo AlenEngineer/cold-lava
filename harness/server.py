@@ -60,10 +60,9 @@ def open_workspace(path):
     if not p.is_dir():
         raise Refused(f"{typed} is a file. Pick the folder your notes are in.")
     p = p.resolve()
+    lode("summary", str(p))
     state["root"] = str(p)
-    s = lode("summary", str(p))
-    settings = {"done_date": s["done_date"]}
-    return {"root": str(p), "name": p.name, "settings": settings, "unwatched": None}
+    return {"root": str(p), "name": p.name, "settings": {}, "unwatched": None}
 
 
 def history():

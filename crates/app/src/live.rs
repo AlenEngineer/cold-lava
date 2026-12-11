@@ -50,12 +50,17 @@ impl Live {
                 (ws, watching)
             })
         })?
-        .map_err(|e| format!("Couldn't read {}: {e}", root.display()))?;
+        .map_err(|e| e.to_string())?;
         let opened = Opened {
             root: root.to_string_lossy().into_owned(),
             name: folder_name(root),
             settings: ws.settings().clone(),
-            refusing: ws.settings().unread.iter().map(edit::refusing).collect(),
+            refusing: ws
+                .settings()
+                .unread
+                .iter()
+                .map(|why| edit::refusing(why))
+                .collect(),
             unwatched: watching.as_ref().err().map(ToString::to_string),
             unremembered: None,
         };
