@@ -272,10 +272,13 @@ impl Planned {
             });
         }
         files.reverse();
+        // The workspace's copy has what only the whole workspace decides, like `blocked`. It has
+        // none when another program changed the note between the write and the reload.
+        let read = |item: Item| ws.item(&item.id).cloned().unwrap_or(item);
         Ok(EditResult {
-            item: self.item,
+            item: read(self.item),
             note_rev: self.note_rev,
-            created: self.created,
+            created: self.created.map(read),
             undo: Undo { files },
         })
     }

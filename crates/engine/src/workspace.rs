@@ -633,12 +633,16 @@ mod tests {
                 value: Some("base".into()),
             }],
         };
-        crate::edit::apply(
+        let waiting = crate::edit::apply(
             &mut ws,
             &wait,
             crate::model::Day::parse("2026-12-10").unwrap(),
         )
         .unwrap();
+        assert!(
+            waiting.item.blocked,
+            "the edit says the task it made wait is blocked"
+        );
         assert_eq!(
             fs::read_to_string(ws.root().join("Walls.md")).unwrap(),
             "- [ ] Raise the walls ⛔ base\n- [x] Order bricks ⛔ base ✅ 2026-12-01\n"
