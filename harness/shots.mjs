@@ -889,7 +889,7 @@ const SCENARIOS = {
     assert.equal(await page.textContent('[data-count="agenda"]'), "17");
   },
 
-  async undoInProgress(theme) {
+  async undoDoing(theme) {
     fixtures();
     const before = file("Inbox/Field Season.md");
     const page = await open(theme);
@@ -1813,6 +1813,14 @@ const dotAt = (page) =>
     return null;
   });
 
+const unknown = ONLY ? ONLY.split(",").filter((name) => !Object.hasOwn(SCENARIOS, name)) : [];
+if (unknown.length) {
+  console.log(`FAIL no scenario named ${unknown.map((name) => JSON.stringify(name)).join(", ")}, so none ran`);
+  finished = true;
+  await browser.close();
+  server.kill();
+  process.exit(1);
+}
 let failed = false;
 for (const [name, run] of Object.entries(SCENARIOS)) {
   if (ONLY && !ONLY.split(",").includes(name)) continue;

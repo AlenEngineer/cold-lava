@@ -18,7 +18,7 @@ use std::sync::LazyLock;
 /// The note at `path` as it is on disk now. `None` when there's no note there.
 pub fn note(ws: &Workspace, path: &RelPath) -> Option<Rendered> {
     let text = ws.text(path)?;
-    let (note, layout) = parse::read(path, &text, ws.settings());
+    let (note, layout) = parse::read(path, &text);
     let mut fields: Vec<(&str, Range<usize>)> = (note.items.iter().zip(&layout))
         .filter(|(item, _)| item.kind == ItemKind::Task)
         .flat_map(|(_, layout)| layout.fields.iter())
@@ -367,8 +367,7 @@ impl<'t> Page<'t> {
     }
 }
 
-/// A task's checkbox, or a disabled one where a checkbox isn't a task's: the Tasks plugin's
-/// global filter leaves it out, or it is in a comment.
+/// A task's checkbox, or a disabled one where a checkbox isn't a task's: it is in a comment.
 fn checkbox(task: Option<&Item>, checked: bool) -> String {
     let whose = match task {
         Some(task) => format!("data-item=\"{}\"", task.id.0),

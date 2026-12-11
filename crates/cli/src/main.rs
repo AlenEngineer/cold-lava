@@ -4,8 +4,8 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
-    Note, Place, Query, RelPath, Slot, Undo, Workspace, agenda, backfill, edit, history, query,
-    recur, render, when,
+    Note, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit, history,
+    query, recur, render, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -19,7 +19,7 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
   lode links [ROOT]               each note's links, as the files they lead to, by note
   lode note [ROOT] PATH           one note and the links to it
   lode render [ROOT] PATH         one note as HTML for reading
-  lode summary [ROOT]             counts, tags, folders, task statuses and today's inbox note
+  lode summary [ROOT]             counts, tags, folders and today's inbox note
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
   lode query [ROOT] [QUERY]       items matching a Query, as JSON; a DAY is YYYY-MM-DD
       --tasks  --open  --tag T  --path P  --text T  --limit N
@@ -29,8 +29,7 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
       --missing FIELD              an item with no date in FIELD matches --date FIELD too
       --on DAY                     tasks planned for DAY, as --date day:DAY
       --due-before DAY  --due-after DAY  --done-before DAY  --done-after DAY
-      --state KIND                 tasks whose status is todo, in-progress, done, cancelled
-                                   or non-task
+      --state STATUS               tasks whose status is todo, doing, done or cancelled
       --blocked  --unblocked       tasks waiting, or not, for an open task their ⛔ names
       --started DAY                tasks with no start date, or one on or before DAY
       --text-output                one line per item, for people
@@ -51,8 +50,8 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
   lode create [ROOT] CREATE       a new task where a CreateRequest puts it, with its `changes`
   lode edit [ROOT] EDIT           changes to one item (an EditRequest), made in order and saved
                                   as one write with one undo, or none when one is refused:
-                                  toggle, set-status, set-field, set-text, cancel; or one
-                                  delete or move alone
+                                  toggle, set-status, set-field, set-text; or one delete
+                                  or move alone
   lode toggle [ROOT] ITEM_ID      tick or untick a task as it is now
   lode cancel [ROOT] ITEM_ID      cancel a task as it is now
   lode delete [ROOT] ITEM_ID      take out an item and everything nested under it
@@ -141,7 +140,9 @@ fn run(args: &[String]) -> Result<ExitCode> {
             let (root, rest) = split(words, 1)?;
             let change = match command.as_str() {
                 "toggle" => Change::Toggle,
-                "cancel" => Change::Cancel,
+                "cancel" => Change::SetStatus {
+                    state: Status::Cancelled,
+                },
                 _ => Change::Delete,
             };
             by_id(&root, ItemId(rest[0].clone()), change, today()?)

@@ -7,7 +7,7 @@
 
 use crate::model::{
     Activity, DayActivity, FileSeen, Happened, ItemKind, Moment, Note, NoteActivity, NoteKey,
-    RelPath, Settings, Source, StatusKind, fnv,
+    RelPath, Source, Status, fnv,
 };
 use crate::workspace::{Workspace, par_map};
 use crate::write;
@@ -213,7 +213,6 @@ impl Log {
         &mut self,
         root: &Path,
         notes: &BTreeMap<RelPath, Note>,
-        settings: &Settings,
         before: Vec<(RelPath, Option<Note>)>,
     ) {
         let at = now();
@@ -248,7 +247,7 @@ impl Log {
                 // it was read is the next news.
                 Some(from) => match (
                     was.get(&from),
-                    crate::workspace::note_as(root, &path, &from, settings),
+                    crate::workspace::note_as(root, &path, &from),
                 ) {
                     (Some(old), Some(new)) => tasks(&path, Some(old), &new),
                     _ => Vec::new(),
@@ -451,8 +450,8 @@ pub(crate) fn tasks(path: &RelPath, old: Option<&Note>, new: &Note) -> Vec<Happe
     for item in now {
         let (path, text) = (path.clone(), item.text.clone());
         match was.get(&item.id) {
-            Some(state) if *state != Some(StatusKind::Done) => {
-                if item.state == Some(StatusKind::Done) {
+            Some(state) if *state != Some(Status::Done) => {
+                if item.state == Some(Status::Done) {
                     moments.push(Happened::TaskDone { path, text });
                 }
             }

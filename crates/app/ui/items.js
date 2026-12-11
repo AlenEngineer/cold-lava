@@ -94,10 +94,12 @@ export function priorityIcon(item) {
   return h("span", { class: `prio ${p}`, title: `Priority: ${p}`, "aria-label": `Priority ${p}` }, icon(PRIORITY[p][0], "sm"));
 }
 
-export const statusOf = (symbol) => S.summary.statuses.find((s) => s.symbol === symbol);
-
-/** How a checkbox looks for each kind of status. */
-const LOOK = { "in-progress": "progress", done: "on", cancelled: "cancelled", "non-task": "cancelled" };
+export const STATUS = {
+  todo: { name: "Todo", check: "", split: "s-open" },
+  doing: { name: "Doing", check: "progress", split: "s-prog" },
+  done: { name: "Done", check: "on", split: "s-done" },
+  cancelled: { name: "Cancelled", check: "cancelled", split: "s-canc" },
+};
 
 /** How often the task recurs: the Tasks plugin's 🔁, or `repeat` as its Dataview format writes it. */
 const recurrence = (item) => item.fields?.recurrence ?? item.fields?.repeat;
@@ -166,10 +168,8 @@ async function follow(item, target) {
 
 /** A task's checkbox, named after its words; a status besides to do and done is said after them. */
 export function checkbox(item) {
-  const status = statusOf(item.status);
-  const name = status?.name ?? `Status [${item.status}]`;
-  const look = LOOK[status?.kind] ?? (item.done ? "on" : "");
-  const plainStatus = !status || status.kind === "todo" || status.kind === "done";
+  const { name, check } = STATUS[item.state];
+  const plainStatus = item.state === "todo" || item.state === "done";
   const go = (e) => {
     e.stopPropagation();
     act("tick", item.id);
@@ -177,15 +177,15 @@ export function checkbox(item) {
   return h(
     "button",
     {
-      class: `check ${look}`,
+      class: `check ${check}`,
       type: "button",
       role: "checkbox",
-      "aria-checked": item.done ? "true" : status?.kind === "in-progress" ? "mixed" : "false",
+      "aria-checked": item.done ? "true" : item.state === "doing" ? "mixed" : "false",
       "aria-label": plainStatus ? plain(item) : `${plain(item)} (${name})`,
       title: `${name}. ${item.done ? "Untick" : "Tick"} (x)`,
       onclick: go,
     },
-    icon(status?.kind === "cancelled" ? "x" : "check"),
+    icon(item.state === "cancelled" ? "x" : "check"),
   );
 }
 
@@ -213,10 +213,9 @@ const SHOWN = new Set(["due", "scheduled", "start", "priority", "recurrence", "r
 
 /** What a row says besides the task's words: its status, what holds it back, when, how it repeats, its other fields. */
 function about(item, { where, group, unstarted }) {
-  const status = statusOf(item.status);
   const sub = [];
   const field = (title, glyph, ...text) => h("span", { class: "field", title }, icon(glyph, "sm"), text);
-  if (status?.kind === "in-progress") sub.push(h("span", { class: "field", text: status.name }));
+  if (item.state === "doing") sub.push(h("span", { class: "field", text: STATUS.doing.name }));
   if (item.blocked) sub.push(h("span", { class: "field blocked", title: "Waits on a task that is still open (⛔)" }, icon("lock", "sm"), "Blocked"));
   const start = isoDate(item.fields?.start);
   if (unstarted && start) sub.push(field(`Starts ${start} (🛫)`, "start", `Starts ${shortDate(start)}`));

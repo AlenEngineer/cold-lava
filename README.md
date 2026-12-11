@@ -43,8 +43,8 @@ refuses one of them: `[{"op": "set-field", "name": "due", "value": "2026-12-24"}
 `lode toggle ITEM_ID` does the same without that check, and `lode cancel ITEM_ID` and
 `lode delete ITEM_ID` cancel or take out an item that way. `lode watch` prints one JSON line
 per change, for a program that keeps running. `lode summary` counts the notes, tasks and tags
-and lists the folders and task statuses; `lode search TEXT` finds the lines of notes that hold
-TEXT, case and accents aside.
+and lists the folders; `lode search TEXT` finds the lines of notes that hold TEXT, case and
+accents aside.
 
 An item matches a query when it meets every condition the query sets. A date condition names a
 field and includes both end days, so `{"dates": {"due": {"after": "2026-12-01", "before":
@@ -52,14 +52,22 @@ field and includes both end days, so `{"dates": {"due": {"after": "2026-12-01", 
 date in that field match too. Any field that holds a date works. The field `day` is the day a
 task is planned for, which is its scheduled date, or its due date when it has none.
 `"started": "2026-12-09"` keeps the tasks that have no start date or start by that day.
-`"state"` is the kind of a task's status (`todo`, `in-progress`, `done`, `cancelled` or
-`non-task`), and `"blocked": true` finds the tasks that wait, with `⛔ ID`, for an open task
-marked `🆔 ID` in any note. On the command line, these are `--date due:2026-12-01..2026-12-31`
-(either end may be left out), `--missing FIELD`, `--on DAY` for `--date day:DAY`,
-`--started DAY`, `--state KIND`, and `--blocked` or `--unblocked`.
+`"state"` is a task's status (`todo`, `doing`, `done` or `cancelled`), and `"blocked": true`
+finds the tasks that wait, with `⛔ ID`, for an open task marked `🆔 ID` in any note. On the
+command line, these are `--date due:2026-12-01..2026-12-31` (either end may be left out),
+`--missing FIELD`, `--on DAY` for `--date day:DAY`, `--started DAY`, `--state STATUS`, and
+`--blocked` or `--unblocked`.
 
-Besides `toggle`, an edit can `set-status`, `set-field`, `set-text`, `cancel` or `delete` an
-item, or `move` it with everything nested under it:
+Every list item that starts with a checkbox is a task, and the symbol in the box is its status:
+`[ ]` todo, `[/]` doing, `[x]` done (`[X]` too) and `[-]` cancelled. Ticking a todo or doing task
+makes it done, and ticking a done or cancelled one makes it todo. A box with any other symbol,
+like `[?]`, is a todo task that lode refuses to tick, because it can't know what the symbol
+means; every other edit works on it. The Tasks plugin's custom statuses and global filter don't
+change any of this.
+
+Besides `toggle`, an edit can `set-status` (`{"op": "set-status", "state": "doing"}`, with the
+word an item's `state` holds), `set-field`, `set-text` or `delete` an item, or `move` it with
+everything nested under it:
 
 ```json
 {"op": "move", "to": {"path": "Projects/Trip.md", "at": {"at": "under", "item": "ITEM_ID"}}}

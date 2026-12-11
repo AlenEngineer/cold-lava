@@ -62,7 +62,7 @@ def open_workspace(path):
     p = p.resolve()
     state["root"] = str(p)
     s = lode("summary", str(p))
-    settings = {"statuses": s["statuses"], "global_filter": None, "done_date": s["done_date"]}
+    settings = {"done_date": s["done_date"]}
     return {"root": str(p), "name": p.name, "settings": settings, "unwatched": None}
 
 

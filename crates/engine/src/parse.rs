@@ -5,7 +5,7 @@
 //! and the item is keyed.
 
 use crate::fields;
-use crate::model::{Item, ItemId, ItemKind, Link, LinkForm, Note, RelPath, Rev, Settings, Slot};
+use crate::model::{Item, ItemId, ItemKind, Link, LinkForm, Note, RelPath, Rev, Slot, Status};
 use crate::render::image_type;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
 use regex::Regex;
@@ -14,10 +14,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::LazyLock;
 
-/// Pure: the same path, text and settings always give the same note. Links come back
-/// unresolved.
-pub fn note(path: &RelPath, text: &str, settings: &Settings) -> Note {
-    read(path, text, settings).0
+/// Pure: the same path and text always give the same note. Links come back unresolved.
+pub fn note(path: &RelPath, text: &str) -> Note {
+    read(path, text).0
 }
 
 /// Where an item is written in its note, for an edit that rewrites its words or moves its lines,
@@ -42,7 +41,7 @@ pub(crate) struct Layout {
 pub(crate) type Placed = (String, Range<usize>);
 
 /// `note`, with the layout of each of its items, in the order of `Note::items`.
-pub(crate) fn read(path: &RelPath, text: &str, settings: &Settings) -> (Note, Vec<Layout>) {
+pub(crate) fn read(path: &RelPath, text: &str) -> (Note, Vec<Layout>) {
     let (yaml, _) = frontmatter(text);
     let properties = yaml.map(properties).unwrap_or_default();
     let lines = Lines::new(text);
@@ -66,7 +65,7 @@ pub(crate) fn read(path: &RelPath, text: &str, settings: &Settings) -> (Note, Ve
         .filter(|a| !a.is_empty())
         .map(String::from)
         .collect();
-    let (items, layout) = items(path, &lines, walk.found, settings);
+    let (items, layout) = items(path, &lines, walk.found);
     let note = Note {
         path: path.clone(),
         rev: Rev::of(text.as_bytes()),
@@ -647,12 +646,7 @@ fn percent_decoded(s: &str) -> String {
 }
 
 /// Each found item read, keyed, and given its id and rev, with where it is written.
-fn items(
-    path: &RelPath,
-    lines: &Lines,
-    found: Vec<Found>,
-    settings: &Settings,
-) -> (Vec<Item>, Vec<Layout>) {
+fn items(path: &RelPath, lines: &Lines, found: Vec<Found>) -> (Vec<Item>, Vec<Layout>) {
     let mut items: Vec<Item> = Vec::with_capacity(found.len());
     let mut layout: Vec<Layout> = Vec::with_capacity(found.len());
     let mut keys: Vec<String> = Vec::with_capacity(found.len());
@@ -660,9 +654,8 @@ fn items(
     let mut paths: Vec<String> = Vec::with_capacity(found.len());
     let mut repeats: HashMap<(ItemKind, String), u32> = HashMap::new();
     let mut taken: HashSet<ItemId> = HashSet::new();
-    let filter = settings.global_filter.as_deref();
     for f in found {
-        let parts = Parts::of(lines.text, &f.words, f.level.is_none(), filter);
+        let parts = Parts::of(lines.text, &f.words, f.level.is_none());
         let kind = match (f.level, parts.task) {
             (Some(_), _) => ItemKind::Heading,
             (None, Some(_)) => ItemKind::Task,
@@ -727,6 +720,7 @@ fn items(
             parts.fields.get(fields::TIME),
             parts.fields.get(fields::NEXT),
         );
+        let state = (parts.task).map(|c| Status::of(c).unwrap_or(Status::Todo));
         items.push(Item {
             id,
             rev: Rev::of(lines.text(f.line..end_line).as_bytes()),
@@ -737,13 +731,8 @@ fn items(
             text: parts.text,
             level: f.level,
             status: parts.task,
-            done: parts
-                .task
-                .map(|c| settings.status(c).is_some_and(|s| s.done)),
-            state: (parts.task).map(|c| {
-                let unknown = crate::model::StatusKind::Todo;
-                settings.status(c).map_or(unknown, |s| s.kind)
-            }),
+            done: state.map(Status::done),
+            state,
             day: parts.task.and(
                 (parts.fields.get("scheduled"))
                     .or(parts.fields.get("due"))
@@ -796,15 +785,13 @@ struct Parts {
 }
 
 impl Parts {
-    fn of(src: &str, words: &Words, list_item: bool, filter: Option<&str>) -> Parts {
+    fn of(src: &str, words: &Words, list_item: bool) -> Parts {
         let (written, mask) = words.written(src);
         let mut task = None;
         let mut from = 0;
         if list_item && let Some(checkbox) = CHECKBOX.captures(&mask) {
             from = checkbox[0].len();
-            if filter.is_none_or(|filter| written[from..].contains(filter)) {
-                task = checkbox[1].chars().next();
-            }
+            task = checkbox[1].chars().next();
         }
         let mut to = mask.len();
         let mut block_id = None;
@@ -1103,11 +1090,7 @@ mod tests {
     use std::path::Path;
 
     fn read(text: &str) -> Note {
-        note(
-            &RelPath::new("Folder/Note.md").unwrap(),
-            text,
-            &Settings::default(),
-        )
+        note(&RelPath::new("Folder/Note.md").unwrap(), text)
     }
 
     fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -1122,15 +1105,13 @@ mod tests {
         let note = read(concat!(
             "- [x] Pay rent [owner:: me] 📅 2026-05-01 ⏫ #home ✅ 2026-04-30 ^rent\n",
             "- [/] Call the landlord 🔁 every month\n",
-            "- [?] Unknown status\n",
             "- Plain item\n",
         ));
-        let [rent, call, unknown, plain] = &note.items[..] else {
+        let [rent, call, plain] = &note.items[..] else {
             panic!("{:#?}", note.items)
         };
         assert_eq!(rent.kind, ItemKind::Task);
         assert_eq!(rent.text, "Pay rent #home");
-        assert_eq!((rent.status, rent.done), (Some('x'), Some(true)));
         let rent_fields = [
             ("owner", "me"),
             ("due", "2026-05-01"),
@@ -1140,34 +1121,28 @@ mod tests {
         assert_eq!(rent.fields, fields(&rent_fields));
         assert_eq!(rent.tags, ["home"]);
         assert_eq!(rent.block_id.as_deref(), Some("rent"));
-        assert_eq!((call.status, call.done), (Some('/'), Some(false)));
         assert_eq!(call.fields, fields(&[("recurrence", "every month")]));
         assert_eq!(
-            (unknown.status, unknown.done, unknown.state),
-            (Some('?'), Some(false), Some(crate::model::StatusKind::Todo))
-        );
-        assert_eq!(
-            (plain.kind, plain.status, plain.done),
-            (ItemKind::ListItem, None, None)
+            (plain.kind, plain.status, plain.state, plain.done),
+            (ItemKind::ListItem, None, None, None)
         );
 
-        let filtered = Settings {
-            global_filter: Some("#task".into()),
-            ..Settings::default()
-        };
-        let path = RelPath::new("Note.md").unwrap();
-        let note = super::note(&path, "- [ ] Counts #task\n- [ ] Doesn't\n", &filtered);
-        let kinds: Vec<_> = note
-            .items
-            .iter()
-            .map(|i| (i.kind, i.status, i.text.as_str()))
+        let boxes = read("- [ ] a\n- [/] b\n- [x] c\n- [X] d\n- [-] e\n- [?] f\n");
+        let statuses: Vec<_> = (boxes.items.iter())
+            .map(|i| (i.kind, i.status, i.state, i.done))
             .collect();
+        let task = |c, state, done| (ItemKind::Task, Some(c), Some(state), Some(done));
         assert_eq!(
-            kinds,
+            statuses,
             [
-                (ItemKind::Task, Some(' '), "Counts #task"),
-                (ItemKind::ListItem, None, "Doesn't")
-            ]
+                task(' ', Status::Todo, false),
+                task('/', Status::Doing, false),
+                task('x', Status::Done, true),
+                task('X', Status::Done, true),
+                task('-', Status::Cancelled, true),
+                task('?', Status::Todo, false),
+            ],
+            "every checkbox is a task, and a symbol that stands for no status is todo"
         );
     }
 
@@ -1389,7 +1364,7 @@ mod tests {
             };
             if path.extension() == Some("md") {
                 let text = std::fs::read_to_string(entry.path()).unwrap();
-                notes.insert(path.to_string(), note(&path, &text, &Settings::default()));
+                notes.insert(path.to_string(), note(&path, &text));
             }
         }
         assert!(notes.len() > 20, "{} notes", notes.len());

@@ -48,8 +48,8 @@ impl Workspace {
             history: None,
         };
         let paths = walk(&workspace.root, &workspace.root);
-        let (root, settings) = (&workspace.root, &workspace.settings);
-        let seen = par_map(&paths, |path| seen(root, path, settings));
+        let root = &workspace.root;
+        let seen = par_map(&paths, |path| seen(root, path));
         for (path, seen) in paths.iter().zip(seen) {
             workspace.put(path, seen);
         }
@@ -121,8 +121,7 @@ impl Workspace {
         notes.collect()
     }
 
-    /// The workspace counted, with its tags, folders and task statuses, and its inbox note on
-    /// `today`.
+    /// The workspace counted, with its tags and folders, and its inbox note on `today`.
     pub fn summary(&self, today: Day) -> Summary {
         let items = self.notes.values().flat_map(|note| &note.items);
         let tasks: Vec<_> = items.filter(|i| i.kind == ItemKind::Task).collect();
@@ -149,7 +148,6 @@ impl Workspace {
             open_tasks: tasks.iter().filter(|t| t.done == Some(false)).count(),
             tags,
             folders: folders.into_iter().map(String::from).collect(),
-            statuses: self.settings.statuses.clone(),
             done_date: self.settings.done_date,
             inbox: self.settings.inbox.path_on(today),
         }
@@ -297,7 +295,7 @@ impl Workspace {
 
     fn noted(&mut self, before: Vec<(RelPath, Option<Note>)>) {
         if let Some(History::Recording(log)) = &mut self.history {
-            log.noted(&self.root, &self.notes, &self.settings, before);
+            log.noted(&self.root, &self.notes, before);
         }
     }
 
@@ -305,7 +303,7 @@ impl Workspace {
     /// there, and whether the set of files changed. A note read again has its links led by the
     /// resolver as it is, so a change to the set of files needs `relink` after.
     fn take(&mut self, path: &RelPath) -> (Option<Event>, bool) {
-        let seen = seen(&self.root, path, &self.settings);
+        let seen = seen(&self.root, path);
         self.put(path, seen)
     }
 
@@ -426,14 +424,9 @@ fn found(root: &Path, path: &RelPath) -> Found {
 
 /// The note at `path` read as if it were at `read_as`, so its items' ids are the ones they would
 /// have there; `None` when there is no note at `path`.
-pub(crate) fn note_as(
-    root: &Path,
-    path: &RelPath,
-    read_as: &RelPath,
-    settings: &Settings,
-) -> Option<Note> {
+pub(crate) fn note_as(root: &Path, path: &RelPath, read_as: &RelPath) -> Option<Note> {
     match found(root, path) {
-        Found::Note(text) => Some(parse::note(read_as, &text, settings)),
+        Found::Note(text) => Some(parse::note(read_as, &text)),
         Found::Nothing | Found::File => None,
     }
 }
@@ -445,11 +438,11 @@ enum Seen {
     Note(Note),
 }
 
-fn seen(root: &Path, path: &RelPath, settings: &Settings) -> Seen {
+fn seen(root: &Path, path: &RelPath) -> Seen {
     match found(root, path) {
         Found::Nothing => Seen::Nothing,
         Found::File => Seen::File,
-        Found::Note(text) => Seen::Note(parse::note(path, &text, settings)),
+        Found::Note(text) => Seen::Note(parse::note(path, &text)),
     }
 }
 
@@ -690,7 +683,6 @@ mod tests {
             serde_json::json!({ "tag": "home", "notes": 3 })
         );
         assert_eq!(summary.folders, ["Home", "Home/Deep"]);
-        assert_eq!(summary.statuses, Settings::default().statuses);
     }
 
     #[test]
