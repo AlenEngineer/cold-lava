@@ -136,7 +136,7 @@ Each of these is a vault feature. The importer translates it or reports it.
 
 | Vault | In a mine |
 | --- | --- |
-| Daily notes settings | `inbox` and `date`. |
+| Daily notes settings | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`) is reported, and `inbox` stays unset. |
 | The templates folder | Not copied, and reported. A template's empty task would show as an open task. |
 | Other `.obsidian/` settings (graph, plugins) | Not copied, and reported. |
 | The Tasks plugin's emoji fields | `name:value` fields. |
