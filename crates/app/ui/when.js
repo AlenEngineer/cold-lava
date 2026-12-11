@@ -168,6 +168,8 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
     let target = Object.keys(DAY_WORDS).find((field) => was[field]) ?? "due";
     let month = (was[target] ?? now).slice(0, 7);
     let previewed = null;
+    /** The days the engine gave for `previewed`; null until it answers. */
+    let previewDays = null;
     let previewing = 0;
     let asked = 0;
     /** The engine's last answer to what saving `when` writes (when.rs's Writes), or why it couldn't say. */
@@ -518,16 +520,23 @@ export function pickWhen(was, { item = null, words = "" } = {}) {
     const preview = () => {
       const rule = when.rule?.text;
       const from = anchor();
-      const key = rule && JSON.stringify([rule, when.times, from, when.until]);
-      if (key === previewed) return;
+      // `until` only cuts the list the engine gives, so a new one draws the same days again.
+      const key = rule && JSON.stringify([rule, when.times, from]);
+      if (key === previewed) {
+        if (previewDays) showNext(previewDays);
+        return;
+      }
       previewed = key;
+      previewDays = null;
       clearTimeout(previewing);
       if (!rule) return;
       previewing = setTimeout(async () => {
         const mine = ++asked;
         try {
           const days = await api.previewRepeat(rule, when.times, from, 4);
-          if (mine === asked) showNext(days);
+          if (mine !== asked) return;
+          previewDays = days;
+          showNext(days);
         } catch (error) {
           if (mine !== asked) return;
           next.className = "next warn";
