@@ -4,20 +4,25 @@
 mod editor;
 mod live;
 
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use live::{Live, Opened, folder_name};
+use lode_engine::agenda::Agenda;
+use lode_engine::when::{When, Writes};
 use lode_engine::{
-    EditError, EditRequest, EditResult, Hit, Item, Link, Note, Query, RelPath, Summary, Workspace,
-    search_key,
+    Activity, CreateRequest, EditError, EditRequest, EditResult, Hit, Item, ItemId, Link, Note,
+    Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, search_key,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
-use std::io::ErrorKind;
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 fn main() {
-    tauri::Builder::default()
+    let started = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(Live::default())
         .invoke_handler(tauri::generate_handler![
@@ -25,15 +30,30 @@ fn main() {
             open_workspace,
             summary,
             notes,
+            links,
             search,
             note,
+            render,
+            image,
             query,
+            agenda,
+            when_writes,
             edit,
+            create,
+            undo,
+            history,
+            history_backfill,
+            opened,
+            preview_repeat,
             open_in_obsidian,
             open_in_editor,
+            open_url,
         ])
-        .run(tauri::generate_context!())
-        .expect("lode couldn't start");
+        .run(tauri::generate_context!());
+    if let Err(e) = started {
+        eprintln!("lode couldn't start: {e}");
+        std::process::exit(1);
+    }
 }
 
 /// The folder to open first: the one named on the command line, else the last one opened.
@@ -52,9 +72,10 @@ async fn open_workspace(
     path: String,
 ) -> Result<Opened, String> {
     let root = folder(&app, &path)?;
-    let opened = live.open(&app, &root)?;
-    remember(&app, &root);
+    let mut opened = live.open(&app, &root)?;
+    opened.unremembered = remember(&app, &root).err();
     if let Some(window) = app.get_webview_window("main") {
+        // The title only repeats the folder name the sidebar shows; a window without one is fine.
         let _ = window.set_title(&format!("{} – lode", opened.name));
     }
     Ok(opened)
@@ -84,6 +105,16 @@ async fn notes(live: State<'_, Live>, search: Option<String>) -> Result<Vec<Note
     live.with(|ws| note_rows(ws, &words))
 }
 
+/// Each note's links, as the files they lead to, by note: the Map's lines.
+#[tauri::command]
+async fn links(live: State<'_, Live>) -> Result<BTreeMap<RelPath, Vec<RelPath>>, String> {
+    live.with(|ws| {
+        let links = ws.links().into_iter();
+        let owned = links.map(|(note, to)| (note.clone(), to.into_iter().cloned().collect()));
+        owned.collect()
+    })
+}
+
 /// The lines of every note that hold `text`, folded.
 #[tauri::command]
 async fn search(live: State<'_, Live>, text: String) -> Result<Vec<Hit>, String> {
@@ -103,15 +134,122 @@ async fn note(live: State<'_, Live>, path: RelPath) -> Result<Option<NotePage>, 
     live.with(|ws| note_page(ws, &path))
 }
 
+/// The note at `path` as a page to read; `None` when there's no note there, or not any more.
+#[tauri::command]
+async fn render(live: State<'_, Live>, path: RelPath) -> Result<Option<Rendered>, String> {
+    live.with(|ws| lode_engine::render::note(ws, &path))
+}
+
+/// The biggest image a page shows: each goes to the page whole, as a `data:` URL.
+const IMAGE_LIMIT: u64 = 16 << 20;
+
+/// An image in the workspace as a `data:` URL, for a page's `<img data-path>`.
+#[tauri::command]
+async fn image(live: State<'_, Live>, path: RelPath) -> Result<String, String> {
+    let mime = lode_engine::render::image_type(&path);
+    let mime = mime.ok_or_else(|| format!("{path} isn't an image."))?;
+    let file = live.with(|ws| {
+        let listed = ws.files().any(|f| *f == path);
+        listed.then(|| path.to_fs(ws.root()))
+    })?;
+    let file = file.ok_or_else(|| format!("There's no {path} in the workspace."))?;
+    let bytes = read_image(&file).map_err(|e| format!("Can't show {path}: {e}."))?;
+    let data = BASE64_STANDARD.encode(bytes);
+    Ok(format!("data:{mime};base64,{data}"))
+}
+
+/// The bytes of a plain file, not a symlink, of at most `IMAGE_LIMIT`.
+fn read_image(file: &Path) -> io::Result<Vec<u8>> {
+    if !std::fs::symlink_metadata(file)?.is_file() {
+        return Err(io::Error::other("it isn't a plain file"));
+    }
+    let mut bytes = Vec::new();
+    let mut limited = File::open(file)?.take(IMAGE_LIMIT + 1);
+    limited.read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > IMAGE_LIMIT {
+        let most = IMAGE_LIMIT >> 20;
+        return Err(io::Error::other(format!("it's over {most} MB")));
+    }
+    Ok(bytes)
+}
+
 #[tauri::command]
 async fn query(live: State<'_, Live>, q: Query) -> Result<Vec<Item>, String> {
     live.with(|ws| lode_engine::query::run(ws, &q))
+}
+
+/// What saving `when` writes to the task `item`, or to a new one.
+#[tauri::command]
+async fn when_writes(
+    live: State<'_, Live>,
+    item: Option<ItemId>,
+    when: When,
+) -> Result<Writes, String> {
+    live.with(|ws| {
+        let found = match &item {
+            Some(id) => Some(ws.item(id).ok_or("That task isn't there any more.")?),
+            None => None,
+        };
+        Ok(lode_engine::when::writes(found, when))
+    })?
+}
+
+/// The open tasks `q` finds, in the agenda's groups as of `today` (YYYY-MM-DD): the window's
+/// today, so the groups and the dates beside them agree.
+#[tauri::command]
+async fn agenda(live: State<'_, Live>, q: Query, today: String) -> Result<Agenda, String> {
+    live.with(|ws| lode_engine::agenda::agenda(ws, &q, &today))?
 }
 
 #[tauri::command]
 async fn edit(live: State<'_, Live>, req: EditRequest) -> Result<EditResult, EditError> {
     live.with(|ws| lode_engine::edit::apply(ws, &req))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+#[tauri::command]
+async fn create(live: State<'_, Live>, req: CreateRequest) -> Result<EditResult, EditError> {
+    live.with(|ws| lode_engine::edit::create(ws, &req))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+/// Puts back what an earlier `edit` or `create` wrote, from its `EditResult::undo`.
+#[tauri::command]
+async fn undo(live: State<'_, Live>, undo: Undo) -> Result<(), EditError> {
+    live.with(|ws| lode_engine::edit::undo(ws, &undo))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+/// What happened to the notes: each day's counts, and when each note was last changed and
+/// opened.
+#[tauri::command]
+async fn history(live: State<'_, Live>) -> Result<Activity, String> {
+    live.with(|ws| history::activity(ws))
+}
+
+/// Writes what the workspace's git history says happened to its notes, for `history` to read.
+#[tauri::command]
+async fn history_backfill(live: State<'_, Live>) -> Result<backfill::Backfilled, String> {
+    let root = live.with(|ws| ws.root().to_path_buf())?;
+    backfill::run(&root).map_err(|e| e.to_string())
+}
+
+/// The note at `path` was opened in the app.
+#[tauri::command]
+async fn opened(live: State<'_, Live>, path: RelPath) -> Result<(), String> {
+    live.with(|ws| history::opened(ws, &path))
+}
+
+/// The next `count` days, with their times, a task repeating by `rule` at `times` happens on
+/// after `from` (YYYY-MM-DD); `Err` says why lode can't follow the rule.
+#[tauri::command]
+async fn preview_repeat(
+    rule: String,
+    times: Vec<Slot>,
+    from: String,
+    count: usize,
+) -> Result<Vec<String>, String> {
+    lode_engine::recur::preview(&rule, &times, &from, count)
 }
 
 #[tauri::command]
@@ -124,6 +262,23 @@ async fn open_in_obsidian(
     app.opener()
         .open_url(obsidian_url(&vault, &path), None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+/// Opens a link out of the workspace in the browser or the mail app. A note can hold a link of
+/// any kind; only web and mail links are opened.
+#[tauri::command]
+async fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    if !web_or_mail(&url) {
+        return Err(format!("lode opens web and mail links only, not {url}"));
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+fn web_or_mail(url: &str) -> bool {
+    let scheme = url.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
+    matches!(scheme.as_deref(), Some("http" | "https" | "mailto"))
 }
 
 /// Opens the file with whatever the system opens that kind of file with, in a terminal when
@@ -211,24 +366,36 @@ fn folder(app: &AppHandle, typed: &str) -> Result<PathBuf, String> {
     }
 }
 
-fn last_opened_file(app: &AppHandle) -> Option<PathBuf> {
-    Some(app.path().app_config_dir().ok()?.join("last-workspace"))
+fn last_opened_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("lode has no settings folder: {e}"))?;
+    Ok(dir.join("last-workspace"))
 }
 
+/// The folder opened last, when lode can tell. When it can't, the first-run screen asks for a
+/// folder, which is what the person sees either way, so the reason isn't kept.
 fn last_opened(app: &AppHandle) -> Option<String> {
-    let path = std::fs::read_to_string(last_opened_file(app)?).ok()?;
+    let path = std::fs::read_to_string(last_opened_file(app).ok()?).ok()?;
     (!path.is_empty()).then_some(path)
 }
 
-/// The app's own settings file, not a workspace file, so a plain write is right here.
-fn remember(app: &AppHandle, root: &Path) {
-    let Some(file) = last_opened_file(app) else {
-        return;
-    };
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(file, root.to_string_lossy().as_bytes());
+/// The app's own settings file, not a workspace file, so a plain write is right here. `Err` says
+/// why the next start (and the amane bar, which reads the file) won't know this folder.
+fn remember(app: &AppHandle, root: &Path) -> Result<(), String> {
+    let file = last_opened_file(app)?;
+    let wrote = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&file, root.to_string_lossy().as_bytes()));
+    wrote.map_err(|e| {
+        format!(
+            "Couldn't save {} as the folder to open next time ({}): {e}",
+            root.display(),
+            file.display()
+        )
+    })
 }
 
 #[cfg(test)]
@@ -242,5 +409,15 @@ mod tests {
             obsidian_url("My notes", &file),
             "obsidian://open?vault=My%20notes&file=Volcanoes%2FK%C4%ABlauea%20%26%20co.md"
         );
+    }
+
+    #[test]
+    fn a_note_opens_web_and_mail_links_only() {
+        for url in ["https://a.org", "HTTP://a.org", "mailto:me@a.org"] {
+            assert!(web_or_mail(url), "{url}");
+        }
+        for url in ["file:///etc", "obsidian://x", "javascript:x", "x"] {
+            assert!(!web_or_mail(url), "{url}");
+        }
     }
 }

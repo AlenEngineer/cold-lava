@@ -1,88 +1,613 @@
-//! One change to one item: checked, written safely, read back.
+//! Changes to a workspace's items. Each is checked against what the client saw, read back from
+//! the new text before anything is written, written safely, and undoable.
 
+use crate::fields;
 use crate::model::{
-    Change, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note, RelPath, Settings,
-    Status, StatusKind,
+    self, At, Change, CreateRequest, EditError, EditRequest, EditResult, FileBefore, Item, ItemId,
+    ItemKind, Note, Place, RelPath, Rev, Settings, SettingsPart, Status, StatusKind, Undo,
 };
+use crate::parse::{self, Layout};
+use crate::recur::{Occurrence, Recurrence};
 use crate::workspace::Workspace;
 use crate::write::{self, WriteError};
-use crate::{fields, parse};
+use chrono::NaiveDate;
 use regex::Regex;
-use std::fmt::Debug;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::{fs, io};
 
 pub fn apply(ws: &mut Workspace, req: &EditRequest) -> Result<EditResult, EditError> {
-    let path = &req.path;
-    let bytes = fs::read(path.to_fs(ws.root())).map_err(|e| match e.kind() {
-        io::ErrorKind::NotFound => EditError::NotFound {
-            what: path.to_string(),
-        },
-        _ => EditError::Io {
-            why: format!("{path}: {e}"),
-        },
-    })?;
-    let text =
-        std::str::from_utf8(&bytes).map_err(|_| refused(format!("{path} isn't UTF-8 text")))?;
-    let settings = ws.settings();
-    let before = parse::note(path, text, settings);
-    let what = || format!("item {} in {path}", req.item.0);
-    let item = before.items.iter().find(|i| i.id == req.item);
-    let item = item.ok_or_else(|| EditError::NotFound { what: what() })?;
+    let settings = settled(ws, &[SettingsPart::Tasks])?;
+    let src = Source::read(ws.root(), &req.path, &settings)?;
+    if src.file.is_none() {
+        return Err(EditError::NotFound {
+            what: req.path.to_string(),
+        });
+    }
+    let i = src.find(&req.item)?;
+    let item = &src.note.items[i];
     if item.rev != req.rev {
-        return Err(EditError::Changed { what: what() });
+        return Err(EditError::Changed {
+            what: format!("item {} in {}", req.item.0, req.path),
+        });
     }
-    let plan = plan(item, &req.change, settings, &today())?;
-    let span = lines(text, item.line, item.end_line);
-    let changed = changed_lines(&text[span.clone()], &plan)?;
-    let new = [&text[..span.start], changed.as_str(), &text[span.end..]].concat();
-    let after = parse::note(path, &new, settings);
-    let item = read_back(&before, &after, &expected(item, &plan, settings))?;
-    if new != text {
-        write::replace(ws.root(), path, &bytes, new.as_bytes())
-            .map_err(|e| unwritten(ws.root(), path, e))?;
-        ws.reload(path);
-    }
-    Ok(EditResult {
-        item,
-        note_rev: after.rev,
-    })
+    let planned = match req.changes.as_slice() {
+        [Change::Delete] => delete(&src, i, &settings)?,
+        [Change::Move { to }] => moved(ws.root(), &src, i, to, &settings)?,
+        changes => {
+            let old = src.file.clone();
+            in_place(src, i, changes, &settings, &today())?.planned(old, None)
+        }
+    };
+    planned.commit(ws)
 }
 
-/// What a change does to an item: the status it moves to, then the fields it writes (`Some`)
-/// or takes out (`None`), in order.
-struct Plan {
-    status: Option<char>,
-    fields: Vec<(String, Option<String>)>,
+/// `changes` made to item `at` of `src` one after another, each read back as meant before the
+/// next, which reads the text the one before left: what they leave, and where.
+fn in_place(
+    mut src: Source,
+    mut at: usize,
+    changes: &[Change],
+    settings: &Settings,
+    today: &str,
+) -> Result<Changed, EditError> {
+    if changes.is_empty() {
+        return Err(refused("an edit makes at least one change"));
+    }
+    let mut created = None;
+    for change in changes {
+        let item = &src.note.items[at];
+        let step = match change {
+            Change::Toggle => {
+                let to = known(settings, status_of(item)?)?.next;
+                restatus(&src, at, &Mark::Status(to), settings, today)?
+            }
+            Change::SetStatus { symbol } => {
+                status_of(item)?;
+                restatus(&src, at, &Mark::Status(*symbol), settings, today)?
+            }
+            Change::Cancel => {
+                status_of(item)?;
+                let cancelled = settings
+                    .statuses
+                    .iter()
+                    .find(|s| s.kind == StatusKind::Cancelled);
+                let none = || refused("none of this workspace's statuses is a cancelled one");
+                let to = cancelled.ok_or_else(none)?.symbol;
+                restatus(&src, at, &Mark::Status(to), settings, today)?
+            }
+            Change::SetField { name, value } => {
+                let mark = Mark::Field(name.clone(), value.clone());
+                restatus(&src, at, &mark, settings, today)?
+            }
+            Change::SetText { text } => retext(&src, at, text, settings)?,
+            Change::Delete | Change::Move { .. } => {
+                return Err(refused(
+                    "a delete or a move is an edit of its own, not one of several changes",
+                ));
+            }
+        };
+        // A next occurrence goes in above the item, so one written before keeps its place.
+        created = step.created.or(created);
+        at = step.at;
+        src = Source::parse(&src.path, Some(step.note.new), settings);
+    }
+    Ok(Changed { src, at, created })
 }
 
-/// Fields that make a task recurring. Obsidian writes the next occurrence when one is done,
-/// which lode doesn't do yet, so such a task is refused rather than half done. `repeat` is how
-/// the Tasks plugin's Dataview format writes it.
-const RECURRING: [&str; 2] = ["recurrence", "repeat"];
+/// What changes made in place leave: the note's text, the item's place in it, and the place of
+/// the next occurrence the last completion of a recurring task wrote.
+struct Changed {
+    src: Source,
+    at: usize,
+    created: Option<usize>,
+}
 
-fn plan(item: &Item, change: &Change, settings: &Settings, today: &str) -> Result<Plan, EditError> {
-    let symbol = match change {
-        Change::SetField { name, value } => {
-            let fields = vec![(name.clone(), value.clone())];
-            return Ok(Plan {
-                status: None,
-                fields,
+impl Changed {
+    /// The one write that takes the note from `old` to what the changes left. `created`, when
+    /// given, is the task the result says was written besides the item.
+    fn planned(self, old: Option<String>, created: Option<usize>) -> Planned {
+        let Changed {
+            src,
+            at,
+            created: next,
+        } = self;
+        let created = created.or(next);
+        let note = Rewrite {
+            path: src.path,
+            old,
+            new: src.file.unwrap_or_default(),
+            after: src.note,
+        };
+        Planned {
+            item: note.after.items[at].clone(),
+            note_rev: note.after.rev.clone(),
+            created: created.map(|c| note.after.items[c].clone()),
+            notes: vec![note],
+        }
+    }
+}
+
+/// A new task, `- [ ] ` and its text, at its place: by default at the end of today's inbox note,
+/// which is made when missing. With `Settings::created_date` it is dated `➕` today, unless its
+/// text says when it was made.
+pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, EditError> {
+    let parts: &[SettingsPart] = match req.place {
+        Some(_) => &[SettingsPart::Tasks],
+        None => &[SettingsPart::Tasks, SettingsPart::Inbox],
+    };
+    let settings = settled(ws, parts)?;
+    let today = today();
+    let place = req.place.clone().unwrap_or_else(|| Place {
+        path: settings.inbox.path_on(&today),
+        at: At::End,
+    });
+    markdown(&place.path)?;
+    let mut line = format!("- [ ] {}", one_line(&req.text)?);
+    let task = alone(&place.path, &line, &settings).filter(|t| t.kind == ItemKind::Task);
+    let mut task = task.ok_or_else(|| {
+        refused(match &settings.global_filter {
+            Some(filter) => format!(
+                "a checkbox is a task in this workspace only when its text holds {filter:?}"
+            ),
+            None => "those words don't make a task".to_string(),
+        })
+    })?;
+    if settings.created_date && !task.fields.contains_key("created") {
+        line = with_field(&line, "created", Some(&today))?;
+        task.fields.insert("created".into(), today.clone());
+    }
+    let dest = Source::read(ws.root(), &place.path, &settings)?;
+    let slot = Slot::find(&dest, &place.at, None)?;
+    let block = Prefix::default().moved(&line, &slot.prefix, dest.eol());
+    let mut want = dest.seen.clone();
+    want.insert(slot.index, Seen::of(&task, slot.depth));
+    let note = Rewrite::new(
+        &dest,
+        vec![slot.splice(dest.text(), block)],
+        &want,
+        &settings,
+    )?;
+    let planned = if req.changes.is_empty() {
+        let item = note.after.items[slot.index].clone();
+        Planned {
+            note_rev: note.after.rev.clone(),
+            created: Some(item.clone()),
+            item,
+            notes: vec![note],
+        }
+    } else {
+        let made = Source::parse(&place.path, Some(note.new), &settings);
+        let changed = in_place(made, slot.index, &req.changes, &settings, &today)?;
+        let at = changed.at;
+        changed.planned(dest.file, Some(at))
+    };
+    planned.commit(ws)
+}
+
+/// Puts back each file an edit wrote, in order, when every one still holds what the edit wrote;
+/// else `Changed`, and nothing is written. A file the edit made is removed.
+pub fn undo(ws: &mut Workspace, undo: &Undo) -> Result<(), EditError> {
+    let mut now = Vec::with_capacity(undo.files.len());
+    for file in &undo.files {
+        let changed = || EditError::Changed {
+            what: file.path.to_string(),
+        };
+        let bytes = fs::read(file.path.to_fs(ws.root())).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => changed(),
+            _ => EditError::Io {
+                why: format!("{}: {e}", file.path),
+            },
+        })?;
+        if Rev::of(&bytes) != file.after {
+            return Err(changed());
+        }
+        now.push(bytes);
+    }
+    let mut done = Vec::new();
+    for (file, bytes) in undo.files.iter().zip(now) {
+        let put = match &file.before {
+            Some(before) => write::replace(ws.root(), &file.path, &bytes, before.as_bytes()),
+            None => write::remove(ws.root(), &file.path, &bytes),
+        };
+        put.map_err(|e| halfway(unwritten(ws.root(), &file.path, e), &done))?;
+        ws.reload(&file.path);
+        done.push(file.path.clone());
+    }
+    Ok(())
+}
+
+/// A change ready to write: each note's new text, read back as meant, and what the result says.
+struct Planned {
+    /// In the order to write them: a move's destination before its source.
+    notes: Vec<Rewrite>,
+    item: Item,
+    note_rev: Rev,
+    created: Option<Item>,
+}
+
+impl Planned {
+    /// Writes each note that changes, in order, and reads it into the workspace. The undo puts
+    /// them back in the opposite order, so one that stops halfway leaves a copy, never a loss.
+    fn commit(self, ws: &mut Workspace) -> Result<EditResult, EditError> {
+        let mut files = Vec::new();
+        let mut done = Vec::new();
+        for note in self.notes {
+            if note.old.as_deref() == Some(note.new.as_str()) {
+                continue;
+            }
+            let written = match &note.old {
+                Some(old) => {
+                    write::replace(ws.root(), &note.path, old.as_bytes(), note.new.as_bytes())
+                }
+                None => write::create(ws.root(), &note.path, note.new.as_bytes()),
+            };
+            written.map_err(|e| halfway(unwritten(ws.root(), &note.path, e), &done))?;
+            ws.reload(&note.path);
+            done.push(note.path.clone());
+            files.push(FileBefore {
+                after: Rev::of(note.new.as_bytes()),
+                path: note.path,
+                before: note.old,
             });
         }
-        Change::Toggle => known(settings, status_of(item)?)?.next,
-        Change::SetStatus { symbol } => status_of(item).map(|_| *symbol)?,
+        files.reverse();
+        Ok(EditResult {
+            item: self.item,
+            note_rev: self.note_rev,
+            created: self.created,
+            undo: Undo { files },
+        })
+    }
+}
+
+/// A write that failed after others were made says which were.
+fn halfway(e: EditError, done: &[RelPath]) -> EditError {
+    if done.is_empty() {
+        return e;
+    }
+    let done: Vec<&str> = done.iter().map(RelPath::as_str).collect();
+    EditError::Io {
+        why: format!("{} was written, then this failed: {e}", done.join(" and ")),
+    }
+}
+
+/// A note as a change reads it: its text (none when there is no file), its items with where they
+/// are written, and how each reads.
+struct Source {
+    path: RelPath,
+    file: Option<String>,
+    note: Note,
+    layout: Vec<Layout>,
+    seen: Vec<Seen>,
+}
+
+impl Source {
+    fn read(root: &Path, path: &RelPath, settings: &Settings) -> Result<Source, EditError> {
+        let file = match fs::read(path.to_fs(root)) {
+            Ok(bytes) => Some(
+                String::from_utf8(bytes)
+                    .map_err(|_| refused(format!("{path} isn't UTF-8 text")))?,
+            ),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => {
+                return Err(EditError::Io {
+                    why: format!("{path}: {e}"),
+                });
+            }
+        };
+        Ok(Source::parse(path, file, settings))
+    }
+
+    fn parse(path: &RelPath, file: Option<String>, settings: &Settings) -> Source {
+        let (note, layout) = parse::read(path, file.as_deref().unwrap_or_default(), settings);
+        Source {
+            path: path.clone(),
+            seen: outline(&note),
+            file,
+            note,
+            layout,
+        }
+    }
+
+    fn text(&self) -> &str {
+        self.file.as_deref().unwrap_or_default()
+    }
+
+    fn find(&self, id: &ItemId) -> Result<usize, EditError> {
+        let found = self.note.items.iter().position(|i| &i.id == id);
+        found.ok_or_else(|| EditError::NotFound {
+            what: format!("item {} in {}", id.0, self.path),
+        })
+    }
+
+    /// Item `i` and the items nested under it, which follow it.
+    fn subtree(&self, i: usize) -> Range<usize> {
+        let depth = self.seen[i].depth;
+        let end = self.seen[i + 1..].iter().position(|s| s.depth <= depth);
+        i..end.map_or(self.seen.len(), |n| i + 1 + n)
+    }
+
+    /// The bytes of item `i` and everything nested in it, as whole lines.
+    fn lines_of(&self, i: usize) -> Range<usize> {
+        let start = line_start(self.text(), self.note.items[i].line);
+        start..line_start(self.text(), self.layout[i].end)
+    }
+
+    /// The bytes a delete or a move takes out for item `i`: `lines_of`, and when a blank line is
+    /// before them, or nothing is, the blank lines after them too, so the gap left isn't
+    /// doubled. Not when a move puts the lines back among those blank lines, at `back`.
+    fn taken(&self, i: usize, back: Option<u32>) -> Range<usize> {
+        let line = self.note.items[i].line;
+        let gap = self.gap(i);
+        let after = gap.end;
+        let end = if gap.start < line || line == 0 {
+            match back {
+                Some(b) if (line..=after).contains(&b) => self.layout[i].end,
+                _ => after,
+            }
+        } else {
+            self.layout[i].end
+        };
+        lines(self.text(), line, end)
+    }
+
+    /// The lines from the first of the blank lines before item `i` to the line after the last
+    /// of those after it and everything nested in it.
+    fn gap(&self, i: usize) -> Range<u32> {
+        let blank = |n: u32| n < self.line_count() && self.line(n).trim().is_empty();
+        let mut start = self.note.items[i].line;
+        while start > 0 && blank(start - 1) {
+            start -= 1;
+        }
+        let mut end = self.layout[i].end;
+        while blank(end) {
+            end += 1;
+        }
+        start..end
+    }
+
+    /// Whether lines put at `slot` would be where item `i` is: as deep, indented the same, and
+    /// with nothing but blank lines between.
+    fn holds(&self, i: usize, slot: &Slot) -> bool {
+        let gap = self.gap(i);
+        slot.depth == self.seen[i].depth
+            && slot.prefix == self.prefix(i)
+            && (gap.start..=gap.end).contains(&slot.line)
+    }
+
+    /// Line `n` without its ending.
+    fn line(&self, n: u32) -> &str {
+        self.text()[lines(self.text(), n, n + 1)].trim_end_matches(['\n', '\r'])
+    }
+
+    fn line_count(&self) -> u32 {
+        self.text().matches('\n').count() as u32 + 1
+    }
+
+    /// The line after the last that isn't blank in `from..to`, or `from` when all are.
+    fn filled(&self, from: u32, to: u32) -> u32 {
+        let last = (from..to).rev().find(|&n| !self.line(n).trim().is_empty());
+        last.map_or(from, |n| n + 1)
+    }
+
+    fn eol(&self) -> &'static str {
+        eol_of(self.text())
+    }
+
+    fn prefix(&self, i: usize) -> Prefix {
+        Prefix::of(self.line(self.note.items[i].line))
+    }
+
+    /// What starts a line nested one level under item `a`: its first child's prefix, else its
+    /// own and one step more, a tab when the note nests with tabs.
+    fn child_prefix(&self, a: usize) -> Prefix {
+        let items = &self.note.items;
+        if let Some(child) = items
+            .iter()
+            .find(|i| i.parent.as_ref() == Some(&items[a].id))
+        {
+            return Prefix::of(self.line(child.line));
+        }
+        let line = self.line(items[a].line);
+        let tabs = (items.iter().filter(|i| i.parent.is_some()))
+            .any(|i| Prefix::of(self.line(i.line)).indent.contains('\t'));
+        let step = match LIST_ITEM.captures(line) {
+            _ if tabs => "\t".to_string(),
+            Some(c) => " ".repeat(c[3].len() + c[4].len().clamp(1, 4)),
+            None => "  ".to_string(),
+        };
+        let mut prefix = Prefix::of(line);
+        prefix.indent.push_str(&step);
+        prefix
+    }
+}
+
+/// The line ending a text writes: its first one, `\n` when it has none.
+fn eol_of(text: &str) -> &'static str {
+    match text.find('\n') {
+        Some(n) if text[..n].ends_with('\r') => "\r\n",
+        _ => "\n",
+    }
+}
+
+/// An item as a reader of its note sees it, wherever it is written: what a change must leave as
+/// it meant. `depth` is how many list items it is nested in.
+#[derive(Clone, Debug, PartialEq)]
+struct Seen {
+    depth: usize,
+    kind: ItemKind,
+    text: String,
+    level: Option<u8>,
+    status: Option<char>,
+    done: Option<bool>,
+    fields: BTreeMap<String, String>,
+    tags: Vec<String>,
+    block_id: Option<String>,
+}
+
+impl Seen {
+    fn of(item: &Item, depth: usize) -> Seen {
+        Seen {
+            depth,
+            kind: item.kind,
+            text: item.text.clone(),
+            level: item.level,
+            status: item.status,
+            done: item.done,
+            fields: item.fields.clone(),
+            tags: item.tags.clone(),
+            block_id: item.block_id.clone(),
+        }
+    }
+}
+
+fn outline(note: &Note) -> Vec<Seen> {
+    let mut depths: HashMap<&ItemId, usize> = HashMap::new();
+    let mut seen = Vec::with_capacity(note.items.len());
+    for item in &note.items {
+        let parent = item.parent.as_ref().and_then(|p| depths.get(p));
+        let depth = parent.map_or(0, |d| d + 1);
+        depths.insert(&item.id, depth);
+        seen.push(Seen::of(item, depth));
+    }
+    seen
+}
+
+/// A note's new text, read back as meant.
+struct Rewrite {
+    path: RelPath,
+    /// `None`: no file is there, and writing makes it.
+    old: Option<String>,
+    new: String,
+    after: Note,
+}
+
+impl Rewrite {
+    /// The new text is read before anything is written: its items must be those `want` holds,
+    /// in order and as deep. Ids aren't compared, since a change to an item's words or place
+    /// moves its id, and the rest of what it reads as decides them.
+    fn new(
+        src: &Source,
+        splices: Vec<(Range<usize>, String)>,
+        want: &[Seen],
+        settings: &Settings,
+    ) -> Result<Rewrite, EditError> {
+        let new = spliced(src.text(), splices);
+        let after = parse::note(&src.path, &new, settings);
+        let got = outline(&after);
+        let wrong = (0..got.len().max(want.len())).find(|&n| got.get(n) != want.get(n));
+        if let Some(n) = wrong {
+            let why = match (got.get(n), want.get(n)) {
+                (Some(got), Some(want)) => {
+                    format!("item {} would read {got:?}, not {want:?}", n + 1)
+                }
+                (Some(got), None) => format!("{:?} would be an item too", got.text),
+                (None, _) => format!("item {} would be lost", n + 1),
+            };
+            return Err(EditError::ReadBack {
+                why: format!("{}: {why}", src.path),
+            });
+        }
+        Ok(Rewrite {
+            path: src.path.clone(),
+            old: src.file.clone(),
+            new,
+            after,
+        })
+    }
+}
+
+/// `text` with each range replaced. At one place, an insertion goes before a replacement.
+fn spliced(text: &str, mut splices: Vec<(Range<usize>, String)>) -> String {
+    splices.sort_by_key(|(range, _)| (range.start, range.end));
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (range, with) in splices {
+        out.push_str(text.get(at..range.start).unwrap_or_default());
+        out.push_str(&with);
+        at = at.max(range.end);
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// The item read from `line` alone.
+fn alone(path: &RelPath, line: &str, settings: &Settings) -> Option<Item> {
+    parse::note(path, line, settings).items.into_iter().next()
+}
+
+/// `text` as one line of words, refused when empty or broken over lines.
+fn one_line(text: &str) -> Result<&str, EditError> {
+    let text = text.trim();
+    if text.contains(['\n', '\r']) {
+        return Err(refused("an item's words are one line"));
+    }
+    if text.is_empty() {
+        return Err(refused("an item needs words"));
+    }
+    Ok(text)
+}
+
+/// A change writes notes only.
+fn markdown(path: &RelPath) -> Result<(), EditError> {
+    match path.extension() {
+        Some("md") => Ok(()),
+        _ => Err(refused(format!(
+            "{path} isn't a note: a note's name ends in .md"
+        ))),
+    }
+}
+
+/// A change that keeps an item's lines where they are: to its checkbox, or to one field.
+enum Mark {
+    Status(char),
+    Field(String, Option<String>),
+}
+
+/// Fields to write (`Some`) or take out (`None`), in order.
+type Fields = Vec<(String, Option<String>)>;
+
+/// What a mark does to an item: the status it moves to, then the fields it changes, and the next
+/// occurrence of a recurring task it completes.
+struct Plan {
+    status: Option<char>,
+    fields: Fields,
+    next: Option<Next>,
+}
+
+/// A recurring task's next occurrence: the status it starts in, and the fields it changes from
+/// the task's.
+struct Next {
+    status: char,
+    fields: Fields,
+}
+
+/// The fields a recurring task writes its rule in. `repeat` is how the Tasks plugin's Dataview
+/// format writes it.
+const RECURRING: [&str; 2] = ["recurrence", "repeat"];
+
+/// The rule a recurring task's field holds, refused when lode can't follow it.
+fn recurrence(rule: &str) -> Result<Recurrence, EditError> {
+    Recurrence::parse(rule)
+        .map_err(|why| refused(format!("lode can't follow the recurrence {rule:?}: {why}")))
+}
+
+fn plan(item: &Item, mark: &Mark, settings: &Settings, today: &str) -> Result<Plan, EditError> {
+    let symbol = match mark {
+        Mark::Field(name, value) => {
+            return Ok(Plan {
+                status: None,
+                fields: vec![(name.clone(), value.clone())],
+                next: None,
+            });
+        }
+        Mark::Status(symbol) => *symbol,
     };
     let to = known(settings, symbol)?;
     let from = item.status.and_then(|s| settings.status(s));
-    let was_done = from.is_some_and(|s| s.done);
-    if to.done && !was_done && RECURRING.iter().any(|k| item.fields.contains_key(*k)) {
-        return Err(refused(
-            "this task recurs, and Obsidian adds its next occurrence when one is done, which lode doesn't do yet",
-        ));
-    }
     // As the Tasks plugin dates a task: the day it became done, or cancelled, written as it
     // becomes so, kept while it stays so, and taken out when it is anything else.
     let mut fields = Vec::new();
@@ -96,10 +621,475 @@ fn plan(item: &Item, change: &Change, settings: &Settings, today: &str) -> Resul
             fields.push((field.to_string(), Some(today.to_string())));
         }
     }
+    // Only becoming done writes the next occurrence, as in the Tasks plugin: not a cancel.
+    let completes = to.kind == StatusKind::Done && from.is_none_or(|s| s.kind != StatusKind::Done);
+    let mut next = None;
+    if completes && let Some(rule) = RECURRING.iter().find_map(|k| item.fields.get(*k)) {
+        let (done, upcoming) = recurs(item, rule, to, settings, today)?;
+        fields.extend(done);
+        next = upcoming;
+    }
     Ok(Plan {
         status: Some(symbol),
         fields,
+        next,
     })
+}
+
+/// What completing recurring `item` on `today` writes besides its status and done date: the
+/// fields its line changes, and its next occurrence, none after its last. With several times a
+/// day, the done line keeps the time it was done at, and the next occurrence is the next time,
+/// which `[next:: …]` names unless it is the first. The next occurrence's dates move as its rule
+/// says, its status is of kind todo, and it has none of the days it was done or cancelled. It is
+/// made today (`➕`) with `Settings::created_date`, and otherwise has no day it was made, as the
+/// Tasks plugin's `createNextOccurrence` writes it.
+fn recurs(
+    item: &Item,
+    rule: &str,
+    done: &Status,
+    settings: &Settings,
+    today: &str,
+) -> Result<(Fields, Option<Next>), EditError> {
+    let rule = recurrence(rule)?;
+    let day = |what: &str, value: &str| {
+        NaiveDate::parse_from_str(value, "%Y-%m-%d")
+            .map_err(|_| refused(format!("{what}, {value:?}, isn't a day")))
+    };
+    let until = item.fields.get(fields::UNTIL);
+    let until = until.map(|u| day("its until", u)).transpose()?;
+    let times = &item.times;
+    let slot = (item.slot.as_ref()).and_then(|s| times.iter().position(|t| t == s));
+    let recurring = |why| refused(format!("the task recurs, but {why}"));
+    let now = Occurrence::of(&item.fields, slot.unwrap_or(0)).map_err(recurring)?;
+    let next = now.next(&rule, times.len(), until, day("today", today)?);
+    let next = next.map_err(recurring)?;
+    let several = times.len() > 1;
+    let mut line = Vec::new();
+    if several {
+        line.push((fields::TIME.into(), Some(times[now.slot].to_string())));
+        line.push((fields::NEXT.into(), None));
+    }
+    let Some(next) = next else {
+        return Ok((line, None));
+    };
+    let dates = next.dates.iter().map(|(name, day)| {
+        let day = day.format("%Y-%m-%d").to_string();
+        (name.to_string(), Some(day))
+    });
+    let at = (next.slot > 0).then(|| times[next.slot].to_string());
+    let at = several.then(|| (fields::NEXT.to_string(), at));
+    let made = settings.created_date.then(|| today.to_string());
+    let undated = [("done", None), ("cancelled", None), ("created", made)];
+    let undated = undated.map(|(name, day)| (name.to_string(), day));
+    let todo = settings
+        .status(done.next)
+        .filter(|s| s.kind == StatusKind::Todo);
+    let todo = todo.or_else(|| {
+        settings
+            .statuses
+            .iter()
+            .find(|s| s.kind == StatusKind::Todo)
+    });
+    let next = Next {
+        status: todo.map_or(' ', |s| s.symbol),
+        fields: dates.chain(at).chain(undated).collect(),
+    };
+    Ok((line, Some(next)))
+}
+
+/// A mark on item `i`: its lines rewritten in place, and a recurring task's next occurrence
+/// written on a new line above it.
+fn restatus(
+    src: &Source,
+    i: usize,
+    mark: &Mark,
+    settings: &Settings,
+    today: &str,
+) -> Result<Step, EditError> {
+    let item = &src.note.items[i];
+    let plan = plan(item, mark, settings, today)?;
+    let span = lines(src.text(), item.line, item.end_line);
+    let changed = changed_lines(&src.text()[span.clone()], &plan)?;
+    let mut want = src.seen.clone();
+    want[i] = marked(&src.seen[i], plan.status, &plan.fields, settings);
+    let mut splices = vec![(span.clone(), changed)];
+    let mut at = i;
+    if let Some(next) = &plan.next {
+        let (line, seen) = occurrence(src, i, next, settings)?;
+        splices.push((span.start..span.start, line));
+        want.insert(i, seen);
+        at = i + 1;
+    }
+    Ok(Step {
+        note: Rewrite::new(src, splices, &want, settings)?,
+        at,
+        created: plan.next.map(|_| i),
+    })
+}
+
+/// One change made in place to a note's text, read back: the item's place in it, and the place
+/// of the next occurrence it wrote.
+struct Step {
+    note: Rewrite,
+    at: usize,
+    created: Option<usize>,
+}
+
+/// `seen` with the status and fields a change writes.
+fn marked(
+    seen: &Seen,
+    status: Option<char>,
+    fields: &[(String, Option<String>)],
+    settings: &Settings,
+) -> Seen {
+    let mut seen = seen.clone();
+    if let Some(to) = status {
+        seen.status = Some(to);
+        seen.done = settings.status(to).map(|s| s.done);
+    }
+    for (name, value) in fields {
+        match value {
+            Some(v) => seen.fields.insert(name.clone(), v.clone()),
+            None => seen.fields.remove(name),
+        };
+    }
+    seen
+}
+
+/// Item `i`'s next occurrence as a line: its words on one line with the occurrence's status and
+/// fields, and without the block id, which only one line may have.
+fn occurrence(
+    src: &Source,
+    i: usize,
+    next: &Next,
+    settings: &Settings,
+) -> Result<(String, Seen), EditError> {
+    let item = &src.note.items[i];
+    let layout = &src.layout[i];
+    let lead = &src.text()[line_start(src.text(), item.line)..layout.words.start];
+    if lead.contains('\n') {
+        return Err(refused("the task's checkbox isn't on its first line"));
+    }
+    let end = match item.block_id {
+        Some(_) => layout
+            .kept
+            .last()
+            .map_or(layout.written.len(), |id| id.start),
+        None => layout.written.len(),
+    };
+    let mut words = layout.written[layout.after_checkbox..end]
+        .trim_end()
+        .to_string();
+    for (name, value) in &next.fields {
+        words = with_field(&words, name, value.as_deref())?;
+    }
+    let line = format!("{lead}[{}] {words}{}", next.status, src.eol());
+    let mut seen = marked(&src.seen[i], Some(next.status), &next.fields, settings);
+    seen.block_id = None;
+    Ok((line, seen))
+}
+
+/// Item `i` with `text` for its words, written on one line after its checkbox, with its fields
+/// and block id after them.
+fn retext(src: &Source, i: usize, text: &str, settings: &Settings) -> Result<Step, EditError> {
+    let item = &src.note.items[i];
+    let layout = &src.layout[i];
+    let text = one_line(text)?;
+    let checkbox = layout.written[..layout.after_checkbox].trim_end();
+    let kept = layout.kept.iter().map(|k| layout.written[k.clone()].trim());
+    let words: Vec<&str> = [checkbox, text]
+        .into_iter()
+        .filter(|w| !w.is_empty())
+        .chain(kept)
+        .collect();
+    let words = words.join(" ");
+    let marker = if item.kind == ItemKind::Heading {
+        "#"
+    } else {
+        "-"
+    };
+    let read = alone(&src.path, &format!("{marker} {words}"), settings);
+    let read = read.filter(|r| r.kind == item.kind && r.status == item.status);
+    let read = read.ok_or_else(|| match (&settings.global_filter, item.kind) {
+        (Some(filter), ItemKind::Task) => refused(format!(
+            "a checkbox is a task in this workspace only when its text holds {filter:?}"
+        )),
+        _ => refused(format!("{text:?} would make it another kind of item")),
+    })?;
+    if read.fields != item.fields || read.block_id != item.block_id {
+        return Err(refused(format!(
+            "{text:?} holds a field or a block id: set those with set-field"
+        )));
+    }
+    let mut want = src.seen.clone();
+    want[i].text = read.text;
+    want[i].tags = read.tags;
+    Ok(Step {
+        note: Rewrite::new(src, vec![(layout.words.clone(), words)], &want, settings)?,
+        at: i,
+        created: None,
+    })
+}
+
+/// Item `i` and everything nested under it, taken out.
+fn delete(src: &Source, i: usize, settings: &Settings) -> Result<Planned, EditError> {
+    let item = &src.note.items[i];
+    in_a_list(item)?;
+    let mut want = src.seen.clone();
+    want.drain(src.subtree(i));
+    let out = (src.taken(i, None), String::new());
+    let note = Rewrite::new(src, vec![out], &want, settings)?;
+    Ok(Planned {
+        item: item.clone(),
+        note_rev: note.after.rev.clone(),
+        created: None,
+        notes: vec![note],
+    })
+}
+
+/// Item `i` and everything nested under it, taken to `to` and indented for where they land.
+fn moved(
+    root: &Path,
+    src: &Source,
+    i: usize,
+    to: &Place,
+    settings: &Settings,
+) -> Result<Planned, EditError> {
+    in_a_list(&src.note.items[i])?;
+    let same = to.path == src.path;
+    let read;
+    let dest = if same {
+        src
+    } else {
+        markdown(&to.path)?;
+        read = Source::read(root, &to.path, settings)?;
+        &read
+    };
+    let sub = src.subtree(i);
+    let slot = Slot::find(dest, &to.at, same.then(|| sub.clone()))?;
+    if same && src.holds(i, &slot) {
+        return Ok(Planned {
+            item: src.note.items[i].clone(),
+            note_rev: src.note.rev.clone(),
+            created: None,
+            notes: Vec::new(),
+        });
+    }
+    let lines = src.lines_of(i);
+    let taken = src.taken(i, same.then_some(slot.line));
+    let from = src.prefix(i);
+    let block = from.moved(&src.text()[lines], &slot.prefix, dest.eol());
+    let depth = |s: &Seen| s.depth - src.seen[i].depth + slot.depth;
+    let entries = src.seen[sub.clone()].iter().map(|s| Seen {
+        depth: depth(s),
+        ..s.clone()
+    });
+    let put = slot.splice(dest.text(), block);
+    if same {
+        let at = if slot.index >= sub.end {
+            slot.index - sub.len()
+        } else {
+            slot.index
+        };
+        let mut want = src.seen.clone();
+        let entries: Vec<Seen> = entries.collect();
+        want.drain(sub);
+        want.splice(at..at, entries);
+        let note = Rewrite::new(src, vec![(taken, String::new()), put], &want, settings)?;
+        return Ok(Planned {
+            item: note.after.items[at].clone(),
+            note_rev: note.after.rev.clone(),
+            created: None,
+            notes: vec![note],
+        });
+    }
+    let mut there = dest.seen.clone();
+    there.splice(slot.index..slot.index, entries);
+    let mut here = src.seen.clone();
+    here.drain(sub);
+    let there = Rewrite::new(dest, vec![put], &there, settings)?;
+    let here = Rewrite::new(src, vec![(taken, String::new())], &here, settings)?;
+    Ok(Planned {
+        item: there.after.items[slot.index].clone(),
+        note_rev: there.after.rev.clone(),
+        created: None,
+        notes: vec![there, here],
+    })
+}
+
+/// A heading's section would stay behind if it moved or went: lode moves and deletes list items.
+fn in_a_list(item: &Item) -> Result<(), EditError> {
+    match item.kind {
+        ItemKind::Heading => Err(refused(
+            "a heading's section would stay behind: lode moves and deletes list items and tasks",
+        )),
+        ItemKind::Task | ItemKind::ListItem => Ok(()),
+    }
+}
+
+/// Where lines go in a note: before line `line`, at `index` among its items, `depth` list items
+/// deep, each line starting with `prefix`.
+struct Slot {
+    line: u32,
+    index: usize,
+    depth: usize,
+    prefix: Prefix,
+}
+
+impl Slot {
+    /// Where `at` is in `dest`. `moving`: the items a move within the note takes, which nothing
+    /// goes next to or under.
+    fn find(dest: &Source, at: &At, moving: Option<Range<usize>>) -> Result<Slot, EditError> {
+        let anchor = |id: &ItemId| {
+            let a = dest.find(id)?;
+            match &moving {
+                Some(moving) if moving.contains(&a) => Err(refused(
+                    "an item can't go next to or under itself, or what's nested under it",
+                )),
+                _ => Ok(a),
+            }
+        };
+        let items = &dest.note.items;
+        let top = |line, index| Slot {
+            line,
+            index,
+            depth: 0,
+            prefix: Prefix::default(),
+        };
+        Ok(match at {
+            At::End => top(dest.filled(0, dest.line_count()), items.len()),
+            At::InSection { heading } => {
+                let h = anchor(heading)?;
+                let level = items[h]
+                    .level
+                    .ok_or_else(|| refused("in-section takes a heading"))?;
+                let next = (items.iter().enumerate().skip(h + 1))
+                    .find(|(_, i)| i.level.is_some_and(|l| l <= level));
+                let (end, index) =
+                    next.map_or((dest.line_count(), items.len()), |(k, i)| (i.line, k));
+                top(dest.filled(dest.layout[h].end, end), index)
+            }
+            At::Before { item } => {
+                let a = anchor(item)?;
+                Slot {
+                    line: items[a].line,
+                    index: a,
+                    depth: dest.seen[a].depth,
+                    prefix: dest.prefix(a),
+                }
+            }
+            At::After { item } => {
+                let a = anchor(item)?;
+                Slot {
+                    line: dest.layout[a].end,
+                    index: dest.subtree(a).end,
+                    depth: dest.seen[a].depth,
+                    prefix: dest.prefix(a),
+                }
+            }
+            At::Under { item } => {
+                let a = anchor(item)?;
+                if items[a].kind == ItemKind::Heading {
+                    return Err(refused(
+                        "nothing is nested under a heading: put it in-section",
+                    ));
+                }
+                Slot {
+                    line: dest.layout[a].end,
+                    index: dest.subtree(a).end,
+                    depth: dest.seen[a].depth + 1,
+                    prefix: dest.child_prefix(a),
+                }
+            }
+        })
+    }
+
+    /// The splice that puts `block`, whole lines, here in `text`.
+    fn splice(&self, text: &str, block: String) -> (Range<usize>, String) {
+        let at = line_start(text, self.line);
+        if at == text.len() && !text.is_empty() && !text.ends_with('\n') {
+            let eol = eol_of(text);
+            let block = block.strip_suffix(eol).unwrap_or(&block);
+            return (at..at, format!("{eol}{block}"));
+        }
+        (at..at, block)
+    }
+}
+
+/// What starts each line of a list item where it is written: the quote markers it is in, then
+/// its indentation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Prefix {
+    quote: String,
+    indent: String,
+}
+
+/// A list item's first line: quote markers, indentation, its marker and the space after it.
+static LIST_ITEM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^((?:[ \t]*>[ \t]?)*)([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)")
+        .expect("the list item pattern")
+});
+
+impl Prefix {
+    fn of(line: &str) -> Prefix {
+        LIST_ITEM
+            .captures(line)
+            .map_or_else(Prefix::default, |c| Prefix {
+                quote: c[1].to_string(),
+                indent: c[2].to_string(),
+            })
+    }
+
+    /// `lines`, whole lines written here, as written at `to`, each ending with `eol`.
+    fn moved(&self, lines: &str, to: &Prefix, eol: &str) -> String {
+        let mut out = String::with_capacity(lines.len());
+        for line in lines.split_inclusive('\n') {
+            let rest = self.strip(line.trim_end_matches(['\n', '\r']));
+            if rest.trim().is_empty() {
+                out.push_str(to.quote.trim_end());
+            } else {
+                out.push_str(&to.quote);
+                out.push_str(&to.indent);
+                out.push_str(rest);
+            }
+            out.push_str(eol);
+        }
+        out
+    }
+
+    /// `line` without this prefix: as many quote markers, then this indentation, or as much
+    /// whitespace as it is wide when the line is indented another way.
+    fn strip<'l>(&self, line: &'l str) -> &'l str {
+        let mut rest = line;
+        for _ in 0..self.quote.matches('>').count() {
+            match rest.trim_start_matches([' ', '\t']).strip_prefix('>') {
+                Some(after) => rest = after.strip_prefix([' ', '\t']).unwrap_or(after),
+                None => break,
+            }
+        }
+        if let Some(after) = rest.strip_prefix(self.indent.as_str()) {
+            return after;
+        }
+        let width = columns(&self.indent);
+        let mut column = 0;
+        for (n, c) in rest.char_indices() {
+            column = match c {
+                ' ' => column + 1,
+                '\t' => column + 4 - column % 4,
+                _ => return &rest[n..],
+            };
+            if column > width {
+                return &rest[n..];
+            }
+        }
+        ""
+    }
+}
+
+/// How wide whitespace is, a tab reaching the next multiple of 4.
+fn columns(s: &str) -> usize {
+    s.chars()
+        .fold(0, |c, ch| if ch == '\t' { c + 4 - c % 4 } else { c + 1 })
 }
 
 fn status_of(item: &Item) -> Result<char, EditError> {
@@ -131,10 +1121,13 @@ fn changed_lines(lines: &str, plan: &Plan) -> Result<String, EditError> {
     Ok(out)
 }
 
-static CHECKBOX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:[ \t]*>)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[(.)\]").unwrap());
+static CHECKBOX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:[ \t]*>)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[(.)\]")
+        .expect("the checkbox pattern")
+});
 
-static BLOCK_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]\^[A-Za-z0-9-]+$").unwrap());
+static BLOCK_ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[ \t]\^[A-Za-z0-9-]+$").expect("the block id pattern"));
 
 fn first_line(text: &str) -> &str {
     let line = text.split('\n').next().unwrap_or_default();
@@ -142,18 +1135,28 @@ fn first_line(text: &str) -> &str {
 }
 
 /// Set where the item already writes the field, else added at the end of its first line,
-/// before a block id that ends it. `None` takes it out.
+/// before a block id that ends it. A Dataview field is added before the Tasks emoji there,
+/// which the Tasks plugin reads only at the end of a line. `None` takes it out.
 fn with_field(text: &str, name: &str, value: Option<&str>) -> Result<String, EditError> {
     let form = Form::of(name);
     if let Some(v) = value {
         form.check(name, v)?;
+        if RECURRING.contains(&name) {
+            recurrence(v)?;
+        }
     }
     let (range, with) = match (form.find(text, name).as_slice(), value) {
         ([], None) => return Ok(text.to_string()),
         ([], Some(v)) => {
             let line = first_line(text).trim_end_matches([' ', '\t']);
             let at = BLOCK_ID.find(line).map_or(line.len(), |m| m.start());
-            (at..at, format!(" {}", form.written(name, v)))
+            let field = form.written(name, v);
+            match parse::EMOJI.find(&line[..at]) {
+                Some(emoji) if matches!(form, Form::Inline) => {
+                    (emoji.start()..emoji.start(), format!("{field} "))
+                }
+                _ => (at..at, format!(" {field}")),
+            }
         }
         ([found], Some(v)) => (found.value.clone(), form.in_place(found, v)),
         ([found], None) => (cut(text, found.whole.clone()), String::new()),
@@ -178,6 +1181,8 @@ enum Form {
     Recurrence,
     /// One emoji, which is the value: `⏫` is `high`.
     Priority,
+    /// An emoji and the task ids of `fields::IDS`, with the pattern of the value: `⛔ ab,cd`.
+    Ids(&'static str, &'static str),
     /// Dataview's `[name:: value]`.
     Inline,
 }
@@ -191,6 +1196,9 @@ struct Found {
 
 impl Form {
     fn of(name: &str) -> Form {
+        if let Some(&(_, emoji, value)) = fields::IDS.iter().find(|(n, ..)| *n == name) {
+            return Form::Ids(emoji, value);
+        }
         match name {
             "recurrence" => Form::Recurrence,
             "priority" => Form::Priority,
@@ -208,11 +1216,34 @@ impl Form {
             Form::Priority if priority(value).is_none() => {
                 "priority is highest, high, medium, low or lowest".into()
             }
+            Form::Ids(_, ids)
+                if !Regex::new(&format!("^(?:{ids})$")).is_ok_and(|re| re.is_match(value)) =>
+            {
+                match name {
+                    "onCompletion" => format!(
+                        "{value:?} isn't what becomes of a done task: one word, keep or delete"
+                    ),
+                    _ => format!(
+                        "{value:?} isn't a task id: letters, digits, - and _, several at commas"
+                    ),
+                }
+            }
             Form::Inline
                 if name.is_empty() || name.contains(['[', ']', '(', ')', ':', '\n', '\r']) =>
             {
                 format!(
                     "{name:?} can't name a field, which holds no brackets, colons or line breaks"
+                )
+            }
+            Form::Inline if name == fields::UNTIL && !DATE.is_match(value) => {
+                "until is a date, YYYY-MM-DD".into()
+            }
+            Form::Inline
+                if [fields::TIME, fields::NEXT].contains(&name)
+                    && model::Slot::list(value).is_none() =>
+            {
+                format!(
+                    "{name} is a time of day like 09:00, a span like 09:00-10:15, or several between commas"
                 )
             }
             _ => return Ok(()),
@@ -234,10 +1265,16 @@ impl Form {
                 r"(?:{})\x{{FE0F}}?",
                 fields::any(fields::PRIORITIES.iter().map(|(_, emoji)| *emoji))
             ),
+            Form::Ids(emoji, ids) => format!(r"{}\x{{FE0F}}?[ \t]*({ids})", regex::escape(emoji)),
             Form::Inline => return inline(text, name),
         };
         let re = Regex::new(&pattern).expect("a field's emoji pattern");
-        let emoji = re.captures_iter(text).map(|c| {
+        let read = parse::read_emoji(first_line(text));
+        let read = |c: &regex::Captures| {
+            read.iter()
+                .any(|r| c.get(0).is_some_and(|m| m.start() == r.start))
+        };
+        let emoji = re.captures_iter(text).filter(read).map(|c| {
             let whole = c.get(0).expect("a match");
             let value = c.get(1).unwrap_or(whole).range();
             Found {
@@ -254,6 +1291,7 @@ impl Form {
             Form::Date(emoji) => format!("{} {value}", emoji[0]),
             Form::Recurrence => format!("{} {value}", fields::RECURRENCE),
             Form::Priority => priority(value).unwrap_or_default().into(),
+            Form::Ids(emoji, _) => format!("{emoji} {value}"),
             Form::Inline => format!("[{name}:: {value}]"),
         }
     }
@@ -266,7 +1304,8 @@ impl Form {
     }
 }
 
-static DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}$").unwrap());
+static DATE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}$").expect("the date pattern"));
 
 fn priority(value: &str) -> Option<&'static str> {
     fields::PRIORITIES
@@ -326,76 +1365,21 @@ fn cut(text: &str, r: Range<usize>) -> Range<usize> {
     }
 }
 
-/// The bytes of lines `from..to` (0-based, end exclusive), line endings included.
-fn lines(text: &str, from: u32, to: u32) -> Range<usize> {
-    let start_of = |n: u32| match n {
+/// Where line `n` (0-based) starts; the text's end when it has fewer lines.
+fn line_start(text: &str, n: u32) -> usize {
+    match n {
         0 => 0,
         n => text
             .match_indices('\n')
             .nth(n as usize - 1)
             .map_or(text.len(), |(i, _)| i + 1),
-    };
-    let start = start_of(from);
-    start..start_of(to).max(start)
+    }
 }
 
-fn expected(item: &Item, plan: &Plan, settings: &Settings) -> Item {
-    let mut want = item.clone();
-    if let Some(to) = plan.status {
-        want.status = Some(to);
-        want.done = settings.status(to).map(|s| s.done);
-    }
-    for (name, value) in &plan.fields {
-        match value {
-            Some(v) => want.fields.insert(name.clone(), v.clone()),
-            None => want.fields.remove(name),
-        };
-    }
-    want
-}
-
-/// The new text is read before anything is written, so an edit that wouldn't read back as
-/// meant leaves the file as it was.
-fn read_back(before: &Note, after: &Note, want: &Item) -> Result<Item, EditError> {
-    let wrong = |why: String| EditError::ReadBack {
-        why: format!("{}: {why}", after.path),
-    };
-    let got = after.items.iter().find(|i| i.id == want.id);
-    let got = got.ok_or_else(|| wrong("the item would lose its id".into()))?;
-    if read(got) != read(want) {
-        return Err(wrong(format!(
-            "the item would read {:?}, not {:?}",
-            read(got),
-            read(want)
-        )));
-    }
-    let others = |n: &Note| {
-        let mut ids: Vec<ItemId> = n
-            .items
-            .iter()
-            .filter(|i| i.id != want.id)
-            .map(|i| i.id.clone())
-            .collect();
-        ids.sort();
-        ids
-    };
-    if others(before) != others(after) {
-        return Err(wrong("other items' ids would change".into()));
-    }
-    Ok(got.clone())
-}
-
-/// What an edit may change about an item, and what it must keep.
-fn read(i: &Item) -> impl PartialEq + Debug + '_ {
-    (
-        i.kind,
-        &i.text,
-        i.status,
-        i.done,
-        &i.fields,
-        &i.tags,
-        &i.block_id,
-    )
+/// The bytes of lines `from..to` (0-based, end exclusive), line endings included.
+fn lines(text: &str, from: u32, to: u32) -> Range<usize> {
+    let start = line_start(text, from);
+    start..line_start(text, to).max(start)
 }
 
 fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
@@ -416,19 +1400,44 @@ fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
     }
 }
 
+/// The workspace's settings, when lode could read every settings file this edit goes by: the
+/// Tasks plugin's always (a done date, which lines are tasks), the inbox's when the edit adds to
+/// it. Writing by the defaults instead would go against what the person set, so the edit is
+/// refused until lode can read them.
+fn settled(ws: &Workspace, parts: &[SettingsPart]) -> Result<Settings, EditError> {
+    let settings = ws.settings();
+    match settings.unread.iter().find(|u| parts.contains(&u.part)) {
+        None => Ok(settings.clone()),
+        Some(unread) => Err(refused(format!(
+            "lode couldn't read a settings file, and won't write by the defaults in its place: {}",
+            unread.why
+        ))),
+    }
+}
+
 fn refused(why: impl Into<String>) -> EditError {
     EditError::Refused { why: why.into() }
 }
 
+/// A field as an edit writes it into a line: a Tasks plugin field as its emoji (`📅 2026-12-10`),
+/// any other as `[name:: value]`.
+pub fn written(name: &str, value: &str) -> String {
+    Form::of(name).written(name, value)
+}
+
 /// The local date, as the person ticking the task sees it.
-fn today() -> String {
+/// `LODE_TODAY` (YYYY-MM-DD) stands in for the clock, so a script or a test sees one day.
+pub fn today() -> String {
+    let set = std::env::var("LODE_TODAY").ok();
+    if let Some(day) = set.filter(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()) {
+        return day;
+    }
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Rev;
 
     fn task(status: char, fields: &[(&str, &str)]) -> Item {
         let path = RelPath::new("n.md").unwrap();
@@ -443,6 +1452,12 @@ mod tests {
             level: None,
             status: Some(status),
             done: Settings::default().status(status).map(|s| s.done),
+            state: None,
+            day: None,
+            times: vec![],
+            slot: None,
+            when: None,
+            blocked: false,
             fields: fields
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -454,23 +1469,20 @@ mod tests {
         }
     }
 
-    /// `lines` after `change`, made on 2026-12-09.
-    fn edited(lines: &str, item: &Item, change: Change) -> Result<String, EditError> {
-        let plan = plan(item, &change, &Settings::default(), "2026-12-09")?;
+    /// `lines` after `mark`, made on 2026-12-09.
+    fn edited(lines: &str, item: &Item, mark: Mark) -> Result<String, EditError> {
+        let plan = plan(item, &mark, &Settings::default(), "2026-12-09")?;
         changed_lines(lines, &plan)
     }
 
-    fn set(name: &str, value: Option<&str>) -> Change {
-        Change::SetField {
-            name: name.into(),
-            value: value.map(Into::into),
-        }
+    fn set(name: &str, value: Option<&str>) -> Mark {
+        Mark::Field(name.into(), value.map(Into::into))
     }
 
     #[test]
     fn a_tick_writes_the_done_date_and_an_untick_takes_it_out() {
         let open = task(' ', &[("due", "2026-12-10")]);
-        let ticked = edited("- [ ] Pay rent 📅 2026-12-10\n", &open, Change::Toggle);
+        let ticked = edited("- [ ] Pay rent 📅 2026-12-10\n", &open, Mark::Status('x'));
         assert_eq!(
             ticked.unwrap(),
             "- [x] Pay rent 📅 2026-12-10 ✅ 2026-12-09\n"
@@ -480,30 +1492,34 @@ mod tests {
         let unticked = edited(
             "- [x] Pay rent ✅ 2026-12-01 📅 2026-12-10\n",
             &done,
-            Change::Toggle,
+            Mark::Status(' '),
         );
         assert_eq!(unticked.unwrap(), "- [ ] Pay rent 📅 2026-12-10\n");
     }
 
     #[test]
     fn a_cancel_writes_the_cancelled_date_and_reopening_takes_it_out() {
-        let cancel = Change::SetStatus { symbol: '-' };
-        let open = edited("- [ ] Pay rent\n", &task(' ', &[]), cancel.clone());
+        let cancel = || Mark::Status('-');
+        let open = edited("- [ ] Pay rent\n", &task(' ', &[]), cancel());
         assert_eq!(open.unwrap(), "- [-] Pay rent ❌ 2026-12-09\n");
 
         let done = task('x', &[("done", "2026-12-01")]);
-        let was_done = edited("- [x] Pay rent ✅ 2026-12-01\n", &done, cancel);
+        let was_done = edited("- [x] Pay rent ✅ 2026-12-01\n", &done, cancel());
         assert_eq!(was_done.unwrap(), "- [-] Pay rent ❌ 2026-12-09\n");
 
         let cancelled = task('-', &[("cancelled", "2026-12-01")]);
-        let reopened = edited("- [-] Pay rent ❌ 2026-12-01\n", &cancelled, Change::Toggle);
+        let reopened = edited(
+            "- [-] Pay rent ❌ 2026-12-01\n",
+            &cancelled,
+            Mark::Status(' '),
+        );
         assert_eq!(reopened.unwrap(), "- [ ] Pay rent\n");
     }
 
     #[test]
     fn the_block_id_the_line_endings_and_the_other_lines_are_kept() {
         let lines = "> - [ ] Pay rent ^rent  \r\n>   by card\r\n";
-        let ticked = edited(lines, &task(' ', &[]), Change::Toggle);
+        let ticked = edited(lines, &task(' ', &[]), Mark::Status('x'));
         assert_eq!(
             ticked.unwrap(),
             "> - [x] Pay rent ✅ 2026-12-09 ^rent  \r\n>   by card\r\n"
@@ -517,17 +1533,27 @@ mod tests {
         let due = edited(line, &any, set("due", Some("2026-12-10"))).unwrap();
         assert_eq!(due, "- [ ] Call Ana #home 📅 2026-12-10 ^call\n");
         let moved = edited(
-            "- [ ] Call 📅 2026-12-10 Ana\n",
+            "- [ ] Call Ana 📅 2026-12-10 #home\n",
             &any,
             set("due", Some("2026-12-11")),
         );
-        assert_eq!(moved.unwrap(), "- [ ] Call 📅 2026-12-11 Ana\n");
+        assert_eq!(moved.unwrap(), "- [ ] Call Ana 📅 2026-12-11 #home\n");
         let other_emoji = edited(
             "- [ ] Call 📆 2026-12-10\n",
             &any,
             set("due", Some("2026-12-11")),
         );
         assert_eq!(other_emoji.unwrap(), "- [ ] Call 📆 2026-12-11\n");
+        let words = edited(
+            "- [ ] Pay 📅 2025-12-01 early\n",
+            &any,
+            set("due", Some("2026-01-01")),
+        );
+        assert_eq!(
+            words.unwrap(),
+            "- [ ] Pay 📅 2025-12-01 early 📅 2026-01-01\n",
+            "an emoji the Tasks plugin doesn't read, mid-line, is words"
+        );
         assert_eq!(edited(&due, &any, set("due", None)).unwrap(), line);
 
         let owner = edited(line, &any, set("owner", Some("[[Ana]]"))).unwrap();
@@ -542,53 +1568,394 @@ mod tests {
             edited(&high, &any, set("priority", Some("low"))).unwrap(),
             "- [ ] Call Ana #home 🔽 ^call\n"
         );
+
+        let dated = "- [ ] Call Ana 🔁 every week 📅 2026-12-10 ^call\n";
+        let at = edited(dated, &any, set("time", Some("09:00-09:30"))).unwrap();
+        assert_eq!(
+            at, "- [ ] Call Ana [time:: 09:00-09:30] 🔁 every week 📅 2026-12-10 ^call\n",
+            "before the Tasks emoji, which the Tasks plugin reads only at the end of a line"
+        );
     }
 
     #[test]
     fn what_lode_cant_do_right_is_refused() {
-        let recurring = task(' ', &[("recurrence", "every week")]);
-        let water = edited("- [ ] Water 🔁 every week\n", &recurring, Change::Toggle);
+        let recurring = task(' ', &[("recurrence", "every 6 hours")]);
+        let water = edited(
+            "- [ ] Water 🔁 every 6 hours\n",
+            &recurring,
+            Mark::Status('x'),
+        );
         assert!(matches!(water, Err(EditError::Refused { .. })), "{water:?}");
-        let unknown = edited("- [?] Odd\n", &task('?', &[]), Change::Toggle);
+        let at = edited("- [ ] a\n", &task(' ', &[]), set("time", Some("9am")));
+        assert!(matches!(at, Err(EditError::Refused { .. })), "{at:?}");
+        let till = set("recurrence", Some("every day until 2027-01-01"));
+        let till = edited("- [ ] a\n", &task(' ', &[]), till);
+        assert!(matches!(till, Err(EditError::Refused { .. })), "{till:?}");
+        let unknown = edited("- [ ] Odd\n", &task(' ', &[]), Mark::Status('?'));
         assert!(
             matches!(unknown, Err(EditError::Refused { .. })),
             "{unknown:?}"
         );
         let soon = edited("- [ ] a\n", &task(' ', &[]), set("due", Some("soon")));
         assert!(matches!(soon, Err(EditError::Refused { .. })), "{soon:?}");
+        let then = edited(
+            "- [ ] a\n",
+            &task(' ', &[]),
+            set("onCompletion", Some("bin it")),
+        );
+        assert!(
+            matches!(&then, Err(EditError::Refused { why }) if why.contains("keep or delete")),
+            "{then:?}"
+        );
+    }
+
+    fn workspace(name: &str, files: &[(&str, &str)]) -> Workspace {
+        let root = crate::write::tests::folder(name);
+        for (path, text) in files {
+            fs::write(root.join(path), text).unwrap();
+        }
+        Workspace::open(&root).unwrap()
+    }
+
+    fn rel(path: &str) -> RelPath {
+        RelPath::new(path).unwrap()
+    }
+
+    fn item(ws: &Workspace, path: &str, text: &str) -> Item {
+        let note = ws.note(&rel(path)).unwrap();
+        note.items.iter().find(|i| i.text == text).unwrap().clone()
+    }
+
+    fn text(ws: &Workspace, path: &str) -> String {
+        fs::read_to_string(ws.root().join(path)).unwrap()
+    }
+
+    fn change(item: &Item, change: Change) -> EditRequest {
+        changes(item, vec![change])
+    }
+
+    fn changes(item: &Item, changes: Vec<Change>) -> EditRequest {
+        EditRequest {
+            path: item.path.clone(),
+            item: item.id.clone(),
+            rev: item.rev.clone(),
+            changes,
+        }
+    }
+
+    fn field(name: &str, value: Option<&str>) -> Change {
+        Change::SetField {
+            name: name.into(),
+            value: value.map(Into::into),
+        }
     }
 
     #[test]
-    fn a_tick_is_written_and_read_back_and_a_stale_one_is_refused() {
-        let root = crate::write::tests::folder("edit-tick");
-        let text = "# Rent\n- [ ] Pay rent 📅 2026-12-10 ^rent\r\n- [ ] Other\n";
-        fs::write(root.join("n.md"), text).unwrap();
-        let mut ws = Workspace::open(&root).unwrap();
-        let path = RelPath::new("n.md").unwrap();
-        let note = ws.note(&path).unwrap();
-        let item = note
-            .items
-            .iter()
-            .find(|i| i.text == "Pay rent")
-            .unwrap()
-            .clone();
-        let req = EditRequest {
-            path,
-            item: item.id.clone(),
-            rev: item.rev,
-            change: Change::Toggle,
-        };
+    fn several_changes_are_one_write_with_one_undo_and_a_refused_one_writes_nothing() {
+        let before = "- [ ] Call Ana ^call\r\n- [ ] Other\r\n";
+        let mut ws = workspace("edit-several", &[("n.md", before)]);
+        let call = item(&ws, "n.md", "Call Ana");
+        let when = vec![
+            field("time", Some("09:00")),
+            field("recurrence", Some("every week")),
+            field("due", Some("2026-12-24")),
+            Change::SetText {
+                text: "Call Ana back".into(),
+            },
+        ];
+        let done = apply(&mut ws, &changes(&call, when)).unwrap();
+        let written = "- [ ] Call Ana back [time:: 09:00] 🔁 every week 📅 2026-12-24 ^call\r\n- [ ] Other\r\n";
+        assert_eq!(text(&ws, "n.md"), written);
+        assert_eq!(done.item.text, "Call Ana back");
+        assert_eq!(done.undo.files.len(), 1, "one file, put back in one step");
+        undo(&mut ws, &done.undo).unwrap();
+        assert_eq!(text(&ws, "n.md"), before);
 
-        let done = apply(&mut ws, &req).unwrap();
+        let soon = vec![field("due", Some("2026-12-24")), field("due", Some("soon"))];
+        let refused = apply(&mut ws, &changes(&call, soon));
+        assert!(
+            matches!(refused, Err(EditError::Refused { .. })),
+            "{refused:?}"
+        );
+        let gone = vec![field("due", Some("2026-12-24")), Change::Delete];
+        let refused = apply(&mut ws, &changes(&call, gone));
+        assert!(
+            matches!(refused, Err(EditError::Refused { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(text(&ws, "n.md"), before, "nothing written");
+
+        let req = CreateRequest {
+            place: Some(Place {
+                path: rel("n.md"),
+                at: At::End,
+            }),
+            text: "Book the dentist".into(),
+            changes: vec![field("scheduled", Some("2026-12-14"))],
+        };
+        let made = create(&mut ws, &req).unwrap();
+        assert_eq!(
+            text(&ws, "n.md"),
+            format!("{before}- [ ] Book the dentist ⏳ 2026-12-14\r\n")
+        );
+        assert_eq!(made.created.as_ref(), Some(&made.item));
+        undo(&mut ws, &made.undo).unwrap();
+        assert_eq!(text(&ws, "n.md"), before);
+    }
+
+    #[test]
+    fn a_tick_is_written_read_back_and_undone_and_a_stale_one_is_refused() {
+        let before = "# Rent\n- [ ] Pay rent 📅 2026-12-10 ^rent\r\n- [ ] Other\n";
+        let mut ws = workspace("edit-tick", &[("n.md", before)]);
+        let rent = item(&ws, "n.md", "Pay rent");
+        let tick = change(&rent, Change::Toggle);
+
+        let done = apply(&mut ws, &tick).unwrap();
         let written = format!(
             "# Rent\n- [x] Pay rent 📅 2026-12-10 ✅ {} ^rent\r\n- [ ] Other\n",
             today()
         );
-        assert_eq!(fs::read_to_string(root.join("n.md")).unwrap(), written);
-        assert_eq!((done.item.id, done.item.status), (item.id, Some('x')));
+        assert_eq!(text(&ws, "n.md"), written);
+        assert_eq!((&done.item.id, done.item.status), (&rent.id, Some('x')));
 
-        let stale = apply(&mut ws, &req);
+        let stale = apply(&mut ws, &tick);
         assert!(matches!(stale, Err(EditError::Changed { .. })), "{stale:?}");
-        assert_eq!(fs::read_to_string(root.join("n.md")).unwrap(), written);
+        assert_eq!(text(&ws, "n.md"), written);
+
+        undo(&mut ws, &done.undo).unwrap();
+        assert_eq!(text(&ws, "n.md"), before, "undone byte for byte");
+        let again = undo(&mut ws, &done.undo);
+        assert!(matches!(again, Err(EditError::Changed { .. })), "{again:?}");
+
+        let done = apply(&mut ws, &tick).unwrap();
+        let theirs = format!("{written}- [ ] Added in vim\n");
+        fs::write(ws.root().join("n.md"), &theirs).unwrap();
+        let undone = undo(&mut ws, &done.undo);
+        assert!(
+            matches!(undone, Err(EditError::Changed { .. })),
+            "{undone:?}"
+        );
+        assert_eq!(text(&ws, "n.md"), theirs, "another program's text stays");
+    }
+
+    #[test]
+    fn a_task_moves_to_another_note_with_its_subtasks_and_undo_puts_both_back() {
+        let trip = concat!(
+            "# Before\n",
+            "- [ ] Pack the kit 📅 2026-12-12\n",
+            "\t- [ ] Rock hammer\n",
+            "\t\t- [x] Spare chisel ✅ 2026-12-05\n",
+            "\n",
+            "\tWrapped in a towel.\n",
+            "- [ ] Book the truck\n",
+        );
+        let kit = "Kit list\r\n\r\n- Gear\r\n\t- [ ] Rope\r\n\r\nLast line";
+        let mut ws = workspace("edit-move", &[("Trip.md", trip), ("Kit.md", kit)]);
+        let pack = item(&ws, "Trip.md", "Pack the kit");
+        let rope = item(&ws, "Kit.md", "Rope");
+        let to = Place {
+            path: rel("Kit.md"),
+            at: At::After {
+                item: rope.id.clone(),
+            },
+        };
+        let moved = apply(&mut ws, &change(&pack, Change::Move { to })).unwrap();
+        assert_eq!(
+            text(&ws, "Kit.md"),
+            concat!(
+                "Kit list\r\n\r\n- Gear\r\n\t- [ ] Rope\r\n",
+                "\t- [ ] Pack the kit 📅 2026-12-12\r\n",
+                "\t\t- [ ] Rock hammer\r\n",
+                "\t\t\t- [x] Spare chisel ✅ 2026-12-05\r\n",
+                "\r\n",
+                "\t\tWrapped in a towel.\r\n",
+                "\r\nLast line",
+            )
+        );
+        assert_eq!(text(&ws, "Trip.md"), "# Before\n- [ ] Book the truck\n");
+        assert_eq!(moved.item.path, rel("Kit.md"));
+        assert_eq!(
+            moved.item.parent, rope.parent,
+            "a sibling of Rope, under Gear"
+        );
+        assert_eq!(
+            ws.note(&rel("Kit.md")).unwrap().items.len(),
+            5,
+            "Gear, Rope, Pack the kit and its two subtasks"
+        );
+
+        undo(&mut ws, &moved.undo).unwrap();
+        assert_eq!(
+            (text(&ws, "Trip.md"), text(&ws, "Kit.md")),
+            (trip.into(), kit.into())
+        );
+
+        let truck = item(&ws, "Trip.md", "Book the truck");
+        let to = Place {
+            path: rel("Trip.md"),
+            at: At::Before { item: truck.id },
+        };
+        let stayed = apply(&mut ws, &change(&pack, Change::Move { to })).unwrap();
+        assert_eq!(text(&ws, "Trip.md"), trip, "already there: nothing written");
+        assert!(stayed.undo.files.is_empty());
+    }
+
+    #[test]
+    fn a_deleted_task_takes_its_subtasks_and_leaves_no_wider_gap() {
+        let before = "## Today\n\n- [ ] Call Ana\n  - [ ] Find her number\n\n## Later\n";
+        let mut ws = workspace("edit-delete", &[("n.md", before)]);
+        let call = item(&ws, "n.md", "Call Ana");
+        let gone = apply(&mut ws, &change(&call, Change::Delete)).unwrap();
+        assert_eq!(text(&ws, "n.md"), "## Today\n\n## Later\n");
+        assert_eq!(gone.item, call, "the task as it was");
+
+        undo(&mut ws, &gone.undo).unwrap();
+        assert_eq!(text(&ws, "n.md"), before);
+    }
+
+    #[test]
+    fn a_new_task_lands_in_the_inbox_note_made_for_it() {
+        let lode = "inbox = \"Inbox {date}\"\n";
+        let mut ws = workspace("edit-create", &[(".lode.toml", lode), ("a.md", "")]);
+        let req = CreateRequest {
+            place: None,
+            text: " Call Ana 📅 2026-12-24 ".into(),
+            changes: Vec::new(),
+        };
+        let made = create(&mut ws, &req).unwrap();
+        let inbox = format!("Inbox {}.md", today());
+        assert_eq!(text(&ws, &inbox), "- [ ] Call Ana 📅 2026-12-24\n");
+        assert_eq!(made.created.as_ref(), Some(&made.item));
+        assert_eq!(
+            (made.item.path.as_str(), made.item.text.as_str()),
+            (inbox.as_str(), "Call Ana")
+        );
+        assert_eq!(made.undo.files[0].before, None);
+
+        undo(&mut ws, &made.undo).unwrap();
+        assert!(
+            !ws.root().join(&inbox).exists(),
+            "the note lode made is gone"
+        );
+        assert!(ws.note(&rel(&inbox)).is_none());
+
+        let tasks = ws.root().join(".obsidian/plugins/obsidian-tasks-plugin");
+        fs::create_dir_all(&tasks).unwrap();
+        fs::write(tasks.join("data.json"), r#"{ "setCreatedDate": true }"#).unwrap();
+        ws.rescan().unwrap();
+        for text in ["Call Bo ^bo", "Call Cy ➕ 2026-01-01"] {
+            let req = CreateRequest {
+                place: None,
+                text: text.into(),
+                changes: Vec::new(),
+            };
+            create(&mut ws, &req).unwrap();
+        }
+        assert_eq!(
+            text(&ws, &inbox),
+            format!(
+                "- [ ] Call Bo ➕ {} ^bo\n- [ ] Call Cy ➕ 2026-01-01\n",
+                today()
+            ),
+            "dated the day it was made, as the Tasks plugin is set to, unless its words date it"
+        );
+    }
+
+    #[test]
+    fn completing_a_recurring_task_writes_its_next_occurrence_above_it() {
+        let water = "- [ ] Water the fern 🔁 every week ⏳ 2026-12-08 📅 2026-12-10 ^fern\n";
+        let mut ws = workspace("edit-recur", &[("n.md", water)]);
+        let fern = item(&ws, "n.md", "Water the fern");
+        let done = apply(&mut ws, &change(&fern, Change::Toggle)).unwrap();
+        assert_eq!(
+            text(&ws, "n.md"),
+            format!(
+                "- [ ] Water the fern 🔁 every week ⏳ 2026-12-15 📅 2026-12-17\n- [x] Water the fern 🔁 every week ⏳ 2026-12-08 📅 2026-12-10 ✅ {} ^fern\n",
+                today()
+            )
+        );
+        assert_eq!((&done.item.id, done.item.status), (&fern.id, Some('x')));
+        let next = done.created.unwrap();
+        assert_eq!(
+            (next.status, next.fields["due"].as_str()),
+            (Some(' '), "2026-12-17")
+        );
+    }
+
+    #[test]
+    fn the_next_occurrence_is_made_today_only_when_the_tasks_plugin_is_set_to() {
+        let water = "- [ ] Water the fern 🔁 every week ➕ 2026-12-01 📅 2026-12-10\n";
+        let mut ws = workspace("edit-recur-made", &[("n.md", water)]);
+        let tick = |ws: &mut Workspace| {
+            let fern = item(ws, "n.md", "Water the fern");
+            let done = apply(ws, &change(&fern, Change::Toggle)).unwrap();
+            let next = text(ws, "n.md").lines().next().unwrap().to_string();
+            undo(ws, &done.undo).unwrap();
+            next
+        };
+        assert_eq!(
+            tick(&mut ws),
+            "- [ ] Water the fern 🔁 every week 📅 2026-12-17"
+        );
+
+        let tasks = ws.root().join(".obsidian/plugins/obsidian-tasks-plugin");
+        fs::create_dir_all(&tasks).unwrap();
+        fs::write(tasks.join("data.json"), r#"{ "setCreatedDate": true }"#).unwrap();
+        ws.rescan().unwrap();
+        assert_eq!(
+            tick(&mut ws),
+            format!(
+                "- [ ] Water the fern 🔁 every week ➕ {} 📅 2026-12-17",
+                today()
+            )
+        );
+    }
+
+    #[test]
+    fn a_task_twice_a_day_is_done_at_each_time_until_its_last_day() {
+        let fields = "[until:: 2026-12-10] 🔁 every day ⏳";
+        let pills = format!("- [ ] Take the pills [time:: 09:00, 21:00] {fields} 2026-12-09\n");
+        let mut ws = workspace("edit-twice", &[("n.md", pills.as_str())]);
+        let tick = |ws: &mut Workspace| {
+            let open = item(ws, "n.md", "Take the pills");
+            apply(ws, &change(&open, Change::Toggle)).unwrap()
+        };
+        let at = |r: &EditResult| r.created.as_ref().and_then(|c| c.slot.clone());
+        let done = |time: &str| {
+            let today = today();
+            format!("- [x] Take the pills [time:: {time}] {fields} 2026-12-09 ✅ {today}\n")
+        };
+
+        let morning = tick(&mut ws);
+        assert_eq!(
+            text(&ws, "n.md"),
+            format!(
+                "- [ ] Take the pills [time:: 09:00, 21:00] [until:: 2026-12-10] [next:: 21:00] 🔁 every day ⏳ 2026-12-09\n{}",
+                done("09:00")
+            )
+        );
+        let evening = tick(&mut ws);
+        assert_eq!(
+            text(&ws, "n.md"),
+            format!(
+                "- [ ] Take the pills [time:: 09:00, 21:00] {fields} 2026-12-10\n{}{}",
+                done("21:00"),
+                done("09:00")
+            )
+        );
+        let slots = model::Slot::list("21:00, 09:00").unwrap();
+        assert_eq!(
+            (at(&morning), at(&evening)),
+            (Some(slots[0].clone()), Some(slots[1].clone()))
+        );
+
+        tick(&mut ws);
+        let before = text(&ws, "n.md");
+        let last = tick(&mut ws);
+        assert_eq!(last.created, None, "the 11th is past its last day");
+        let note = ws.note(&rel("n.md")).unwrap();
+        assert!(note.items.iter().all(|i| i.done == Some(true)));
+        undo(&mut ws, &last.undo).unwrap();
+        assert_eq!(text(&ws, "n.md"), before);
     }
 }

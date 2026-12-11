@@ -1,10 +1,11 @@
 //! `lode`: a workspace's notes and items as JSON, for scripts and extensions.
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
-    Change, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note, Query, RelPath,
-    Workspace, edit, query,
+    At, Change, CreateRequest, EditError, EditRequest, EditResult, Item, ItemId, ItemKind, Note,
+    Place, Query, RelPath, SettingsPart, Slot, Undo, Workspace, agenda, backfill, edit, history,
+    query, recur, render, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -15,19 +16,64 @@ const USAGE: &str = "\
 lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` when left out.
 
   lode notes [ROOT]               every note, without its items and links
+  lode links [ROOT]               each note's links, as the files they lead to, by note
   lode note [ROOT] PATH           one note and the links to it
-  lode summary [ROOT]             counts, tags, folders and task statuses
+  lode render [ROOT] PATH         one note as HTML for reading
+  lode summary [ROOT]             counts, tags, folders, task statuses and today's inbox note
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
-  lode query [ROOT] [QUERY]       items matching a Query, as JSON
+  lode query [ROOT] [QUERY]       items matching a Query, as JSON; a DAY is YYYY-MM-DD
       --tasks  --open  --tag T  --path P  --text T  --limit N
-      --due-before YYYY-MM-DD  --due-after YYYY-MM-DD
-      --done-before YYYY-MM-DD  --done-after YYYY-MM-DD
+      --date FIELD:AFTER..BEFORE   a date in FIELD from AFTER to BEFORE, both in; leave either
+                                   out for no bound, or give FIELD:DAY for one day. FIELD `day`
+                                   is the day a task is planned for: scheduled, else due
+      --missing FIELD              an item with no date in FIELD matches --date FIELD too
+      --on DAY                     tasks planned for DAY, as --date day:DAY
+      --due-before DAY  --due-after DAY  --done-before DAY  --done-after DAY
+      --state KIND                 tasks whose status is todo, in-progress, done, cancelled
+                                   or non-task
+      --blocked  --unblocked       tasks waiting, or not, for an open task their ⛔ names
+      --started DAY                tasks with no start date, or one on or before DAY
       --text-output                one line per item, for people
-  lode edit [ROOT] EDIT           one change to one item (an EditRequest)
+  lode agenda [ROOT] [QUERY]      the open tasks a query finds (all when left out), as the
+                                  agenda groups them as of today: overdue, today, the next 7
+                                  days, later, undated, each in its order, with the tasks that
+                                  start after today and the counts; takes the query's flags
+  lode when [ROOT] WHEN           what saving a When (a task's days, times and repeat, as an
+                                  item's `when` holds them) writes to a new task, without writing:
+                                  the When with its rule worded, each field that changes and the
+                                  fields as the line will hold them
+      --item ID                    what it writes to that task instead
+  lode add [ROOT] TEXT            a new task at the end of today's inbox note
+      --to PATH                    at the end of the note at PATH instead, made when missing
+      --under ID                   last in that heading's section, or nested under that item
+  lode create [ROOT] CREATE       a new task where a CreateRequest puts it, with its `changes`
+  lode edit [ROOT] EDIT           changes to one item (an EditRequest), made in order and saved
+                                  as one write with one undo, or none when one is refused:
+                                  toggle, set-status, set-field, set-text, cancel; or one
+                                  delete or move alone
   lode toggle [ROOT] ITEM_ID      tick or untick a task as it is now
+  lode cancel [ROOT] ITEM_ID      cancel a task as it is now
+  lode delete [ROOT] ITEM_ID      take out an item and everything nested under it
+  lode undo [ROOT] UNDO           put back the files an edit wrote (its result's `undo`)
+  lode repeat RULE                the next days a task repeating by RULE (`every week on Monday`)
+                                  is on, as ticking it would write them; a rule lode can't follow
+                                  prints its refusal and exits with 2
+      --times \"09:00, 21:00\"       at these times of day
+      --from YYYY-MM-DD            the day the task is on now, today when left out
+      -n N                         how many, 5 when left out
   lode watch [ROOT]               one JSON line per change, until stopped
+  lode history [ROOT]             what happened to the notes: each day's counts, and when each
+                                  note was first seen, last changed and last opened in lode
+      --backfill                   instead, write what the git history says happened to each
+                                   note to .lode/history/git.jsonl; prints how many commits and
+                                   moments
+      --opened PATH                instead, log that the note at PATH was opened
 
+The inbox is `.lode.toml`'s `inbox` (`inbox = \"Inbox.md\"`, or `\"Journal/{date}.md\"` for a
+note a day), else Obsidian's daily note when that is set up, else Inbox.md.
+Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
 Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
+LODE_TODAY=YYYY-MM-DD makes lode take that day as today.
 ";
 
 fn main() -> ExitCode {
@@ -52,9 +98,17 @@ fn run(args: &[String]) -> Result<ExitCode> {
     match command.as_str() {
         "help" => usage(),
         "notes" => notes(&split(words, 0)?.0),
+        "links" => print(&json!(open(&split(words, 0)?.0)?.links())),
         "note" => {
             let (root, rest) = split(words, 1)?;
             note(&root, &RelPath::new(rest[0].as_str())?)
+        }
+        "render" => {
+            let (root, rest) = split(words, 1)?;
+            let path = RelPath::new(rest[0].as_str())?;
+            let page = render::note(&open(&root)?, &path)
+                .with_context(|| format!("no note {path} in the workspace"))?;
+            print(&json!(page))
         }
         "summary" => print(&json!(open(&split(words, 0)?.0)?.summary())),
         "search" => {
@@ -62,17 +116,73 @@ fn run(args: &[String]) -> Result<ExitCode> {
             print(&json!(open(&root)?.search(&rest[0])))
         }
         "query" => query_items(words),
+        "agenda" => agenda_items(words),
+        "when" => when_writes(words),
         "edit" => {
             let (root, rest) = split(words, 1)?;
             let req: EditRequest =
                 serde_json::from_str(&rest[0]).context("EDIT isn't an edit request")?;
-            edited(edit::apply(&mut open(&root)?, &req))
+            let mut ws = recording(&root)?;
+            let result = edit::apply(&mut ws, &req);
+            kept(&ws);
+            edited(result)
         }
-        "toggle" => {
+        "toggle" | "cancel" | "delete" => {
             let (root, rest) = split(words, 1)?;
-            toggle(&root, ItemId(rest[0].clone()))
+            let change = match command.as_str() {
+                "toggle" => Change::Toggle,
+                "cancel" => Change::Cancel,
+                _ => Change::Delete,
+            };
+            by_id(&root, ItemId(rest[0].clone()), change)
+        }
+        "add" => add(words),
+        "create" => {
+            let (root, rest) = split(words, 1)?;
+            let req: CreateRequest =
+                serde_json::from_str(&rest[0]).context("CREATE isn't a create request")?;
+            let mut ws = recording(&root)?;
+            let result = edit::create(&mut ws, &req);
+            kept(&ws);
+            edited(result)
+        }
+        "undo" => {
+            let (root, rest) = split(words, 1)?;
+            let undo: Undo = serde_json::from_str(&rest[0])
+                .context("UNDO isn't an undo, the `undo` of an edit's result")?;
+            let mut ws = recording(&root)?;
+            let result = edit::undo(&mut ws, &undo);
+            kept(&ws);
+            match result {
+                Ok(()) => {
+                    let paths: Vec<&RelPath> = undo.files.iter().map(|f| &f.path).collect();
+                    print(&json!({ "undone": paths }))
+                }
+                Err(refused) => print(&json!(refused)).map(|_| ExitCode::from(2)),
+            }
         }
         "watch" => watch(&split(words, 0)?.0),
+        "history" => {
+            let (flags, words): (Vec<String>, Vec<String>) =
+                words.iter().cloned().partition(|w| w == "--backfill");
+            if let Some(at) = words.iter().position(|w| w == "--opened") {
+                let rest = [&words[..at], &words[at + 1..]].concat();
+                let (root, path) = split(&rest, 1)?;
+                let path =
+                    RelPath::new(path[0].as_str()).map_err(|e| anyhow!("bad path: {}", e.0))?;
+                let mut ws = recording(&root)?;
+                history::opened(&mut ws, &path);
+                kept(&ws);
+                return print(&json!({ "opened": path }));
+            }
+            let root = split(&words, 0)?.0;
+            if flags.is_empty() {
+                print(&json!(history::activity(&recording(&root)?)))
+            } else {
+                print(&json!(backfill::run(&root)?))
+            }
+        }
+        "repeat" => repeat(words),
         other => bail!("no command {other:?}; see `lode help`"),
     }
 }
@@ -97,8 +207,35 @@ fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
     Ok((root, rest))
 }
 
+/// The workspace at `root`. A settings file lode couldn't read is said on stderr, since its part
+/// of the settings is the default.
 fn open(root: &Path) -> Result<Workspace> {
-    Workspace::open(root).with_context(|| format!("can't read the workspace {}", root.display()))
+    let ws = Workspace::open(root)
+        .with_context(|| format!("can't read the workspace {}", root.display()))?;
+    for unread in &ws.settings().unread {
+        let refused = match unread.part {
+            SettingsPart::Tasks => "edits and adds are refused",
+            SettingsPart::Inbox => "adds to the inbox are refused",
+        };
+        eprintln!("lode: {refused} until lode can read {}", unread.why);
+    }
+    Ok(ws)
+}
+
+/// The workspace, logging what happened to its notes: what changed since lode last saw it, and
+/// what this command changes.
+fn recording(root: &Path) -> Result<Workspace> {
+    let mut ws = open(root)?;
+    history::start(&mut ws);
+    Ok(ws)
+}
+
+/// Says on stderr when what happened isn't being kept in the history: the change itself went
+/// through, so the exit code stays the change's.
+fn kept(ws: &Workspace) {
+    if let Some(why) = history::unkept(ws) {
+        eprintln!("lode: {}", why.strip_prefix("lode ").unwrap_or(why));
+    }
 }
 
 fn notes(root: &Path) -> Result<ExitCode> {
@@ -127,57 +264,10 @@ fn note(root: &Path, path: &RelPath) -> Result<ExitCode> {
     print(&json!({ "note": note, "backlinks": backlinks }))
 }
 
-/// `[ROOT] [QUERY] [FLAGS]`: the flags set their fields over the QUERY's.
+/// `[ROOT] [QUERY] [FLAGS]`: each flag sets its conditions over the QUERY's and the flags'
+/// before it, a date range's ends one by one.
 fn query_items(args: &[String]) -> Result<ExitCode> {
-    let mut words = Vec::new();
-    let mut flags = Map::new();
-    let mut text_output = false;
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
-        let (field, set) = match arg.as_str() {
-            "--text-output" => {
-                text_output = true;
-                continue;
-            }
-            "--tasks" => ("kind", json!(ItemKind::Task)),
-            "--open" => ("done", json!(false)),
-            "--tag" => ("tag", json!(value()?)),
-            "--path" => ("path", json!(value()?)),
-            "--text" => ("text", json!(value()?)),
-            "--due-before" => ("due_before", json!(value()?)),
-            "--due-after" => ("due_after", json!(value()?)),
-            "--done-before" => ("done_before", json!(value()?)),
-            "--done-after" => ("done_after", json!(value()?)),
-            "--limit" => {
-                let n = value()?;
-                (
-                    "limit",
-                    json!(n.parse::<usize>().with_context(|| format!("--limit {n}"))?),
-                )
-            }
-            _ => {
-                words.push(arg.clone());
-                continue;
-            }
-        };
-        flags.insert(field.into(), set);
-    }
-    let given = words.last().is_some_and(|w| w.starts_with('{'));
-    let (root, rest) = split(&words, usize::from(given))?;
-    let mut fields: Map<String, Value> = match rest.first() {
-        Some(json) => serde_json::from_str(json).context("QUERY isn't a JSON object")?,
-        None => Map::new(),
-    };
-    fields.extend(flags);
-    let q: Query = serde_json::from_value(Value::Object(fields)).context("not a query")?;
-    let days = [&q.due_before, &q.due_after, &q.done_before, &q.done_after];
-    for day in days.into_iter().flatten() {
-        ensure!(
-            query::date(day) == Some(day.as_str()),
-            "{day} isn't a date (YYYY-MM-DD)"
-        );
-    }
+    let (root, q, text_output) = parsed_query(args)?;
     let items = query::run(&open(&root)?, &q);
     if !text_output {
         return print(&json!(items));
@@ -187,6 +277,137 @@ fn query_items(args: &[String]) -> Result<ExitCode> {
         writeln!(out, "{}", line(item))?;
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The open tasks a query finds, in the agenda's groups as of today.
+fn agenda_items(args: &[String]) -> Result<ExitCode> {
+    let (root, q, text_output) = parsed_query(args)?;
+    let agenda = agenda::agenda(&open(&root)?, &q, &edit::today()).map_err(|e| anyhow!(e))?;
+    if !text_output {
+        return print(&json!(agenda));
+    }
+    let mut out = io::stdout().lock();
+    for grouped in agenda.groups.iter().filter(|g| !g.items.is_empty()) {
+        writeln!(out, "{:?}", grouped.group)?;
+        for item in &grouped.items {
+            let waits = agenda.waiting.contains(&item.id);
+            writeln!(
+                out,
+                "  {}{}",
+                line(item),
+                if waits { "  (not started)" } else { "" }
+            )?;
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `[ROOT] [--item ID] WHEN`: what saving the When writes, to that task or to a new one.
+fn when_writes(args: &[String]) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let mut item = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--item" => item = Some(ItemId(args.next().context("--item needs an id")?.clone())),
+            _ => words.push(arg.clone()),
+        }
+    }
+    let (root, rest) = split(&words, 1)?;
+    let now: when::When = serde_json::from_str(&rest[0]).context("WHEN isn't a When")?;
+    let ws = open(&root)?;
+    let item = match &item {
+        Some(id) => Some(ws.item(id).with_context(|| format!("no item {}", id.0))?),
+        None => None,
+    };
+    print(&json!(when::writes(item, now)))
+}
+
+/// The workspace, the Query and `--text-output` that a query's words give.
+fn parsed_query(args: &[String]) -> Result<(PathBuf, Query, bool)> {
+    let mut words = Vec::new();
+    let mut flags = json!({});
+    let mut text_output = false;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
+        let range = |field: &str, ends: Value| json!({ "dates": { field: ends } });
+        let set = match arg.as_str() {
+            "--text-output" => {
+                text_output = true;
+                continue;
+            }
+            "--tasks" => json!({ "kind": ItemKind::Task }),
+            "--open" => json!({ "done": false }),
+            "--tag" => json!({ "tag": value()? }),
+            "--path" => json!({ "path": value()? }),
+            "--text" => json!({ "text": value()? }),
+            "--date" => {
+                let spec = value()?;
+                let (field, days) = spec
+                    .split_once(':')
+                    .filter(|(field, _)| !field.is_empty())
+                    .with_context(|| format!("--date {spec}: give FIELD:AFTER..BEFORE"))?;
+                let (after, before) = days.split_once("..").unwrap_or((days, days));
+                let end = |day: &str| (!day.is_empty()).then(|| day.to_string());
+                range(field, json!({ "after": end(after), "before": end(before) }))
+            }
+            "--missing" => range(value()?, json!({ "missing": true })),
+            "--on" => {
+                let day = value()?;
+                range("day", json!({ "after": day, "before": day }))
+            }
+            "--due-before" => range("due", json!({ "before": value()? })),
+            "--due-after" => range("due", json!({ "after": value()? })),
+            "--done-before" => range("done", json!({ "before": value()? })),
+            "--done-after" => range("done", json!({ "after": value()? })),
+            "--state" => json!({ "state": value()? }),
+            "--blocked" => json!({ "blocked": true }),
+            "--unblocked" => json!({ "blocked": false }),
+            "--started" => json!({ "started": value()? }),
+            "--limit" => {
+                let n = value()?;
+                json!({ "limit": n.parse::<usize>().with_context(|| format!("--limit {n}"))? })
+            }
+            _ => {
+                words.push(arg.clone());
+                continue;
+            }
+        };
+        merge(&mut flags, set);
+    }
+    let given = words.last().is_some_and(|w| w.starts_with('{'));
+    let (root, rest) = split(&words, usize::from(given))?;
+    let query: Map<String, Value> = match rest.first() {
+        Some(json) => serde_json::from_str(json).context("QUERY isn't a JSON object")?,
+        None => Map::new(),
+    };
+    let mut query = Value::Object(query);
+    merge(&mut query, flags);
+    let q: Query = serde_json::from_value(query).context("not a query")?;
+    let ends = q
+        .dates
+        .values()
+        .flat_map(|r| r.after.iter().chain(&r.before));
+    for day in ends.chain(&q.started) {
+        ensure!(
+            query::date(day) == Some(day.as_str()),
+            "{day} isn't a date (YYYY-MM-DD)"
+        );
+    }
+    Ok((root, q, text_output))
+}
+
+/// `over` set into `base`: an object key by key, anything else whole.
+fn merge(base: &mut Value, over: Value) {
+    match (base, over) {
+        (Value::Object(base), Value::Object(over)) => {
+            for (key, value) in over {
+                merge(base.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (base, over) => *base = over,
+    }
 }
 
 /// `path:line  [status] text  due DATE`, the line counted from 1 as editors do, with nothing a
@@ -208,9 +429,10 @@ fn line(item: &Item) -> String {
         .collect()
 }
 
-fn toggle(root: &Path, id: ItemId) -> Result<ExitCode> {
-    let mut ws = open(root)?;
-    let Some(item) = ws.notes().flat_map(|n| &n.items).find(|i| i.id == id) else {
+/// The change to the item with this id, as it is now.
+fn by_id(root: &Path, id: ItemId, change: Change) -> Result<ExitCode> {
+    let mut ws = recording(root)?;
+    let Some(item) = ws.item(&id) else {
         return edited(Err(EditError::NotFound {
             what: format!("item {}", id.0),
         }));
@@ -219,9 +441,94 @@ fn toggle(root: &Path, id: ItemId) -> Result<ExitCode> {
         path: item.path.clone(),
         item: id,
         rev: item.rev.clone(),
-        change: Change::Toggle,
+        changes: vec![change],
     };
-    edited(edit::apply(&mut ws, &req))
+    let result = edit::apply(&mut ws, &req);
+    kept(&ws);
+    edited(result)
+}
+
+/// `[ROOT] TEXT [--to PATH] [--under ID]`: `--under` a heading is last in its section, under
+/// any other item last among those nested under it.
+fn add(args: &[String]) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let (mut to, mut under) = (None, None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--to" => to = Some(RelPath::new(value()?.as_str())?),
+            "--under" => under = Some(ItemId(value()?.clone())),
+            _ => words.push(arg.clone()),
+        }
+    }
+    let (root, rest) = split(&words, 1)?;
+    let mut ws = recording(&root)?;
+    let place = match (to, under) {
+        (to, Some(id)) => {
+            let notes = ws
+                .notes()
+                .filter(|n| to.as_ref().is_none_or(|to| &n.path == to));
+            let Some(item) = notes.flat_map(|n| &n.items).find(|i| i.id == id) else {
+                return edited(Err(EditError::NotFound {
+                    what: format!("item {}", id.0),
+                }));
+            };
+            let at = match item.kind {
+                ItemKind::Heading => At::InSection { heading: id },
+                _ => At::Under { item: id },
+            };
+            Some(Place {
+                path: item.path.clone(),
+                at,
+            })
+        }
+        (Some(path), None) => Some(Place { path, at: At::End }),
+        (None, None) => None,
+    };
+    let req = CreateRequest {
+        place,
+        text: rest[0].clone(),
+        changes: Vec::new(),
+    };
+    let result = edit::create(&mut ws, &req);
+    kept(&ws);
+    edited(result)
+}
+
+/// `RULE [--times T] [--from DAY] [-n N]`: the rule's words may come unquoted.
+fn repeat(args: &[String]) -> Result<ExitCode> {
+    let mut rule = Vec::new();
+    let (mut times, mut from, mut count) = (Vec::new(), edit::today(), 5);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--times" => {
+                let value = value()?;
+                times = Slot::list(value).with_context(|| {
+                    format!(
+                        "--times {value:?}: times of day like 09:00 or 09:00-10:15, between commas"
+                    )
+                })?;
+            }
+            "--from" => from = value()?.clone(),
+            "-n" => {
+                let n = value()?;
+                count = n.parse().with_context(|| format!("-n {n}"))?;
+            }
+            flag if flag.starts_with("--") => bail!("unknown flag {flag}; see `lode help`"),
+            word => rule.push(word),
+        }
+    }
+    ensure!(
+        !rule.is_empty(),
+        "lode repeat needs a RULE; see `lode help`"
+    );
+    match recur::preview(&rule.join(" "), &times, &from, count) {
+        Ok(days) => print(&json!(days)),
+        Err(why) => print(&json!(EditError::Refused { why })).map(|_| ExitCode::from(2)),
+    }
 }
 
 /// The result on stdout either way, so a script reads one JSON document and branches on the
@@ -236,10 +543,11 @@ fn edited(result: Result<EditResult, EditError>) -> Result<ExitCode> {
 /// Starts watching before reading, so no change made during the scan is missed.
 fn watch(root: &Path) -> Result<ExitCode> {
     let (_watcher, news) = Watcher::new(root).context("can't watch the workspace")?;
-    let mut ws = open(root)?;
+    let mut ws = recording(root)?;
     let mut out = io::stdout().lock();
-    for heard in news {
-        for event in ws.heard(heard) {
+    while let Ok(first) = news.recv() {
+        let burst: Vec<_> = std::iter::once(first).chain(news.try_iter()).collect();
+        for event in ws.heard(burst) {
             writeln!(out, "{}", serde_json::to_string(&event)?)?;
             out.flush()?;
         }

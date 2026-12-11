@@ -37,6 +37,18 @@ export const kbd = (...keys) => keys.map((key) => h("kbd", { text: key }));
 export const mono = (text) => h("span", { class: "mono", text });
 export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
+const CAPS = { " ": "Space", Delete: "Del", Backspace: "⌫", ArrowUp: "↑", ArrowDown: "↓" };
+
+/** A key as the keymap names it (`Shift+Delete`), as the keys to press together. */
+export const combo = (key) => kbd(...key.split("+").map((part) => CAPS[part] ?? part));
+
+/** Lowercase with accents and ʻokina taken out, as the engine's `search_key` folds what it searches. */
+export const fold = (s) =>
+  s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f\u02bb]/g, "")
+    .toLowerCase();
+
 export const viewHead = (title, sub, ...right) =>
   h("header", { class: "view-head" }, h("div", { class: "grow" }, h("h1", { text: title }), h("div", { class: "sub", text: sub })), right);
 
@@ -63,7 +75,7 @@ export const emptyState = (glyph, title, text, ...actions) =>
  */
 export function toast({ kind = "ok", glyph = "check", title, detail, actions = [], timeout = kind === "warn" ? 0 : 6000 }) {
   const box = document.getElementById("toasts");
-  const t = h("div", { class: `toast ${kind}`, role: kind === "warn" ? "alert" : "status" });
+  const t = h("div", { class: `toast ${kind}`, role: kind === "warn" ? "alert" : "status", data: { glyph } });
   const close = () => {
     t.classList.add("out");
     setTimeout(() => t.remove(), 200);
@@ -97,3 +109,14 @@ export function toast({ kind = "ok", glyph = "check", title, detail, actions = [
 }
 
 export const dismissWarnings = () => document.querySelectorAll(".toast.warn").forEach((t) => t.remove());
+
+/**
+ * Takes the notices of what was done off the screen: they speak of the view they were done in.
+ * The last change can still be undone by its key; a warning stays until it is dismissed.
+ */
+export function dismissNotices() {
+  for (const t of document.querySelectorAll(".toast.ok")) {
+    t.classList.add("out");
+    setTimeout(() => t.remove(), 200);
+  }
+}

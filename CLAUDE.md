@@ -27,9 +27,43 @@ cargo test --workspace
 cargo run -p lode -- query example-workspace --tasks --open --text-output
 ```
 
+## Working agreement
+
+Set by the operator on 2026-12-10, after the old project drifted: "I can focus in product, you
+focus in implementation, I tell you when you're drifting, you tell me when I'm doing too much."
+Discussing a product idea is not a go to build it; wait for one. Say so when a request widens
+the scope or when shipped work hasn't been used yet.
+
+## Build on what's there
+
+Set by the operator on 2026-12-10, in substance: grow the tower with the blocks it's made of.
+
+- New work extends what exists: a new judgment is another engine module reading the same facts,
+  a new client goes through the same CLI, a new field goes in the same history log. Build on
+  top of the engine or under it, never beside it.
+- When the existing shape no longer fits, reshape it, migrate its callers and delete the old
+  one. Don't add a second way of doing the same thing next to the first.
+- No patches in other materials: no client-side copy of an engine rule, no parallel store or
+  format, no workaround that routes around the engine.
+
+## Errors and green checks
+
+Set by the operator on 2026-12-10, in substance: green has to mean it works.
+
+- Decide what every failure does before testing the happy path: where it surfaces, what the
+  person is told, what is left as it was. A test that passes on code with unhandled failures
+  proves little.
+- No error handling that can hide or crash: no `unwrap`/`expect` outside tests unless the
+  invariant is proven right there, no `let _ =` or `.ok()` that drops an error a person needed,
+  no empty `catch`. If dropping one is right, say why beside it.
+- No `#[allow(...)]` to quiet a lint, `dead_code` above all: delete the code or use it.
+- Never change a test, a fixture or a check just to make it pass. Fix the code, or show the
+  expectation was wrong and say so in the commit.
+
 ## Rules
 
 - `CONTRIBUTING.md` is how a change gets merged, and the `ship` skill runs it.
-- The only write is `write::replace`. Never `std::fs::write` a workspace file.
+- Workspace files change only through `write.rs` (`replace`, `create`, and `remove` for a file
+  a change made, on undo). Never `std::fs::write` a workspace file.
 - Keep tests few and behavioural. A test that pins internals gets deleted.
 - Don't leave TODOs in code: open an issue.

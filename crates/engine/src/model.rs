@@ -168,6 +168,29 @@ pub struct Item {
     /// Tasks only: whether the workspace's statuses count `status` as done (or cancelled).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<bool>,
+    /// Tasks only: what kind of status `status` is, so done and cancelled can be told apart. A
+    /// symbol the workspace's statuses don't name is `todo`, as the Tasks plugin reads it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<StatusKind>,
+    /// Tasks only: the day the task is planned for, `scheduled` when it has one, else `due`
+    /// (YYYY-MM-DD). The agenda, the Day view and `Query::dates["day"]` all go by it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub day: Option<String>,
+    /// Times of day from `[time:: 09:00]`, `[time:: 09:00-10:15]` or `[time:: 09:00, 21:00]`,
+    /// in the order written. A repeating task with several times recurs at each of them.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub times: Vec<Slot>,
+    /// With `times`: the one this line is at, which `[next:: 21:00]` names when it isn't the
+    /// first. Completing a repeating task at one of several times writes the next one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot: Option<Slot>,
+    /// Tasks only: when it happens (its days, times and repeat) as one value, `None` when it has
+    /// none of them. From `fields` and `times`; `when::writes` says what saving another writes.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub when: Option<crate::when::When>,
+    /// Tasks only: a task its `⛔` names by `🆔` is still open somewhere in the workspace.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub blocked: bool,
     /// Fields written on the item: Dataview `[key:: value]` / `(key:: value)` and the Tasks
     /// plugin's emoji, read as `due`, `scheduled`, `start`, `created`, `done`, `cancelled`,
     /// `recurrence`, `priority` (`highest`, `high`, `medium`, `low`, `lowest`).
@@ -185,6 +208,59 @@ pub struct Item {
     /// The nearest heading above, at any level.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<ItemId>,
+}
+
+/// A time of day, or a span of one, as `HH:MM` (24 hours).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Slot {
+    pub start: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end: Option<String>,
+}
+
+impl Slot {
+    /// The times a `[time:: …]` field holds: `09:00`, `09:00-10:15`, or several of those between
+    /// commas. `None` when one isn't a time of day (`9:00` reads as `09:00`) or one is there twice.
+    pub fn list(value: &str) -> Option<Vec<Slot>> {
+        let mut slots: Vec<Slot> = Vec::new();
+        for part in value.split(',') {
+            let (start, end) = match part.split_once(['-', '–']) {
+                Some((start, end)) => (start, Some(hhmm(end)?)),
+                None => (part, None),
+            };
+            let slot = Slot {
+                start: hhmm(start)?,
+                end,
+            };
+            if slots.contains(&slot) {
+                return None;
+            }
+            slots.push(slot);
+        }
+        Some(slots)
+    }
+}
+
+/// `9:00` or `09:00`, 24 hours, as `09:00`.
+fn hhmm(s: &str) -> Option<String> {
+    let (h, m) = s.trim().split_once(':')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(h) || h.len() > 2 || !digits(m) || m.len() != 2 {
+        return None;
+    }
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then(|| format!("{h:02}:{m:02}"))
+}
+
+/// As `[time:: …]` writes it: `09:00`, or `09:00-10:15`.
+impl fmt::Display for Slot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.start)?;
+        match &self.end {
+            Some(end) => write!(f, "-{end}"),
+            None => Ok(()),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -279,6 +355,31 @@ pub struct Settings {
     /// Write the day a change completes a task (`✅ YYYY-MM-DD`) or cancels it
     /// (`❌ YYYY-MM-DD`). Reopening always takes either out, as the Tasks plugin does.
     pub done_date: bool,
+    /// Write `➕ YYYY-MM-DD` on a task lode creates (the Tasks plugin's `setCreatedDate`).
+    pub created_date: bool,
+    /// From `.lode.toml`'s `inbox` (`"Inbox.md"`, or `"Journal/{date}.md"` for a daily note),
+    /// else Obsidian's daily notes when they're set up, else `Inbox.md`.
+    pub inbox: Inbox,
+    /// The settings files lode couldn't read or follow, each with why: their part of the
+    /// settings is the default, and edits that go by that part are refused.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub unread: Vec<Unread>,
+}
+
+/// A settings file lode couldn't read or follow.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unread {
+    pub part: SettingsPart,
+    pub why: String,
+}
+
+/// What a settings file decides: which lines are tasks and what a change writes into them, or
+/// where a new task goes when no place is given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingsPart {
+    Tasks,
+    Inbox,
 }
 
 impl Default for Settings {
@@ -300,6 +401,9 @@ impl Default for Settings {
             ],
             global_filter: None,
             done_date: true,
+            created_date: false,
+            inbox: Inbox::default(),
+            unread: Vec::new(),
         }
     }
 }
@@ -326,16 +430,26 @@ pub struct Query {
     pub has: Vec<String>,
     /// Field equals value.
     pub fields: BTreeMap<String, String>,
-    /// `due` on or before this date (YYYY-MM-DD). Items without `due` don't match.
-    pub due_before: Option<String>,
-    /// `due` on or after this date.
-    pub due_after: Option<String>,
-    /// `done`, the day a task was done, on or before this date. Items without `done` don't
-    /// match.
-    pub done_before: Option<String>,
-    /// `done` on or after this date.
-    pub done_after: Option<String>,
+    /// Date conditions by field name: `due`, `scheduled`, `start`, `created`, `done`,
+    /// `cancelled`, any other field that holds a date, or `day`, which is `Item::day`.
+    pub dates: BTreeMap<String, DateRange>,
+    /// Tasks whose status is of this kind.
+    pub state: Option<StatusKind>,
+    /// Tasks that are blocked (`Item::blocked`), or that aren't.
+    pub blocked: Option<bool>,
+    /// Tasks that have started by this date: no `start`, or `start` on or before it.
+    pub started: Option<String>,
     pub limit: Option<usize>,
+}
+
+/// Dates (YYYY-MM-DD), both ends included. With `missing`, an item with no date in the field
+/// (no such field, or one that isn't a date) matches too; without it, such an item never does.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DateRange {
+    pub after: Option<String>,
+    pub before: Option<String>,
+    pub missing: bool,
 }
 
 /// A workspace counted, with what a client's pickers list: its tags, folders and statuses.
@@ -352,6 +466,8 @@ pub struct Summary {
     pub statuses: Vec<Status>,
     /// As in `Settings`.
     pub done_date: bool,
+    /// Where a task with no place goes today.
+    pub inbox: RelPath,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -375,7 +491,8 @@ pub struct Hit {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum Change {
-    /// Move a task's status to its `next`.
+    /// Move a task's status to its `next`. Completing a recurring task also writes its next
+    /// occurrence on a new line above it, as the Tasks plugin does (`EditResult::created`).
     Toggle,
     SetStatus {
         symbol: char,
@@ -386,22 +503,163 @@ pub enum Change {
         name: String,
         value: Option<String>,
     },
+    /// Replace the item's words (`Item::text`). The checkbox, fields and block id stay. The
+    /// item's id changes when its key does.
+    SetText {
+        text: String,
+    },
+    /// Move a task to the workspace's cancelled status, writing `❌ YYYY-MM-DD` when
+    /// `Settings::done_date`. Refused when no status is of kind `cancelled`.
+    Cancel,
+    /// Take out the item's lines and everything nested under it.
+    Delete,
+    /// Take the item and everything nested under it to `to`, indented for where it lands.
+    /// Into another note, the destination is written first, so a failure in between leaves a
+    /// copy, never a loss.
+    Move {
+        to: Place,
+    },
 }
 
+/// Where in a note an item goes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub path: RelPath,
+    pub at: At,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "at", rename_all = "kebab-case")]
+pub enum At {
+    /// After the note's last line.
+    End,
+    /// Last in the section under this heading, before the next heading of the same or a
+    /// higher level.
+    InSection { heading: ItemId },
+    /// Just before this item, at its depth.
+    Before { item: ItemId },
+    /// Just after this item and everything nested under it, at its depth.
+    After { item: ItemId },
+    /// Last among the items nested under this one, one level deeper.
+    Under { item: ItemId },
+}
+
+/// Changes to one item, made in order and written as one: the note is saved once, with one
+/// `Undo`, and when any change is refused nothing is written. `Delete` and `Move` come alone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EditRequest {
     pub path: RelPath,
     pub item: ItemId,
     /// The item's rev the client saw. The edit is refused when the item changed since.
     pub rev: Rev,
-    pub change: Change,
+    pub changes: Vec<Change>,
+}
+
+/// A new task. Its line is `- [ ] ` and `text` as written, so `text` may hold Tasks fields
+/// (`📅 2026-12-24`), tags and links.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateRequest {
+    /// `None`: at the end of today's inbox note (`Settings::inbox`), made when missing.
+    #[serde(default)]
+    pub place: Option<Place>,
+    pub text: String,
+    /// Made to the new task before it is written, as an `EditRequest`'s are, in the same write.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<Change>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EditResult {
-    /// The item as read back from the file after the write.
+    /// The item as read back from the file after the write; for `Delete`, as it was.
     pub item: Item,
+    /// Of the note `item` is in now.
     pub note_rev: Rev,
+    /// A task the change wrote besides `item`: the one `CreateRequest` asked for, or a
+    /// recurring task's next occurrence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created: Option<Item>,
+    /// What puts every file back as it was, in the order to apply it.
+    pub undo: Undo,
+}
+
+/// Every file a change wrote, as it was before. Applying it puts each back only when the
+/// file still holds exactly what the change wrote; otherwise nothing is written.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Undo {
+    pub files: Vec<FileBefore>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileBefore {
+    pub path: RelPath,
+    /// The file's whole text before the change. `None`: the change made the file, and undo
+    /// removes it.
+    pub before: Option<String>,
+    /// Rev of what the change wrote.
+    pub after: Rev,
+}
+
+/// Where a new task goes when no place is given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Inbox {
+    /// One note, always.
+    Note { path: RelPath },
+    /// One note per day: `pattern` with `{date}` standing for today as `YYYY-MM-DD`, like
+    /// `Journal/{date}.md`, or as `format` says when there is one (strftime, like `%d.%m.%Y`).
+    Daily {
+        pattern: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<String>,
+    },
+}
+
+impl Inbox {
+    /// The inbox note on `date` (`YYYY-MM-DD`). A daily pattern that doesn't make a workspace
+    /// path falls back to `Inbox.md`.
+    pub fn path_on(&self, date: &str) -> RelPath {
+        match self {
+            Inbox::Note { path } => path.clone(),
+            Inbox::Daily { pattern, format } => {
+                let date = match format {
+                    None => Some(date.to_string()),
+                    Some(format) => formatted(date, format),
+                };
+                date.and_then(|date| RelPath::new(pattern.replace("{date}", &date)).ok())
+                    .unwrap_or_else(|| RelPath("Inbox.md".into()))
+            }
+        }
+    }
+}
+
+/// `date` (`YYYY-MM-DD`) written as the strftime `format` says, or `None` when either is wrong.
+fn formatted(date: &str, format: &str) -> Option<String> {
+    use std::fmt::Write;
+    let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    let mut out = String::new();
+    write!(out, "{}", day.format(format)).ok()?;
+    Some(out)
+}
+
+impl Default for Inbox {
+    fn default() -> Self {
+        Inbox::Note {
+            path: RelPath("Inbox.md".into()),
+        }
+    }
+}
+
+/// A note as HTML for reading. Every task's `<li>` and every heading carries
+/// `data-item="<ItemId>"`, a task's checkbox is `<input type="checkbox" data-item=...>`, a link
+/// to a note or file in the workspace is `<a data-path="<RelPath>">` (`data-subpath` when it
+/// has one; class `unresolved` and no `data-path` when it leads nowhere), an outside link is
+/// `<a href>` with class `external`, and an embedded image is `<img data-path>` for the client
+/// to load. Raw HTML in the note is cleaned to a safe subset. Frontmatter isn't rendered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rendered {
+    pub path: RelPath,
+    pub rev: Rev,
+    pub html: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -459,9 +717,212 @@ pub enum Event {
     Rescanned,
 }
 
+/// A note's identity through its life, kept by the history log, never written into the note. It
+/// follows the note across renames and edits; a note seen for the first time gets a new one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct NoteKey(pub String);
+
+/// One thing that happened to a note: one JSON line of `.lode/history/<machine>.jsonl`, or of
+/// `.lode/history/git.jsonl` for what the git history says. Each machine appends only to its own
+/// file, so syncing the vault never merges two writers into one file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Line")]
+pub struct Moment {
+    /// RFC 3339 with the offset where it happened.
+    pub at: String,
+    pub note: NoteKey,
+    pub source: Source,
+    /// What lode saw of the file when it read one, so a later scan can tell a note that moved
+    /// from a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileSeen>,
+    #[serde(flatten)]
+    pub what: Happened,
+}
+
+/// A `Moment` as its line holds it, read in one pass: serde's `flatten` would read each line
+/// twice, and a year of history is hundreds of thousands of lines.
+#[derive(Deserialize)]
+struct Line {
+    at: String,
+    note: NoteKey,
+    source: Source,
+    #[serde(default)]
+    file: Option<FileSeen>,
+    what: What,
+    path: Option<RelPath>,
+    from: Option<RelPath>,
+    to: Option<RelPath>,
+    text: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum What {
+    Created,
+    Changed,
+    Renamed,
+    Removed,
+    Opened,
+    TaskDone,
+    TaskAdded,
+}
+
+impl TryFrom<Line> for Moment {
+    type Error = String;
+
+    fn try_from(line: Line) -> Result<Self, String> {
+        let Line {
+            at,
+            note,
+            source,
+            file,
+            what,
+            path,
+            from,
+            to,
+            text,
+        } = line;
+        let need = |field: Option<RelPath>, name: &str| field.ok_or(format!("no `{name}`"));
+        let text = || text.ok_or("no `text`");
+        let what = match what {
+            What::Created => Happened::Created {
+                path: need(path, "path")?,
+            },
+            What::Changed => Happened::Changed {
+                path: need(path, "path")?,
+            },
+            What::Removed => Happened::Removed {
+                path: need(path, "path")?,
+            },
+            What::Opened => Happened::Opened {
+                path: need(path, "path")?,
+            },
+            What::Renamed => Happened::Renamed {
+                from: need(from, "from")?,
+                to: need(to, "to")?,
+            },
+            What::TaskDone => Happened::TaskDone {
+                path: need(path, "path")?,
+                text: text()?,
+            },
+            What::TaskAdded => Happened::TaskAdded {
+                path: need(path, "path")?,
+                text: text()?,
+            },
+        };
+        Ok(Moment {
+            at,
+            note,
+            source,
+            file,
+            what,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileSeen {
+    /// The file's identity on the machine whose log holds the line (inode and birth time on
+    /// Unix). It stays the same across a rename on one file system, and means nothing on
+    /// another machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// A sketch of the file's lines: near-identical files have near-identical shapes, so a note
+    /// moved by a program that makes a new file (a sync) is still told from a new note. `None`
+    /// when the file has no words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
+}
+
+/// How lode learned of a moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Source {
+    /// lode saw it happen: its watcher, an edit, or the app opening the note.
+    Live,
+    /// A scan found the file newer than anything logged: it changed while lode wasn't running,
+    /// at its modified time.
+    Scan,
+    /// A commit in the workspace's git history, at the commit's time.
+    Git,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "kebab-case")]
+pub enum Happened {
+    Created {
+        path: RelPath,
+    },
+    Changed {
+        path: RelPath,
+    },
+    Renamed {
+        from: RelPath,
+        to: RelPath,
+    },
+    Removed {
+        path: RelPath,
+    },
+    /// Opened in lode. Opening it in another editor leaves no trace.
+    Opened {
+        path: RelPath,
+    },
+    /// A task was ticked done, or written new, in this note.
+    TaskDone {
+        path: RelPath,
+        text: String,
+    },
+    TaskAdded {
+        path: RelPath,
+        text: String,
+    },
+}
+
+/// What `lode history` answers: the workspace's history read back, for an activity calendar and
+/// for notes nobody has touched in a while.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Activity {
+    /// Every day with something in it, oldest first. Counts are of distinct notes or tasks, so the
+    /// same change seen by two sources (a live edit and a commit) counts once.
+    pub days: Vec<DayActivity>,
+    /// Every note in the workspace now, with what the log knows of it.
+    pub notes: Vec<NoteActivity>,
+    /// The workspace has git history, so `lode history --backfill` can read its past.
+    pub git: bool,
+    /// What lode couldn't read of the logs or write to its own, so the counts may be short.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub problems: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayActivity {
+    /// YYYY-MM-DD, local.
+    pub date: String,
+    pub created: u32,
+    pub changed: u32,
+    pub opened: u32,
+    pub tasks_done: u32,
+    pub tasks_added: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteActivity {
+    pub key: NoteKey,
+    pub path: RelPath,
+    /// RFC 3339: first seen, last changed, last opened in lode. A note with no history yet
+    /// has its file's modified time as both `first` and `changed`.
+    pub first: String,
+    pub changed: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opened: Option<String>,
+    /// Distinct days it changed on.
+    pub days_changed: u32,
+}
+
 /// Lowercase with accents and ʻokina taken out. Every user-facing search folds both sides with it.
 pub fn search_key(s: &str) -> String {
-    use std::fmt::Write;
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         let base = match c {
@@ -475,7 +936,7 @@ pub fn search_key(s: &str) -> String {
             'ʻ' | '\u{0301}' | '\u{0300}' | '\u{0304}' => continue,
             c => c,
         };
-        let _ = write!(out, "{}", base.to_lowercase());
+        out.extend(base.to_lowercase());
     }
     out
 }

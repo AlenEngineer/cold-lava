@@ -1,40 +1,44 @@
 // Query: items found by the conditions of the engine's `Query`, counted, and listed.
 
+import { menu, rewriting } from "../actions.js";
 import * as api from "../api.js";
-import { FIRST_QUERY, S, emptyWorkspace, openNote, refresh, render, select } from "../app.js";
+import { CANCELLED, FIRST_QUERY, S, emptyWorkspace, openNote, refresh, render, select } from "../app.js";
 import { emptyState, h, hints, icon, mono, plural, toast, viewHead } from "../dom.js";
 import {
-  BUCKETS,
-  UNDATED,
+  GROUPS,
   addDays,
-  bucketOf,
   checkbox,
   dateCell,
   dateOf,
   itemText,
   priorityIcon,
   priorityRank,
+  showAll,
+  someOf,
   statusOf,
   titleOf,
   today,
   weekStart,
 } from "../items.js";
 
-/** The engine's `Query` from the builder's values, blank ones left out. */
+const isMap = (v) => v?.constructor === Object;
+
+/** The engine's `Query` from the builder's values, blank ones left out, inside `dates` too. */
 const wire = (q) =>
   Object.fromEntries(
     Object.entries(q)
-      .map(([k, v]) => [k, typeof v === "string" ? v.trim() : v])
-      .filter(([, v]) => v !== undefined && v !== ""),
+      .map(([k, v]) => [k, typeof v === "string" ? v.trim() : isMap(v) ? wire(v) : v])
+      .filter(([, v]) => v !== undefined && v !== "" && !(isMap(v) && !Object.keys(v).length)),
   );
 
 export async function load() {
-  S.found = await api.query(wire(S.q));
+  const q = wire(S.q);
+  [S.found, S.foundAgenda] = await Promise.all([api.query(q), api.agenda(q, today())]);
 }
 
 function replace(q) {
   S.q = { ...q };
-  S.allRows = false;
+  S.allRows.delete("query");
   S.sel.query = undefined;
   refresh();
 }
@@ -61,7 +65,14 @@ const SORTS = {
   prio: { word: "priority", cmp: (a, b) => priorityRank(a) - priorityRank(b) },
 };
 
-const SOME_ROWS = 200;
+/** The Status buttons and the conditions each sets: a done task and a cancelled one are both no longer open. */
+const STATUSES = [
+  ["Any", {}],
+  ["Open", { done: false }],
+  ["Done", { state: "done" }],
+  ["Cancelled", { state: "cancelled" }],
+];
+
 const NO_TAG = "(no tag)";
 let typing = 0;
 
@@ -70,7 +81,7 @@ export function draw(main) {
     viewHead(
       "Query",
       "Find items across the workspace and count them. Every condition must hold.",
-      hints([["/"], "text"], [["j", "k"], "move"], [["x"], "tick"], [["Enter"], "open note"]),
+      hints([["/"], "text"], [["j", "k"], "move"], [["x"], "tick"], [["n"], "new"], [["Enter"], "open note"]),
     ),
   );
   if (!S.summary.notes) return main.append(h("div", { class: "scroll" }, emptyWorkspace()));
@@ -90,9 +101,10 @@ function presets() {
   const [tag] = [...tagged].sort(([a, n], [b, m]) => m - n || a.localeCompare(b))[0] ?? [];
   const all = [
     ["Open tasks", FIRST_QUERY],
-    ["Overdue", { kind: "task", done: false, due_before: addDays(now, -1) }],
-    ["Due this week", { kind: "task", done: false, due_after: now, due_before: addDays(now, 7) }],
-    ["Done this week", { kind: "task", done: true, done_after: weekStart(now), done_before: now }],
+    ["Overdue", { ...FIRST_QUERY, started: now, dates: { day: { before: addDays(now, -1) } } }],
+    ["Due this week", { kind: "task", done: false, dates: { due: { after: now, before: addDays(now, 7) } } }],
+    ["Done this week", { kind: "task", state: "done", dates: { done: { after: weekStart(now), before: now } } }],
+    ["Cancelled", CANCELLED],
     tag && [`#${tag}`, { kind: "task", tag }],
   ];
   return h(
@@ -135,12 +147,12 @@ function builder() {
     clearTimeout(typing);
     typing = setTimeout(() => set({}), 160);
   });
-  const day = (field, label) => {
+  const day = (field, end, label) => {
     const input = h("input", {
-      id: `q-${field}`,
+      id: `q-${field}-${end}`,
       class: "mono",
       type: "text",
-      value: S.q[field] ?? "",
+      value: S.q.dates?.[field]?.[end] ?? "",
       "aria-label": label,
       title: label,
       placeholder: "YYYY-MM-DD",
@@ -151,7 +163,7 @@ function builder() {
       const v = input.value.trim();
       const ok = !v || /^\d{4}-\d{2}-\d{2}$/.test(v);
       input.setAttribute("aria-invalid", String(!ok));
-      if (ok) set({ [field]: v });
+      if (ok) set({ dates: { ...S.q.dates, [field]: { ...S.q.dates?.[field], [end]: v } } });
     });
     return input;
   };
@@ -172,11 +184,18 @@ function builder() {
       "div",
       { class: "cell" },
       "Status",
-      seg("done", [
-        [undefined, "Any"],
-        [false, "Open"],
-        [true, "Done"],
-      ]),
+      h(
+        "div",
+        { class: "seg", role: "group" },
+        STATUSES.map(([label, status]) =>
+          h("button", {
+            type: "button",
+            "aria-pressed": String(S.q.done === status.done && S.q.state === status.state),
+            text: label,
+            onclick: () => set({ done: undefined, state: undefined, ...status }),
+          }),
+        ),
+      ),
     ),
     choose(
       "tag",
@@ -195,13 +214,13 @@ function builder() {
       "div",
       { class: "cell" },
       "Due between",
-      h("span", { class: "pair" }, day("due_after", "Due on or after"), day("due_before", "Due on or before")),
+      h("span", { class: "pair" }, day("due", "after", "Due on or after"), day("due", "before", "Due on or before")),
     ),
     h(
       "div",
       { class: "cell" },
       "Done between",
-      h("span", { class: "pair" }, day("done_after", "Done on or after"), day("done_before", "Done on or before")),
+      h("span", { class: "pair" }, day("done", "after", "Done on or after"), day("done", "before", "Done on or before")),
     ),
     h(
       "div",
@@ -277,7 +296,7 @@ function metrics(found) {
       ),
       split,
       legend,
-      dueLine(found),
+      dueLine(),
     ),
     h(
       "div",
@@ -298,16 +317,13 @@ function metrics(found) {
   );
 }
 
-/** Open tasks among the items, by the agenda's groups. */
-function dueLine(found) {
-  const open = found.filter((item) => item.kind === "task" && !item.done);
-  if (!open.length) return null;
-  const now = today();
-  const n = counts(open, (item) => [bucketOf(item, now).key]);
-  const many = (key) => n.find(([k]) => k === key)?.[1] ?? 0;
-  const span = (b) =>
-    h("span", { class: b.key === "overdue" && many(b.key) ? "late" : null }, h("b", { text: many(b.key) }), b.name.toLowerCase());
-  return h("div", { class: "dueline" }, [...BUCKETS, UNDATED].map(span));
+/** Open tasks among the items, counted into the agenda's groups by the engine, as the agenda counts them. */
+function dueLine() {
+  const n = S.foundAgenda?.tally;
+  if (!n || !(n.open + n.waiting)) return null;
+  const span = (g) => h("span", { class: g.key === "overdue" && n[g.key] ? "late" : null }, h("b", { text: n[g.key] }), g.name.toLowerCase());
+  const waiting = n.waiting ? h("span", { title: "Tasks that start after today" }, h("b", { text: n.waiting }), "not started yet") : null;
+  return h("div", { class: "dueline" }, GROUPS.map(span), waiting);
 }
 
 function bars(rows, pick, label) {
@@ -339,7 +355,7 @@ function bars(rows, pick, label) {
 function table(found) {
   const sort = SORTS[S.sort.key];
   const sorted = [...found].sort((a, b) => S.sort.dir * sort.cmp(a, b));
-  const shown = S.allRows ? sorted : sorted.slice(0, SOME_ROWS);
+  const shown = someOf("query", sorted);
   const mixed = !S.q.kind;
   const th = (key, label) => {
     const on = S.sort.key === key;
@@ -352,10 +368,6 @@ function table(found) {
       { "aria-sort": on ? (S.sort.dir > 0 ? "ascending" : "descending") : null },
       h("button", { type: "button", onclick: flip }, label, on ? icon("sort", "sm") : null),
     );
-  };
-  const showAll = () => {
-    S.allRows = true;
-    render();
   };
   return [
     h(
@@ -401,26 +413,24 @@ function table(found) {
         ),
       ),
     ),
-    found.length > shown.length
-      ? h("button", { class: "btn more-rows", type: "button", onclick: showAll }, `Show all ${plural(found.length, "item")}`)
-      : null,
+    showAll("query", sorted, "item"),
   ];
 }
 
 function row(item, mixed) {
   const goNote = (e) => {
     e.stopPropagation();
-    openNote(item.path);
+    openNote(item.path, item.id);
   };
   const tr = h(
     "tr",
-    { data: { key: item.id, path: item.path } },
+    { data: { key: item.id, item: item.id, path: item.path } },
     h(
       "td",
       { class: "c" },
       item.kind === "task" ? checkbox(item) : h("span", { class: "kindtag", text: item.kind === "heading" ? `H${item.level}` : "•" }),
     ),
-    h("td", { class: `t-text${item.done ? " done-text" : ""}` }, itemText(item)),
+    h("td", { class: `t-text${item.done ? " done-text" : ""}` }, rewriting(item) ?? itemText(item)),
     h(
       "td",
       { class: "t-note" },
@@ -431,18 +441,19 @@ function row(item, mixed) {
     mixed ? h("td", { class: "k" }, h("span", { class: "kindtag", text: item.kind })) : null,
   );
   tr.addEventListener("click", () => select(tr));
-  tr.addEventListener("dblclick", () => openNote(item.path));
+  tr.addEventListener("dblclick", () => openNote(item.path, item.id));
+  tr.addEventListener("contextmenu", (e) => menu(e, item));
   return tr;
 }
 
 function noneFound() {
-  const conditions = Object.entries(wire(S.q)).filter(([k]) => k !== "kind");
-  const drop = ([k, v]) =>
-    h(
-      "button",
-      { class: "chip", type: "button", title: "Take this condition off", onclick: () => set({ [k]: undefined }) },
-      `${k}: ${v} ×`,
-    );
+  const { kind, dates = {}, ...rest } = wire(S.q);
+  const conditions = [
+    ...Object.entries(rest).map(([k, v]) => [`${k}: ${v}`, { [k]: undefined }]),
+    ...Object.entries(dates).map(([f, r]) => [`${f}: ${r.after ?? ""}..${r.before ?? ""}`, { dates: { ...S.q.dates, [f]: undefined } }]),
+  ];
+  const drop = ([label, off]) =>
+    h("button", { class: "chip", type: "button", title: "Take this condition off", onclick: () => set(off) }, `${label} ×`);
   return [
     h("div", { class: "results-head" }, h("h2", { text: "Items" })),
     h(

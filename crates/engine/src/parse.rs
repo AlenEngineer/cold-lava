@@ -5,9 +5,10 @@
 //! and the item is keyed.
 
 use crate::fields;
-use crate::model::{Item, ItemId, ItemKind, Link, LinkForm, Note, RelPath, Rev, Settings};
+use crate::model::{Item, ItemId, ItemKind, Link, LinkForm, Note, RelPath, Rev, Settings, Slot};
+use crate::render::image_type;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
-use regex::{Captures, Regex};
+use regex::Regex;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -16,10 +17,29 @@ use std::sync::LazyLock;
 /// Pure: the same path, text and settings always give the same note. Links come back
 /// unresolved.
 pub fn note(path: &RelPath, text: &str, settings: &Settings) -> Note {
-    let (yaml, body) = frontmatter(text);
+    read(path, text, settings).0
+}
+
+/// Where an item is written in its note, for an edit that rewrites its words or moves its lines.
+pub(crate) struct Layout {
+    /// The note's bytes from the item's first word (a task's checkbox) to the end of its last.
+    pub words: Range<usize>,
+    /// The words as written, a space for each line break between them.
+    pub written: String,
+    /// Where the words after the checkbox start in `written`; 0 when there is none.
+    pub after_checkbox: usize,
+    /// Each field and the block id in `written`, in the order written.
+    pub kept: Vec<Range<usize>>,
+    /// The line after the item and everything nested in it, blank lines at its end left out.
+    pub end: u32,
+}
+
+/// `note`, with the layout of each of its items, in the order of `Note::items`.
+pub(crate) fn read(path: &RelPath, text: &str, settings: &Settings) -> (Note, Vec<Layout>) {
+    let (yaml, _) = frontmatter(text);
     let properties = yaml.map(properties).unwrap_or_default();
     let lines = Lines::new(text);
-    let walk = Walk::over(text, body, &lines);
+    let walk = Walk::over(text, &lines);
     // Frontmatter `tags` is a list of names or one string of them, split at commas and spaces.
     let listed = strings(properties.get("tags")).into_iter();
     let listed = listed.flat_map(|s| s.split(|c: char| c == ',' || c.is_whitespace()));
@@ -39,27 +59,45 @@ pub fn note(path: &RelPath, text: &str, settings: &Settings) -> Note {
         .filter(|a| !a.is_empty())
         .map(String::from)
         .collect();
-    Note {
+    let (items, layout) = items(path, &lines, walk.found, settings);
+    let note = Note {
         path: path.clone(),
         rev: Rev::of(text.as_bytes()),
         title: path.stem().to_string(),
-        items: items(path, &lines, walk.found, settings),
+        items,
         links: walk.links,
         properties,
         tags,
         aliases,
-    }
+    };
+    (note, layout)
+}
+
+/// How notes are read as Markdown. `render` reads them the same way, so that both find the
+/// same items, links and tags.
+const OPTIONS: Options = Options::ENABLE_WIKILINKS
+    .union(Options::ENABLE_TASKLISTS)
+    .union(Options::ENABLE_TABLES)
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_MATH);
+
+/// The Markdown events of a note's body (after its frontmatter), each with where it is in the
+/// whole text.
+pub(crate) fn events(text: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
+    let (_, body) = frontmatter(text);
+    let parser = Parser::new_ext(&text[body..], OPTIONS).into_offset_iter();
+    parser.map(move |(event, at)| (event, at.start + body..at.end + body))
 }
 
 /// Where each line starts, so that a byte offset gives its 0-based line. A line ends at `\n`;
 /// a `\r` before it is part of the ending.
-struct Lines<'t> {
+pub(crate) struct Lines<'t> {
     text: &'t str,
     starts: Vec<usize>,
 }
 
 impl<'t> Lines<'t> {
-    fn new(text: &'t str) -> Self {
+    pub(crate) fn new(text: &'t str) -> Self {
         let ends = text.match_indices('\n').map(|(i, _)| i + 1);
         Lines {
             text,
@@ -67,7 +105,7 @@ impl<'t> Lines<'t> {
         }
     }
 
-    fn of(&self, at: usize) -> u32 {
+    pub(crate) fn of(&self, at: usize) -> u32 {
         (self.starts.partition_point(|&start| start <= at) - 1) as u32
     }
 
@@ -172,6 +210,8 @@ struct Found {
     line: u32,
     /// Exclusive: where its first nested list starts, else where it ends.
     end_line: Option<u32>,
+    /// Exclusive: where it ends, with everything nested in it.
+    last: u32,
     words: Words,
     tags: Vec<String>,
     parent: Option<usize>,
@@ -208,7 +248,7 @@ enum Frame {
 }
 
 impl<'t> Walk<'t> {
-    fn over(src: &'t str, body: usize, lines: &'t Lines<'t>) -> Self {
+    fn over(src: &'t str, lines: &'t Lines<'t>) -> Self {
         let mut walk = Walk {
             src,
             lines,
@@ -221,13 +261,7 @@ impl<'t> Walk<'t> {
             comment: false,
             pending: None,
         };
-        let options = Options::ENABLE_WIKILINKS
-            | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_TABLES
-            | Options::ENABLE_STRIKETHROUGH
-            | Options::ENABLE_MATH;
-        for (event, at) in Parser::new_ext(&src[body..], options).into_offset_iter() {
-            let at = at.start + body..at.end + body;
+        for (event, at) in events(src) {
             if !matches!(event, Event::Text(_)) {
                 walk.flush();
             }
@@ -247,6 +281,14 @@ impl<'t> Walk<'t> {
     }
 
     fn start(&mut self, tag: Tag, at: Range<usize>) {
+        // pulldown-cmark starts a list or a list item indented with a tab at the line break
+        // before it.
+        let at = match tag {
+            Tag::Item | Tag::List(_) if self.src[at.start..].starts_with('\n') => {
+                at.start + 1..at.end
+            }
+            _ => at,
+        };
         let frame = match tag {
             Tag::Heading { level, .. } => self.open(Some(level as u8), at.start),
             Tag::Item => self.open(None, at.start),
@@ -303,9 +345,16 @@ impl<'t> Walk<'t> {
                 let found = &mut self.found[i];
                 found.words.done = true;
                 found.end_line.get_or_insert(line);
+                found.last = line;
             }
             Some(Frame::FirstParagraph(i)) => self.found[i].words.done = true,
-            Some(Frame::Link(_) | Frame::Inline) => self.word(at.end..at.end),
+            Some(Frame::Link(shown)) => {
+                if let Some(k) = shown {
+                    unsize(&mut self.links[k]);
+                }
+                self.word(at.end..at.end);
+            }
+            Some(Frame::Inline) => self.word(at.end..at.end),
             _ => {}
         }
     }
@@ -332,6 +381,7 @@ impl<'t> Walk<'t> {
             level,
             line: self.lines.of(at),
             end_line: None,
+            last: 0,
             words: Words::default(),
             tags: Vec::new(),
             parent,
@@ -427,81 +477,130 @@ impl<'t> Walk<'t> {
         if self.comment {
             return None;
         }
-        let (form, dest, shown) = match link_type {
-            // In a table `|` is written `\|`, and pulldown-cmark leaves the `\` on the target.
-            LinkType::WikiLink { has_pothole } => (
-                LinkForm::Wiki,
-                dest.strip_suffix('\\').unwrap_or(dest),
-                has_pothole,
-            ),
-            LinkType::Autolink | LinkType::Email => return None,
-            _ if has_scheme(dest) => return None,
-            _ => (LinkForm::Markdown, dest, true),
-        };
-        let read = |part: &str| match form {
-            LinkForm::Wiki => part.to_string(),
-            LinkForm::Markdown => percent_decoded(part),
-        };
-        let (target, subpath) = dest
-            .split_once('#')
-            .map_or((dest, None), |(t, s)| (t, Some(s)));
-        let subpath = subpath.filter(|s| !s.is_empty()).map(read);
-        if target.is_empty() && subpath.is_none() {
-            return None;
-        }
+        let (link, shown) = as_link(link_type, dest, embed)?;
         self.links.push(Link {
-            target: read(target),
-            subpath,
-            display: None,
-            embed,
-            form,
             line: self.lines.of(at),
-            resolved: None,
+            ..link
         });
         shown.then_some(self.links.len() - 1)
     }
 
-    /// Searches the pending text for tags outside comments, and for the `%%` that open and
-    /// close them.
+    /// Reads the tags in the pending text.
     fn flush(&mut self) {
         let Some((at, owner)) = self.pending.take() else {
             return;
         };
-        let src = self.src;
-        let mut from = at.start;
-        for (i, _) in src[at.clone()].match_indices("%%") {
-            if !self.comment {
-                self.find_tags(from..at.start + i, owner);
+        for tag in tags(self.src, at, &mut self.comment) {
+            let name = self.src[tag.start + 1..tag.end].to_string();
+            if let Some(owner) = owner {
+                push_new(&mut self.found[owner].tags, name.clone());
             }
-            self.comment = !self.comment;
-            from = at.start + i + 2;
-        }
-        if !self.comment {
-            self.find_tags(from..at.end, owner);
+            self.tags.push(name);
         }
     }
+}
 
-    /// `#name`, not after a word character or a `\`, and not in a URL.
-    fn find_tags(&mut self, at: Range<usize>, owner: Option<usize>) {
-        let src = self.src;
-        let text = &src[at.clone()];
-        let urls: Vec<Range<usize>> = URL.find_iter(text).map(|m| m.range()).collect();
-        for (i, _) in text.match_indices('#') {
-            let before = src[..at.start + i].chars().next_back();
-            let joined = before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '\\');
-            if joined || urls.iter().any(|url| url.contains(&i)) {
-                continue;
-            }
-            let name = &text[i + 1..];
-            let name = &name[..name.find(|c: char| !is_tag_char(c)).unwrap_or(name.len())];
-            if is_tag(name) {
-                self.tags.push(name.to_string());
-                if let Some(owner) = owner {
-                    push_new(&mut self.found[owner].tags, name.to_string());
-                }
-            }
-        }
+/// An embedded image's text after its last `|`, when it is a number or `NxM`, is its size, not
+/// its display.
+fn unsize(link: &mut Link) {
+    let image = RelPath::new(link.target.as_str()).is_ok_and(|path| image_type(&path).is_some());
+    if !link.embed || !image {
+        return;
     }
+    if let Some(display) = &link.display
+        && let (text, Some(_)) = sized(display)
+    {
+        link.display = (!text.is_empty()).then(|| text.to_string());
+    }
+}
+
+/// A link or an image to `dest` as a `Link` (on line 0, unresolved, with no display yet), and
+/// whether the text inside it is its display. `None` when it leads out of the workspace or
+/// nowhere.
+pub(crate) fn as_link(link_type: LinkType, dest: &str, embed: bool) -> Option<(Link, bool)> {
+    let (form, dest, shown) = match link_type {
+        // In a table `|` is written `\|`, and pulldown-cmark leaves the `\` on the target.
+        LinkType::WikiLink { has_pothole } => (
+            LinkForm::Wiki,
+            dest.strip_suffix('\\').unwrap_or(dest),
+            has_pothole,
+        ),
+        LinkType::Autolink | LinkType::Email => return None,
+        _ if has_scheme(dest) => return None,
+        _ => (LinkForm::Markdown, dest, true),
+    };
+    let read = |part: &str| match form {
+        LinkForm::Wiki => part.to_string(),
+        LinkForm::Markdown => percent_decoded(part),
+    };
+    let (target, subpath) = dest
+        .split_once('#')
+        .map_or((dest, None), |(t, s)| (t, Some(s)));
+    let subpath = subpath.filter(|s| !s.is_empty()).map(read);
+    if target.is_empty() && subpath.is_none() {
+        return None;
+    }
+    let link = Link {
+        target: read(target),
+        subpath,
+        display: None,
+        embed,
+        form,
+        line: 0,
+        resolved: None,
+    };
+    Some((link, shown))
+}
+
+/// An image's text and Obsidian's size for it, written after its last `|`: `300` wide or
+/// `300x200`.
+pub(crate) fn sized(alt: &str) -> (&str, Option<(&str, Option<&str>)>) {
+    let (text, size) = alt.rsplit_once('|').unwrap_or(("", alt));
+    let (width, height) = size
+        .split_once('x')
+        .map_or((size, None), |(w, h)| (w, Some(h)));
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if number(width) && height.is_none_or(number) {
+        (text, Some((width, height)))
+    } else {
+        (alt, None)
+    }
+}
+
+/// Where the tags in `src[at]` are written, each `#name`, outside `%%` comments. `comment` says
+/// whether a comment is open where `at` starts, and is left saying whether one is where it
+/// ends.
+pub(crate) fn tags(src: &str, at: Range<usize>, comment: &mut bool) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut from = at.start;
+    for (i, _) in src[at.clone()].match_indices("%%") {
+        if !*comment {
+            found.extend(tags_in(src, from..at.start + i));
+        }
+        *comment = !*comment;
+        from = at.start + i + 2;
+    }
+    if !*comment {
+        found.extend(tags_in(src, from..at.end));
+    }
+    found
+}
+
+/// `#name`, not after a word character or a `\`, and not in a URL.
+fn tags_in(src: &str, at: Range<usize>) -> impl Iterator<Item = Range<usize>> {
+    let text = &src[at.clone()];
+    let urls: Vec<Range<usize>> = URL.find_iter(text).map(|m| m.range()).collect();
+    text.match_indices('#').filter_map(move |(i, _)| {
+        let before = src[..at.start + i].chars().next_back();
+        let joined = before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '\\');
+        if joined || urls.iter().any(|url| url.contains(&i)) {
+            return None;
+        }
+        let name = &text[i + 1..];
+        let name = &name[..name.find(|c: char| !is_tag_char(c)).unwrap_or(name.len())];
+        let start = at.start + i;
+        is_tag(name).then(|| start..start + 1 + name.len())
+    })
 }
 
 static URL: LazyLock<Regex> =
@@ -540,9 +639,15 @@ fn percent_decoded(s: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| s.to_string())
 }
 
-/// Each found item read, keyed, and given its id and rev.
-fn items(path: &RelPath, lines: &Lines, found: Vec<Found>, settings: &Settings) -> Vec<Item> {
+/// Each found item read, keyed, and given its id and rev, with where it is written.
+fn items(
+    path: &RelPath,
+    lines: &Lines,
+    found: Vec<Found>,
+    settings: &Settings,
+) -> (Vec<Item>, Vec<Layout>) {
     let mut items: Vec<Item> = Vec::with_capacity(found.len());
+    let mut layout: Vec<Layout> = Vec::with_capacity(found.len());
     let mut keys: Vec<String> = Vec::with_capacity(found.len());
     // A heading's path: the texts of the headings it is under, then its own.
     let mut paths: Vec<String> = Vec::with_capacity(found.len());
@@ -587,8 +692,31 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>, settings: &Settings) 
         while end_line > f.line + 1 && lines.blank(end_line - 1) {
             end_line -= 1;
         }
+        let mut last = f.last.max(end_line);
+        while last > end_line && lines.blank(last - 1) {
+            last -= 1;
+        }
+        let words = match (f.words.lines.first(), f.words.lines.last()) {
+            (Some(first), Some(end)) => first.start..end.end,
+            _ => {
+                let start = lines.starts[f.line as usize];
+                let end = start + lines.text(f.line..f.line + 1).len();
+                end..end
+            }
+        };
+        layout.push(Layout {
+            words,
+            written: parts.written,
+            after_checkbox: parts.after_checkbox,
+            kept: parts.kept,
+            end: last,
+        });
         let parent = f.parent.map(|p| items[p].id.clone());
         let section = f.section.map(|s| items[s].id.clone());
+        let (times, slot) = times(
+            parts.fields.get(fields::TIME),
+            parts.fields.get(fields::NEXT),
+        );
         items.push(Item {
             id,
             rev: Rev::of(lines.text(f.line..end_line).as_bytes()),
@@ -602,16 +730,43 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>, settings: &Settings) 
             done: parts
                 .task
                 .map(|c| settings.status(c).is_some_and(|s| s.done)),
+            state: (parts.task).map(|c| {
+                let unknown = crate::model::StatusKind::Todo;
+                settings.status(c).map_or(unknown, |s| s.kind)
+            }),
+            day: parts.task.and(
+                (parts.fields.get("scheduled"))
+                    .or(parts.fields.get("due"))
+                    .cloned(),
+            ),
+            times,
+            slot,
+            when: None,
+            blocked: false,
             fields: parts.fields,
             tags: f.tags,
             block_id: parts.block_id,
             parent,
             section,
         });
+        if let Some(item) = items.last_mut() {
+            item.when = crate::when::When::of(item);
+        }
         keys.push(key);
         paths.push(heading_path);
     }
-    items
+    (items, layout)
+}
+
+/// The times a `[time:: …]` value writes, none when it doesn't hold times of day, and the one
+/// the item is at: the one its `[next:: …]` names, else the first.
+fn times(time: Option<&String>, next: Option<&String>) -> (Vec<Slot>, Option<Slot>) {
+    let times = time.and_then(|v| Slot::list(v)).unwrap_or_default();
+    let slot = match next.and_then(|v| Slot::list(v)).as_deref() {
+        Some([next]) if times.contains(next) => Some(next.clone()),
+        _ => times.first().cloned(),
+    };
+    (times, slot)
 }
 
 /// What an item's words hold: the checkbox, the block id and the fields taken out, the rest
@@ -622,35 +777,51 @@ struct Parts {
     block_id: Option<String>,
     fields: BTreeMap<String, String>,
     text: String,
+    written: String,
+    after_checkbox: usize,
+    /// The fields and the block id in `written`, in order.
+    kept: Vec<Range<usize>>,
 }
 
 impl Parts {
     fn of(src: &str, words: &Words, list_item: bool, filter: Option<&str>) -> Parts {
         let (written, mask) = words.written(src);
-        let mut cuts = Vec::new();
         let mut task = None;
         let mut from = 0;
         if list_item && let Some(checkbox) = CHECKBOX.captures(&mask) {
             from = checkbox[0].len();
-            cuts.push(0..from);
             if filter.is_none_or(|filter| written[from..].contains(filter)) {
                 task = checkbox[1].chars().next();
             }
         }
         let mut to = mask.len();
         let mut block_id = None;
+        let mut kept = Vec::new();
         if let Some(id) = BLOCK_ID.captures(&mask[from..]) {
             to = from + id.get(0).map_or(0, |m| m.start());
             block_id = Some(id[1].to_string());
-            cuts.push(to..mask.len());
+            kept.push(to..mask.len());
         }
-        let fields = fields(&written, &mask, from..to, &mut cuts);
+        // The Tasks plugin reads a task's first line, and only after a space as a block id.
+        let mut tail = words.lines.first().map_or(mask.len(), |line| line.len());
+        if mask[to..].starts_with(' ') {
+            tail = tail.min(to);
+        }
+        let fields = fields(&written, &mask, from..to, tail.max(from), &mut kept);
+        kept.sort_by_key(|k| k.start);
+        let mut cuts = kept.clone();
+        if from > 0 {
+            cuts.push(0..from);
+        }
         let text = without(&written, &mut cuts);
         Parts {
             task,
             block_id,
             fields,
             text: text.split_whitespace().collect::<Vec<_>>().join(" "),
+            written,
+            after_checkbox: from,
+            kept,
         }
     }
 }
@@ -690,7 +861,8 @@ static CHECKBOX: LazyLock<Regex> =
 static BLOCK_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|\s)\^([A-Za-z0-9-]+)\s*$").expect("the block id pattern"));
 
-static EMOJI: LazyLock<Regex> = LazyLock::new(|| {
+/// A Tasks emoji field: a date, a rule or a priority.
+pub(crate) static EMOJI: LazyLock<Regex> = LazyLock::new(|| {
     let dated = fields::DATES
         .iter()
         .flat_map(|(_, emoji)| emoji.iter().copied());
@@ -701,6 +873,13 @@ static EMOJI: LazyLock<Regex> = LazyLock::new(|| {
         regex::escape(fields::RECURRENCE),
         fields::any(priority),
     );
+    let ids = fields::IDS
+        .iter()
+        .enumerate()
+        .map(|(n, (_, emoji, value))| {
+            format!(r"|{}\x{{FE0F}}?\s*(?<id{n}>{value})", regex::escape(emoji))
+        });
+    let pattern = pattern + &ids.collect::<String>();
     Regex::new(&pattern).expect("the Tasks emoji pattern")
 });
 
@@ -710,27 +889,57 @@ struct Field {
     value: String,
 }
 
-/// The Dataview and Tasks emoji fields in `range` of the words, each cut from the text. Of
-/// two with one name, the first written counts.
+/// Each of `fields::TRAILING` with its pattern, which matches only at the end of the text.
+static TRAILING: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
+    let date = "([0-9]{4}-[0-9]{2}-[0-9]{2})";
+    let pattern = |name: &str| match name {
+        "#" => r#"(?:^|\s)#[^ !@#$%^&*(),.?":{}|<>]+$"#.to_string(),
+        "priority" => {
+            let emoji = fields::PRIORITIES.iter().map(|(_, emoji)| *emoji);
+            format!(r"({})\x{{FE0F}}?$", fields::any(emoji))
+        }
+        "recurrence" => format!(
+            r"{}\x{{FE0F}}? *([a-zA-Z0-9, !]+)$",
+            regex::escape(fields::RECURRENCE)
+        ),
+        _ => match fields::IDS.iter().find(|(n, ..)| *n == name) {
+            Some((_, emoji, value)) => format!(r"{}\x{{FE0F}}? *({value})$", regex::escape(emoji)),
+            // Every other name in `fields::TRAILING` is a date's.
+            None => {
+                let (_, emoji) = fields::DATES
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .expect("a date");
+                format!(
+                    r"(?:{})\x{{FE0F}}? *{date}$",
+                    fields::any(emoji.iter().copied())
+                )
+            }
+        },
+    };
+    (fields::TRAILING.iter())
+        .map(|&name| {
+            (
+                name,
+                Regex::new(&pattern(name)).expect("a trailing field's pattern"),
+            )
+        })
+        .collect()
+});
+
+/// The Dataview fields in `range` of the words and the Tasks emoji fields ending its first
+/// `tail` bytes, each cut from the text. The emoji count only where the Tasks plugin reads them:
+/// it takes fields and steps over tags from the end of the line, trying each kind in turn, until
+/// a pass takes nothing. Of two with one name, the first written counts.
 fn fields(
     written: &str,
     mask: &str,
     range: Range<usize>,
+    tail: usize,
     cuts: &mut Vec<Range<usize>>,
 ) -> BTreeMap<String, String> {
     let mut found = dataview(written, mask, range.clone());
-    for c in EMOJI.captures_iter(&mask[range.clone()]) {
-        let Some(whole) = c.get(0) else { continue };
-        let at = range.start + whole.start()..range.start + whole.end();
-        if found
-            .iter()
-            .any(|f| f.at.start < at.end && at.start < f.at.end)
-        {
-            continue;
-        }
-        let (name, value) = emoji(&c);
-        found.push(Field { at, name, value });
-    }
+    found.extend(trailing(mask, range.start, tail));
     found.sort_by_key(|f| f.at.start);
     let mut fields = BTreeMap::new();
     for f in found {
@@ -740,22 +949,51 @@ fn fields(
     fields
 }
 
-fn emoji(c: &Captures) -> (String, String) {
-    if let (Some(glyph), Some(date)) = (c.name("dated"), c.name("date")) {
-        let glyph = glyph.as_str();
-        let name = fields::DATES
-            .iter()
-            .find(|(_, emoji)| emoji.contains(&glyph));
-        let name = name.map_or("", |(name, _)| name);
-        (name.to_string(), date.as_str().to_string())
-    } else if let Some(every) = c.name("every") {
-        ("recurrence".to_string(), every.as_str().to_string())
-    } else {
-        let glyph = c.name("priority").map_or("", |m| m.as_str());
-        let value = fields::PRIORITIES.iter().find(|(_, emoji)| *emoji == glyph);
-        let value = value.map_or("", |(value, _)| value);
-        ("priority".to_string(), value.to_string())
+/// Where the Tasks emoji fields the Tasks plugin reads are in `line`, the first line of a task
+/// as written, so that an edit changes only those, and a field written mid-line stays words.
+pub(crate) fn read_emoji(line: &str) -> Vec<Range<usize>> {
+    let id = BLOCK_ID.find(line).map(|m| m.start());
+    let tail = id.filter(|&at| line[at..].starts_with(' '));
+    let found = trailing(line, 0, tail.unwrap_or(line.len()));
+    found.into_iter().map(|f| f.at).collect()
+}
+
+/// The Tasks emoji fields ending `mask[start..tail]`, read from the end as the Tasks plugin
+/// reads them.
+fn trailing(mask: &str, start: usize, tail: usize) -> Vec<Field> {
+    let range = start..tail;
+    let mut found = Vec::new();
+    let mut end = tail;
+    // The Tasks plugin gives up after 21 passes.
+    for _ in 0..21 {
+        let mut matched = false;
+        for (name, pattern) in TRAILING.iter() {
+            let head = mask[range.start..end].trim_end();
+            let Some(c) = pattern.captures(head) else {
+                continue;
+            };
+            let whole = c.get(0).expect("a match");
+            end = range.start + whole.start();
+            matched = true;
+            let value = c.get(1).map_or("", |v| v.as_str().trim());
+            let value = match *name {
+                "#" => continue,
+                "priority" => (fields::PRIORITIES.iter())
+                    .find(|(_, emoji)| *emoji == value)
+                    .map_or("", |(value, _)| value),
+                _ => value,
+            };
+            found.push(Field {
+                at: range.start + whole.start()..range.start + whole.end(),
+                name: name.to_string(),
+                value: value.to_string(),
+            });
+        }
+        if !matched {
+            break;
+        }
     }
+    found
 }
 
 /// `[name:: value]` and `(name:: value)` in `range`, found in the mask so that brackets in
@@ -876,7 +1114,10 @@ mod tests {
         assert_eq!(rent.block_id.as_deref(), Some("rent"));
         assert_eq!((call.status, call.done), (Some('/'), Some(false)));
         assert_eq!(call.fields, fields(&[("recurrence", "every month")]));
-        assert_eq!((unknown.status, unknown.done), (Some('?'), Some(false)));
+        assert_eq!(
+            (unknown.status, unknown.done, unknown.state),
+            (Some('?'), Some(false), Some(crate::model::StatusKind::Todo))
+        );
         assert_eq!(
             (plain.kind, plain.status, plain.done),
             (ItemKind::ListItem, None, None)
@@ -900,6 +1141,61 @@ mod tests {
                 (ItemKind::ListItem, None, "Doesn't")
             ]
         );
+    }
+
+    #[test]
+    fn tasks_emoji_count_only_where_the_tasks_plugin_reads_them() {
+        let note = read(concat!(
+            "- [ ] Pay 📅 2025-12-01 early ⏫\n",
+            "- [ ] Water 📅 2026-01-02 #home 🏁 delete\n",
+            "- [ ] Tabbed 📅\t2026-01-02 #home\n",
+            "- [ ] Before a tabbed block id 📅 2026-01-02\t^ref\n",
+        ));
+        let read: Vec<_> = (note.items.iter())
+            .map(|i| (i.text.as_str(), i.fields.clone()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("Pay 📅 2025-12-01 early", fields(&[("priority", "high")])),
+                (
+                    "Water #home",
+                    fields(&[("due", "2026-01-02"), ("onCompletion", "delete")])
+                ),
+                ("Tabbed 📅 2026-01-02 #home", fields(&[])),
+                ("Before a tabbed block id 📅 2026-01-02", fields(&[])),
+            ]
+        );
+    }
+
+    #[test]
+    fn times_of_day_are_read_from_the_time_field() {
+        let note = read(concat!(
+            "- [ ] Pills [time:: 9:00, 21:00] [next:: 21:00] 🔁 every day\n",
+            "- [ ] Meeting 📅 2026-12-10 [time:: 14:00 - 15:30]\n",
+            "- [ ] Typo [time:: 25:00]\n",
+            "- [ ] Moved [time:: 09:00] [next:: 21:00]\n",
+        ));
+        let read: Vec<_> = (note.items.iter())
+            .map(|i| {
+                let times: Vec<String> = i.times.iter().map(Slot::to_string).collect();
+                (times, i.slot.as_ref().map(Slot::to_string))
+            })
+            .collect();
+        let slots = |times: &[&str], slot: Option<&str>| {
+            let times = times.iter().map(|t| t.to_string()).collect();
+            (times, slot.map(String::from))
+        };
+        assert_eq!(
+            read,
+            [
+                slots(&["09:00", "21:00"], Some("21:00")),
+                slots(&["14:00-15:30"], Some("14:00-15:30")),
+                slots(&[], None),
+                slots(&["09:00"], Some("09:00")),
+            ]
+        );
+        assert_eq!(note.items[2].fields["time"], "25:00", "kept as written");
     }
 
     #[test]
@@ -986,6 +1282,26 @@ mod tests {
     }
 
     #[test]
+    fn an_embedded_images_size_is_not_its_display() {
+        let note = read(concat!(
+            "![[scale.png|360]] ![[map.jpg|Map|360x200]] ![Chart|120](chart.svg)\n",
+            "![[Other note|360]] [[scale.png|360]] ![[photo.png|Big]]\n",
+        ));
+        let displays: Vec<_> = note.links.iter().map(|l| l.display.as_deref()).collect();
+        assert_eq!(
+            displays,
+            [
+                None,
+                Some("Map"),
+                Some("Chart"),
+                Some("360"),
+                Some("360"),
+                Some("Big")
+            ]
+        );
+    }
+
+    #[test]
     fn frontmatter_gives_properties_tags_and_aliases() {
         let note = read(concat!(
             "---\ntags: [project, \"#work/q3\"]\naliases: Big Plan\nrating: 5\n---\n",
@@ -1013,7 +1329,8 @@ mod tests {
             "# Day\n- [ ] Plan the trip\n  with the kids\n  - [ ] Book seats\n\n## Later\n- Note\n",
         );
         let mut ids = Vec::new();
-        for text in [lf.to_string(), lf.replace('\n', "\r\n")] {
+        let tabbed = lf.replace("  - [ ] Book", "\t- [ ] Book");
+        for text in [lf.to_string(), lf.replace('\n', "\r\n"), tabbed] {
             let note = read(&text);
             assert_eq!(note.tags, ["trip"]);
             let [day, plan, book, later, item] = &note.items[..] else {

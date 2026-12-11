@@ -1,23 +1,38 @@
 // The window: the state the views draw from, read again from the engine whenever it may have
-// changed; the view on screen and the row picked in it; opening a folder; the keys.
+// changed; the view on screen and the row picked in it; opening a folder; the keys, a view's own
+// (its `keys`) before the window's.
 
+import { ACTIONS, act, noRedo, settleRewrite } from "./actions.js";
 import * as api from "./api.js";
-import { dismissWarnings, emptyState, h, icon, mono, plural, toast } from "./dom.js";
-import { bucketOf, failed, tick, titleOf, today, undo } from "./items.js";
+import { dialogOpen } from "./dialogs.js";
+import { combo, dismissNotices, dismissWarnings, emptyState, h, icon, mono, plural, toast } from "./dom.js";
+import { failed, tasksOf, titleOf, today } from "./items.js";
 import * as agenda from "./views/agenda.js";
+import * as day from "./views/day.js";
+import * as history from "./views/history.js";
+import * as map from "./views/map.js";
 import * as notes from "./views/notes.js";
 import * as query from "./views/query.js";
 
-const VIEWS = { agenda, notes, query };
+const VIEWS = { agenda, day, notes, query, history, map };
 const $ = (id) => document.getElementById(id);
 
 /** Every open task: what the agenda and the sidebar show, and where the Query view starts. */
 export const FIRST_QUERY = { kind: "task", done: false };
 
+/** Every cancelled task: each stays in its note, out of the open lists, and is found here. */
+export const CANCELLED = { kind: "task", state: "cancelled" };
+
 const START = () => ({
   view: "agenda",
   back: null,
   sections: new Map(),
+  /** The open tasks in the agenda's groups (agenda.rs), and `open`, all of them in its order. */
+  agenda: null,
+  open: [],
+  showUnstarted: false,
+  date: null,
+  day: null,
   search: "",
   list: [],
   matches: [],
@@ -26,16 +41,28 @@ const START = () => ({
   inNote: false,
   q: { ...FIRST_QUERY },
   found: [],
+  /** The open tasks among `found`, as an agenda: what Query counts by the agenda's groups. */
+  foundAgenda: null,
   sort: { key: "due", dir: 1 },
-  allRows: false,
+  /** The long lists shown whole, by `someOf` key. */
+  allRows: new Set(),
   sel: {},
-  undo: null,
+  undos: [],
+  past: [],
+  future: [],
+  rewrite: null,
   flash: null,
+  history: null,
+  histDay: null,
+  quietAll: false,
+  backfilled: false,
+  graph: null,
 });
 
 /**
- * What the views draw: the open workspace (`Opened`, live.rs), its `Summary` and open tasks, read
- * on every refresh, and the rest, each view's own.
+ * What the views draw: the open workspace (`Opened`, live.rs), its `Summary`, its open tasks and
+ * those of them that have `started`, read on every refresh, and the rest, each view's own: the
+ * Day view's `date` (null: today) and the `day` it read.
  */
 export const S = { ws: null, summary: null, open: [], ...START() };
 
@@ -73,9 +100,10 @@ export function refresh() {
 }
 
 async function load() {
-  const [summary, open] = await Promise.all([api.summary(), api.query(FIRST_QUERY), VIEWS[S.view].load()]);
+  const [summary, agenda] = await Promise.all([api.summary(), api.agenda(FIRST_QUERY, today()), VIEWS[S.view].load()]);
   S.summary = summary;
-  S.open = open;
+  S.agenda = agenda;
+  S.open = tasksOf(agenda);
 }
 
 const SCROLLERS = ".scroll, .nrows, .note";
@@ -95,6 +123,7 @@ export function render() {
   const typing = main.contains(document.activeElement) ? document.activeElement : null;
   const caret = typing?.id ? [typing.id, typing.selectionStart, typing.selectionEnd] : null;
   const scrolled = main.dataset.view === S.view ? [...main.querySelectorAll(SCROLLERS)].map((el) => el.scrollTop) : [];
+  if (main.dataset.view && main.dataset.view !== S.view) dismissNotices();
   main.dataset.view = S.view;
   main.replaceChildren();
   VIEWS[S.view].draw(main);
@@ -111,6 +140,7 @@ export function render() {
     row.style.setProperty("animation-delay", `${-since}ms`);
     row.classList.add("flash");
   }
+  if (S.rewrite && !$("rewrite")) settleRewrite();
 }
 
 function shell() {
@@ -120,9 +150,7 @@ function shell() {
   $("ws").title = `${ws.root}\nOpen another folder`;
   for (const button of document.querySelectorAll("#nav button"))
     button.setAttribute("aria-current", button.dataset.view === S.view ? "page" : "false");
-  const now = today();
-  const count = (key) => S.open.filter((task) => bucketOf(task, now).key === key).length;
-  const [late, due] = [count("overdue"), count("today")];
+  const { overdue: late, today: due } = S.agenda.tally;
   const badge = document.querySelector('[data-count="agenda"]');
   badge.textContent = late + due ? String(late + due) : "";
   badge.classList.toggle("alert", late > 0);
@@ -137,18 +165,28 @@ function shell() {
       : "Watching · no notes";
 }
 
-/** The rows the keys move through in each part of the window, in order. */
+/**
+ * The rows the keys move through in each part of the window, in order. Each has its own `key`; a
+ * row of a task also names it as `item`, which several rows can share (a task's times in Day).
+ */
 const ZONES = {
   agenda: "#main .agenda .row",
+  day: "#main .dayview :is(.block, .row)",
   notes: "#nrows .nrow",
-  task: "#note .rows .row",
+  task: "#note .page li[data-key]",
   query: "#main .results tbody tr",
+  history: "#main .history .qrow",
 };
 
 const zone = () => (S.view !== "notes" ? S.view : S.inNote ? "task" : "notes");
 const rowsIn = (name) => [...document.querySelectorAll(ZONES[name])];
-const picked = () => document.querySelector(`${ZONES[zone()]}.selected`);
-export const rowOf = (key) => document.querySelector(`#main [data-key="${CSS.escape(key)}"]`);
+export const picked = () => document.querySelector(`${ZONES[zone()]}.selected`);
+
+/** The row of the task `id`: the picked one when it is that task's, else the first. */
+export function rowOf(id) {
+  const mine = picked();
+  return mine?.dataset.item === id ? mine : document.querySelector(`#main [data-key][data-item="${CSS.escape(id)}"]`);
+}
 
 /** Keeps a zone's pick on its row among `keys`, or when that row is gone, on the row now in its place. */
 export function keep(name, keys) {
@@ -158,7 +196,18 @@ export function keep(name, keys) {
   S.sel[name] = { key: keys[at], at };
 }
 
-/** Marks the picked row of each zone on screen; in Notes, the note's tasks only once stepped into. */
+/** Moves each zone's pick from `from` to `to`, when a change gave its item a new id. */
+export function renamed(from, to) {
+  for (const sel of Object.values(S.sel)) if (sel?.key === from) sel.key = to;
+}
+
+const ROWS = Object.values(ZONES).join(", ");
+
+/**
+ * Marks the picked row of each zone on screen; in Notes, the note's tasks only once stepped into.
+ * The picked row of the zone the keys move in holds the focus, so assistive tech reads the row a
+ * key acts on. A field, a dialog or another control keeps the focus it has.
+ */
 export function paintSel() {
   $("notes")?.classList.toggle("has-note", S.inNote);
   for (const name of Object.keys(ZONES)) {
@@ -167,8 +216,16 @@ export function paintSel() {
     if (!keys.length) continue;
     keep(name, keys);
     const shown = name !== "task" || S.inNote;
-    for (const row of rows) row.classList.toggle("selected", shown && row.dataset.key === S.sel[name].key);
+    for (const row of rows) {
+      const on = shown && row.dataset.key === S.sel[name].key;
+      row.classList.toggle("selected", on);
+      row.tabIndex = on ? 0 : -1;
+    }
   }
+  const mine = picked();
+  const at = document.activeElement;
+  const loose = !at || at === document.body || at.matches(ROWS);
+  if (mine && loose && at !== mine && !dialogOpen() && $("keys").hidden && $("firstrun").hidden) mine.focus({ preventScroll: true });
 }
 
 function pick(name, key) {
@@ -181,12 +238,17 @@ function pick(name, key) {
 /** Where the list and the note can't stand side by side, picking a note shows it instead. */
 const narrow = matchMedia("(max-width: 720px)");
 
-/** Picks the row clicked. */
+/** Picks the row clicked. Where only the list or the note fits, showing a note is a step in the history. */
 export function select(row) {
   const name = Object.keys(ZONES).find((z) => row.matches(ZONES[z]));
   if (!name) return;
+  if (name === "notes" && narrow.matches)
+    return navigate(() => {
+      S.inNote = true;
+      pick(name, row.dataset.key);
+    });
   if (name === "task") S.inNote = true;
-  if (name === "notes") S.inNote = narrow.matches;
+  if (name === "notes") S.inNote = false;
   pick(name, row.dataset.key);
 }
 
@@ -200,38 +262,125 @@ function move(by) {
   row.scrollIntoView({ block: "nearest" });
 }
 
+/** The history keeps this many places to go back to. */
+const HISTORY = 100;
+
+/** Where the window is: the view and what it shows, which a step through the history shows again. */
+const here = () => ({
+  view: S.view,
+  back: S.back,
+  search: S.search,
+  inNote: S.inNote,
+  sel: structuredClone(S.sel),
+  q: structuredClone(S.q),
+  date: S.date,
+});
+
+/**
+ * What makes two places look different. Moving the pick through a list doesn't, and neither does
+ * stepping into a note's tasks while the note is already in sight.
+ */
+function sight({ view, search, inNote, sel, q, date }) {
+  if (view === "notes") return JSON.stringify([view, search, sel.notes?.key ?? null, narrow.matches && inNote]);
+  return JSON.stringify([view, view === "query" ? q : null, view === "day" ? date : null]);
+}
+
+/** Makes `change` to what the window shows; when it shows another place, the one left goes on the history. */
+function navigate(change) {
+  const from = here();
+  change();
+  if (sight(from) === sight(here())) return;
+  S.past.push(from);
+  S.past.splice(0, S.past.length - HISTORY);
+  S.future = [];
+}
+
+/** The place a step back (-1) or forward (1) shows: the nearest that looks different from this one. */
+export function placeAt(by) {
+  const now = sight(here());
+  return (by < 0 ? S.past : S.future).findLast((place) => sight(place) !== now) ?? null;
+}
+
+/** Steps back (-1) or forward (1) through the places shown, each with the search and the pick it had. */
+export function travel(by) {
+  const place = placeAt(by);
+  if (!place) return Promise.resolve();
+  const [from, to] = by < 0 ? [S.past, S.future] : [S.future, S.past];
+  to.push(here());
+  while (from.pop() !== place);
+  Object.assign(S, { view: place.view, back: place.back, search: place.search, inNote: place.inNote, date: place.date });
+  S.sel = structuredClone(place.sel);
+  S.q = structuredClone(place.q);
+  return refresh().then(() => picked()?.scrollIntoView({ block: "nearest" }));
+}
+
+const VIEW_NAMES = { agenda: "Agenda", day: "Day", notes: "Notes", query: "Query", history: "History", map: "Map" };
+
+/** A place as the way back to it names it. */
+export function placeName(place) {
+  if (place.view !== "notes") return VIEW_NAMES[place.view];
+  const words = place.search.trim();
+  if (words) return `the search “${words}”`;
+  const path = place.sel.notes?.key;
+  return path && (!narrow.matches || place.inNote) ? `“${titleOf(path)}”` : "Notes";
+}
+
 export function go(view) {
-  S.view = view;
-  S.back = null;
-  S.inNote = false;
+  navigate(() => {
+    S.view = view;
+    S.back = null;
+    S.inNote = false;
+  });
   return refresh();
 }
 
 export const back = () => go(S.back);
 
-/** Shows the note in Notes, with a way back to the view it was opened from. */
-export function openNote(path) {
-  if (S.view !== "notes") S.back = S.view;
-  S.view = "notes";
-  S.inNote = false;
-  if (!notes.rows().some((row) => row.key === path)) S.search = "";
-  S.sel.notes = { key: path };
-  return refresh().then(() => picked()?.scrollIntoView({ block: "nearest" }));
+/**
+ * Shows the note in Notes, with a way back to the view it was opened from. With `item`, that task
+ * is picked among the note's.
+ */
+export function openNote(path, item = null) {
+  navigate(() => {
+    if (S.view !== "notes") S.back = S.view;
+    S.view = "notes";
+    S.inNote = Boolean(item);
+    if (!notes.rows().some((row) => row.key === path)) S.search = "";
+    S.sel.notes = { key: path };
+    if (item) S.sel.task = { key: item };
+  });
+  return refresh().then(() => {
+    if (item && !rowsIn("task").some((row) => row.dataset.key === item)) {
+      S.inNote = narrow.matches;
+      paintSel();
+    }
+    picked()?.scrollIntoView({ block: "nearest" });
+  });
 }
 
 /** Opens a file a link leads to: a note in Notes, anything else with the system's app for it. */
 export async function openPath(path) {
-  if (await api.note(path).catch(() => null)) return openNote(path);
+  const page = await api.note(path).catch(failed);
+  if (page === undefined) return;
+  if (page) return openNote(path);
   api.openInEditor(path).catch(failed);
 }
 
-/** Every task with the tag, in Query. */
-export function queryTag(tag) {
-  S.q = { kind: "task", tag };
-  S.allRows = false;
-  S.sel.query = undefined;
-  return go("query");
+/** The items the query `q` finds, in Query. */
+export function showQuery(q) {
+  navigate(() => {
+    S.q = { ...q };
+    S.allRows.delete("query");
+    S.sel.query = undefined;
+    S.view = "query";
+    S.back = null;
+    S.inNote = false;
+  });
+  return refresh();
 }
+
+/** Every task with the tag, in Query. */
+export const queryTag = (tag) => showQuery({ kind: "task", tag });
 
 const OUTSIDE = { obsidian: [api.openInObsidian, "Obsidian"], editor: [api.openInEditor, "your editor"] };
 
@@ -272,6 +421,9 @@ async function openFolder(path) {
     closeFirstRun();
     dismissWarnings();
     $("app").hidden = false;
+    for (const { part, why } of ws.settings.unread ?? [])
+      toast({ kind: "warn", glyph: "alert", title: part === "inbox" ? "Can't read a settings file: adding to the inbox is refused until it can" : "Can't read a settings file: changes are refused until it can", detail: why });
+    if (ws.unremembered) toast({ kind: "warn", glyph: "alert", title: "Won't reopen this folder next time", detail: ws.unremembered });
     await refresh();
   } catch (error) {
     askForFolder(path, api.problem(error));
@@ -280,11 +432,11 @@ async function openFolder(path) {
 
 function enter() {
   if (S.view !== "notes") {
-    const path = picked()?.dataset.path;
-    if (path) openNote(path);
+    const row = picked();
+    if (row?.dataset.path) openNote(row.dataset.path, row.dataset.item);
   } else if (!S.inNote && S.page && (rowsIn("task").length || narrow.matches)) {
-    S.inNote = true;
-    S.sel.task = undefined;
+    if (!rowsIn("task").some((row) => row.dataset.key === S.sel.task?.key)) S.sel.task = undefined;
+    navigate(() => (S.inNote = true));
     paintSel();
     picked()?.scrollIntoView({ block: "nearest" });
   }
@@ -304,11 +456,6 @@ function find() {
   go("notes").then(() => $("search")?.focus());
 }
 
-function tickPicked() {
-  const row = picked();
-  if (row) tick(row.dataset.key);
-}
-
 let gTimer = 0;
 
 /** After `g`, the next key picks a view. */
@@ -318,29 +465,41 @@ function gPending(on) {
   if (on) gTimer = setTimeout(gPending, 1500, false);
 }
 
+/** Shows or hides the list of keys, which holds the focus while it is open. */
+function showKeys(on) {
+  $("keys").hidden = !on;
+  $("app").inert = on;
+  if (on) return $("keys-close").focus();
+  document.activeElement?.blur();
+  paintSel();
+}
+
 const KEYS = {
   g: () => gPending(true),
-  "?": () => ($("keys").hidden = false),
+  "?": () => showKeys(true),
   "/": find,
   j: () => move(1),
   ArrowDown: () => move(1),
   k: () => move(-1),
   ArrowUp: () => move(-1),
-  x: tickPicked,
-  " ": tickPicked,
-  u: undo,
   o: () => external("obsidian"),
   e: () => external("editor"),
   Enter: enter,
   Escape: escape,
+  "Alt+ArrowLeft": () => travel(-1),
+  "Alt+ArrowRight": () => travel(1),
+  ...Object.fromEntries(Object.entries(ACTIONS).flatMap(([name, action]) => action.keys.map((key) => [key, () => act(name)]))),
 };
 
+/** A key as `KEYS` names it: `Alt+` first, and `Shift+` too when the key isn't a character. */
+const keyName = (e) => `${e.altKey ? "Alt+" : ""}${e.shiftKey && e.key.length > 1 ? "Shift+" : ""}${e.key}`;
+
 function onKey(e) {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (dialogOpen()) return;
   if (!$("keys").hidden) {
     if (e.key === "Escape" || e.key === "?") {
       e.preventDefault();
-      $("keys").hidden = true;
+      showKeys(false);
     }
     return;
   }
@@ -348,10 +507,16 @@ function onKey(e) {
     if (e.key === "Escape" && S.ws) closeFirstRun();
     return;
   }
-  if (e.target.matches("input, select, textarea")) return inField(e);
+  const field = e.target.matches("input, select, textarea");
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z" && !field) {
+    e.preventDefault();
+    return e.shiftKey ? noRedo() : act("undo");
+  }
+  if (e.ctrlKey || e.metaKey) return;
+  if (field) return inField(e);
   if (!$("gpending").hidden) {
     gPending(false);
-    const view = { a: "agenda", n: "notes", q: "query" }[e.key];
+    const view = { a: "agenda", d: "day", n: "notes", q: "query", h: "history", m: "map" }[e.key];
     if (view) {
       e.preventDefault();
       go(view);
@@ -359,10 +524,10 @@ function onKey(e) {
     return;
   }
   if ((e.key === " " || e.key === "Enter") && e.target.closest("button")) return;
-  const act = KEYS[e.key];
-  if (act) {
+  const run = VIEWS[S.view].keys?.[keyName(e)] ?? KEYS[keyName(e)];
+  if (run) {
     e.preventDefault();
-    act();
+    run();
   }
 }
 
@@ -405,10 +570,17 @@ async function start() {
   $("fr-cancel").addEventListener("click", closeFirstRun);
   $("ws").addEventListener("click", () => askForFolder(S.ws.root));
   for (const button of document.querySelectorAll("#nav button")) button.addEventListener("click", () => go(button.dataset.view));
-  $("keys-open").addEventListener("click", () => ($("keys").hidden = false));
-  $("keys-close").addEventListener("click", () => ($("keys").hidden = true));
+  $("new-task").addEventListener("click", () => act("new"));
+  $("task-keys").replaceChildren(...Object.values(ACTIONS).flatMap((action) => [h("dt", {}, combo(action.keys[0])), h("dd", { text: action.label })]));
+  $("keys-open").addEventListener("click", () => showKeys(true));
+  $("keys-close").addEventListener("click", () => showKeys(false));
   $("keys").addEventListener("click", (e) => {
-    if (e.target === $("keys")) $("keys").hidden = true;
+    if (e.target === $("keys")) showKeys(false);
+  });
+  document.addEventListener("mouseup", (e) => {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    if (!dialogOpen() && $("keys").hidden && S.ws) travel(e.button === 3 ? -1 : 1);
   });
   // A click on a button leaves the keys with the list, so Enter and Space don't press it again.
   $("app").addEventListener("mousedown", (e) => {

@@ -1,6 +1,6 @@
 //! Finding items.
 
-use crate::model::{Item, Note, Query, search_key};
+use crate::model::{DateRange, Item, ItemKind, Note, Query, search_key};
 use crate::workspace::Workspace;
 
 /// Matching items, by note path then line.
@@ -16,7 +16,7 @@ pub fn run(ws: &Workspace, q: &Query) -> Vec<Item> {
 }
 
 /// Whether `item`, in `note`, holds every condition `q` sets. Tags compare without case and
-/// without a leading `#`; a path may end in `/`.
+/// without a leading `#`; a path may end in `/`; a date is the `YYYY-MM-DD` a value starts with.
 pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
     let tagged = |tag: &str| {
         let tag = tag.trim_start_matches('#').to_lowercase();
@@ -34,14 +34,20 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
     };
     let says = |t: &str| search_key(&item.text).contains(&search_key(t));
     let holds = |(name, value): (&String, &String)| item.fields.get(name) == Some(value);
-    let dated = |field: &str, from: &Option<String>, to: &Option<String>| {
-        let day = item.fields.get(field).and_then(|d| date(d));
-        from.as_deref()
-            .is_none_or(|from| day.is_some_and(|day| day >= from))
-            && to
-                .as_deref()
-                .is_none_or(|to| day.is_some_and(|day| day <= to))
+    let dated = |(field, range): (&String, &DateRange)| {
+        let value = match field.as_str() {
+            "day" => item.day.as_deref(),
+            field => item.fields.get(field).map(String::as_str),
+        };
+        match value.and_then(date) {
+            None => range.missing,
+            Some(day) => {
+                range.after.as_deref().is_none_or(|after| day >= after)
+                    && range.before.as_deref().is_none_or(|before| day <= before)
+            }
+        }
     };
+    let task = item.kind == ItemKind::Task;
     q.kind.is_none_or(|kind| item.kind == kind)
         && q.done.is_none_or(|done| item.done == Some(done))
         && q.tag.as_deref().is_none_or(tagged)
@@ -49,8 +55,18 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
         && q.text.as_deref().is_none_or(says)
         && q.has.iter().all(|name| item.fields.contains_key(name))
         && q.fields.iter().all(holds)
-        && dated("due", &q.due_after, &q.due_before)
-        && dated("done", &q.done_after, &q.done_before)
+        && q.dates.iter().all(dated)
+        && q.state.is_none_or(|state| item.state == Some(state))
+        && q.blocked
+            .is_none_or(|blocked| task && item.blocked == blocked)
+        && q.started.as_deref().is_none_or(|by| started(item, by))
+}
+
+/// Whether `item` is a task that has started by `by` (YYYY-MM-DD): it has no start date (`🛫`),
+/// or one on or before `by`.
+pub fn started(item: &Item, by: &str) -> bool {
+    let start = item.fields.get("start").and_then(|start| date(start));
+    item.kind == ItemKind::Task && start.is_none_or(|start| start <= by)
 }
 
 /// The `YYYY-MM-DD` that `s` starts with: what date conditions compare, as strings.
@@ -66,7 +82,7 @@ pub fn date(s: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ItemId, ItemKind, RelPath, Rev};
+    use crate::model::{ItemId, RelPath, Rev, StatusKind};
 
     fn item(
         path: &RelPath,
@@ -87,6 +103,12 @@ mod tests {
             level: (kind == ItemKind::Heading).then_some(2),
             status: task.then_some(' '),
             done: task.then_some(false),
+            state: None,
+            day: None,
+            times: vec![],
+            slot: None,
+            when: None,
+            blocked: false,
             fields: fields
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -115,71 +137,139 @@ mod tests {
     fn a_query_matches_what_its_conditions_say() {
         let path = RelPath::new("Projects/Lava lab.md").unwrap();
         let in_note = note(&path, &["field-trip"]);
-        let task = item(
-            &path,
-            ItemKind::Task,
-            "Book the Eyjafjallajökull flight #travel/iceland",
-            &[("due", "2026-12-10"), ("priority", "high")],
-            &["travel/iceland"],
-        );
+        let flight = Item {
+            state: Some(StatusKind::Todo),
+            day: Some("2026-12-10".into()),
+            ..item(
+                &path,
+                ItemKind::Task,
+                "Book the Eyjafjallajökull flight #travel/iceland",
+                &[("due", "2026-12-10"), ("priority", "high")],
+                &["travel/iceland"],
+            )
+        };
+        let hike = Item {
+            state: Some(StatusKind::InProgress),
+            day: Some("2026-12-12".into()),
+            blocked: true,
+            ..item(
+                &path,
+                ItemKind::Task,
+                "Hike to the crater",
+                &[
+                    ("start", "2026-12-11"),
+                    ("scheduled", "2026-12-12"),
+                    ("due", "2026-12-20"),
+                ],
+                &[],
+            )
+        };
+        let pack = item(&path, ItemKind::Task, "Pack", &[("due", "someday")], &[]);
+        let paid = Item {
+            done: Some(true),
+            state: Some(StatusKind::Done),
+            ..item(&path, ItemKind::Task, "Pay", &[("done", "2026-12-08")], &[])
+        };
+        let heading = item(&path, ItemKind::Heading, "Flights", &[], &[]);
         let cases = [
-            (r#"{}"#, true),
-            (r#"{"kind":"task","done":false}"#, true),
-            (r#"{"done":true}"#, false),
-            (r#"{"kind":"heading"}"#, false),
-            (r#"{"tag":"travel"}"#, true),
-            (r##"{"tag":"#Travel/Iceland"}"##, true),
-            (r#"{"tag":"trav"}"#, false),
-            (r#"{"tag":"field-trip"}"#, true),
-            (r#"{"path":"Projects"}"#, true),
-            (r#"{"path":"Projects/"}"#, true),
-            (r#"{"path":"Projects/Lava lab.md"}"#, true),
-            (r#"{"path":"Proj"}"#, false),
-            (r#"{"text":"EYJAFJALLAJOKULL"}"#, true),
-            (r#"{"text":"ferry"}"#, false),
-            (r#"{"has":["due","priority"]}"#, true),
-            (r#"{"has":["start"]}"#, false),
-            (r#"{"fields":{"priority":"high"}}"#, true),
-            (r#"{"fields":{"priority":"low"}}"#, false),
+            (&flight, r#"{}"#, true),
+            (&flight, r#"{"kind":"task","done":false}"#, true),
+            (&flight, r#"{"done":true}"#, false),
+            (&flight, r#"{"kind":"heading"}"#, false),
+            (&flight, r#"{"tag":"travel"}"#, true),
+            (&flight, r##"{"tag":"#Travel/Iceland"}"##, true),
+            (&flight, r#"{"tag":"trav"}"#, false),
+            (&flight, r#"{"tag":"field-trip"}"#, true),
+            (&flight, r#"{"path":"Projects"}"#, true),
+            (&flight, r#"{"path":"Projects/"}"#, true),
+            (&flight, r#"{"path":"Projects/Lava lab.md"}"#, true),
+            (&flight, r#"{"path":"Proj"}"#, false),
+            (&flight, r#"{"text":"EYJAFJALLAJOKULL"}"#, true),
+            (&flight, r#"{"text":"ferry"}"#, false),
+            (&flight, r#"{"has":["due","priority"]}"#, true),
+            (&flight, r#"{"has":["start"]}"#, false),
+            (&flight, r#"{"fields":{"priority":"high"}}"#, true),
+            (&flight, r#"{"fields":{"priority":"low"}}"#, false),
+            (&heading, r#"{"done":false}"#, false),
             (
-                r#"{"due_before":"2026-12-10","due_after":"2026-12-10"}"#,
+                &flight,
+                r#"{"dates":{"due":{"after":"2026-12-10","before":"2026-12-10"}}}"#,
                 true,
             ),
-            (r#"{"due_before":"2026-12-09"}"#, false),
-            (r#"{"due_after":"2026-12-11"}"#, false),
-            (r#"{"done_after":"2026-01-01"}"#, false),
             (
-                r#"{"kind":"task","tag":"travel","due_before":"2026-12-31","text":"flight"}"#,
+                &flight,
+                r#"{"dates":{"due":{"before":"2026-12-09"}}}"#,
+                false,
+            ),
+            (
+                &flight,
+                r#"{"dates":{"due":{"after":"2026-12-11"}}}"#,
+                false,
+            ),
+            (&flight, r#"{"dates":{"due":{}}}"#, true),
+            (&flight, r#"{"dates":{"scheduled":{}}}"#, false),
+            (
+                &flight,
+                r#"{"dates":{"done":{"after":"2026-01-01"}}}"#,
+                false,
+            ),
+            (
+                &flight,
+                r#"{"dates":{"done":{"after":"2026-01-01","missing":true}}}"#,
+                true,
+            ),
+            (&pack, r#"{"dates":{"due":{"after":"2026-01-01"}}}"#, false),
+            (
+                &pack,
+                r#"{"dates":{"due":{"before":"2026-12-31","missing":true}}}"#,
+                true,
+            ),
+            (
+                &paid,
+                r#"{"dates":{"done":{"after":"2026-12-08","before":"2026-12-08"}}}"#,
+                true,
+            ),
+            (&paid, r#"{"dates":{"done":{"after":"2026-12-09"}}}"#, false),
+            (
+                &paid,
+                r#"{"dates":{"done":{"before":"2026-12-07","missing":true}}}"#,
+                false,
+            ),
+            (
+                &hike,
+                r#"{"dates":{"day":{"after":"2026-12-12","before":"2026-12-12"}}}"#,
+                true,
+            ),
+            (&hike, r#"{"dates":{"day":{"after":"2026-12-20"}}}"#, false),
+            (&hike, r#"{"dates":{"due":{"after":"2026-12-20"}}}"#, true),
+            (&heading, r#"{"dates":{"day":{"missing":true}}}"#, true),
+            (&flight, r#"{"state":"todo"}"#, true),
+            (&hike, r#"{"state":"todo"}"#, false),
+            (&hike, r#"{"state":"in-progress","done":false}"#, true),
+            (&paid, r#"{"state":"done"}"#, true),
+            (&heading, r#"{"state":"todo"}"#, false),
+            (&hike, r#"{"blocked":true}"#, true),
+            (&flight, r#"{"blocked":true}"#, false),
+            (&flight, r#"{"blocked":false}"#, true),
+            (&heading, r#"{"blocked":false}"#, false),
+            (&hike, r#"{"started":"2026-12-10"}"#, false),
+            (&hike, r#"{"started":"2026-12-11"}"#, true),
+            (&flight, r#"{"started":"2026-12-01"}"#, true),
+            (&heading, r#"{"started":"2026-12-01"}"#, false),
+            (
+                &flight,
+                r#"{"kind":"task","tag":"travel","dates":{"due":{"before":"2026-12-31"}},"text":"flight"}"#,
                 true,
             ),
         ];
-        for (query, expected) in cases {
+        for (item, query, expected) in cases {
             let q: Query = serde_json::from_str(query).unwrap();
-            assert_eq!(matches(&q, &in_note, &task), expected, "{query}");
+            assert_eq!(
+                matches(&q, &in_note, item),
+                expected,
+                "{} {query}",
+                item.text
+            );
         }
-
-        let heading = item(&path, ItemKind::Heading, "Flights", &[], &[]);
-        let undated = item(&path, ItemKind::Task, "Pack", &[("due", "someday")], &[]);
-        let open: Query = serde_json::from_str(r#"{"done":false}"#).unwrap();
-        let after: Query = serde_json::from_str(r#"{"due_after":"2026-01-01"}"#).unwrap();
-        assert!(
-            !matches(&open, &in_note, &heading),
-            "done holds only for tasks"
-        );
-        assert!(
-            !matches(&after, &in_note, &undated),
-            "a due that isn't a date matches no date"
-        );
-
-        let ticked = item(&path, ItemKind::Task, "Pay", &[("done", "2026-12-08")], &[]);
-        let done_in = |range: &str| {
-            let q: Query = serde_json::from_str(range).unwrap();
-            matches(&q, &in_note, &ticked)
-        };
-        assert!(done_in(
-            r#"{"done_after":"2026-12-08","done_before":"2026-12-08"}"#
-        ));
-        assert!(!done_in(r#"{"done_after":"2026-12-09"}"#));
-        assert!(!done_in(r#"{"done_before":"2026-12-07"}"#));
     }
 }

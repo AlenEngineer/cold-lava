@@ -1,8 +1,9 @@
-// How an item shows and changes, the same in the agenda, a note and the query: its day, status,
-// text, row, and ticking it.
+// How an item shows, the same in the agenda, a note and the query: its day, status, text and row.
+// What a person can do to it is in actions.js.
 
+import { act, menu, rewriting } from "./actions.js";
 import * as api from "./api.js";
-import { S, flash, hold, openNote, openPath, queryTag, refresh, render, rowOf, select } from "./app.js";
+import { S, openNote, openPath, queryTag, render, select } from "./app.js";
 import { h, icon, mono, plural, toast } from "./dom.js";
 
 // Dates are the YYYY-MM-DD strings notes hold, read in the computer's own time zone.
@@ -12,9 +13,9 @@ const LONG_WD = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday
 const LONG_MO = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 const pad = (n) => String(n).padStart(2, "0");
-const isoOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const isoOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-function dayOf(iso) {
+export function dayOf(iso) {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(y, m - 1, d);
 }
@@ -28,12 +29,12 @@ export function addDays(iso, n) {
 }
 
 export const weekStart = (iso) => addDays(iso, -((dayOf(iso).getDay() + 6) % 7));
-const daysFrom = (a, b) => Math.round((dayOf(b) - dayOf(a)) / 864e5);
+export const daysFrom = (a, b) => Math.round((dayOf(b) - dayOf(a)) / 864e5);
 
 /** The day a field starts with, as the engine's date conditions read it. */
 const isoDate = (value) => (/^\d{4}-\d{2}-\d{2}/.test(value ?? "") ? value.slice(0, 10) : null);
 
-function shortDate(iso, now = today()) {
+export function shortDate(iso, now = today()) {
   const d = dayOf(iso);
   const day = `${WD[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()]}`;
   return iso.slice(0, 4) === now.slice(0, 4) ? day : `${day} ${d.getFullYear()}`;
@@ -43,6 +44,8 @@ export function longDate(iso) {
   const d = dayOf(iso);
   return `${LONG_WD[d.getDay()]} ${d.getDate()} ${LONG_MO[d.getMonth()]} ${d.getFullYear()}`;
 }
+
+export const monthOf = (iso) => `${LONG_MO[dayOf(iso).getMonth()]} ${iso.slice(0, 4)}`;
 
 const DAYS = [
   ["due", "Due"],
@@ -59,19 +62,27 @@ export function dateOf(item) {
   return null;
 }
 
-/** The agenda's groups, in order: a dated task is in the first that holds its day. */
-export const BUCKETS = [
-  { key: "overdue", name: "Overdue", holds: (n) => n < 0, range: () => "oldest first" },
-  { key: "today", name: "Today", holds: (n) => n === 0, range: (t) => shortDate(t) },
-  { key: "week", name: "Next 7 days", holds: (n) => n <= 7, range: (t) => `to ${shortDate(addDays(t, 7))}` },
-  { key: "later", name: "Later", holds: () => true, range: () => "" },
-];
-export const UNDATED = { key: "none", name: "No date", range: () => "" };
-
-export function bucketOf(item, now) {
-  const date = dateOf(item);
-  return date ? BUCKETS.find((b) => b.holds(daysFrom(now, date.iso))) : UNDATED;
+/** The day a task is planned for, which the agenda and the Day view go by: `Item::day`, its scheduled date, else its due one. */
+export function planned(item) {
+  const iso = isoDate(item.day);
+  const [field, word] = DAYS[item.fields?.scheduled ? 1 : 0];
+  return iso && { iso, field, word };
 }
+
+/** A time of day as people read it: `09:00–10:15`. */
+export const slotText = (slot) => (slot.end ? `${slot.start}–${slot.end}` : slot.start);
+
+/** The agenda's groups (agenda.rs), in its order, as people read them: a name and the days it spans. */
+export const GROUPS = [
+  { key: "overdue", name: "Overdue", range: () => "oldest first" },
+  { key: "today", name: "Today", range: (t) => shortDate(t) },
+  { key: "week", name: "Next 7 days", range: (t) => `to ${shortDate(addDays(t, 7))}` },
+  { key: "later", name: "Later", range: () => "" },
+  { key: "undated", name: "No date", range: () => "" },
+];
+
+/** Every open task in an agenda (agenda.rs), in its groups' order. */
+export const tasksOf = (agenda) => agenda.groups.flatMap((g) => g.items);
 
 /** The Tasks plugin's priorities: their icon and where they sort, none between medium and low. */
 const PRIORITY = { highest: ["p-up2", 0], high: ["p-up2", 1], medium: ["p-up", 2], low: ["p-down", 4], lowest: ["p-down2", 5] };
@@ -88,15 +99,10 @@ export const statusOf = (symbol) => S.summary.statuses.find((s) => s.symbol === 
 /** How a checkbox looks for each kind of status. */
 const LOOK = { "in-progress": "progress", done: "on", cancelled: "cancelled", "non-task": "cancelled" };
 
-/** How often the task recurs: the engine refuses to tick it done (edit.rs's RECURRING). */
+/** How often the task recurs: the Tasks plugin's 🔁, or `repeat` as its Dataview format writes it. */
 const recurrence = (item) => item.fields?.recurrence ?? item.fields?.repeat;
 
 export const titleOf = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]*$/, "");
-
-const sentence = (words) => {
-  const s = words.charAt(0).toUpperCase() + words.slice(1);
-  return /[.!?]$/.test(s) ? s : `${s}.`;
-};
 
 // Code spans, wikilinks, Markdown links and tags in an item's text, so they can be shown as such.
 const SPANS = /(`+)(.+?)\1|!?\[\[(.+?)\]\]|!?\[([^\]]*)\]\(([^)\s]*)\)|#([\p{L}\p{N}_/-]+)/gu;
@@ -121,7 +127,7 @@ export function itemText(item) {
   return out;
 }
 
-const plain = (item) =>
+export const plain = (item) =>
   itemText(item)
     .map((part) => (typeof part === "string" ? part : part.textContent))
     .join("");
@@ -150,40 +156,51 @@ function decode(s) {
 
 /** Goes where a link written in the item leads, as its note's links say. */
 async function follow(item, target) {
-  const page = await api.note(item.path).catch(() => null);
+  const page = await api.note(item.path).catch(failed);
+  if (page === undefined) return;
   const link = page?.note.links?.find((l) => l.target === target && l.line >= item.line && l.line < item.end_line);
   if (link?.resolved) return openPath(link.resolved);
   const title = link ? `There's no note called “${target}” yet` : "That link isn't in the note any more";
   toast({ kind: "warn", glyph: "alert", title, timeout: 5000 });
 }
 
+/** A task's checkbox, named after its words; a status besides to do and done is said after them. */
 export function checkbox(item) {
   const status = statusOf(item.status);
-  const repeats = !item.done && recurrence(item);
-  const label = repeats
-    ? `Repeats ${repeats}: tick it in Obsidian (o)`
-    : `${status?.name ?? `Status [${item.status}]`}. ${item.done ? "Untick" : "Tick"} (x)`;
+  const name = status?.name ?? `Status [${item.status}]`;
   const look = LOOK[status?.kind] ?? (item.done ? "on" : "");
+  const plainStatus = !status || status.kind === "todo" || status.kind === "done";
   const go = (e) => {
     e.stopPropagation();
-    tick(item.id);
+    act("tick", item.id);
   };
   return h(
     "button",
-    { class: `check ${look}${repeats ? " repeat" : ""}`, type: "button", title: label, "aria-label": label, onclick: go },
+    {
+      class: `check ${look}`,
+      type: "button",
+      role: "checkbox",
+      "aria-checked": item.done ? "true" : status?.kind === "in-progress" ? "mixed" : "false",
+      "aria-label": plainStatus ? plain(item) : `${plain(item)} (${name})`,
+      title: `${name}. ${item.done ? "Untick" : "Tick"} (x)`,
+      onclick: go,
+    },
     icon(status?.kind === "cancelled" ? "x" : "check"),
   );
 }
 
-/** The date a row shows. In an agenda `group`, it says only what the group doesn't. */
+/**
+ * The date a row shows. In an agenda `group`, or the Day view's (`day`), it is the day the task is
+ * planned for and says only what the group doesn't.
+ */
 export function dateCell(item, group) {
-  const date = dateOf(item);
+  const date = group ? planned(item) : dateOf(item);
   if (!date) return h("span", { class: "date" });
   const now = today();
   const n = daysFrom(now, date.iso);
   const d = dayOf(date.iso);
   let label = n === 0 ? "Today" : n === 1 ? "Tomorrow" : shortDate(date.iso, now);
-  if (group === "today") label = "";
+  if (group === "today" || group === "day") label = "";
   else if (group === "week" && n > 1) label = `${WD[d.getDay()]} ${d.getDate()}`;
   const late = n < 0 && !item.done;
   const tip = `${date.word} ${date.iso}${late ? `, ${plural(-n, "day")} ago` : ""}`;
@@ -192,35 +209,94 @@ export function dateCell(item, group) {
 }
 
 /** Fields a row shows in its own place, or that say what its checkbox says. */
-const SHOWN = new Set(["due", "scheduled", "start", "priority", "recurrence", "repeat", "created"]);
+const SHOWN = new Set(["due", "scheduled", "start", "priority", "recurrence", "repeat", "created", "time", "id"]);
+
+/** What a row says besides the task's words: its status, what holds it back, when, how it repeats, its other fields. */
+function about(item, { where, group, unstarted }) {
+  const status = statusOf(item.status);
+  const sub = [];
+  const field = (title, glyph, ...text) => h("span", { class: "field", title }, icon(glyph, "sm"), text);
+  if (status?.kind === "in-progress") sub.push(h("span", { class: "field", text: status.name }));
+  if (item.blocked) sub.push(h("span", { class: "field blocked", title: "Waits on a task that is still open (⛔)" }, icon("lock", "sm"), "Blocked"));
+  const start = isoDate(item.fields?.start);
+  if (unstarted && start) sub.push(field(`Starts ${start} (🛫)`, "start", `Starts ${shortDate(start)}`));
+  if (item.times?.length) sub.push(field("Time of day", "clock", item.times.map(slotText).join(", ")));
+  const due = group && isoDate(item.fields?.due);
+  if (due && due !== planned(item)?.iso) {
+    const late = due < today() && !item.done;
+    sub.push(h("span", { class: `field${late ? " late" : ""}`, title: `Due ${due}` }, h("span", { class: "k", text: "due" }), shortDate(due)));
+  }
+  const repeats = recurrence(item);
+  if (repeats) sub.push(field("Repeats", "repeat", repeats));
+  for (const [k, v] of Object.entries(item.fields ?? {})) {
+    const dated = (k === "done" || k === "cancelled") && isoDate(v);
+    if (SHOWN.has(k) || (dated && where)) continue;
+    if (k === "dependsOn") {
+      sub.push(h("span", { class: "field", title: "Waits for these tasks (⛔)" }, h("span", { class: "k", text: "waits for" }), v));
+      continue;
+    }
+    sub.push(h("span", { class: "field", title: dated ? `${k} ${v}` : null }, h("span", { class: "k", text: k }), dated ? shortDate(dated) : v));
+  }
+  return sub;
+}
+
+/**
+ * A task's fields in a note's page, as the agenda shows them: its days in words, then what a row
+ * says besides them. The line in the file keeps its emoji.
+ */
+export function fieldChips(item) {
+  const days = [...DAYS, ["created", "Created"]].flatMap(([field, word]) => {
+    const iso = isoDate(item.fields?.[field]);
+    if (!iso) return [];
+    const late = field === "due" && iso < today() && !item.done;
+    const n = daysFrom(today(), iso);
+    const when = n === 0 ? "today" : n === 1 ? "tomorrow" : shortDate(iso);
+    return [h("span", { class: `field${late ? " late" : ""}`, title: `${word} ${iso}` }, h("span", { class: "k", text: word.toLowerCase() }), when)];
+  });
+  return [...days, ...about(item, { where: false }), priorityIcon(item)].filter(Boolean);
+}
+
+/** Rows a long list shows until asked for all: thousands take seconds to draw. */
+const SOME_ROWS = 200;
+
+/** The rows of `list` to draw: its first SOME_ROWS, or all once its button was pressed. `key`
+ * names the list among those on screen. */
+export const someOf = (key, list) => (S.allRows.has(key) ? list : list.slice(0, SOME_ROWS));
+
+/** The button under a list cut short by `someOf` that shows the rest; null when nothing is cut. */
+export function showAll(key, list, noun) {
+  if (list.length <= SOME_ROWS || S.allRows.has(key)) return null;
+  const all = () => {
+    S.allRows.add(key);
+    render();
+  };
+  return h("button", { class: "btn more-rows", type: "button", onclick: all }, `Show all ${plural(list.length, noun)}`);
+}
 
 /**
  * A task as a row. `where`: show the note and section it is in (the agenda). `group`: the agenda
- * group it is in.
+ * group it is in, or the Day view's (`day`). `unstarted`: it starts after today.
  */
-export function taskRow(item, { where, group } = {}) {
-  const status = statusOf(item.status);
-  const sub = [];
-  if (status?.kind === "in-progress") sub.push(h("span", { class: "field", text: status.name }));
-  const repeats = recurrence(item);
-  if (repeats) sub.push(h("span", { class: "field", title: "Repeats" }, icon("repeat", "sm"), repeats));
-  for (const [k, v] of Object.entries(item.fields ?? {})) {
-    const dated = k === "done" || k === "cancelled";
-    if (SHOWN.has(k) || (dated && where)) continue;
-    sub.push(h("span", { class: "field" }, h("span", { class: "k", text: k }), dated ? mono(v) : v));
-  }
-  const kinds = ["row", item.done && "done", !where && "bare", !where && item.parent && "child"];
+export function taskRow(item, { where, group, unstarted } = {}) {
+  const sub = about(item, { where, group, unstarted });
+  const kinds = ["row", item.done && "done", item.blocked && "blocked", unstarted && "unstarted", !where && "bare", !where && item.parent && "child"];
   const row = h(
     "li",
-    { class: kinds.filter(Boolean).join(" "), data: { key: item.id, path: item.path } },
+    { class: kinds.filter(Boolean).join(" "), data: { key: item.id, item: item.id, path: item.path } },
     checkbox(item),
-    h("div", { class: "body" }, h("div", { class: "text" }, itemText(item)), sub.length ? h("div", { class: "sub" }, sub) : null),
+    h("div", { class: "body" }, h("div", { class: "text" }, rewriting(item) ?? itemText(item)), sub.length ? h("div", { class: "sub" }, sub) : null),
     where ? noteLink(item) : null,
     h("div", { class: "meta" }, priorityIcon(item), dateCell(item, group)),
   );
   row.addEventListener("click", () => select(row));
-  row.addEventListener("dblclick", () => openNote(item.path));
+  row.addEventListener("dblclick", () => openNote(item.path, item.id));
+  row.addEventListener("contextmenu", (e) => menu(e, item));
   return row;
+}
+
+/** Reads the workspace's headings, for the rows that say which section of its note a task is in. */
+export async function readSections() {
+  S.sections = new Map((await api.query({ kind: "heading" })).map((heading) => [heading.id, heading.text]));
 }
 
 function noteLink(item) {
@@ -228,7 +304,7 @@ function noteLink(item) {
   const title = titleOf(item.path);
   const go = (e) => {
     e.stopPropagation();
-    openNote(item.path);
+    openNote(item.path, item.id);
   };
   return h(
     "button",
@@ -236,154 +312,6 @@ function noteLink(item) {
     h("span", { text: title }),
     section && section !== title ? h("span", { class: "sec", text: section }) : null,
   );
-}
-
-/** Every loaded list that holds items. */
-const lists = () => [S.open, S.page?.note.items, S.found].filter(Boolean);
-const findItem = (id) =>
-  lists()
-    .flat()
-    .find((item) => item.id === id);
-
-/** Puts the item as the engine read it back in place of the one each loaded list holds. */
-function patch(item) {
-  for (const list of lists()) {
-    const at = list.findIndex((i) => i.id === item.id);
-    if (at >= 0) list[at] = item;
-  }
-}
-
-let editing = false;
-
-/** Ticks or unticks the task as it was last read, says what that wrote, and offers to undo it. */
-export async function tick(id) {
-  const before = findItem(id);
-  if (!before || before.kind !== "task" || editing) return;
-  const row = rowOf(id);
-  if (row) select(row);
-  editing = true;
-  try {
-    const { item: after } = await api.edit({ path: before.path, item: id, rev: before.rev, change: { op: "toggle" } });
-    S.undo = { before, after };
-    toast({
-      title: after.done ? "Ticked" : "Unticked",
-      detail: written(before, after),
-      actions: [{ label: "Undo", key: "u", glyph: "undo", run: undo }],
-    });
-    patch(after);
-    if (S.view === "agenda" && after.done && row) leave(row);
-    else render();
-    refresh();
-  } catch (error) {
-    refused(error, before, "ticked");
-  } finally {
-    editing = false;
-  }
-}
-
-/** A ticked row in the agenda strikes through, then slides out before the agenda is drawn again. */
-function leave(row) {
-  row.classList.add("ticking");
-  hold(700);
-  setTimeout(() => {
-    const out = { height: "0px", opacity: 0, paddingTop: "0px", paddingBottom: "0px", marginTop: "0px" };
-    row.animate([{ height: `${row.offsetHeight}px`, opacity: 1 }, out], { duration: 240, easing: "ease", fill: "forwards" });
-  }, 420);
-}
-
-/** What a change wrote into the file, and where. */
-function written(before, after) {
-  const marks = [];
-  for (const [field, emoji] of [
-    ["done", "✅"],
-    ["cancelled", "❌"],
-  ]) {
-    const [was, now] = [before.fields?.[field], after.fields?.[field]];
-    if (now && now !== was) marks.push([" · wrote ", mono(`${emoji} ${now}`)]);
-    else if (was && !now) marks.push([" · took out ", mono(`${emoji} ${was}`)]);
-  }
-  return h("span", {}, `“${plain(after)}”`, marks, " in ", mono(after.path));
-}
-
-/**
- * Puts the last tick back: toggling again when that returns to the old status (which also takes
- * out the date the tick wrote), else setting the old status.
- */
-export async function undo() {
-  const last = S.undo;
-  if (!last || editing) return;
-  S.undo = null;
-  const { before, after } = last;
-  const back = statusOf(after.status)?.next === before.status;
-  const change = back ? { op: "toggle" } : { op: "set-status", symbol: before.status };
-  editing = true;
-  try {
-    const { item } = await api.edit({ path: after.path, item: after.id, rev: after.rev, change });
-    patch(item);
-    flash(item.id);
-    toast({
-      glyph: "undo",
-      title: "Put back",
-      detail: h("span", {}, `“${plain(item)}” is ${item.done ? "done" : "open"} again in `, mono(item.path)),
-      timeout: 4000,
-    });
-    render();
-    refresh();
-  } catch (error) {
-    refused(error, after, "put back");
-  } finally {
-    editing = false;
-  }
-}
-
-const inObsidian = (item) => ({
-  label: "Open in Obsidian",
-  key: "o",
-  glyph: "out",
-  run: () => api.openInObsidian(item.path).catch(failed),
-});
-
-/** What each `EditError` (model.rs) means to the person, and whether the view is read again. */
-const REFUSALS = {
-  changed: (e, item) => ({
-    reason: `“${titleOf(item.path)}” changed since lode read it`,
-    detail: h(
-      "span",
-      {},
-      "Another program saved ",
-      mono(item.path),
-      ", so lode wrote nothing. The row now shows the note as it is; tick it again if you still mean to.",
-    ),
-    actions: [{ label: "Show note", run: () => openNote(item.path) }],
-    reread: true,
-  }),
-  "not-found": () => ({
-    reason: "the task isn't in its note any more",
-    detail: "Another program changed or removed it, so lode wrote nothing.",
-    reread: true,
-  }),
-  refused: (e, item) => ({
-    glyph: recurrence(item) ? "repeat" : "alert",
-    reason: recurrence(item) ? "this task repeats" : "lode can't make this change",
-    detail: sentence(e.why),
-    actions: [inObsidian(item)],
-  }),
-  "read-back": (e) => ({ reason: "the change didn't read back as meant", detail: `${sentence(e.why)} lode wrote nothing.` }),
-  io: (e) => ({ reason: "lode couldn't read or write the note", detail: sentence(e.why) }),
-};
-
-function refused(error, item, verb) {
-  const said = REFUSALS[error?.error]?.(error, item) ?? { reason: api.problem(error) };
-  toast({ kind: "warn", glyph: said.glyph ?? "alert", title: `Not ${verb}: ${said.reason}`, detail: said.detail, actions: said.actions });
-  if (said.reread) {
-    flash(item.id);
-    refresh();
-    return;
-  }
-  const row = rowOf(item.id);
-  row?.classList.remove("shake");
-  void row?.offsetWidth;
-  row?.classList.add("shake");
 }
 
 export const failed = (error) => toast({ kind: "warn", glyph: "alert", title: api.problem(error), timeout: 8000 });

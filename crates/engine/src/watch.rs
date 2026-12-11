@@ -24,8 +24,8 @@ pub struct Watcher {
 
 impl Watcher {
     /// Watches `root` and everything under it, following no symlink. A change under
-    /// `.obsidian/` is `Rescan` when the settings read from there changed (the first such
-    /// change always is); any other hidden path is not news.
+    /// `.obsidian/` or to `.lode.toml` is `Rescan` when the settings read from there changed
+    /// (the first such change always is); any other hidden path is not news.
     pub fn new(root: &Path) -> notify::Result<(Watcher, Receiver<News>)> {
         let root = root.canonicalize()?;
         let (heard, raw) = mpsc::channel();
@@ -43,9 +43,10 @@ impl Watcher {
 /// passed on), each piece of news once per batch. Ends when the watcher or the receiver goes.
 fn forward(root: &Path, raw: &Receiver<notify::Result<notify::Event>>, tell: &Sender<News>) {
     let mut settings: Option<Settings> = None;
+    let settings_file = |rel: &Path| rel.starts_with(".obsidian") || rel == Path::new(".lode.toml");
     while let Ok(first) = raw.recv() {
         let mut batch = Vec::new();
-        let mut obsidian = false;
+        let mut set = false;
         for heard in iter::once(first).chain(raw.try_iter()) {
             match heard {
                 Err(_) => batch.push(News::Rescan),
@@ -54,11 +55,8 @@ fn forward(root: &Path, raw: &Receiver<notify::Result<notify::Event>>, tell: &Se
                 Ok(event) if matches!(event.kind, EventKind::Access(_)) => {}
                 Ok(event) => {
                     for path in &event.paths {
-                        if path
-                            .strip_prefix(root)
-                            .is_ok_and(|rel| rel.starts_with(".obsidian"))
-                        {
-                            obsidian = true;
+                        if path.strip_prefix(root).is_ok_and(settings_file) {
+                            set = true;
                         } else if let Some(path) = RelPath::from_fs(root, path) {
                             batch.push(News::Path(path));
                         }
@@ -66,9 +64,9 @@ fn forward(root: &Path, raw: &Receiver<notify::Result<notify::Event>>, tell: &Se
                 }
             }
         }
-        // Obsidian rewrites files there on every click (`workspace.json`): only a change to
-        // the settings is worth reading everything again.
-        if obsidian {
+        // Obsidian rewrites files in `.obsidian` on every click (`workspace.json`): only a
+        // change to the settings is worth reading everything again.
+        if set {
             let now = settings::load(root);
             if settings.as_ref() != Some(&now) {
                 settings = Some(now);

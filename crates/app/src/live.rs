@@ -21,6 +21,8 @@ pub struct Opened {
     pub settings: Settings,
     /// Why changes other programs make won't show until the workspace is opened again.
     pub unwatched: Option<String>,
+    /// Why the next start won't open this workspace by itself.
+    pub unremembered: Option<String>,
 }
 
 #[derive(Default)]
@@ -41,7 +43,10 @@ impl Live {
         let (ws, watching) = catch(|| {
             // Watch first, so a file changed while the scan runs is read again after it.
             let watching = Watcher::new(root);
-            Workspace::open(root).map(|ws| (ws, watching))
+            Workspace::open(root).map(|mut ws| {
+                lode_engine::history::start(&mut ws);
+                (ws, watching)
+            })
         })?
         .map_err(|e| format!("Couldn't read {}: {e}", root.display()))?;
         let opened = Opened {
@@ -49,6 +54,7 @@ impl Live {
             name: folder_name(root),
             settings: ws.settings().clone(),
             unwatched: watching.as_ref().err().map(ToString::to_string),
+            unremembered: None,
         };
         let (watcher, news) = watching.ok().unzip();
         let id = {
@@ -80,7 +86,7 @@ impl Live {
     fn heard(&self, id: u64, news: Vec<News>) -> Option<Vec<Event>> {
         let mut open = self.lock();
         let open = open.as_mut().filter(|open| open.id == id)?;
-        let events = catch(|| news.into_iter().flat_map(|n| open.ws.heard(n)).collect());
+        let events = catch(|| open.ws.heard(news));
         Some(events.unwrap_or_default())
     }
 
@@ -104,8 +110,11 @@ fn follow(app: &AppHandle, news: &Receiver<News>, id: u64) {
         let Some(events) = live.heard(id, burst) else {
             return;
         };
-        if !events.is_empty() {
-            let _ = app.emit(CHANGED, events);
+        // The window then misses this change until the next one; it can't be told, so stderr is.
+        if !events.is_empty()
+            && let Err(e) = app.emit(CHANGED, events)
+        {
+            eprintln!("lode: couldn't tell the window what changed: {e}");
         }
     }
 }

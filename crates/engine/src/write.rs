@@ -4,6 +4,10 @@
 //! with what the caller read, and the two are swapped in one step. What came out is compared
 //! again: a write another program made after the compare goes back in, and this one is refused.
 //! A text that can't go back is kept beside the file, never deleted.
+//!
+//! A new file appears whole, and never over one that is there. The only file removed is one a
+//! change made, while it still holds what the change wrote. lode's own files under `.lode/` are
+//! only ever appended to.
 
 use crate::model::RelPath;
 use std::fs::{self, File};
@@ -23,16 +27,168 @@ pub enum WriteError {
     Io(std::io::Error),
 }
 
+impl std::fmt::Display for WriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WriteError::Changed => f.write_str("another program changed the file first"),
+            WriteError::Kept(at) => write!(f, "another program's text is kept in {}", at.display()),
+            WriteError::Link => f.write_str("the path is or goes through a symlink"),
+            WriteError::Io(e) => e.fmt(f),
+        }
+    }
+}
+
 /// Replaces the file's bytes with `new` when it still holds `expected`, atomically.
 pub fn replace(root: &Path, path: &RelPath, expected: &[u8], new: &[u8]) -> Result<(), WriteError> {
+    replace_with(root, path.as_str(), expected, new, || {})
+}
+
+/// `replace` for lode's own files under `.lode/`, which no workspace path names.
+pub(crate) fn replace_own(
+    root: &Path,
+    path: &str,
+    expected: &[u8],
+    new: &[u8],
+) -> Result<(), WriteError> {
     replace_with(root, path, expected, new, || {})
+}
+
+/// Takes away a staged file that is no longer needed, after the write succeeded or failed: what
+/// that write returns is what the caller needs, and a staged file left behind is only a hidden
+/// `.Name.lode-PID-N.tmp` beside the note, so failing to remove it isn't worth replacing that.
+fn discard(staged: &Path) {
+    if let Err(e) = fs::remove_file(staged)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("lode: couldn't take away {}: {e}", staged.display());
+    }
+}
+
+/// Makes the file with `new` in it, and the folders it is in, when nothing is at its path:
+/// `Changed` when something is. The file appears whole.
+pub fn create(root: &Path, path: &RelPath, new: &[u8]) -> Result<(), WriteError> {
+    create_own(root, path.as_str(), new)
+}
+
+/// `create` for lode's own files under `.lode/`, which no workspace path names.
+pub(crate) fn create_own(root: &Path, path: &str, new: &[u8]) -> Result<(), WriteError> {
+    let file = free(root, path)?;
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder).map_err(WriteError::Io)?;
+    }
+    let (staged, mut f) = staged_file(&file).map_err(WriteError::Io)?;
+    let made = f
+        .write_all(new)
+        .and_then(|()| f.sync_all())
+        .and_then(|()| rename_new(&staged, &file));
+    discard(&staged);
+    let taken = |e: io::Error| match e.kind() {
+        io::ErrorKind::AlreadyExists => WriteError::Changed,
+        _ => WriteError::Io(e),
+    };
+    match made {
+        // No rename that refuses to replace on this file system: the file is made in place,
+        // where a reader may see it before it is whole.
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+            let mut f = File::create_new(&file).map_err(taken)?;
+            f.write_all(new)
+                .and_then(|()| f.sync_all())
+                .map_err(WriteError::Io)
+        }
+        made => made.map_err(taken),
+    }
+}
+
+/// Removes a file a change made, when it still holds `expected`: the only removal of a file in
+/// a workspace. A write another program made in between goes back.
+pub fn remove(root: &Path, path: &RelPath, expected: &[u8]) -> Result<(), WriteError> {
+    let file = unlinked(root, path.as_str())?;
+    if read_entry(&file).map_err(gone)? != expected {
+        return Err(WriteError::Changed);
+    }
+    let (staged, _) = staged_file(&file).map_err(WriteError::Io)?;
+    if let Err(e) = fs::rename(&file, &staged) {
+        discard(&staged);
+        return Err(gone(e));
+    }
+    if read_entry(&staged).is_ok_and(|out| out == expected) {
+        return fs::remove_file(&staged).map_err(WriteError::Io);
+    }
+    match rename_new(&staged, &file) {
+        Ok(()) => Err(WriteError::Changed),
+        Err(_) => Err(WriteError::Kept(staged)),
+    }
+}
+
+/// Adds `bytes` to the end of one of lode's own files under `.lode/` (the history log), made
+/// with its folders when missing. Each call is one write, so lines appended by two processes
+/// don't interleave.
+pub(crate) fn append(root: &Path, path: &str, bytes: &[u8]) -> Result<(), WriteError> {
+    let mut at = root.to_path_buf();
+    let mut parts = path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        at.push(part);
+        match fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => return Err(WriteError::Link),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound && parts.peek().is_some() => {
+                match fs::create_dir(&at) {
+                    Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
+                        return Err(WriteError::Io(e));
+                    }
+                    _ => {}
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(WriteError::Io(e)),
+        }
+    }
+    appending(&at)
+        .and_then(|mut f| f.write_all(bytes))
+        .map_err(|e| match e.raw_os_error() {
+            #[cfg(unix)]
+            Some(code) if code == rustix::io::Errno::LOOP.raw_os_error() => WriteError::Link,
+            _ => WriteError::Io(e),
+        })
+}
+
+#[cfg(unix)]
+fn appending(path: &Path) -> io::Result<File> {
+    use rustix::fs::{Mode, OFlags, open};
+    let flags =
+        OFlags::WRONLY | OFlags::APPEND | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(File::from(open(path, flags, Mode::from_raw_mode(0o644))?))
+}
+
+#[cfg(not(unix))]
+fn appending(path: &Path) -> io::Result<File> {
+    fs::OpenOptions::new().append(true).create(true).open(path)
+}
+
+/// The path when nothing is there and no folder it is in is a symlink.
+fn free(root: &Path, path: &str) -> Result<PathBuf, WriteError> {
+    let mut at = root.to_path_buf();
+    for part in path.split('/') {
+        at.push(part);
+        match fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => return Err(WriteError::Link),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Ok(path
+                    .split('/')
+                    .fold(root.to_path_buf(), |p, part| p.join(part)));
+            }
+            Err(e) => return Err(WriteError::Io(e)),
+        }
+    }
+    Err(WriteError::Changed)
 }
 
 /// `replace`, with `compared` run between the compare and the swap, where a test lands
 /// another program's write.
 fn replace_with(
     root: &Path,
-    path: &RelPath,
+    path: &str,
     expected: &[u8],
     new: &[u8],
     compared: impl FnOnce(),
@@ -41,14 +197,14 @@ fn replace_with(
     let staged = stage(&file, new)?;
     let swapped = swap(&file, &staged, expected, new, compared);
     if !matches!(swapped, Err(WriteError::Kept(_))) {
-        let _ = fs::remove_file(&staged);
+        discard(&staged);
     }
     swapped
 }
 
-fn unlinked(root: &Path, path: &RelPath) -> Result<PathBuf, WriteError> {
+fn unlinked(root: &Path, path: &str) -> Result<PathBuf, WriteError> {
     let mut at = root.to_path_buf();
-    for part in path.as_str().split('/') {
+    for part in path.split('/') {
         at.push(part);
         if fs::symlink_metadata(&at)
             .map_err(gone)?
@@ -71,7 +227,7 @@ fn stage(file: &Path, new: &[u8]) -> Result<PathBuf, WriteError> {
     match written {
         Ok(()) => Ok(staged),
         Err(e) => {
-            let _ = fs::remove_file(&staged);
+            discard(&staged);
             Err(WriteError::Io(e))
         }
     }
@@ -174,6 +330,27 @@ fn exchange(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
+/// Renames `a` to `b` only when nothing is at `b`: `renameat2(RENAME_NOREPLACE)` on Linux,
+/// `renameatx_np(RENAME_EXCL)` on macOS.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+fn rename_new(a: &Path, b: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::io::Errno;
+    let unsupported = [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP];
+    renameat_with(CWD, a, CWD, b, RenameFlags::NOREPLACE).map_err(|e| {
+        if unsupported.contains(&e) {
+            io::ErrorKind::Unsupported.into()
+        } else {
+            e.into()
+        }
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn rename_new(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -236,7 +413,7 @@ pub(crate) mod tests {
 
         fs::write(&file, "old").unwrap();
         let theirs = || fs::write(&file, "theirs").unwrap();
-        let between = replace_with(&root, &rel("n.md"), b"old", b"new", theirs);
+        let between = replace_with(&root, "n.md", b"old", b"new", theirs);
         assert!(matches!(between, Err(WriteError::Changed)), "{between:?}");
         assert_eq!(
             fs::read(&file).unwrap(),
@@ -266,5 +443,28 @@ pub(crate) mod tests {
         }
         assert_eq!(fs::read(root.join("real/n.md")).unwrap(), b"old");
         assert_eq!(names(&root.join("real")), ["n.md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn appending_adds_to_the_end_and_never_through_a_symlink() {
+        let root = folder("write-append");
+        let log = ".lode/history/m.jsonl";
+        append(&root, log, b"one\n").unwrap();
+        append(&root, log, b"two\n").unwrap();
+        assert_eq!(fs::read(root.join(log)).unwrap(), b"one\ntwo\n");
+
+        fs::create_dir(root.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink("elsewhere", root.join(".linked")).unwrap();
+        std::os::unix::fs::symlink("m.jsonl", root.join(".lode/history/n.jsonl")).unwrap();
+        for path in [".linked/m.jsonl", ".lode/history/n.jsonl"] {
+            let refused = append(&root, path, b"three\n");
+            assert!(
+                matches!(refused, Err(WriteError::Link)),
+                "{path}: {refused:?}"
+            );
+        }
+        assert_eq!(fs::read(root.join(log)).unwrap(), b"one\ntwo\n");
+        assert!(names(&root.join("elsewhere")).is_empty());
     }
 }

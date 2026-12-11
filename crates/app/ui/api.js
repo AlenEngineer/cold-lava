@@ -8,12 +8,24 @@ export const startup = () => invoke("startup");
 export const openWorkspace = (path) => invoke("open_workspace", { path });
 export const summary = () => invoke("summary");
 export const notes = (search) => invoke("notes", { search: search || null });
+export const links = () => invoke("links");
 export const search = (text) => invoke("search", { text });
 export const note = (path) => invoke("note", { path });
+export const render = (path) => invoke("render", { path });
+export const image = (path) => invoke("image", { path });
 export const query = (q) => invoke("query", { q });
+export const whenWrites = (item, when) => invoke("when_writes", { item, when });
+export const agenda = (q, today) => invoke("agenda", { q, today });
 export const edit = (req) => invoke("edit", { req });
+export const create = (req) => invoke("create", { req });
+export const undo = (undo) => invoke("undo", { undo });
+export const previewRepeat = (rule, times, from, count) => invoke("preview_repeat", { rule, times, from, count });
 export const openInObsidian = (path) => invoke("open_in_obsidian", { path });
 export const openInEditor = (path) => invoke("open_in_editor", { path });
+export const openUrl = (url) => invoke("open_url", { url });
+export const history = () => invoke("history");
+export const opened = (path) => invoke("opened", { path });
+export const historyBackfill = () => invoke("history_backfill");
 
 /** Calls `handler` whenever another program changes the workspace. */
 export const onChanged = (handler) => listen("workspace-changed", handler);
