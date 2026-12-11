@@ -12,8 +12,8 @@ import { NONE, pickWhen, summary, whenOf } from "./when.js";
 
 const quoted = (item) => `“${plain(item)}”`;
 
-/** The SetField Changes (model.rs) that write the fields `edits` gives. */
-const setting = (writes) => writes.map(({ name, value }) => ({ op: "set-field", name, value }));
+/** The SetField Changes (model.rs) that write the fields `when::writes` gives. */
+export const setting = (writes) => writes.map(({ name, value }) => ({ op: "set-field", name, value }));
 
 /** Moving a task a step among its siblings, up (-1) or down (1). */
 const step = (by, word, side) => ({

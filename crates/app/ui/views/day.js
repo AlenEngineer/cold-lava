@@ -4,7 +4,7 @@
 // mouse, rewrites the task's [time::] field; those keys never move a task in its note here. Today
 // also lists the open tasks planned for days gone by, since today is the first day they can be done.
 
-import { act, edit, menu, nudge, rewriting } from "../actions.js";
+import { act, edit, menu, nudge, rewriting, setting } from "../actions.js";
 import * as api from "../api.js";
 import { FIRST_QUERY, S, emptyWorkspace, openNote, picked, refresh, render, select } from "../app.js";
 import { h, hints, icon, kbd, mono, toast, viewHead } from "../dom.js";
@@ -12,6 +12,7 @@ import {
   addDays,
   checkbox,
   daysFrom,
+  failed,
   itemText,
   longDate,
   plain,
@@ -24,7 +25,8 @@ import {
   titleOf,
   today,
 } from "../items.js";
-import { STEP, clock, moved, plan, written } from "../plan.js";
+import { STEP, clock, moved, plan } from "../plan.js";
+import { whenOf } from "../when.js";
 
 /** Pixels a minute takes on the timeline: style.css draws with it as `--px`. */
 const PX = 1;
@@ -89,17 +91,25 @@ function shift(by) {
   });
 }
 
-function retime(block, by) {
+/** Moves the block's time `by` minutes, writing what saving the task's When with it writes. */
+async function retime(block, by) {
   const { item, slot } = block;
   const slots = moved(item.times, slot, by);
   if (!slots) return nudge(item.id);
+  let changes;
+  try {
+    ({ changes } = await api.whenWrites(item.id, { ...whenOf(item), times: slots }));
+  } catch (error) {
+    render();
+    return failed(error);
+  }
   const was = slotText(item.times[slot]);
   const said = ({ item: now }) => ({
     title: `Moved to ${slotText(slots[slot])}`,
     detail: [`“${plain(now)}”`, " was at ", mono(was), " in ", mono(now.path)],
     undid: "moving",
   });
-  return edit(item, { op: "set-field", name: "time", value: written(slots) }, said, "moved");
+  return edit(item, setting(changes), said, "moved");
 }
 
 /** The day drawn last, and how far down its timeline was scrolled. */
