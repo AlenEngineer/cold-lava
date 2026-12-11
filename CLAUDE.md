@@ -29,6 +29,7 @@ cargo run -p lode -- query example-workspace --tasks --open --text-output
 
 ## Rules
 
+- `CONTRIBUTING.md` is how a change gets merged, and the `ship` skill runs it.
 - The only write is `write::replace`. Never `std::fs::write` a workspace file.
 - Keep tests few and behavioural. A test that pins internals gets deleted.
 - Don't leave TODOs in code: open an issue.
