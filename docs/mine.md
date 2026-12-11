@@ -16,14 +16,18 @@ and LESSONS.md is what the importer translates.
   vault that has a `.lode.toml` from before the mine is still not a mine. The engine opens only a
   mine.
 - Two commands make a mine, and both write `format = 1`: `lode init FOLDER` and `lode import
-  VAULT MINE`. The app asks before either. Both refuse a folder that already has a `.lode.toml`
-  or has `.obsidian/` at its root or in a folder above it, so no client writes into a vault.
-- When the engine won't open a folder, it says why and what to do:
+  VAULT MINE`. The app asks before either. Both refuse a folder that already has a `.lode.toml`,
+  sits inside a mine, or has `.obsidian/` at its root or in a folder above it. So no client
+  writes into a vault, and no note belongs to two mines.
+- `VAULT` is any folder that isn't a mine and isn't inside one.
+- When the engine won't open a folder, it says why and what to do. The first row that matches
+  answers:
 
   | The folder | lode says |
   | --- | --- |
-  | `.obsidian/` at its root or above, or a `.lode.toml` without `format` | It is a vault or a workspace from before the mine: run `lode import`. |
-  | A `.lode.toml` lode can't parse, or a `format` other than `1` | Which line of `.lode.toml` to fix. |
+  | Its `.lode.toml` isn't valid TOML, or has a `format` other than `1` | Which line of `.lode.toml` to fix. |
+  | It sits inside a mine | The mine's folder, to open instead. |
+  | `.obsidian/` at its root or above, or a `.lode.toml` without `format` | It is a vault or a workspace from before the mine: run `lode import` on the folder that has `.obsidian/`, else on this one. |
   | Anything else | Run `lode init`. |
 
   The app offers the same.
@@ -42,8 +46,9 @@ and LESSONS.md is what the importer translates.
 
 No other file holds settings. When `.lode.toml` isn't valid TOML, lode doesn't open the folder
 and says why. When it can't read `inbox` or `date` (a wrong type, a path it refuses, a token
-`date` doesn't have), it says why and refuses to add to the inbox until it can, as it does
-today, so a task never lands in a note the person didn't set.
+`date` doesn't have), it says why and refuses to add to the inbox until it can, so a task never
+lands in a note the person didn't set. Today lode does this for everything except a daily
+`inbox` path it refuses (`/Journal/{date}`), which falls back to `Inbox.md`.
 
 ## Notes are Markdown
 
@@ -71,8 +76,8 @@ lode resolves `target` in this order, ignoring case:
 
 A target that is a path from the root is that note, even when another note has the same file
 name: `[[Lode]]` is `Lode.md` when the root has one. Otherwise, a name two or more notes share
-resolves to none of them. lode lists the link as ambiguous with
-the notes it could mean, and the person writes the path. A Markdown link resolves by step 1 or 2
+resolves to none of them. lode lists the link as ambiguous with the notes it could mean, and
+the person writes the path. A Markdown link resolves by step 1 or 2
 only, its path percent-decoded.
 
 ## Tasks are checkbox list items
@@ -154,8 +159,8 @@ Each of these is a vault feature. The importer translates it or reports it.
 
 | Vault | In a mine |
 | --- | --- |
-| `.lode.toml` from before the mine | Its `inbox` carries over, and wins over the daily notes settings, as it does today. |
-| Daily notes settings | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`) is reported, and the importer writes `inbox = "Inbox.md"`, so the person sees where tasks go. |
+| `.lode.toml` from before the mine | Its `inbox` carries over, and wins over the daily notes settings, as it does today. Its `{date}` is `YYYY-MM-DD`, so the importer writes no `date` with it. |
+| Daily notes settings, when no `.lode.toml` sets `inbox` | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`) is reported, and the importer writes `inbox = "Inbox.md"`, so the person sees where tasks go. |
 | The templates folder | Not copied, and reported. A template's empty task would show as an open task. |
 | Other `.obsidian/` settings (graph, plugins) | Not copied, and reported. |
 | The Tasks plugin's emoji fields | `name:value` fields. A value the mine can't read (`📅 friday`) is copied as `due:friday` and reported, and lode lists the task until it is fixed. |

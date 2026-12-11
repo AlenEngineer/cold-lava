@@ -20,23 +20,23 @@ approved on 2026-12-10 ("do step 1 then"); each later step waits for its own go.
 1. **The mine format** is `docs/mine.md`, with `example-mine/` (#518).
 2. **The engine reads and writes a mine.** Obsidian parsing (Tasks emoji, plugin statuses,
    `.obsidian/` settings, Obsidian link rules) moves out of the core into the importer.
-   `example-workspace` becomes the importer's test vault; `example-mine` replaces it
-   elsewhere, in the harness and CLAUDE.md's commands. Everything that writes or teaches a
-   `.lode.toml` gains `format = 1`: `harness/fixtures.py`, `tools/scale/generate.py`, the README
-   and `lode --help`. The contract's names follow the mine: the `recurrence` field (and `repeat`)
-   becomes `every`, holding the rule with spaces as `lode repeat` takes it; the status name
-   `In Progress` and kind `in-progress` become `doing`; the `non-task` kind goes. `.lode.toml`
-   gains `format` and `date`. New behaviour: the engine opens only a mine and says what to do
-   otherwise, and `lode init` makes one; a task with an unreadable or repeated field is listed
-   and refuses every change to its status or fields, except setting or removing that field,
-   until fixed (today only some of these are refused, and an
-   unreadable emoji date is plain text); the id key leaves out every field word.
-3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and
-   settings, reports what it couldn't translate, refuses a folder that isn't empty. Never
-   writes to the vault. A test imports `example-workspace` and diffs the result against
-   `example-mine`, so the two can't drift. The test vault first gains lines with `[time::]`,
-   `[until::]`, Tasks' Dataview fields, a `^block-id`, a custom and a non-task status, a link
-   by a shared name, and a daily-notes format other than `YYYY-MM-DD`.
+   `example-workspace` becomes the importer's test vault; `example-mine` replaces it elsewhere, in
+   the harness and CLAUDE.md's commands. Everything that writes or teaches a `.lode.toml` gains
+   `format = 1`: `harness/fixtures.py`, `tools/scale/generate.py`, the README and `lode --help`.
+   The contract's names follow the mine: the `recurrence` field (and `repeat`) becomes `every`,
+   holding the rule with spaces as `lode repeat` takes it; the status name `In Progress` and kind
+   `in-progress` become `doing`; the `non-task` kind goes. `.lode.toml` gains `format` and `date`.
+   New behaviour: the engine opens only a mine and says what to do otherwise, and `lode init`
+   makes one; a daily `inbox` path lode refuses stops adds instead of falling back to `Inbox.md`;
+   a task with an unreadable or repeated field is listed and refuses every change to its status or
+   fields, except setting or removing that field, until fixed (today only some of these are
+   refused, and an unreadable emoji date is plain text); the id key leaves out every field word.
+3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and settings,
+   reports what it couldn't translate, refuses a folder that isn't empty or that `docs/mine.md`
+   says no mine may be made in. Never writes to the vault. A test imports `example-workspace` and
+   diffs the result against `example-mine`, so the two can't drift. The test vault first gains
+   lines with `[time::]`, `[until::]`, Tasks' Dataview fields, a `^block-id`, a custom and a
+   non-task status, a link by a shared name, and a daily-notes format other than `YYYY-MM-DD`.
 4. **The app.** First run offers "open a mine" or "import a vault"; the person names the
    folder (lode suggests the vault's name).
 5. **Issues.** Close or rewrite what assumed lode lives in a vault (#507's settings parts,
@@ -65,8 +65,8 @@ whether it predicted what the person did next. That replay also sets the default
 
 1. **Survival analysis (Kaplan–Meier) on task lifetimes, for drift.** "A task open after 3
    weeks has an 8% chance of being done here." Reschedules feed the hazard rate.
-2. **Community detection (Louvain/Leiden) on links and shared tags, for areas.** The areas
-   notes actually form, offered beside folders.
+2. **Community detection (Louvain/Leiden) on links and shared tags, for areas.** The areas notes
+   actually form, offered beside folders.
 3. **PageRank and HITS on the link graph, for cemented vs dormant.** Authorities that are rarely
    edited but well referenced are cemented. Combine with each note's edit rate under a
    Gamma-Poisson prior, so thin evidence stays quiet.
