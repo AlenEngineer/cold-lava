@@ -26,11 +26,12 @@ approved on 2026-12-10 ("do step 1 then"); each later step waits for its own go.
    The contract's names follow the mine: the `recurrence` field (and `repeat`) becomes `every`,
    holding the rule with spaces as `lode repeat` takes it; the status name `In Progress` and kind
    `in-progress` become `doing`; the `non-task` kind goes. `.lode.toml` gains `format` and `date`.
-   New behaviour: the engine opens only a mine and says what to do otherwise, and `lode init`
-   makes one; a daily `inbox` path lode refuses stops adds instead of falling back to `Inbox.md`;
-   a task with an unreadable or repeated field is listed and refuses every change to its status or
-   fields, except setting or removing that field, until fixed (today only some of these are
-   refused, and an unreadable emoji date is plain text); the id key leaves out every field word.
+   New behaviour: the engine finds the mine by walking up from the folder, opens only a mine, and
+   says what to do otherwise, and `lode init` makes one; a daily `inbox` path lode refuses stops
+   adds instead of falling back to `Inbox.md`; a task with an unreadable or repeated field is
+   listed and refuses every change to its status or fields, except setting or removing that field,
+   until fixed (today only some of these are refused, and an unreadable emoji date is plain text);
+   the id key leaves out every field word.
 3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and settings,
    reports what it couldn't translate, refuses a folder that isn't empty or that `docs/mine.md`
    says no mine may be made in. Never writes to the vault. Copies `.lode/history` and keeps
