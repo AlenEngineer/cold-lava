@@ -125,10 +125,15 @@ fn run(args: &[String]) -> Result<ExitCode> {
         "when" => when_writes(words),
         "edit" => {
             let (root, rest) = split(words, 1)?;
-            let req: EditRequest = serde_json::from_str(&rest[0]).context(
-                "EDIT isn't an edit request, {\"path\", \"item\", \"rev\", \"changes\": [...]}; \
-                     its changes are a list, even of one",
-            )?;
+            let req: EditRequest = serde_json::from_str(&rest[0]).with_context(|| {
+                let unlisted = serde_json::from_str::<serde_json::Value>(&rest[0])
+                    .is_ok_and(|v| !v["changes"].is_array());
+                if unlisted {
+                    "EDIT isn't an EditRequest; its `changes` are a list, even of one"
+                } else {
+                    "EDIT isn't an EditRequest"
+                }
+            })?;
             let today = today()?;
             edited(recorded(&root, |ws| edit::apply(ws, &req, today))?)
         }
