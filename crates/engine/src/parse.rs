@@ -30,6 +30,9 @@ pub(crate) struct Layout {
     pub after_checkbox: usize,
     /// Each field and the block id in `written`, in the order written.
     pub kept: Vec<Range<usize>>,
+    /// Each field where the note's text holds it, in the order written; one written across a
+    /// line break is left out.
+    pub fields: Vec<Range<usize>>,
     /// The line after the item and everything nested in it, blank lines at its end left out.
     pub end: u32,
 }
@@ -709,6 +712,9 @@ fn items(
             written: parts.written,
             after_checkbox: parts.after_checkbox,
             kept: parts.kept,
+            fields: (parts.fields_at.iter())
+                .filter_map(|at| in_text(&f.words.lines, at))
+                .collect(),
             end: last,
         });
         let parent = f.parent.map(|p| items[p].id.clone());
@@ -781,6 +787,8 @@ struct Parts {
     after_checkbox: usize,
     /// The fields and the block id in `written`, in order.
     kept: Vec<Range<usize>>,
+    /// The fields alone in `written`, in order.
+    fields_at: Vec<Range<usize>>,
 }
 
 impl Parts {
@@ -807,7 +815,10 @@ impl Parts {
         if mask[to..].starts_with(' ') {
             tail = tail.min(to);
         }
+        let ids = kept.len();
         let fields = fields(&written, &mask, from..to, tail.max(from), &mut kept);
+        let mut fields_at = kept[ids..].to_vec();
+        fields_at.sort_by_key(|k| k.start);
         kept.sort_by_key(|k| k.start);
         let mut cuts = kept.clone();
         if from > 0 {
@@ -822,8 +833,23 @@ impl Parts {
             written,
             after_checkbox: from,
             kept,
+            fields_at,
         }
     }
+}
+
+/// Where `at`, a stretch of the words as `Words::written` writes them, is in the note's text;
+/// `None` when it crosses a line break, which `written` writes as one space.
+fn in_text(lines: &[Range<usize>], at: &Range<usize>) -> Option<Range<usize>> {
+    let mut from = 0;
+    for line in lines {
+        let to = from + line.len();
+        if at.start >= from && at.end <= to {
+            return Some(line.start + at.start - from..line.start + at.end - from);
+        }
+        from = to + 1;
+    }
+    None
 }
 
 impl Words {

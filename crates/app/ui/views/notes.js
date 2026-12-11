@@ -288,27 +288,11 @@ function ownLine(li) {
   else li.querySelector(":scope > p")?.classList.add("own");
 }
 
-/** The emoji the Tasks plugin writes before a field's value, as the engine's fields.rs reads them. */
-const SIGNS = { due: "📅📆🗓", scheduled: "⏳⌛", start: "🛫", created: "➕", done: "✅", cancelled: "❌", recurrence: "🔁", id: "🆔", dependsOn: "⛔" };
-const PRIORITY_SIGNS = { highest: "🔺", high: "⏫", medium: "🔼", low: "🔽", lowest: "⏬" };
-const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** The text of each field the engine read in the task, as its line writes it. */
-function fieldsWritten(task) {
-  const each = Object.entries(task.fields ?? {}).flatMap(([name, value]) => {
-    if (name === "priority") return PRIORITY_SIGNS[value] ? [`${PRIORITY_SIGNS[value]}\\uFE0F?`] : [];
-    if (SIGNS[name]) return [`[${SIGNS[name]}]\\uFE0F?\\s*${escaped(value)}`];
-    return [`[\\[(]\\s*${escaped(name)}\\s*::\\s*${escaped(value)}\\s*[\\])]`];
-  });
-  return each.length ? new RegExp(`\\s*(?:${each.join("|")})`, "gu") : null;
-}
-
-/** Shows a task's fields as the agenda's chips in place of their emoji and brackets; the file keeps them. */
+/** Shows a task's fields as the agenda's chips in place of the fields render.rs marked; the file keeps them. */
 function chips(own, task) {
-  const written = fieldsWritten(task);
-  if (!written) return;
-  const walk = document.createTreeWalker(own, NodeFilter.SHOW_TEXT);
-  for (let node = walk.nextNode(); node; node = walk.nextNode()) node.data = node.data.replace(written, "");
+  const written = own.querySelectorAll(".task-field");
+  if (!written.length) return;
+  for (const field of written) field.remove();
   own.append(h("span", { class: "chips" }, fieldChips(task)));
 }
 
