@@ -85,11 +85,22 @@ pub fn opened(ws: &mut Workspace, path: &RelPath) -> Result<(), String> {
     Ok(())
 }
 
-/// The workspace's history read back from every log in it, this machine's and others'.
+/// The workspace's history read back from every log in it, this machine's and others'. Without
+/// a whole log every count and date would be made up, so a log lode can't read gives no days
+/// and no notes, only why.
 pub fn activity(ws: &Workspace) -> Activity {
     let (state, moments, read) = replay(ws.root(), &machine());
-    let mut problems: Vec<String> = read.unread.into_iter().chain(read.passed).collect();
-    // A stopped history's reason is the unread log, already said above.
+    let git = crate::backfill::in_repo(ws.root());
+    if let Some(unread) = read.unread {
+        return Activity {
+            days: Vec::new(),
+            notes: Vec::new(),
+            git,
+            problems: vec![format!("{unread}, so lode shows no history until it can")],
+        };
+    }
+    let mut problems = read.passed;
+    // A stopped history's reason is a log lode couldn't read, said above while it still can't.
     if let Some(History::Recording(log)) = &ws.history {
         problems.extend(log.unkept.clone());
     }
@@ -173,7 +184,7 @@ pub fn activity(ws: &Workspace) -> Activity {
     Activity {
         days: days.collect(),
         notes: notes.collect(),
-        git: crate::backfill::in_repo(ws.root()),
+        git,
         problems,
     }
 }
@@ -831,7 +842,7 @@ mod tests {
     }
 
     #[test]
-    fn a_log_line_that_isnt_utf8_is_passed_over_and_nothing_is_logged_again() {
+    fn a_log_line_that_isnt_utf8_is_passed_over_and_a_log_lode_cant_read_shows_nothing() {
         let dir = crate::write::tests::folder("history-utf8");
         fs::write(dir.join("a.md"), "# A\n").unwrap();
         recording(&dir);
@@ -850,6 +861,23 @@ mod tests {
             matches!(&problems[..], [why] if why.contains("passed over")),
             "{problems:?}"
         );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&log, fs::Permissions::from_mode(0o000)).unwrap();
+            let unread = activity(&recording(&dir));
+            fs::set_permissions(&log, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(
+                unread.notes.is_empty() && unread.days.is_empty(),
+                "no made-up history: {unread:?}"
+            );
+            assert!(
+                matches!(&unread.problems[..], [why] if why.contains("couldn't read")),
+                "said once: {:?}",
+                unread.problems
+            );
+        }
     }
 
     #[test]
