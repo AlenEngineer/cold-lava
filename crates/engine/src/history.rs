@@ -41,7 +41,7 @@ pub fn start(ws: &mut Workspace) {
     let machine = machine();
     let (state, _, problems) = replay(ws.root(), &machine);
     let log = format!("{FOLDER}/{machine}.jsonl");
-    if let Some(unread) = problems.iter().find(|p| p.starts_with(UNREAD)) {
+    if let Some(unread) = problems.unread {
         ws.history = Some(History {
             log,
             state,
@@ -66,9 +66,6 @@ pub fn unkept(ws: &Workspace) -> Option<&str> {
     ws.history.as_ref().and_then(|h| h.unkept.as_deref())
 }
 
-/// How a problem with reading a whole log starts.
-const UNREAD: &str = "lode couldn't read";
-
 /// Logs that the note at `path` was opened in lode. Nothing when the workspace isn't recording
 /// or there is no note there.
 pub fn opened(ws: &mut Workspace, path: &RelPath) {
@@ -86,8 +83,11 @@ pub fn opened(ws: &mut Workspace, path: &RelPath) {
 
 /// The workspace's history read back from every log in it, this machine's and others'.
 pub fn activity(ws: &Workspace) -> Activity {
-    let (state, moments, mut problems) = replay(ws.root(), &machine());
-    problems.extend(ws.history.as_ref().and_then(|h| h.unkept.clone()));
+    let (state, moments, read) = replay(ws.root(), &machine());
+    let mut problems: Vec<String> = read.unread.into_iter().chain(read.passed).collect();
+    // A stopped history's reason is the unread log, already said above.
+    let writing = ws.history.as_ref().filter(|h| !h.stopped);
+    problems.extend(writing.and_then(|h| h.unkept.clone()));
     let mut days: BTreeMap<String, Day> = BTreeMap::new();
     let mut lives: HashMap<NoteKey, Life> = HashMap::new();
     // A note met by two chains (a scan, then the commits) was made once: on the earliest day.
@@ -558,16 +558,24 @@ impl State {
 /// Every log in the workspace played in order, with its moments as played. A machine's log is
 /// played in the order it was written, since a scan logs a change at the file's time, which
 /// may be before moments already in it; `git.jsonl` by time. The logs go together by time.
-fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>, Vec<String>) {
+/// What replaying the logs couldn't read: a whole log (or the folder), which keeps the history
+/// from starting, and lines passed over, which only make the counts short.
+#[derive(Default)]
+struct Unread {
+    unread: Option<String>,
+    passed: Vec<String>,
+}
+
+fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>, Unread) {
     let own = format!("{machine}.jsonl");
     let mut logs: Vec<(bool, Vec<(i64, Moment)>)> = Vec::new();
-    let mut problems = Vec::new();
+    let mut problems = Unread::default();
     let folder = root.join(FOLDER);
     let entries = match fs::read_dir(&folder) {
         Ok(entries) => Some(entries),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
-            problems.push(format!("{UNREAD} {FOLDER}: {e}"));
+            problems.unread = Some(format!("lode couldn't read {FOLDER}: {e}"));
             None
         }
     };
@@ -584,7 +592,7 @@ fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>, Vec<String>
         let bytes = match fs::read(folder.join(&name)) {
             Ok(bytes) => bytes,
             Err(e) => {
-                problems.push(format!("{UNREAD} {FOLDER}/{name}: {e}"));
+                problems.unread = Some(format!("lode couldn't read {FOLDER}/{name}: {e}"));
                 continue;
             }
         };
@@ -607,7 +615,7 @@ fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>, Vec<String>
         let mut moments: Vec<(i64, Moment)> = read.concat();
         let passed = lines.len() - moments.len();
         if passed > 0 {
-            problems.push(format!(
+            problems.passed.push(format!(
                 "{FOLDER}/{name}: {passed} of its {} lines couldn't be read and were passed over",
                 lines.len()
             ));
