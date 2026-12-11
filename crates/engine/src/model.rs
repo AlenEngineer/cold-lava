@@ -441,11 +441,16 @@ impl Day {
     }
 
     /// Today where lode runs, or `LODE_TODAY` when it is set, so a script or a test sees one
-    /// day. A `LODE_TODAY` that isn't a day is an error, not the clock.
+    /// day. An empty `LODE_TODAY` is unset, as a script that exports it empty means; one that
+    /// isn't a day is an error, not the clock.
     pub fn today() -> Result<Day, String> {
         match std::env::var("LODE_TODAY") {
-            Ok(set) => Day::parse(&set).map_err(|why| format!("LODE_TODAY: {why}")),
-            Err(std::env::VarError::NotPresent) => Ok(Day(chrono::Local::now().date_naive())),
+            Ok(set) if !set.is_empty() => {
+                Day::parse(&set).map_err(|why| format!("LODE_TODAY: {why}"))
+            }
+            Ok(_) | Err(std::env::VarError::NotPresent) => {
+                Ok(Day(chrono::Local::now().date_naive()))
+            }
             Err(std::env::VarError::NotUnicode(_)) => {
                 Err("LODE_TODAY isn't a day, YYYY-MM-DD".into())
             }

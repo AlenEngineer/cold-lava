@@ -75,8 +75,9 @@ The inbox is `.lode.toml`'s `inbox` (`inbox = \"Inbox.md\"`, or `\"Journal/{date
 note a day), else Obsidian's daily note when that is set up, else Inbox.md.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
 Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
-LODE_TODAY=YYYY-MM-DD makes lode take that day as today; set to anything else, every command
-fails.
+LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
+anything else, the commands that use today fail (summary, agenda, edit, toggle, cancel,
+delete, add, create, and repeat without --from) and the others, help among them, still work.
 ";
 
 fn main() -> ExitCode {
@@ -98,7 +99,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         return usage();
     }
-    let today = Day::today().map_err(|e| anyhow!(e))?;
+    let today = || Day::today().map_err(|e| anyhow!(e));
     match command.as_str() {
         "help" => usage(),
         "notes" => notes(&split(words, 0)?.0),
@@ -114,20 +115,20 @@ fn run(args: &[String]) -> Result<ExitCode> {
                 .with_context(|| format!("no note {path} in the workspace"))?;
             print(&json!(page))
         }
-        "summary" => print(&json!(open(&split(words, 0)?.0)?.summary(today))),
+        "summary" => print(&json!(open(&split(words, 0)?.0)?.summary(today()?))),
         "search" => {
             let (root, rest) = split(words, 1)?;
             print(&json!(open(&root)?.search(&rest[0])))
         }
         "query" => query_items(words),
-        "agenda" => agenda_items(words, today),
+        "agenda" => agenda_items(words, today()?),
         "when" => when_writes(words),
         "edit" => {
             let (root, rest) = split(words, 1)?;
             let req: EditRequest =
                 serde_json::from_str(&rest[0]).context("EDIT isn't an edit request")?;
             let mut ws = recording(&root)?;
-            let result = edit::apply(&mut ws, &req, today);
+            let result = edit::apply(&mut ws, &req, today()?);
             kept(&ws);
             edited(result)
         }
@@ -138,15 +139,15 @@ fn run(args: &[String]) -> Result<ExitCode> {
                 "cancel" => Change::Cancel,
                 _ => Change::Delete,
             };
-            by_id(&root, ItemId(rest[0].clone()), change, today)
+            by_id(&root, ItemId(rest[0].clone()), change, today()?)
         }
-        "add" => add(words, today),
+        "add" => add(words, today()?),
         "create" => {
             let (root, rest) = split(words, 1)?;
             let req: CreateRequest =
                 serde_json::from_str(&rest[0]).context("CREATE isn't a create request")?;
             let mut ws = recording(&root)?;
-            let result = edit::create(&mut ws, &req, today);
+            let result = edit::create(&mut ws, &req, today()?);
             kept(&ws);
             edited(result)
         }
@@ -494,10 +495,10 @@ fn add(args: &[String], today: Day) -> Result<ExitCode> {
 }
 
 /// `RULE [--times T] [--from DAY] [-n N]`: the rule's words may come unquoted. Without `--from`,
-/// the task is on `today`.
-fn repeat(args: &[String], today: Day) -> Result<ExitCode> {
+/// the task is on `today`, which is read only then.
+fn repeat(args: &[String], today: impl Fn() -> Result<Day>) -> Result<ExitCode> {
     let mut rule = Vec::new();
-    let (mut times, mut from, mut count) = (Vec::new(), today, 5);
+    let (mut times, mut from, mut count) = (Vec::new(), None, 5);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
@@ -510,7 +511,7 @@ fn repeat(args: &[String], today: Day) -> Result<ExitCode> {
                     )
                 })?;
             }
-            "--from" => from = Day::parse(value()?).map_err(|e| anyhow!("--from {e}"))?,
+            "--from" => from = Some(Day::parse(value()?).map_err(|e| anyhow!("--from {e}"))?),
             "-n" => {
                 let n = value()?;
                 count = n.parse().with_context(|| format!("-n {n}"))?;
@@ -523,6 +524,10 @@ fn repeat(args: &[String], today: Day) -> Result<ExitCode> {
         !rule.is_empty(),
         "lode repeat needs a RULE; see `lode help`"
     );
+    let from = match from {
+        Some(day) => day,
+        None => today()?,
+    };
     match recur::preview(&rule.join(" "), &times, from, count) {
         Ok(days) => print(&json!(days)),
         Err(why) => print(&json!(EditError::Refused { why })).map(|_| ExitCode::from(2)),

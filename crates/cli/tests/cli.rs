@@ -45,7 +45,7 @@ fn a_mistake_exits_1_with_its_reason_on_stderr_only() {
         assert!(out.stdout.is_empty(), "{today:?} {args:?}");
         assert!(!out.stderr.is_empty(), "{today:?} {args:?}");
     }
-    let help = lode(&["help"]);
+    let help = lode_on(Some("garbage"), &["help"]);
     assert_eq!(help.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&help.stdout).contains("lode query"));
 }
@@ -96,6 +96,11 @@ fn the_summary_and_a_search_come_back_as_json() {
     assert_eq!(kinds, ["todo", "done", "done", "in-progress", "cancelled"]);
     let inbox = summary["inbox"].as_str().unwrap_or_default();
     assert!(inbox.starts_with("Journal/"), "today's daily note: {inbox}");
+    let unset = json(&lode_on(Some(""), &["summary", EXAMPLE]));
+    assert_eq!(
+        unset["inbox"], summary["inbox"],
+        "an empty LODE_TODAY is unset"
+    );
 
     let hits = json(&lode(&["search", EXAMPLE, "OLYMPUS"]));
     assert_eq!(hits[0]["path"], "Inbox/Loose thought.md", "{hits}");
