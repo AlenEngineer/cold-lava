@@ -20,7 +20,8 @@ pub fn note(path: &RelPath, text: &str, settings: &Settings) -> Note {
     read(path, text, settings).0
 }
 
-/// Where an item is written in its note, for an edit that rewrites its words or moves its lines.
+/// Where an item is written in its note, for an edit that rewrites its words or moves its lines,
+/// and for `render` to mark a task's fields.
 pub(crate) struct Layout {
     /// The note's bytes from the item's first word (a task's checkbox) to the end of its last.
     pub words: Range<usize>,
@@ -30,9 +31,15 @@ pub(crate) struct Layout {
     pub after_checkbox: usize,
     /// Each field and the block id in `written`, in the order written.
     pub kept: Vec<Range<usize>>,
+    /// Each field's name and where the note's text holds it, in the order written; one written
+    /// across a line break is left out.
+    pub fields: Vec<Placed>,
     /// The line after the item and everything nested in it, blank lines at its end left out.
     pub end: u32,
 }
+
+/// A field's name and where it is written.
+pub(crate) type Placed = (String, Range<usize>);
 
 /// `note`, with the layout of each of its items, in the order of `Note::items`.
 pub(crate) fn read(path: &RelPath, text: &str, settings: &Settings) -> (Note, Vec<Layout>) {
@@ -709,6 +716,9 @@ fn items(
             written: parts.written,
             after_checkbox: parts.after_checkbox,
             kept: parts.kept,
+            fields: (parts.fields_at.into_iter())
+                .filter_map(|(name, at)| Some((name, in_text(&f.words.lines, &at)?)))
+                .collect(),
             end: last,
         });
         let parent = f.parent.map(|p| items[p].id.clone());
@@ -781,6 +791,8 @@ struct Parts {
     after_checkbox: usize,
     /// The fields and the block id in `written`, in order.
     kept: Vec<Range<usize>>,
+    /// Each field's name and where it is in `written`, in order.
+    fields_at: Vec<Placed>,
 }
 
 impl Parts {
@@ -807,7 +819,8 @@ impl Parts {
         if mask[to..].starts_with(' ') {
             tail = tail.min(to);
         }
-        let fields = fields(&written, &mask, from..to, tail.max(from), &mut kept);
+        let (fields, fields_at) = fields(&written, &mask, from..to, tail.max(from));
+        kept.extend(fields_at.iter().map(|(_, at)| at.clone()));
         kept.sort_by_key(|k| k.start);
         let mut cuts = kept.clone();
         if from > 0 {
@@ -822,8 +835,23 @@ impl Parts {
             written,
             after_checkbox: from,
             kept,
+            fields_at,
         }
     }
+}
+
+/// Where `at`, a stretch of the words as `Words::written` writes them, is in the note's text;
+/// `None` when it crosses a line break, which `written` writes as one space.
+fn in_text(lines: &[Range<usize>], at: &Range<usize>) -> Option<Range<usize>> {
+    let mut from = 0;
+    for line in lines {
+        let to = from + line.len();
+        if at.start >= from && at.end <= to {
+            return Some(line.start + at.start - from..line.start + at.end - from);
+        }
+        from = to + 1;
+    }
+    None
 }
 
 impl Words {
@@ -928,25 +956,25 @@ static TRAILING: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
 });
 
 /// The Dataview fields in `range` of the words and the Tasks emoji fields ending its first
-/// `tail` bytes, each cut from the text. The emoji count only where the Tasks plugin reads them:
-/// it takes fields and steps over tags from the end of the line, trying each kind in turn, until
-/// a pass takes nothing. Of two with one name, the first written counts.
+/// `tail` bytes, and each one's name and place, in order. The emoji count only where the Tasks
+/// plugin reads them: it takes fields and steps over tags from the end of the line, trying each
+/// kind in turn, until a pass takes nothing. Of two with one name, the first written counts.
 fn fields(
     written: &str,
     mask: &str,
     range: Range<usize>,
     tail: usize,
-    cuts: &mut Vec<Range<usize>>,
-) -> BTreeMap<String, String> {
+) -> (BTreeMap<String, String>, Vec<Placed>) {
     let mut found = dataview(written, mask, range.clone());
     found.extend(trailing(mask, range.start, tail));
     found.sort_by_key(|f| f.at.start);
     let mut fields = BTreeMap::new();
+    let mut at = Vec::new();
     for f in found {
-        cuts.push(f.at);
-        fields.entry(f.name).or_insert(f.value);
+        fields.entry(f.name.clone()).or_insert(f.value);
+        at.push((f.name, f.at));
     }
-    fields
+    (fields, at)
 }
 
 /// Where the Tasks emoji fields the Tasks plugin reads are in `line`, the first line of a task

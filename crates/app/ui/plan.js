@@ -23,9 +23,6 @@ export function minutes(hhmm) {
 
 export const clock = (n) => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`;
 
-/** Slots as a `[time::]` field holds them: `09:00-10:15, 21:00`. */
-export const written = (slots) => slots.map((slot) => (slot.end ? `${slot.start}-${slot.end}` : slot.start)).join(", ");
-
 /** The slots with slot `i` moved `by` minutes, or null when it would leave the day. */
 export function moved(slots, i, by) {
   const start = minutes(slots[i].start) + by;
