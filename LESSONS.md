@@ -30,7 +30,7 @@ on `main` (`git show main:crates/engine/src/<file>`); read it for the rule, port
   the lines differ. Refuse an edit whose rev doesn't match.
 - Ticking a task changes its text (`✅ date`): the key must not include fields, or the id
   moves on every tick.
-- An edit never removes or moves a `^block-id`.
+- An edit to a line keeps its `^block-id`. Moving the line carries it; deleting the line deletes it.
 
 ## Markdown, the way Obsidian reads it
 

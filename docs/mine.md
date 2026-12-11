@@ -13,19 +13,21 @@ and LESSONS.md is what the importer translates.
 - Notes are `.md` files anywhere in the folder. Every other file is an attachment, and lode never
   reads what is inside one: a task line in a `.csv` is not a task.
 - `.lode.toml` sits at the root. It may be empty. When the app opens a folder without one, it
-  asks before writing one.
+  asks before writing one. A folder with `.obsidian/` is a vault: the app offers to import it and
+  never writes a `.lode.toml` into it.
 - `.lode/` holds lode's own data, such as the history log. A person never edits it.
-- lode skips names starting with `.` and folders named `node_modules`.
+- lode skips names starting with `.`, folders named `node_modules`, and symlinks.
 
 ## Settings are `.lode.toml`
 
 | Key | Value | Default |
 | --- | --- | --- |
 | `inbox` | Where `lode add` writes: one note (`"Inbox.md"`) or a note a day (`"Journal/{date}.md"`). `.md` is added when missing. | `"Inbox.md"` |
-| `date` | How `{date}` in `inbox` is written, in the tokens Obsidian's daily notes use (`YYYY`, `MM`, `DD`, `ddd`, ...). It may hold `/`. | `"YYYY-MM-DD"` |
+| `date` | How `{date}` in `inbox` is written: `YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DDDD`, `DDD`, `DD`, `D`, `dddd`, `ddd`, `d`, `E`, `WW`, `W`, `GGGG`, and other text in `[brackets]` or as itself. It may hold `/`. | `"YYYY-MM-DD"` |
 
-No other file holds settings. When lode can't read `.lode.toml`, it says why and uses the
-defaults, as it does today.
+No other file holds settings. When lode can't read `.lode.toml`, it says why and refuses to add
+to the inbox until it can, as it does today, so a task never lands in a note the person didn't
+set.
 
 ## Notes are Markdown
 
@@ -51,7 +53,9 @@ lode resolves `target` in this order, ignoring case:
 3. A note whose file name is `target`, or an attachment whose file name is `target`, when
    exactly one has it.
 
-A name two or more notes share resolves to none of them. lode lists the link as ambiguous with
+A target that is a path from the root is that note, even when another note has the same file
+name: `[[Lode]]` is `Lode.md` when the root has one. Otherwise, a name two or more notes share
+resolves to none of them. lode lists the link as ambiguous with
 the notes it could mean, and the person writes the path. A Markdown link resolves by step 1 or 2
 only, its path percent-decoded.
 
@@ -100,7 +104,8 @@ line, before a `^block-id`, and changes an existing field where it is.
   and marks this one done.
 - lode does not write `created` on new tasks. The history log records when a task first
   appeared. lode reads `created` when a person or the importer wrote it.
-- Names are lowercase. `Due:2026-12-12` is text, and so is `next:` with nothing after it.
+- Names are lowercase. `Due:2026-12-12` is text, and so is `next:` with nothing after it. Both
+  are common in prose ("Note: call Bob"), so lode says nothing about them.
 - Write `due:2026-12-12` as text inside inline code: `` `due:2026-12-12` ``.
 
 A field lode can't trust stops edits to its task:
@@ -108,8 +113,12 @@ A field lode can't trust stops edits to its task:
 - A field word whose value lode can't read (`due:friday`, `due:2026-12-12,`) stays text.
 - When a name appears twice on a line, the first counts.
 - In both cases lode lists the task with the field it couldn't read or the repeated name. It
-  refuses to tick or change that task until the person fixes the line. Without that refusal, a
-  tick could drop an `every` rule nobody saw was unreadable.
+  refuses to tick, cancel or set any other field of that task until the line is fixed. Without
+  that refusal, a tick could drop an `every` rule nobody saw was unreadable.
+- Setting the field the problem is in is the fix: it replaces the first word with that name.
+  Deleting or moving the task works as usual.
+- A task's id leaves out every word with a field name and a colon, readable or not, so fixing a
+  field doesn't change the id.
 
 The same task in a vault and in a mine:
 
@@ -132,9 +141,9 @@ Each of these is a vault feature. The importer translates it or reports it.
 | Other `.obsidian/` settings (graph, plugins) | Not copied, and reported. |
 | The Tasks plugin's emoji fields | `name:value` fields. |
 | `🆔`, `⛔` and `🏁` (task ids, dependencies, on completion) | No field. Left as text and reported. |
-| The Tasks plugin's custom statuses | Each becomes the status of its type: todo `[ ]`, in progress `[/]`, done `[x]`, cancelled `[-]`. A non-task status stays as written and is reported. |
+| The Tasks plugin's custom statuses | Each becomes the status of its type: todo `[ ]`, in progress `[/]`, done `[x]`, cancelled `[-]`. A line with a non-task status becomes a plain list item without its box, and is reported. |
 | The Tasks plugin's global filter | None. Every checkbox item is a task. |
-| Dataview fields, `[key:: value]` | `time`, `next` and `until` become fields. Others stay as text and are reported. |
+| Dataview fields, `[key:: value]` and `(key:: value)` | One whose name is a mine field becomes that field. The Tasks plugin's Dataview names `completion` and `repeat` become `done` and `every`. Others stay as text and are reported. |
 | Links by a shared name, a partial path (`[[Sub/Note]]`), a `/`-rooted path, or a Markdown link by name | Rewritten to the path of the note Obsidian resolved them to. |
 | `aliases` in frontmatter | A property. lode doesn't resolve a link by an alias, in a vault or a mine. |
 | `%%comments%%`, and plugin data kept in them (Kanban settings) | Copied as text, and reported. |

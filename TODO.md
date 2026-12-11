@@ -21,8 +21,12 @@ approved on 2026-12-10 ("do step 1 then"); each later step waits for its own go.
 2. **The engine reads and writes a mine.** Obsidian parsing (Tasks emoji, plugin statuses,
    `.obsidian/` settings, Obsidian link rules) moves out of the core into the importer.
    `example-workspace` becomes the importer's test vault; `example-mine` replaces it
-   elsewhere. The contract's names follow the mine: `recurrence` (and the `repeat` alias)
-   becomes `every`, `In Progress` becomes `doing`. `.lode.toml` gains `date`.
+   elsewhere. The contract's names follow the mine: the `recurrence` field (and `repeat`)
+   becomes `every`, holding the rule with spaces as `lode repeat` takes it; the status name
+   `In Progress` and kind `in-progress` become `doing`; the `non-task` kind goes. `.lode.toml`
+   gains `date`. New behaviour: a task with an unreadable or repeated field is listed and
+   refuses ticks, cancels and other fields until fixed (today only setting that field is
+   refused), and the id key leaves out every field word.
 3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and
    settings, reports what it couldn't translate, refuses a folder that isn't empty. Never
    writes to the vault. A test imports `example-workspace` and diffs the result against
