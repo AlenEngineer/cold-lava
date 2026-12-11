@@ -504,34 +504,53 @@ impl Seen {
 
     /// How this reads unlike `want`, each difference as words for a person.
     fn unlike(&self, want: &Seen) -> Vec<String> {
+        let Seen {
+            depth,
+            kind,
+            text,
+            level,
+            status,
+            done,
+            fields,
+            tags,
+            block_id,
+        } = self;
+        let Seen {
+            depth: want_depth,
+            kind: want_kind,
+            text: want_text,
+            level: want_level,
+            status: want_status,
+            done: want_done,
+            fields: want_fields,
+            tags: want_tags,
+            block_id: want_block_id,
+        } = want;
         let mut said = Vec::new();
-        if self.kind != want.kind {
-            said.push(format!("it would be a {}", kind_word(self.kind)));
+        if kind != want_kind {
+            said.push(format!("it would be a {}", kind_word(*kind)));
         }
-        if self.depth != want.depth {
-            said.push(format!(
-                "it would be nested {} deep, not {}",
-                self.depth, want.depth
-            ));
+        if depth != want_depth {
+            said.push(format!("it would be nested {depth} deep, not {want_depth}"));
         }
-        if self.text != want.text {
-            said.push(format!("its words would be {:?}", self.text));
+        if text != want_text {
+            said.push(format!("its words would be {text:?}"));
         }
-        if self.level != want.level {
+        if level != want_level {
             said.push("its heading level would change".into());
         }
-        if (self.status, self.done) != (want.status, want.done) {
-            let status = |s: Option<char>| s.map_or("none".into(), |c| format!("[{c}]"));
+        if (status, done) != (want_status, want_done) {
+            let marked = |s: Option<char>| s.map_or("none".into(), |c| format!("[{c}]"));
             said.push(format!(
                 "its status would be {}, not {}",
-                status(self.status),
-                status(want.status)
+                marked(*status),
+                marked(*want_status)
             ));
         }
-        let names = self.fields.keys().chain(want.fields.keys());
+        let names = fields.keys().chain(want_fields.keys());
         let names: std::collections::BTreeSet<&String> = names.collect();
         for name in names {
-            match (self.fields.get(name), want.fields.get(name)) {
+            match (fields.get(name), want_fields.get(name)) {
                 (Some(got), None) => said.push(format!("it would gain the field {name} {got}")),
                 (None, Some(_)) => said.push(format!("it would lose the field {name}")),
                 (Some(got), Some(meant)) if got != meant => {
@@ -540,8 +559,8 @@ impl Seen {
                 _ => {}
             }
         }
-        if self.tags != want.tags {
-            let tags = |t: &[String]| match t {
+        if tags != want_tags {
+            let listed = |t: &[String]| match t {
                 [] => "none".to_string(),
                 t => t
                     .iter()
@@ -551,16 +570,16 @@ impl Seen {
             };
             said.push(format!(
                 "its tags would be {}, not {}",
-                tags(&self.tags),
-                tags(&want.tags)
+                listed(tags),
+                listed(want_tags)
             ));
         }
-        if self.block_id != want.block_id {
+        if block_id != want_block_id {
             let id = |b: &Option<String>| b.as_ref().map_or("none".into(), |b| format!("^{b}"));
             said.push(format!(
                 "its block id would be {}, not {}",
-                id(&self.block_id),
-                id(&want.block_id)
+                id(block_id),
+                id(want_block_id)
             ));
         }
         said
