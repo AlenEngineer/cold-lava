@@ -237,7 +237,7 @@ async fn history_backfill(live: State<'_, Live>) -> Result<backfill::Backfilled,
 /// The note at `path` was opened in the app.
 #[tauri::command]
 async fn opened(live: State<'_, Live>, path: RelPath) -> Result<(), String> {
-    live.with(|ws| history::opened(ws, &path))
+    live.with(|ws| history::opened(ws, &path))?
 }
 
 /// The next `count` days, with their times, a task repeating by `rule` at `times` happens on

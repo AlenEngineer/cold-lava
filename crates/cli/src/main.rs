@@ -153,24 +153,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
             }
         }
         "watch" => watch(&split(words, 0)?.0),
-        "history" => {
-            let (flags, words): (Vec<String>, Vec<String>) =
-                words.iter().cloned().partition(|w| w == "--backfill");
-            if let Some(at) = words.iter().position(|w| w == "--opened") {
-                let rest = [&words[..at], &words[at + 1..]].concat();
-                let (root, path) = split(&rest, 1)?;
-                let path =
-                    RelPath::new(path[0].as_str()).map_err(|e| anyhow!("bad path: {}", e.0))?;
-                recorded(&root, |ws| history::opened(ws, &path))?;
-                return print(&json!({ "opened": path }));
-            }
-            let root = split(&words, 0)?.0;
-            if flags.is_empty() {
-                print(&json!(recorded(&root, |ws| history::activity(ws))?))
-            } else {
-                print(&json!(backfill::run(&root)?))
-            }
-        }
+        "history" => history_of(words),
         "repeat" => repeat(words),
         other => bail!("no command {other:?}; see `lode help`"),
     }
@@ -484,6 +467,34 @@ fn add(args: &[String]) -> Result<ExitCode> {
         };
         edit::create(ws, &req)
     })?)
+}
+
+/// `[ROOT] [--backfill | --opened PATH]`: the history read back, or one of the two instead.
+fn history_of(args: &[String]) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let (mut backfill, mut opened) = (false, None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--backfill" => backfill = true,
+            "--opened" => {
+                let path = args.next().context("--opened needs the note's PATH")?;
+                opened =
+                    Some(RelPath::new(path.as_str()).map_err(|e| anyhow!("bad path: {}", e.0))?);
+            }
+            _ => words.push(arg.clone()),
+        }
+    }
+    let root = split(&words, 0)?.0;
+    match (backfill, opened) {
+        (true, Some(_)) => bail!("--backfill and --opened are two commands; give one"),
+        (true, None) => print(&json!(backfill::run(&root)?)),
+        (false, Some(path)) => {
+            recorded(&root, |ws| history::opened(ws, &path))?.map_err(|e| anyhow!(e))?;
+            print(&json!({ "opened": path }))
+        }
+        (false, None) => print(&json!(recorded(&root, |ws| history::activity(ws))?)),
+    }
 }
 
 /// `RULE [--times T] [--from DAY] [-n N]`: the rule's words may come unquoted.

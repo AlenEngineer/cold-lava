@@ -16,7 +16,7 @@ fn json(out: &Output) -> Value {
 
 #[test]
 fn a_mistake_exits_1_with_its_reason_on_stderr_only() {
-    let mistakes: [&[&str]; 9] = [
+    let mistakes: [&[&str]; 11] = [
         &["frobnicate"],
         &["query", "no-such-workspace"],
         &["query", EXAMPLE, "--due-before", "12/10/2026"],
@@ -26,6 +26,8 @@ fn a_mistake_exits_1_with_its_reason_on_stderr_only() {
         &["query", EXAMPLE, r#"{"due":"2026-12-10"}"#],
         &["query", EXAMPLE, "--limit"],
         &["edit", EXAMPLE, "tick it please"],
+        &["history", EXAMPLE, "--opened", "No such note.md"],
+        &["history", EXAMPLE, "--backfill", "--opened", "Inbox.md"],
     ];
     for args in mistakes {
         let out = lode(args);

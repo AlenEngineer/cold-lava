@@ -69,11 +69,11 @@ pub fn unkept(ws: &Workspace) -> Option<&str> {
     }
 }
 
-/// Logs that the note at `path` was opened in lode. Nothing when the workspace isn't recording
-/// or there is no note there.
-pub fn opened(ws: &mut Workspace, path: &RelPath) {
+/// Logs that the note at `path` was opened in lode; when the workspace isn't recording, nothing
+/// is, and `unkept` says why. `Err` when there is no note at `path`.
+pub fn opened(ws: &mut Workspace, path: &RelPath) -> Result<(), String> {
     if ws.note(path).is_none() {
-        return;
+        return Err(format!("no note {path} in the workspace"));
     }
     let root = ws.root().to_path_buf();
     if let Some(History::Recording(log)) = &mut ws.history
@@ -82,6 +82,7 @@ pub fn opened(ws: &mut Workspace, path: &RelPath) {
         let what = Happened::Opened { path: path.clone() };
         log.append(&root, now(), key, Source::Live, None, what);
     }
+    Ok(())
 }
 
 /// The workspace's history read back from every log in it, this machine's and others'.
@@ -898,7 +899,7 @@ mod tests {
         fs::remove_file(dir.join("c.md")).unwrap();
         fs::write(dir.join("e.md"), "Something else entirely\n").unwrap();
         let mut ws = recording(&dir);
-        opened(&mut ws, &rel("d.md"));
+        opened(&mut ws, &rel("d.md")).unwrap();
         let now = activity(&ws);
         assert_eq!(note(&now, "d.md").key, key, "a new file with the same text");
         assert_ne!(note(&now, "e.md").key, key, "a new note");
