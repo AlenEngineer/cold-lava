@@ -206,13 +206,15 @@ async fn agenda(live: State<'_, Live>, q: Query, today: Day) -> Result<Agenda, S
 
 #[tauri::command]
 async fn edit(live: State<'_, Live>, req: EditRequest) -> Result<EditResult, EditError> {
-    live.with(|ws| lode_engine::edit::apply(ws, &req))
+    let today = Day::today().map_err(|why| EditError::Refused { why })?;
+    live.with(|ws| lode_engine::edit::apply(ws, &req, today))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
 #[tauri::command]
 async fn create(live: State<'_, Live>, req: CreateRequest) -> Result<EditResult, EditError> {
-    live.with(|ws| lode_engine::edit::create(ws, &req))
+    let today = Day::today().map_err(|why| EditError::Refused { why })?;
+    live.with(|ws| lode_engine::edit::create(ws, &req, today))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 

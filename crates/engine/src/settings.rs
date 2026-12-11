@@ -407,7 +407,11 @@ mod tests {
         };
         assert!(
             matches!(
-                crate::edit::apply(&mut ws, &tick),
+                crate::edit::apply(
+                    &mut ws,
+                    &tick,
+                    crate::model::Day::parse("2026-12-10").unwrap()
+                ),
                 Err(crate::model::EditError::Refused { .. })
             ),
             "an edit isn't written by defaults the person may have changed"
@@ -433,7 +437,8 @@ mod tests {
                         place: None,
                         text: "Call".into(),
                         changes: Vec::new(),
-                    }
+                    },
+                    crate::model::Day::parse("2026-12-10").unwrap()
                 ),
                 Err(crate::model::EditError::Refused { .. })
             ),
@@ -441,7 +446,12 @@ mod tests {
         );
         assert!(!root.join("Inbox.md").exists());
         assert!(
-            crate::edit::apply(&mut ws, &tick).is_ok(),
+            crate::edit::apply(
+                &mut ws,
+                &tick,
+                crate::model::Day::parse("2026-12-10").unwrap()
+            )
+            .is_ok(),
             "an inbox lode can't read doesn't stop a tick"
         );
         let empty_filter = load(&workspace_with(

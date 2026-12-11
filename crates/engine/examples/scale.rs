@@ -28,8 +28,6 @@ fn main() -> Result<()> {
     if runs == 0 {
         return Err(usage.into());
     }
-    // SAFETY: set before any thread starts.
-    unsafe { std::env::set_var("LODE_TODAY", TODAY) };
     let mut out = serde_json::Map::new();
     let mut put = |name: &str, value: Value| {
         eprintln!("{name}: {value}");
@@ -85,7 +83,7 @@ fn main() -> Result<()> {
         let query: Query = serde_json::from_value(v)?;
         put(name, answered(runs, || query::run(&ws, &query))?);
     }
-    let today = lode_engine::Day::today()?;
+    let today = lode_engine::Day::parse(TODAY)?;
     put("summary", answered(runs, || ws.summary(today))?);
     put("search_common", answered(runs, || ws.search("basalt"))?);
     put(
@@ -128,7 +126,7 @@ fn main() -> Result<()> {
             changes: vec![Change::Toggle],
         };
         let t = Instant::now();
-        let done = edit::apply(&mut ws, &req)?;
+        let done = edit::apply(&mut ws, &req, today)?;
         edits.push(ms(t.elapsed()));
         let t = Instant::now();
         edit::undo(&mut ws, &done.undo)?;

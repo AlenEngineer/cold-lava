@@ -127,7 +127,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
             let req: EditRequest =
                 serde_json::from_str(&rest[0]).context("EDIT isn't an edit request")?;
             let mut ws = recording(&root)?;
-            let result = edit::apply(&mut ws, &req);
+            let result = edit::apply(&mut ws, &req, today);
             kept(&ws);
             edited(result)
         }
@@ -138,15 +138,15 @@ fn run(args: &[String]) -> Result<ExitCode> {
                 "cancel" => Change::Cancel,
                 _ => Change::Delete,
             };
-            by_id(&root, ItemId(rest[0].clone()), change)
+            by_id(&root, ItemId(rest[0].clone()), change, today)
         }
-        "add" => add(words),
+        "add" => add(words, today),
         "create" => {
             let (root, rest) = split(words, 1)?;
             let req: CreateRequest =
                 serde_json::from_str(&rest[0]).context("CREATE isn't a create request")?;
             let mut ws = recording(&root)?;
-            let result = edit::create(&mut ws, &req);
+            let result = edit::create(&mut ws, &req, today);
             kept(&ws);
             edited(result)
         }
@@ -427,7 +427,7 @@ fn line(item: &Item) -> String {
 }
 
 /// The change to the item with this id, as it is now.
-fn by_id(root: &Path, id: ItemId, change: Change) -> Result<ExitCode> {
+fn by_id(root: &Path, id: ItemId, change: Change, today: Day) -> Result<ExitCode> {
     let mut ws = recording(root)?;
     let Some(item) = ws.item(&id) else {
         return edited(Err(EditError::NotFound {
@@ -440,14 +440,14 @@ fn by_id(root: &Path, id: ItemId, change: Change) -> Result<ExitCode> {
         rev: item.rev.clone(),
         changes: vec![change],
     };
-    let result = edit::apply(&mut ws, &req);
+    let result = edit::apply(&mut ws, &req, today);
     kept(&ws);
     edited(result)
 }
 
 /// `[ROOT] TEXT [--to PATH] [--under ID]`: `--under` a heading is last in its section, under
 /// any other item last among those nested under it.
-fn add(args: &[String]) -> Result<ExitCode> {
+fn add(args: &[String], today: Day) -> Result<ExitCode> {
     let mut words = Vec::new();
     let (mut to, mut under) = (None, None);
     let mut args = args.iter();
@@ -488,7 +488,7 @@ fn add(args: &[String]) -> Result<ExitCode> {
         text: rest[0].clone(),
         changes: Vec::new(),
     };
-    let result = edit::create(&mut ws, &req);
+    let result = edit::create(&mut ws, &req, today);
     kept(&ws);
     edited(result)
 }

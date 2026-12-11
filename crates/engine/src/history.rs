@@ -863,7 +863,12 @@ mod tests {
             rev: pack.rev,
             changes: vec![Change::Toggle],
         };
-        crate::edit::apply(&mut ws, &tick).unwrap();
+        crate::edit::apply(
+            &mut ws,
+            &tick,
+            crate::model::Day::parse("2026-12-10").unwrap(),
+        )
+        .unwrap();
         fs::rename(dir.join("a.md"), dir.join("b.md")).unwrap();
         ws.heard([News::Path(rel("a.md")), News::Path(rel("b.md"))]);
         assert_eq!(

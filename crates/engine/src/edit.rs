@@ -17,7 +17,8 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::{fs, io};
 
-pub fn apply(ws: &mut Workspace, req: &EditRequest) -> Result<EditResult, EditError> {
+/// `req` made on `today`: the day a tick writes as done and a next occurrence counts from.
+pub fn apply(ws: &mut Workspace, req: &EditRequest, today: Day) -> Result<EditResult, EditError> {
     let settings = settled(ws, &[SettingsPart::Tasks])?;
     let src = Source::read(ws.root(), &req.path, &settings)?;
     if src.file.is_none() {
@@ -37,7 +38,7 @@ pub fn apply(ws: &mut Workspace, req: &EditRequest) -> Result<EditResult, EditEr
         [Change::Move { to }] => moved(ws.root(), &src, i, to, &settings)?,
         changes => {
             let old = src.file.clone();
-            in_place(src, i, changes, &settings, today()?)?.planned(old, None)
+            in_place(src, i, changes, &settings, today)?.planned(old, None)
         }
     };
     planned.commit(ws)
@@ -132,13 +133,16 @@ impl Changed {
 /// A new task, `- [ ] ` and its text, at its place: by default at the end of today's inbox note,
 /// which is made when missing. With `Settings::created_date` it is dated `➕` today, unless its
 /// text says when it was made.
-pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, EditError> {
+pub fn create(
+    ws: &mut Workspace,
+    req: &CreateRequest,
+    today: Day,
+) -> Result<EditResult, EditError> {
     let parts: &[SettingsPart] = match req.place {
         Some(_) => &[SettingsPart::Tasks],
         None => &[SettingsPart::Tasks, SettingsPart::Inbox],
     };
     let settings = settled(ws, parts)?;
-    let today = today()?;
     let place = req.place.clone().unwrap_or_else(|| Place {
         path: settings.inbox.path_on(today),
         at: At::End,
@@ -1429,14 +1433,13 @@ pub fn written(name: &str, value: &str) -> String {
     Form::of(name).written(name, value)
 }
 
-/// The day an edit is made on, as `Day::today` says; an edit is refused when it can't say.
-fn today() -> Result<Day, EditError> {
-    Day::today().map_err(refused)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn today() -> Day {
+        Day::parse("2026-12-10").unwrap()
+    }
 
     fn task(status: char, fields: &[(&str, &str)]) -> Item {
         let path = RelPath::new("n.md").unwrap();
@@ -1677,7 +1680,7 @@ mod tests {
                 text: "Call Ana back".into(),
             },
         ];
-        let done = apply(&mut ws, &changes(&call, when)).unwrap();
+        let done = apply(&mut ws, &changes(&call, when), today()).unwrap();
         let written = "- [ ] Call Ana back [time:: 09:00] 🔁 every week 📅 2026-12-24 ^call\r\n- [ ] Other\r\n";
         assert_eq!(text(&ws, "n.md"), written);
         assert_eq!(done.item.text, "Call Ana back");
@@ -1686,13 +1689,13 @@ mod tests {
         assert_eq!(text(&ws, "n.md"), before);
 
         let soon = vec![field("due", Some("2026-12-24")), field("due", Some("soon"))];
-        let refused = apply(&mut ws, &changes(&call, soon));
+        let refused = apply(&mut ws, &changes(&call, soon), today());
         assert!(
             matches!(refused, Err(EditError::Refused { .. })),
             "{refused:?}"
         );
         let gone = vec![field("due", Some("2026-12-24")), Change::Delete];
-        let refused = apply(&mut ws, &changes(&call, gone));
+        let refused = apply(&mut ws, &changes(&call, gone), today());
         assert!(
             matches!(refused, Err(EditError::Refused { .. })),
             "{refused:?}"
@@ -1707,7 +1710,7 @@ mod tests {
             text: "Book the dentist".into(),
             changes: vec![field("scheduled", Some("2026-12-14"))],
         };
-        let made = create(&mut ws, &req).unwrap();
+        let made = create(&mut ws, &req, today()).unwrap();
         assert_eq!(
             text(&ws, "n.md"),
             format!("{before}- [ ] Book the dentist ⏳ 2026-12-14\r\n")
@@ -1724,15 +1727,15 @@ mod tests {
         let rent = item(&ws, "n.md", "Pay rent");
         let tick = change(&rent, Change::Toggle);
 
-        let done = apply(&mut ws, &tick).unwrap();
+        let done = apply(&mut ws, &tick, today()).unwrap();
         let written = format!(
             "# Rent\n- [x] Pay rent 📅 2026-12-10 ✅ {} ^rent\r\n- [ ] Other\n",
-            today().unwrap()
+            today()
         );
         assert_eq!(text(&ws, "n.md"), written);
         assert_eq!((&done.item.id, done.item.status), (&rent.id, Some('x')));
 
-        let stale = apply(&mut ws, &tick);
+        let stale = apply(&mut ws, &tick, today());
         assert!(matches!(stale, Err(EditError::Changed { .. })), "{stale:?}");
         assert_eq!(text(&ws, "n.md"), written);
 
@@ -1741,7 +1744,7 @@ mod tests {
         let again = undo(&mut ws, &done.undo);
         assert!(matches!(again, Err(EditError::Changed { .. })), "{again:?}");
 
-        let done = apply(&mut ws, &tick).unwrap();
+        let done = apply(&mut ws, &tick, today()).unwrap();
         let theirs = format!("{written}- [ ] Added in vim\n");
         fs::write(ws.root().join("n.md"), &theirs).unwrap();
         let undone = undo(&mut ws, &done.undo);
@@ -1773,7 +1776,7 @@ mod tests {
                 item: rope.id.clone(),
             },
         };
-        let moved = apply(&mut ws, &change(&pack, Change::Move { to })).unwrap();
+        let moved = apply(&mut ws, &change(&pack, Change::Move { to }), today()).unwrap();
         assert_eq!(
             text(&ws, "Kit.md"),
             concat!(
@@ -1809,7 +1812,7 @@ mod tests {
             path: rel("Trip.md"),
             at: At::Before { item: truck.id },
         };
-        let stayed = apply(&mut ws, &change(&pack, Change::Move { to })).unwrap();
+        let stayed = apply(&mut ws, &change(&pack, Change::Move { to }), today()).unwrap();
         assert_eq!(text(&ws, "Trip.md"), trip, "already there: nothing written");
         assert!(stayed.undo.files.is_empty());
     }
@@ -1819,7 +1822,7 @@ mod tests {
         let before = "## Today\n\n- [ ] Call Ana\n  - [ ] Find her number\n\n## Later\n";
         let mut ws = workspace("edit-delete", &[("n.md", before)]);
         let call = item(&ws, "n.md", "Call Ana");
-        let gone = apply(&mut ws, &change(&call, Change::Delete)).unwrap();
+        let gone = apply(&mut ws, &change(&call, Change::Delete), today()).unwrap();
         assert_eq!(text(&ws, "n.md"), "## Today\n\n## Later\n");
         assert_eq!(gone.item, call, "the task as it was");
 
@@ -1841,7 +1844,7 @@ mod tests {
                 text: unread.into(),
                 changes: Vec::new(),
             };
-            let refused = create(&mut ws, &req);
+            let refused = create(&mut ws, &req, today());
             assert!(
                 matches!(refused, Err(EditError::Refused { .. })),
                 "a field lode can't follow: {refused:?}"
@@ -1852,9 +1855,12 @@ mod tests {
             text: " Call Ana 🔁 every week 📅 2026-12-24 ".into(),
             changes: Vec::new(),
         };
-        let made = create(&mut ws, &req).unwrap();
-        let inbox = format!("Inbox {}.md", today().unwrap());
-        assert_eq!(text(&ws, &inbox), "- [ ] Call Ana 🔁 every week 📅 2026-12-24\n");
+        let made = create(&mut ws, &req, today()).unwrap();
+        let inbox = format!("Inbox {}.md", today());
+        assert_eq!(
+            text(&ws, &inbox),
+            "- [ ] Call Ana 🔁 every week 📅 2026-12-24\n"
+        );
         assert_eq!(made.created.as_ref(), Some(&made.item));
         assert_eq!(
             (made.item.path.as_str(), made.item.text.as_str()),
@@ -1879,13 +1885,13 @@ mod tests {
                 text: text.into(),
                 changes: Vec::new(),
             };
-            create(&mut ws, &req).unwrap();
+            create(&mut ws, &req, today()).unwrap();
         }
         assert_eq!(
             text(&ws, &inbox),
             format!(
                 "- [ ] Call Bo ➕ {} ^bo\n- [ ] Call Cy ➕ 2026-01-01\n",
-                today().unwrap()
+                today()
             ),
             "dated the day it was made, as the Tasks plugin is set to, unless its words date it"
         );
@@ -1896,12 +1902,12 @@ mod tests {
         let water = "- [ ] Water the fern 🔁 every week ⏳ 2026-12-08 📅 2026-12-10 ^fern\n";
         let mut ws = workspace("edit-recur", &[("n.md", water)]);
         let fern = item(&ws, "n.md", "Water the fern");
-        let done = apply(&mut ws, &change(&fern, Change::Toggle)).unwrap();
+        let done = apply(&mut ws, &change(&fern, Change::Toggle), today()).unwrap();
         assert_eq!(
             text(&ws, "n.md"),
             format!(
                 "- [ ] Water the fern 🔁 every week ⏳ 2026-12-15 📅 2026-12-17\n- [x] Water the fern 🔁 every week ⏳ 2026-12-08 📅 2026-12-10 ✅ {} ^fern\n",
-                today().unwrap()
+                today()
             )
         );
         assert_eq!((&done.item.id, done.item.status), (&fern.id, Some('x')));
@@ -1918,7 +1924,7 @@ mod tests {
         let mut ws = workspace("edit-recur-made", &[("n.md", water)]);
         let tick = |ws: &mut Workspace| {
             let fern = item(ws, "n.md", "Water the fern");
-            let done = apply(ws, &change(&fern, Change::Toggle)).unwrap();
+            let done = apply(ws, &change(&fern, Change::Toggle), today()).unwrap();
             let next = text(ws, "n.md").lines().next().unwrap().to_string();
             undo(ws, &done.undo).unwrap();
             next
@@ -1936,7 +1942,7 @@ mod tests {
             tick(&mut ws),
             format!(
                 "- [ ] Water the fern 🔁 every week ➕ {} 📅 2026-12-17",
-                today().unwrap()
+                today()
             )
         );
     }
@@ -1948,11 +1954,11 @@ mod tests {
         let mut ws = workspace("edit-twice", &[("n.md", pills.as_str())]);
         let tick = |ws: &mut Workspace| {
             let open = item(ws, "n.md", "Take the pills");
-            apply(ws, &change(&open, Change::Toggle)).unwrap()
+            apply(ws, &change(&open, Change::Toggle), today()).unwrap()
         };
         let at = |r: &EditResult| r.created.as_ref().and_then(|c| c.slot.clone());
         let done = |time: &str| {
-            let today = today().unwrap();
+            let today = today();
             format!("- [x] Take the pills [time:: {time}] {fields} 2026-12-09 ✅ {today}\n")
         };
 

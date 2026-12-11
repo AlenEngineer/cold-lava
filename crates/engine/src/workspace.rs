@@ -614,7 +614,12 @@ mod tests {
                 value: Some("base".into()),
             }],
         };
-        crate::edit::apply(&mut ws, &wait).unwrap();
+        crate::edit::apply(
+            &mut ws,
+            &wait,
+            crate::model::Day::parse("2026-12-10").unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             fs::read_to_string(ws.root().join("Walls.md")).unwrap(),
             "- [ ] Raise the walls ⛔ base\n- [x] Order bricks ⛔ base ✅ 2026-12-01\n"
