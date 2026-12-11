@@ -3,7 +3,7 @@
 //! The note is read by `parse`'s rules, so a task or a heading carries the id `parse` gave it,
 //! a link leads where the note's `Link` does, and a tag is where `parse` reads one, written as
 //! `<a class="tag" data-tag="name">`. A task's fields, where `parse` reads them, are each in a
-//! `<span class="task-field">`, so a client can show them its own way. The page, the note's own
+//! `<span class="task-field" data-field="name">`, so a client can show them its own way. The page, the note's own
 //! HTML in it, is then cleaned to what a reader needs.
 
 use crate::model::{Item, ItemKind, RelPath, Rendered};
@@ -19,11 +19,12 @@ use std::sync::LazyLock;
 pub fn note(ws: &Workspace, path: &RelPath) -> Option<Rendered> {
     let text = ws.text(path)?;
     let (note, layout) = parse::read(path, &text, ws.settings());
-    let mut fields: Vec<Range<usize>> = (note.items.iter().zip(&layout))
+    let mut fields: Vec<(&str, Range<usize>)> = (note.items.iter().zip(&layout))
         .filter(|(item, _)| item.kind == ItemKind::Task)
-        .flat_map(|(_, layout)| layout.fields.iter().cloned())
+        .flat_map(|(_, layout)| layout.fields.iter())
+        .map(|(name, at)| (name.as_str(), at.clone()))
         .collect();
-    fields.sort_by_key(|f| f.start);
+    fields.sort_by_key(|(_, at)| at.start);
     let page = Page {
         ws,
         path,
@@ -79,6 +80,7 @@ static CLEAN: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
         .add_tag_attributes("a", ["data-path", "data-subpath", "data-tag"])
         .add_allowed_classes("a", ["external", "unresolved", "tag"])
         .add_allowed_classes("span", ["task-field"])
+        .add_tag_attributes("span", ["data-field"])
         .add_tag_attributes("img", ["data-path"])
         .rm_tag_attributes("img", ["src"])
         .url_relative(ammonia::UrlRelative::Deny)
@@ -109,8 +111,8 @@ struct Page<'t> {
     checkbox: Option<&'t Item>,
     /// A checkbox written as text (`[/] `), which the task's checkbox stands in for.
     cut: Option<Range<usize>>,
-    /// Where each task's fields are written, in order.
-    fields: &'t [Range<usize>],
+    /// Each task field's name and where it is written, in order.
+    fields: &'t [(&'t str, Range<usize>)],
 }
 
 /// Where a link or an embed leads.
@@ -150,8 +152,8 @@ enum Mark<'t> {
     CutEnd,
     /// A checkbox written as text starts.
     Cut,
-    /// A task's field starts.
-    Field,
+    /// A task's field, by its name, starts.
+    Field(&'t str),
     /// A tag, `#name`, starts.
     Tag(&'t str),
 }
@@ -309,10 +311,11 @@ impl<'t> Page<'t> {
             marks.push((cut.end, Mark::CutEnd));
         }
         // A field this text doesn't hold whole, one with a link in it say, is left as written.
-        let whole = |f: &&Range<usize>| f.start >= first.start && f.end <= last.end;
-        for field in self.fields.iter().filter(whole) {
-            marks.push((field.start, Mark::Field));
-            marks.push((field.end, Mark::FieldEnd));
+        let fields = self.fields;
+        let whole = |(_, f): &&(&str, Range<usize>)| f.start >= first.start && f.end <= last.end;
+        for (name, at) in fields.iter().filter(whole) {
+            marks.push((at.start, Mark::Field(name)));
+            marks.push((at.end, Mark::FieldEnd));
         }
         marks.sort();
         let mut marks = marks.into_iter().peekable();
@@ -350,7 +353,13 @@ impl<'t> Page<'t> {
                 self.raw(a);
             }
             Mark::TagEnd => self.raw("</a>".into()),
-            Mark::Field => self.raw("<span class=\"task-field\">".into()),
+            Mark::Field(name) => {
+                let span = format!(
+                    "<span class=\"task-field\" data-field=\"{}\">",
+                    escaped(name)
+                );
+                self.raw(span);
+            }
             Mark::FieldEnd => self.raw("</span>".into()),
             Mark::Cut => *cutting = true,
             Mark::CutEnd => *cutting = false,
@@ -458,16 +467,22 @@ mod tests {
             assert_eq!(input.contains("checked"), checked, "{input}");
         }
         assert_eq!(tags_with(&html, "data-tag=\"trip\"").len(), 1, "{html}");
-        let fields: Vec<&str> = (html.split("<span class=\"task-field\">").skip(1))
-            .map(|rest| &rest[..rest.find("</span>").unwrap()])
-            .collect();
+        let fields: Vec<(&str, &str)> = (html
+            .split("<span class=\"task-field\" data-field=\"")
+            .skip(1))
+        .map(|rest| {
+            rest[..rest.find("</span>").unwrap()]
+                .split_once("\">")
+                .unwrap()
+        })
+        .collect();
         assert_eq!(
             fields,
             [
-                "[time:: 09:00]",
-                "⏫",
-                "📅 2026-12-10",
-                "[due:: 2026-12-11]"
+                ("time", "[time:: 09:00]"),
+                ("priority", "⏫"),
+                ("due", "📅 2026-12-10"),
+                ("due", "[due:: 2026-12-11]")
             ],
             "only the fields the Tasks plugin reads, on any line: {html}"
         );

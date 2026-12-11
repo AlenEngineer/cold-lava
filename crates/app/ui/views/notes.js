@@ -288,12 +288,20 @@ function ownLine(li) {
   else li.querySelector(":scope > p")?.classList.add("own");
 }
 
-/** Shows a task's fields as the agenda's chips in place of the fields render.rs marked; the file keeps them. */
+/**
+ * Shows the fields render.rs marked in a task's line as the agenda's chips, in place of each field;
+ * the file keeps them. A field left as written gets no chip.
+ */
 function chips(own, task) {
   const written = own.querySelectorAll(".task-field");
   if (!written.length) return;
-  for (const field of written) field.remove();
-  own.append(h("span", { class: "chips" }, fieldChips(task)));
+  const names = new Set();
+  for (const field of written) {
+    names.add(field.dataset.field);
+    field.remove();
+  }
+  const fields = Object.fromEntries(Object.entries(task.fields ?? {}).filter(([name]) => names.has(name)));
+  own.append(h("span", { class: "chips" }, fieldChips({ ...task, fields, times: names.has("time") ? task.times : [] })));
 }
 
 /**

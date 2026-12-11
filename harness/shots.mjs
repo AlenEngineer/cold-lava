@@ -1364,6 +1364,7 @@ const SCENARIOS = {
 
   async renderChips(theme) {
     fixtures();
+    writeFileSync(`${EX}/${PLAN}`, `${file(PLAN)}- [ ] Escaped [note:: a \\- b] end 📅 2026-12-16\n`);
     const before = file(PLAN);
     const page = await open(theme);
     await page.waitForSelector(".agenda .row");
@@ -1379,6 +1380,7 @@ const SCENARIOS = {
     assert.match(line("Log the weather"), /09:00, 21:00.*every day/);
     assert.match(line("Ring the rental place"), /donetoday|doneWed 9 Dec/);
     assert.match(line("Book the motel"), /dueMon 14 Dec.*startsSat 12 Dec/);
+    assert.match(line("Escaped"), /^Escaped \[note:: a - b\] end\s*dueWed 16 Dec$/, "a field render can't mark stays as written, with no chip");
     assert.equal(file(PLAN), before, "the note's file keeps its fields");
     await shot(page, "render-chips", theme);
   },
