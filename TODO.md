@@ -33,10 +33,11 @@ approved on 2026-12-10 ("do step 1 then"); each later step waits for its own go.
    refused, and an unreadable emoji date is plain text); the id key leaves out every field word.
 3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and settings,
    reports what it couldn't translate, refuses a folder that isn't empty or that `docs/mine.md`
-   says no mine may be made in. Never writes to the vault. A test imports `example-workspace` and
-   diffs the result against `example-mine`, so the two can't drift. The test vault first gains
-   lines with `[time::]`, `[until::]`, Tasks' Dataview fields, a `^block-id`, a custom and a
-   non-task status, a link by a shared name, and a daily-notes format other than `YYYY-MM-DD`.
+   says no mine may be made in. Never writes to the vault. Copies `.lode/history` and keeps
+   modified times. A test imports `example-workspace` and diffs the result against `example-mine`,
+   so the two can't drift. The test vault first gains lines with `[time::]`, `[until::]`, Tasks'
+   Dataview fields, a `^block-id`, a custom and a non-task status, a link by a shared name, and a
+   daily-notes format other than `YYYY-MM-DD`.
 4. **The app.** First run offers "open a mine" or "import a vault"; the person names the
    folder (lode suggests the vault's name).
 5. **Issues.** Close or rewrite what assumed lode lives in a vault (#507's settings parts,

@@ -15,26 +15,27 @@ and LESSONS.md is what the importer translates.
 - `.lode.toml` sits at the root and holds `format = 1`. Today's lode never writes that key, so a
   vault that has a `.lode.toml` from before the mine is still not a mine. The engine opens only a
   mine.
-- Two commands make a mine, and both write `format = 1`: `lode init FOLDER` and `lode import
-  VAULT MINE`. The app asks before either. Both refuse a folder that has a `.lode.toml` at its
-  root or in a folder above it, or `.obsidian/` at its root or in a folder above it. `lode
-  import` also refuses a `MINE` inside `VAULT`. So neither command writes into a vault or makes a
-  mine inside another.
-- `VAULT` is any folder that isn't a mine and isn't inside one.
-- lode skips a subfolder with its own `.lode.toml`: that folder is another mine. A mine someone
-  moves into a vault by hand is still a mine, and lode writes to it. Nobody does this yet, so
-  nothing stops it.
-- When the engine won't open a folder, it says why and what to do. The first row that matches
-  answers:
+- lode finds a folder's mine the way git finds a repository. It looks for the nearest
+  `.lode.toml` at the folder or above it, and for `.obsidian/` at the folder or above it. What it
+  finds decides, the first row that matches answering:
 
-  | The folder | lode says |
+  | Found | lode |
   | --- | --- |
-  | Its `.lode.toml` isn't valid TOML, or has a `format` other than `1` | Which line of `.lode.toml` to fix. |
-  | It sits inside a mine | The mine's folder, to open instead. |
-  | `.obsidian/` at its root or above, or a `.lode.toml` without `format` | It is a vault or a workspace from before the mine: run `lode import` on the folder that has `.obsidian/`, else on this one. If it was a mine, put back `format = 1`. |
-  | Anything else | Run `lode init`. |
+  | A `.lode.toml` that isn't valid TOML, or has a `format` other than `1` | Opens nothing, and names the file and the line to fix. |
+  | A `.lode.toml` with `format = 1` | Opens that folder's mine, so a subfolder opens the mine it is in. |
+  | A `.lode.toml` without `format`, or `.obsidian/` | Opens nothing. It is a workspace from before the mine or a vault: lode names the folder to run `lode import` on, the one holding what it found. For a `.lode.toml` without `format`, it adds: if this was a mine, put back `format = 1`. |
+  | Nothing | Opens nothing, and says to run `lode init`. |
 
   The app offers the same.
+- Two commands make a mine, and both write `format = 1`: `lode init FOLDER` and `lode import
+  VAULT MINE`. The app asks before either. Both refuse a `FOLDER` or `MINE` for which the table
+  finds anything, and `lode import` also refuses a `MINE` inside `VAULT`. So neither writes into a
+  vault, and no mine is made inside another.
+- `VAULT` is a folder for which the table finds a `.lode.toml` without `format`, `.obsidian/`, or
+  nothing.
+- lode leaves out of a mine any subfolder with its own `.lode.toml`. Opening that subfolder gets
+  its own answer from the table. A mine someone moves into a vault by hand is still a mine, and lode writes to it. Nobody does this yet, so nothing stops
+  it.
 - A mine someone also opens in Obsidian gets an `.obsidian/` folder. It stays a mine, and lode
   skips that folder as it skips every name starting with `.`.
 - `.lode/` holds lode's own data, such as the history log. A person never edits it.
@@ -159,12 +160,15 @@ The same task in a vault and in a mine:
 
 ## What a mine doesn't have
 
-Each of these is a vault feature. The importer translates it or reports it.
+Each of these is a vault feature. The importer translates it or reports it. It also copies the
+vault's `.lode/history`, whose note paths are the same in the mine, and keeps every file's
+modified time, so the history doesn't see every note as changed on the day of the import.
 
 | Vault | In a mine |
 | --- | --- |
-| `.lode/history` | Copied. Its note paths are the same in the mine. |
-| An `inbox` or daily notes folder with a leading or trailing `/` | Written without it, as lode reads it today. A path the mine still refuses is reported, and the importer writes `inbox = "Inbox.md"`. |
+| A daily notes folder with a leading or trailing `/` | Written without it, as lode reads it today. |
+| A pre-mine `inbox` lode refuses today, or falls back from to `Inbox.md` (`/Journal/{date}`) | Reported, and the importer writes `inbox = "Inbox.md"`. |
+| A subfolder with its own `.lode.toml` | Its notes are copied with the rest. Its settings and its `.lode/history` are reported, not copied. |
 | `.lode.toml` from before the mine | Its `inbox` carries over, and wins over the daily notes settings, as it does today. Its `{date}` is `YYYY-MM-DD`, so the importer writes no `date` with it. |
 | Daily notes settings, when no `.lode.toml` sets `inbox` | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`) is reported, and the importer writes `inbox = "Inbox.md"`, so the person sees where tasks go. |
 | The templates folder | Not copied, and reported. A template's empty task would show as an open task. |
