@@ -3,14 +3,13 @@
 
 use crate::fields;
 use crate::model::{
-    self, At, Change, CreateRequest, EditError, EditRequest, EditResult, FileBefore, Item, ItemId,
-    ItemKind, Note, Place, RelPath, Rev, Settings, SettingsPart, Status, StatusKind, Undo,
+    self, At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, FileBefore, Item,
+    ItemId, ItemKind, Note, Place, RelPath, Rev, Settings, SettingsPart, Status, StatusKind, Undo,
 };
 use crate::parse::{self, Layout};
 use crate::recur::{Occurrence, Recurrence};
 use crate::workspace::Workspace;
 use crate::write::{self, WriteError};
-use chrono::NaiveDate;
 use regex::Regex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -38,7 +37,7 @@ pub fn apply(ws: &mut Workspace, req: &EditRequest) -> Result<EditResult, EditEr
         [Change::Move { to }] => moved(ws.root(), &src, i, to, &settings)?,
         changes => {
             let old = src.file.clone();
-            in_place(src, i, changes, &settings, &today())?.planned(old, None)
+            in_place(src, i, changes, &settings, today()?)?.planned(old, None)
         }
     };
     planned.commit(ws)
@@ -51,7 +50,7 @@ fn in_place(
     mut at: usize,
     changes: &[Change],
     settings: &Settings,
-    today: &str,
+    today: Day,
 ) -> Result<Changed, EditError> {
     if changes.is_empty() {
         return Err(refused("an edit makes at least one change"));
@@ -139,9 +138,9 @@ pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, Edi
         None => &[SettingsPart::Tasks, SettingsPart::Inbox],
     };
     let settings = settled(ws, parts)?;
-    let today = today();
+    let today = today()?;
     let place = req.place.clone().unwrap_or_else(|| Place {
-        path: settings.inbox.path_on(&today),
+        path: settings.inbox.path_on(today),
         at: At::End,
     });
     markdown(&place.path)?;
@@ -155,9 +154,12 @@ pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, Edi
             None => "those words don't make a task".to_string(),
         })
     })?;
+    for (name, value) in &task.fields {
+        Form::of(name).check(name, value)?;
+    }
     if settings.created_date && !task.fields.contains_key("created") {
-        line = with_field(&line, "created", Some(&today))?;
-        task.fields.insert("created".into(), today.clone());
+        line = with_field(&line, "created", Some(&today.to_string()))?;
+        task.fields.insert("created".into(), today.to_string());
     }
     let dest = Source::read(ws.root(), &place.path, &settings)?;
     let slot = Slot::find(&dest, &place.at, None)?;
@@ -180,7 +182,7 @@ pub fn create(ws: &mut Workspace, req: &CreateRequest) -> Result<EditResult, Edi
         }
     } else {
         let made = Source::parse(&place.path, Some(note.new), &settings);
-        let changed = in_place(made, slot.index, &req.changes, &settings, &today)?;
+        let changed = in_place(made, slot.index, &req.changes, &settings, today)?;
         let at = changed.at;
         changed.planned(dest.file, Some(at))
     };
@@ -595,7 +597,7 @@ fn recurrence(rule: &str) -> Result<Recurrence, EditError> {
         .map_err(|why| refused(format!("lode can't follow the recurrence {rule:?}: {why}")))
 }
 
-fn plan(item: &Item, mark: &Mark, settings: &Settings, today: &str) -> Result<Plan, EditError> {
+fn plan(item: &Item, mark: &Mark, settings: &Settings, today: Day) -> Result<Plan, EditError> {
     let symbol = match mark {
         Mark::Field(name, value) => {
             return Ok(Plan {
@@ -648,20 +650,17 @@ fn recurs(
     rule: &str,
     done: &Status,
     settings: &Settings,
-    today: &str,
+    today: Day,
 ) -> Result<(Fields, Option<Next>), EditError> {
     let rule = recurrence(rule)?;
-    let day = |what: &str, value: &str| {
-        NaiveDate::parse_from_str(value, "%Y-%m-%d")
-            .map_err(|_| refused(format!("{what}, {value:?}, isn't a day")))
-    };
     let until = item.fields.get(fields::UNTIL);
-    let until = until.map(|u| day("its until", u)).transpose()?;
+    let until = until.map(|u| Day::parse(u).map_err(|why| refused(format!("its until: {why}"))));
+    let until = until.transpose()?.map(Day::date);
     let times = &item.times;
     let slot = (item.slot.as_ref()).and_then(|s| times.iter().position(|t| t == s));
     let recurring = |why| refused(format!("the task recurs, but {why}"));
     let now = Occurrence::of(&item.fields, slot.unwrap_or(0)).map_err(recurring)?;
-    let next = now.next(&rule, times.len(), until, day("today", today)?);
+    let next = now.next(&rule, times.len(), until, today.date());
     let next = next.map_err(recurring)?;
     let several = times.len() > 1;
     let mut line = Vec::new();
@@ -704,7 +703,7 @@ fn restatus(
     i: usize,
     mark: &Mark,
     settings: &Settings,
-    today: &str,
+    today: Day,
 ) -> Result<Step, EditError> {
     let item = &src.note.items[i];
     let plan = plan(item, mark, settings, today)?;
@@ -1212,7 +1211,9 @@ impl Form {
     fn check(self, name: &str, value: &str) -> Result<(), EditError> {
         let why = match self {
             _ if value.contains(['\n', '\r']) => format!("{name} can't hold a line break"),
-            Form::Date(_) if !DATE.is_match(value) => format!("{name} is a date, YYYY-MM-DD"),
+            Form::Date(_) if Day::parse(value).is_err() => {
+                format!("{name} is a day, YYYY-MM-DD, and {value:?} isn't one")
+            }
             Form::Priority if priority(value).is_none() => {
                 "priority is highest, high, medium, low or lowest".into()
             }
@@ -1235,8 +1236,8 @@ impl Form {
                     "{name:?} can't name a field, which holds no brackets, colons or line breaks"
                 )
             }
-            Form::Inline if name == fields::UNTIL && !DATE.is_match(value) => {
-                "until is a date, YYYY-MM-DD".into()
+            Form::Inline if name == fields::UNTIL && Day::parse(value).is_err() => {
+                format!("until is a day, YYYY-MM-DD, and {value:?} isn't one")
             }
             Form::Inline
                 if [fields::TIME, fields::NEXT].contains(&name)
@@ -1303,9 +1304,6 @@ impl Form {
         }
     }
 }
-
-static DATE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}$").expect("the date pattern"));
 
 fn priority(value: &str) -> Option<&'static str> {
     fields::PRIORITIES
@@ -1425,14 +1423,9 @@ pub fn written(name: &str, value: &str) -> String {
     Form::of(name).written(name, value)
 }
 
-/// The local date, as the person ticking the task sees it.
-/// `LODE_TODAY` (YYYY-MM-DD) stands in for the clock, so a script or a test sees one day.
-pub fn today() -> String {
-    let set = std::env::var("LODE_TODAY").ok();
-    if let Some(day) = set.filter(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()) {
-        return day;
-    }
-    chrono::Local::now().format("%Y-%m-%d").to_string()
+/// The day an edit is made on, as `Day::today` says; an edit is refused when it can't say.
+fn today() -> Result<Day, EditError> {
+    Day::today().map_err(refused)
 }
 
 #[cfg(test)]
@@ -1471,7 +1464,12 @@ mod tests {
 
     /// `lines` after `mark`, made on 2026-12-09.
     fn edited(lines: &str, item: &Item, mark: Mark) -> Result<String, EditError> {
-        let plan = plan(item, &mark, &Settings::default(), "2026-12-09")?;
+        let plan = plan(
+            item,
+            &mark,
+            &Settings::default(),
+            Day::parse("2026-12-09").unwrap(),
+        )?;
         changed_lines(lines, &plan)
     }
 
@@ -1596,8 +1594,18 @@ mod tests {
             matches!(unknown, Err(EditError::Refused { .. })),
             "{unknown:?}"
         );
-        let soon = edited("- [ ] a\n", &task(' ', &[]), set("due", Some("soon")));
-        assert!(matches!(soon, Err(EditError::Refused { .. })), "{soon:?}");
+        for (field, day) in [
+            ("due", "soon"),
+            ("due", "2026-02-30"),
+            ("scheduled", "2026-1-5"),
+            ("until", "2026-13-01"),
+        ] {
+            let not_a_day = edited("- [ ] a\n", &task(' ', &[]), set(field, Some(day)));
+            assert!(
+                matches!(not_a_day, Err(EditError::Refused { .. })),
+                "{field} {day}: {not_a_day:?}"
+            );
+        }
         let then = edited(
             "- [ ] a\n",
             &task(' ', &[]),
@@ -1713,7 +1721,7 @@ mod tests {
         let done = apply(&mut ws, &tick).unwrap();
         let written = format!(
             "# Rent\n- [x] Pay rent 📅 2026-12-10 ✅ {} ^rent\r\n- [ ] Other\n",
-            today()
+            today().unwrap()
         );
         assert_eq!(text(&ws, "n.md"), written);
         assert_eq!((&done.item.id, done.item.status), (&rent.id, Some('x')));
@@ -1817,13 +1825,23 @@ mod tests {
     fn a_new_task_lands_in_the_inbox_note_made_for_it() {
         let lode = "inbox = \"Inbox {date}\"\n";
         let mut ws = workspace("edit-create", &[(".lode.toml", lode), ("a.md", "")]);
+        let no_day = CreateRequest {
+            place: None,
+            text: "Call Ana 📅 2026-02-30".into(),
+            changes: Vec::new(),
+        };
+        let no_day = create(&mut ws, &no_day);
+        assert!(
+            matches!(no_day, Err(EditError::Refused { .. })),
+            "a due day the calendar hasn't: {no_day:?}"
+        );
         let req = CreateRequest {
             place: None,
             text: " Call Ana 📅 2026-12-24 ".into(),
             changes: Vec::new(),
         };
         let made = create(&mut ws, &req).unwrap();
-        let inbox = format!("Inbox {}.md", today());
+        let inbox = format!("Inbox {}.md", today().unwrap());
         assert_eq!(text(&ws, &inbox), "- [ ] Call Ana 📅 2026-12-24\n");
         assert_eq!(made.created.as_ref(), Some(&made.item));
         assert_eq!(
@@ -1855,7 +1873,7 @@ mod tests {
             text(&ws, &inbox),
             format!(
                 "- [ ] Call Bo ➕ {} ^bo\n- [ ] Call Cy ➕ 2026-01-01\n",
-                today()
+                today().unwrap()
             ),
             "dated the day it was made, as the Tasks plugin is set to, unless its words date it"
         );
@@ -1871,7 +1889,7 @@ mod tests {
             text(&ws, "n.md"),
             format!(
                 "- [ ] Water the fern 🔁 every week ⏳ 2026-12-15 📅 2026-12-17\n- [x] Water the fern 🔁 every week ⏳ 2026-12-08 📅 2026-12-10 ✅ {} ^fern\n",
-                today()
+                today().unwrap()
             )
         );
         assert_eq!((&done.item.id, done.item.status), (&fern.id, Some('x')));
@@ -1906,7 +1924,7 @@ mod tests {
             tick(&mut ws),
             format!(
                 "- [ ] Water the fern 🔁 every week ➕ {} 📅 2026-12-17",
-                today()
+                today().unwrap()
             )
         );
     }
@@ -1922,7 +1940,7 @@ mod tests {
         };
         let at = |r: &EditResult| r.created.as_ref().and_then(|c| c.slot.clone());
         let done = |time: &str| {
-            let today = today();
+            let today = today().unwrap();
             format!("- [x] Take the pills [time:: {time}] {fields} 2026-12-09 ✅ {today}\n")
         };
 

@@ -9,8 +9,8 @@ use live::{Live, Opened, folder_name};
 use lode_engine::agenda::Agenda;
 use lode_engine::when::{When, Writes};
 use lode_engine::{
-    Activity, CreateRequest, EditError, EditRequest, EditResult, Hit, Item, ItemId, Link, Note,
-    Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, search_key,
+    Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, Item, ItemId, Link,
+    Note, Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, search_key,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
@@ -83,7 +83,7 @@ async fn open_workspace(
 
 #[tauri::command]
 async fn summary(live: State<'_, Live>) -> Result<Summary, String> {
-    live.with(|ws| ws.summary())
+    live.with(|ws| Ok(ws.summary(Day::today()?)))?
 }
 
 /// One line of the notes list.
@@ -194,11 +194,11 @@ async fn when_writes(
     })?
 }
 
-/// The open tasks `q` finds, in the agenda's groups as of `today` (YYYY-MM-DD): the window's
-/// today, so the groups and the dates beside them agree.
+/// The open tasks `q` finds, in the agenda's groups as of `today`: the window's today, so the
+/// groups and the dates beside them agree.
 #[tauri::command]
-async fn agenda(live: State<'_, Live>, q: Query, today: String) -> Result<Agenda, String> {
-    live.with(|ws| lode_engine::agenda::agenda(ws, &q, &today))?
+async fn agenda(live: State<'_, Live>, q: Query, today: Day) -> Result<Agenda, String> {
+    live.with(|ws| lode_engine::agenda::agenda(ws, &q, today))
 }
 
 #[tauri::command]
@@ -241,15 +241,15 @@ async fn opened(live: State<'_, Live>, path: RelPath) -> Result<(), String> {
 }
 
 /// The next `count` days, with their times, a task repeating by `rule` at `times` happens on
-/// after `from` (YYYY-MM-DD); `Err` says why lode can't follow the rule.
+/// after `from`; `Err` says why lode can't follow the rule.
 #[tauri::command]
 async fn preview_repeat(
     rule: String,
     times: Vec<Slot>,
-    from: String,
+    from: Day,
     count: usize,
 ) -> Result<Vec<String>, String> {
-    lode_engine::recur::preview(&rule, &times, &from, count)
+    lode_engine::recur::preview(&rule, &times, from, count)
 }
 
 #[tauri::command]

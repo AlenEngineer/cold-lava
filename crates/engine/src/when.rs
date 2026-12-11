@@ -4,8 +4,7 @@
 
 use crate::edit;
 use crate::fields;
-use crate::model::{Item, ItemKind, Slot};
-use crate::query;
+use crate::model::{Day, Item, ItemKind, Slot};
 use crate::recur::Recurrence;
 use serde::{Deserialize, Serialize};
 
@@ -207,7 +206,7 @@ impl When {
         }
         let day = |name: &str| {
             let value = item.fields.get(name)?;
-            (query::date(value) == Some(value.as_str())).then(|| value.clone())
+            Day::parse(value).is_ok().then(|| value.clone())
         };
         let (rule, when_done) = (item.fields.get(rule_field(Some(item))))
             .map_or((None, false), |value| Rule::read(value));

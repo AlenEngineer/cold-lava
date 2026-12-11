@@ -85,7 +85,8 @@ fn main() -> Result<()> {
         let query: Query = serde_json::from_value(v)?;
         put(name, answered(runs, || query::run(&ws, &query))?);
     }
-    put("summary", answered(runs, || ws.summary())?);
+    let today = lode_engine::Day::today()?;
+    put("summary", answered(runs, || ws.summary(today))?);
     put("search_common", answered(runs, || ws.search("basalt"))?);
     put(
         "search_rare",

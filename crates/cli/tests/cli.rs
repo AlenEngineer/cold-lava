@@ -4,10 +4,16 @@ use std::process::{Command, Output};
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../example-workspace");
 
 fn lode(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_lode"))
-        .args(args)
-        .output()
-        .unwrap()
+    lode_on(None, args)
+}
+
+/// `lode` with `LODE_TODAY` set to `today`, or left as it is.
+fn lode_on(today: Option<&str>, args: &[&str]) -> Output {
+    let mut lode = Command::new(env!("CARGO_BIN_EXE_lode"));
+    if let Some(today) = today {
+        lode.env("LODE_TODAY", today);
+    }
+    lode.args(args).output().unwrap()
 }
 
 fn json(out: &Output) -> Value {
@@ -16,22 +22,28 @@ fn json(out: &Output) -> Value {
 
 #[test]
 fn a_mistake_exits_1_with_its_reason_on_stderr_only() {
-    let mistakes: [&[&str]; 9] = [
-        &["frobnicate"],
-        &["query", "no-such-workspace"],
-        &["query", EXAMPLE, "--due-before", "12/10/2026"],
-        &["query", EXAMPLE, "--done-after", "Dec 9"],
-        &["query", EXAMPLE, "--date", "due"],
-        &["query", EXAMPLE, "--state", "later"],
-        &["query", EXAMPLE, r#"{"due":"2026-12-10"}"#],
-        &["query", EXAMPLE, "--limit"],
-        &["edit", EXAMPLE, "tick it please"],
+    let mistakes: [(Option<&str>, &[&str]); 15] = [
+        (None, &["frobnicate"]),
+        (None, &["query", "no-such-workspace"]),
+        (None, &["query", EXAMPLE, "--due-before", "12/10/2026"]),
+        (None, &["query", EXAMPLE, "--done-after", "Dec 9"]),
+        (None, &["query", EXAMPLE, "--due-after", "2026-1-5"]),
+        (None, &["query", EXAMPLE, "--on", "2026-02-30"]),
+        (None, &["agenda", EXAMPLE, "--started", "+2026-12-10"]),
+        (None, &["query", EXAMPLE, "--date", "due"]),
+        (None, &["query", EXAMPLE, "--state", "later"]),
+        (None, &["query", EXAMPLE, r#"{"due":"2026-12-10"}"#]),
+        (None, &["query", EXAMPLE, "--limit"]),
+        (None, &["edit", EXAMPLE, "tick it please"]),
+        (None, &["repeat", "every", "day", "--from", "2026-13-01"]),
+        (Some("garbage"), &["agenda", EXAMPLE]),
+        (Some("2026-13-01"), &["summary", EXAMPLE]),
     ];
-    for args in mistakes {
-        let out = lode(args);
-        assert_eq!(out.status.code(), Some(1), "{args:?}");
-        assert!(out.stdout.is_empty(), "{args:?}");
-        assert!(!out.stderr.is_empty(), "{args:?}");
+    for (today, args) in mistakes {
+        let out = lode_on(today, args);
+        assert_eq!(out.status.code(), Some(1), "{today:?} {args:?}");
+        assert!(out.stdout.is_empty(), "{today:?} {args:?}");
+        assert!(!out.stderr.is_empty(), "{today:?} {args:?}");
     }
     let help = lode(&["help"]);
     assert_eq!(help.status.code(), Some(0));

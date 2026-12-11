@@ -2,10 +2,9 @@
 //! every client shows them. The app's Agenda, its counts and the amane bar all read this.
 
 use crate::fields;
-use crate::model::{Item, ItemId, ItemKind, Query};
+use crate::model::{Day, Item, ItemId, ItemKind, Query};
 use crate::query;
 use crate::workspace::Workspace;
-use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
@@ -34,8 +33,8 @@ pub const GROUPS: [Group; 5] = [
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Agenda {
-    /// The day it was counted from, YYYY-MM-DD.
-    pub today: String,
+    /// The day it was counted from.
+    pub today: Day,
     /// Every group, in `GROUPS` order, empty ones too, each with its tasks in the order shown.
     pub groups: Vec<Grouped>,
     /// The tasks among `groups` that start after today (`🛫`): they wait out of sight until
@@ -64,11 +63,9 @@ pub struct Tally {
     pub waiting: usize,
 }
 
-/// The open tasks `q` finds, grouped and ordered as of `today` (YYYY-MM-DD). Whatever `q` says
-/// of `done` or `kind`, only open tasks are in an agenda.
-pub fn agenda(ws: &Workspace, q: &Query, today: &str) -> Result<Agenda, String> {
-    let day = NaiveDate::parse_from_str(today, "%Y-%m-%d")
-        .map_err(|_| format!("{today:?} isn't a day, YYYY-MM-DD"))?;
+/// The open tasks `q` finds, grouped and ordered as of `today`. Whatever `q` says of `done` or
+/// `kind`, only open tasks are in an agenda.
+pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
     let q = Query {
         kind: Some(ItemKind::Task),
         done: Some(false),
@@ -84,7 +81,7 @@ pub fn agenda(ws: &Workspace, q: &Query, today: &str) -> Result<Agenda, String> 
     let mut tally = Tally::default();
     let mut waiting = Vec::new();
     for item in query::run(ws, &q) {
-        let group = group(&item, day);
+        let group = group(&item, today);
         if query::started(&item, today) {
             tally.open += 1;
             *match group {
@@ -116,23 +113,20 @@ pub fn agenda(ws: &Workspace, q: &Query, today: &str) -> Result<Agenda, String> 
             key(a).cmp(&key(b)).then(days).then(rank(a).cmp(&rank(b)))
         });
     }
-    Ok(Agenda {
-        today: today.to_string(),
+    Agenda {
+        today,
         groups,
         waiting,
         tally,
-    })
+    }
 }
 
 /// The group `item` falls in on `today`.
-pub fn group(item: &Item, today: NaiveDate) -> Group {
-    let planned = (item.day.as_deref())
-        .and_then(query::date)
-        .and_then(|day| NaiveDate::parse_from_str(day, "%Y-%m-%d").ok());
-    let Some(planned) = planned else {
+pub fn group(item: &Item, today: Day) -> Group {
+    let Some(planned) = item.day.as_deref().and_then(Day::starting) else {
         return Group::Undated;
     };
-    match (planned - today).num_days() {
+    match (planned.date() - today.date()).num_days() {
         ..0 => Group::Overdue,
         0 => Group::Today,
         1..=7 => Group::Week,
@@ -173,7 +167,8 @@ mod tests {
         ];
         fs::write(dir.join("n.md"), tasks.join("\n") + "\n").unwrap();
         let ws = Workspace::open(&dir).unwrap();
-        let agenda = agenda(&ws, &Query::default(), "2026-12-10").unwrap();
+        let today = Day::parse("2026-12-10").unwrap();
+        let agenda = agenda(&ws, &Query::default(), today);
         let shown: Vec<(Group, Vec<&str>)> = (agenda.groups.iter())
             .map(|g| (g.group, g.items.iter().map(|i| i.text.as_str()).collect()))
             .collect();

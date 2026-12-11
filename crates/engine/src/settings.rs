@@ -455,7 +455,12 @@ mod tests {
     fn the_inbox_is_lodes_setting_else_obsidians_daily_note_else_inbox_md() {
         let root = workspace_with("settings-inbox", None);
         let write = |path: &str, text: &str| std::fs::write(root.join(path), text).unwrap();
-        let inbox = || load(&root).inbox.path_on("2026-12-09").to_string();
+        let inbox = || {
+            load(&root)
+                .inbox
+                .path_on(crate::model::Day::parse("2026-12-09").unwrap())
+                .to_string()
+        };
         assert_eq!(inbox(), "Inbox.md");
 
         let daily =
