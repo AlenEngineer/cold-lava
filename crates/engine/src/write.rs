@@ -7,8 +7,9 @@
 //!
 //! A new file appears whole, and never over one that is there. The only file removed is one a
 //! change made, while it still holds what the change wrote. lode's own files under `.lode/` are
-//! only ever appended to.
+//! only ever appended to, and the `.lode.toml` that makes a folder a mine is only ever made.
 
+use crate::mine;
 use crate::model::RelPath;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -24,6 +25,9 @@ pub enum WriteError {
     Kept(PathBuf),
     /// The path is a symlink, or leads through one.
     Link,
+    /// The path is in this folder, which holds its own `.lode.toml` and so is left out of the
+    /// mine: the scan doesn't read it, and no write goes into it.
+    LeftOut(PathBuf),
     Io(std::io::Error),
 }
 
@@ -33,6 +37,11 @@ impl std::fmt::Display for WriteError {
             WriteError::Changed => f.write_str("another program changed the file first"),
             WriteError::Kept(at) => write!(f, "another program's text is kept in {}", at.display()),
             WriteError::Link => f.write_str("the path is or goes through a symlink"),
+            WriteError::LeftOut(folder) => write!(
+                f,
+                "{} has its own .lode.toml, so it is left out of the mine",
+                folder.display()
+            ),
             WriteError::Io(e) => e.fmt(f),
         }
     }
@@ -70,7 +79,8 @@ pub fn create(root: &Path, path: &RelPath, new: &[u8]) -> Result<(), WriteError>
     create_own(root, path.as_str(), new)
 }
 
-/// `create` for lode's own files under `.lode/`, which no workspace path names.
+/// `create` for lode's own files, which no workspace path names: those under `.lode/`, and the
+/// `.lode.toml` that `lode init` makes.
 pub(crate) fn create_own(root: &Path, path: &str, new: &[u8]) -> Result<(), WriteError> {
     let file = free(root, path)?;
     if let Some(folder) = file.parent() {
@@ -190,6 +200,9 @@ fn free(root: &Path, path: &str) -> Result<PathBuf, WriteError> {
         at.push(part);
         match fs::symlink_metadata(&at) {
             Ok(meta) if meta.file_type().is_symlink() => return Err(WriteError::Link),
+            Ok(meta) if meta.is_dir() && mine::has_lode_toml(&at) => {
+                return Err(WriteError::LeftOut(at));
+            }
             Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return Ok(path
@@ -224,12 +237,12 @@ fn unlinked(root: &Path, path: &str) -> Result<PathBuf, WriteError> {
     let mut at = root.to_path_buf();
     for part in path.split('/') {
         at.push(part);
-        if fs::symlink_metadata(&at)
-            .map_err(gone)?
-            .file_type()
-            .is_symlink()
-        {
+        let meta = fs::symlink_metadata(&at).map_err(gone)?;
+        if meta.file_type().is_symlink() {
             return Err(WriteError::Link);
+        }
+        if meta.is_dir() && mine::has_lode_toml(&at) {
+            return Err(WriteError::LeftOut(at));
         }
     }
     Ok(at)
@@ -383,6 +396,13 @@ pub(crate) mod tests {
         dir
     }
 
+    /// `folder` made a mine: its `.lode.toml` says `format = 1`.
+    pub(crate) fn mine(name: &str) -> PathBuf {
+        let dir = folder(name);
+        fs::write(dir.join(".lode.toml"), "format = 1\n").unwrap();
+        dir
+    }
+
     fn rel(s: &str) -> RelPath {
         RelPath::new(s).unwrap()
     }
@@ -446,7 +466,7 @@ pub(crate) mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_symlink_is_never_written_through() {
+    fn a_symlink_or_a_folder_left_out_is_never_written_through() {
         let root = folder("write-link");
         fs::create_dir(root.join("real")).unwrap();
         fs::write(root.join("real/n.md"), "old").unwrap();
@@ -461,6 +481,22 @@ pub(crate) mod tests {
         }
         assert_eq!(fs::read(root.join("real/n.md")).unwrap(), b"old");
         assert_eq!(names(&root.join("real")), ["n.md"]);
+
+        fs::create_dir(root.join("Theirs")).unwrap();
+        fs::write(root.join("Theirs/.lode.toml"), "format = 1\n").unwrap();
+        fs::write(root.join("Theirs/n.md"), "old").unwrap();
+        let refused = [
+            replace(&root, &rel("Theirs/n.md"), b"old", b"new"),
+            create(&root, &rel("Theirs/Sub/new.md"), b"new"),
+        ];
+        for refused in refused {
+            assert!(
+                matches!(&refused, Err(WriteError::LeftOut(at)) if *at == root.join("Theirs")),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(fs::read(root.join("Theirs/n.md")).unwrap(), b"old");
+        assert_eq!(names(&root.join("Theirs")), [".lode.toml", "n.md"]);
     }
 
     #[cfg(unix)]

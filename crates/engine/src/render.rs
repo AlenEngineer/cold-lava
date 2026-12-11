@@ -419,7 +419,7 @@ mod tests {
     use std::fs;
 
     fn workspace(name: &str, files: &[(&str, &str)]) -> Workspace {
-        let dir = crate::write::tests::folder(name);
+        let dir = crate::write::tests::mine(name);
         for (path, text) in files {
             let at = dir.join(path);
             fs::create_dir_all(at.parent().unwrap()).unwrap();

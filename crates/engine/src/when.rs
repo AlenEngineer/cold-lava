@@ -353,7 +353,7 @@ mod tests {
 
     #[test]
     fn saving_writes_only_what_changed_in_the_tasks_field_and_order() {
-        let dir = crate::write::tests::folder("when-writes");
+        let dir = crate::write::tests::mine("when-writes");
         let lines = "- [ ] Water the plants every:week due:2026-12-10\n- [ ] Pack due:friday\n";
         fs::write(dir.join("n.md"), lines).unwrap();
         let ws = Workspace::open(&dir).unwrap();

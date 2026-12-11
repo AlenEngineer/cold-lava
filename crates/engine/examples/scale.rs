@@ -150,7 +150,7 @@ fn main() -> Result<()> {
         let first = news.recv_timeout(Duration::from_secs(5))?;
         heard_ms.push(ms(t.elapsed()));
         let burst: Vec<News> = std::iter::once(first).chain(news.try_iter()).collect();
-        if ws.heard(burst).is_empty() {
+        if ws.heard(burst)?.is_empty() {
             return Err(format!("the save of {} was heard but not read", target.path).into());
         }
         applied_ms.push(ms(t.elapsed()));

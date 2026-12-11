@@ -1284,6 +1284,10 @@ fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
             ),
         },
         WriteError::Link => refused(format!("{path} is a symlink or inside one")),
+        WriteError::LeftOut(folder) => refused(format!(
+            "{path} is in {}, which has its own .lode.toml and so is left out of this mine",
+            folder.strip_prefix(root).unwrap_or(&folder).display()
+        )),
         WriteError::Io(e) => EditError::Io {
             why: format!("{path}: {e}"),
         },
@@ -1419,7 +1423,7 @@ mod tests {
     }
 
     fn workspace(name: &str, files: &[(&str, &str)]) -> Workspace {
-        let root = crate::write::tests::folder(name);
+        let root = crate::write::tests::mine(name);
         for (path, text) in files {
             fs::write(root.join(path), text).unwrap();
         }
@@ -1748,7 +1752,7 @@ mod tests {
 
     #[test]
     fn a_new_task_lands_in_the_inbox_note_made_for_it() {
-        let lode = "inbox = \"Inbox {date}\"\n";
+        let lode = "format = 1\ninbox = \"Inbox {date}\"\n";
         let book = "- [ ] Book due:2026-12-24\n";
         let mut ws = workspace("edit-create", &[(".lode.toml", lode), ("a.md", book)]);
         let booked = item(&ws, "a.md", "Book");

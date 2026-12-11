@@ -1,18 +1,23 @@
 //! The file watcher: what changed under the root, as workspace paths.
 
+use crate::mine::LODE_TOML;
 use crate::model::RelPath;
+use crate::workspace::skipped;
 use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::iter;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
+use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum News {
     /// This file may have been added, changed or removed.
     Path(RelPath),
-    /// `.lode.toml` changed or the watcher lost track: read everything again.
+    /// A `.lode.toml` changed (the root's, or one that leaves its folder out) or the watcher lost
+    /// track: read everything again.
     Rescan,
 }
 
@@ -22,7 +27,7 @@ pub struct Watcher {
 }
 
 impl Watcher {
-    /// Watches `root` and everything under it, following no symlink. A change to `.lode.toml`
+    /// Watches `root` and everything under it, following no symlink. A change to a `.lode.toml`
     /// is `Rescan`; any other hidden path is not news.
     pub fn new(root: &Path) -> notify::Result<(Watcher, Receiver<News>)> {
         let root = root.canonicalize()?;
@@ -37,27 +42,24 @@ impl Watcher {
     }
 }
 
+/// How long a batch with `Rescan` waits before it is passed on. A save that empties a
+/// `.lode.toml` before writing it, or moves the old one aside first (vim does, and so does git),
+/// would otherwise be read in between, and the mine would close over a file that is fine a moment
+/// later.
+const SETTLE: Duration = Duration::from_millis(100);
+
 /// Passes on what notify heard a batch at a time (whatever arrived while the last batch was
 /// passed on), each piece of news once per batch. Ends when the watcher or the receiver goes.
 fn forward(root: &Path, raw: &Receiver<notify::Result<notify::Event>>, tell: &Sender<News>) {
-    let settings_file = |rel: &Path| rel == Path::new(".lode.toml");
     while let Ok(first) = raw.recv() {
         let mut batch = Vec::new();
         for heard in iter::once(first).chain(raw.try_iter()) {
-            match heard {
-                Err(_) => batch.push(News::Rescan),
-                Ok(event) if event.need_rescan() => batch.push(News::Rescan),
-                // Opening and reading files (lode's own reads among them) change nothing.
-                Ok(event) if matches!(event.kind, EventKind::Access(_)) => {}
-                Ok(event) => {
-                    for path in &event.paths {
-                        if path.strip_prefix(root).is_ok_and(settings_file) {
-                            batch.push(News::Rescan);
-                        } else if let Some(path) = RelPath::from_fs(root, path) {
-                            batch.push(News::Path(path));
-                        }
-                    }
-                }
+            news(root, heard, &mut batch);
+        }
+        if batch.contains(&News::Rescan) {
+            thread::sleep(SETTLE);
+            for heard in raw.try_iter() {
+                news(root, heard, &mut batch);
             }
         }
         let mut told = HashSet::new();
@@ -69,11 +71,38 @@ fn forward(root: &Path, raw: &Receiver<notify::Result<notify::Event>>, tell: &Se
     }
 }
 
+/// Adds to `batch` the news in what notify heard.
+fn news(root: &Path, heard: notify::Result<notify::Event>, batch: &mut Vec<News>) {
+    match heard {
+        Err(_) => batch.push(News::Rescan),
+        Ok(event) if event.need_rescan() => batch.push(News::Rescan),
+        // Opening and reading files (lode's own reads among them) change nothing.
+        Ok(event) if matches!(event.kind, EventKind::Access(_)) => {}
+        Ok(event) => {
+            for path in &event.paths {
+                if path.strip_prefix(root).is_ok_and(lode_toml) {
+                    batch.push(News::Rescan);
+                } else if let Some(path) = RelPath::from_fs(root, path) {
+                    batch.push(News::Path(path));
+                }
+            }
+        }
+    }
+}
+
+/// Whether `rel`, a path under the root, is a `.lode.toml` that decides what the mine holds: the
+/// root's, or one that leaves its folder out. One in a skipped folder decides nothing.
+fn lode_toml(rel: &Path) -> bool {
+    let mut parts = rel.iter().rev();
+    let folders = |part: &OsStr| part.to_str().is_some_and(|name| !skipped(name));
+    parts.next() == Some(OsStr::new(LODE_TOML)) && parts.all(folders)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     #[test]
     fn hears_changes_by_their_workspace_paths() {
@@ -83,6 +112,7 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join("old.md"), "").unwrap();
         let (_watcher, news) = Watcher::new(&dir).unwrap();
 
@@ -105,6 +135,17 @@ mod tests {
             !heard.contains(&News::Rescan),
             "a hidden folder is not news"
         );
+
+        fs::write(dir.join("sub/.lode.toml"), "format = 1\n").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match news.recv_timeout(left) {
+                Ok(News::Rescan) => break,
+                Ok(_) => {}
+                Err(_) => panic!("a folder's own .lode.toml changes what the mine holds"),
+            }
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

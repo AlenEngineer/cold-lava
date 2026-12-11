@@ -5,7 +5,7 @@ use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
     Note, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit, fields,
-    history, query, recur, render, when,
+    history, mine, query, recur, render, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -13,15 +13,20 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` when left out.
-lode opens no folder holding .obsidian/, an Obsidian vault, unless its .lode.toml says
-format = 1, and leaves a vault as it is.
+lode: Markdown notes as data. Prints JSON; ROOT is a folder in a mine, `.` when left out.
+A mine is a folder whose .lode.toml says format = 1, and `lode init` makes one. lode opens the
+mine ROOT is in, found the way git finds a repository: by the nearest .lode.toml at ROOT or
+above. A folder that holds .obsidian/ and is in no mine is an Obsidian vault: lode opens none
+and writes nothing into one. A PATH is a note's path from the mine's root, wherever ROOT is.
 
+  lode init [FOLDER]              make FOLDER a mine: write its .lode.toml, with format = 1;
+                                  refused, with what lode found, when FOLDER or a folder above
+                                  it holds a .lode.toml or .obsidian/
   lode notes [ROOT]               every note, without its items and links
   lode links [ROOT]               each note's links, as the files they lead to, by note
   lode note [ROOT] PATH           one note and the links to it
   lode render [ROOT] PATH         one note as HTML for reading
-  lode summary [ROOT]             counts, tags, folders and today's inbox note
+  lode summary [ROOT]             counts, tags, folders, the folders left out and today's inbox
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
   lode query [ROOT] [QUERY]       items matching a Query, as JSON; a DAY is YYYY-MM-DD
       --tasks  --open  --tag T  --path P  --text T  --limit N
@@ -74,8 +79,9 @@ format = 1, and leaves a vault as it is.
                                    moments
       --opened PATH                instead, log that the note at PATH was opened
 
-The inbox is `.lode.toml`'s `inbox` (`inbox = \"Inbox.md\"`, or `\"Journal/{date}.md\"` for a
-note a day), else Inbox.md.
+A mine's .lode.toml holds format = 1 and may set the inbox: `inbox = \"Inbox.md\"`, or
+`\"Journal/{date}.md\"` for a note a day; Inbox.md when unset. A folder with its own .lode.toml
+is left out of the mine around it, and `lode summary` lists it in `left_out`.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
 Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
 LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
@@ -105,6 +111,10 @@ fn run(args: &[String]) -> Result<ExitCode> {
     let today = || Day::today().map_err(|e| anyhow!(e));
     match command.as_str() {
         "help" => usage(),
+        "init" => {
+            let made = mine::init(&split(words, 0)?.0).map_err(|why| anyhow!(why))?;
+            print(&json!({ "mine": made }))
+        }
         "notes" => notes(&split(words, 0)?.0),
         "links" => print(&json!(open(&split(words, 0)?.0)?.links())),
         "note" => {
@@ -194,14 +204,14 @@ fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
         _ if words.len() == takes => (".", words),
         _ => bail!("wrong number of arguments; see `lode help`"),
     };
-    let root = std::fs::canonicalize(root).with_context(|| format!("no workspace at {root}"))?;
+    let root = std::fs::canonicalize(root).with_context(|| format!("no folder at {root}"))?;
     Ok((root, rest))
 }
 
-/// The workspace at `root`. A settings file lode couldn't read is said on stderr, since the inbox
-/// is then the default.
-fn open(root: &Path) -> Result<Workspace> {
-    let ws = Workspace::open(root)?;
+/// The mine `folder` is in, read. A setting lode couldn't follow is said on stderr, since the
+/// inbox is then the default.
+fn open(folder: &Path) -> Result<Workspace> {
+    let ws = Workspace::open(&mine::find(folder)?)?;
     for why in &ws.settings().unread {
         eprintln!("lode: {}", edit::refusing(why));
     }
@@ -508,7 +518,7 @@ fn history_of(args: &[String]) -> Result<ExitCode> {
     let root = split(&words, 0)?.0;
     match (backfill, opened) {
         (true, Some(_)) => bail!("--backfill and --opened are two commands; give one"),
-        (true, None) => print(&json!(backfill::run(&root)?)),
+        (true, None) => print(&json!(backfill::run(&mine::find(&root)?)?)),
         (false, Some(path)) => {
             let logged = recorded(&root, |ws| {
                 history::opened(ws, &path).map(|()| history::unkept(ws).is_none())
@@ -572,17 +582,19 @@ fn edited(result: Result<EditResult, EditError>) -> Result<ExitCode> {
     }
 }
 
-/// Starts watching before reading, so no change made during the scan is missed.
-fn watch(root: &Path) -> Result<ExitCode> {
-    let (_watcher, news) = Watcher::new(root).context("can't watch the workspace")?;
-    let mut ws = open(root)?;
+/// Starts watching before reading, so no change made during the scan is missed. Ends with why
+/// when the mine stops opening, as after its `.lode.toml` loses `format = 1`.
+fn watch(folder: &Path) -> Result<ExitCode> {
+    let root = mine::find(folder)?;
+    let (_watcher, news) = Watcher::new(&root).context("can't watch the workspace")?;
+    let mut ws = open(&root)?;
     history::start(&mut ws);
     let mut said = None;
     kept(&ws, &mut said);
     let mut out = io::stdout().lock();
     while let Ok(first) = news.recv() {
         let burst: Vec<_> = std::iter::once(first).chain(news.try_iter()).collect();
-        for event in ws.heard(burst) {
+        for event in ws.heard(burst)? {
             writeln!(out, "{}", serde_json::to_string(&event)?)?;
             out.flush()?;
         }

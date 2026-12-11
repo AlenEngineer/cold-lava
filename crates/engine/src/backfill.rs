@@ -3,8 +3,8 @@
 //! history always gives the same file. Work not yet committed is left to the live log.
 
 use crate::model::{Happened, Moment, NoteKey, RelPath, Source, fnv};
-use crate::workspace::{not_a_vault, skipped};
-use crate::{history, parse, write};
+use crate::workspace::{left_out, skipped};
+use crate::{history, mine, parse, write};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
@@ -25,10 +25,9 @@ pub struct Backfilled {
 }
 
 /// Reads the git history of the repository `root` is in and writes what it says happened to
-/// the notes under `root` to `FILE`. Refuses an Obsidian vault, as opening one does.
+/// the mine's notes to `FILE`. Refuses a folder that isn't a mine's root, as opening one does.
 pub fn run(root: &Path) -> io::Result<Backfilled> {
-    let root = root.canonicalize()?;
-    not_a_vault(&root, &crate::settings::read(&root)).map_err(io::Error::other)?;
+    let (root, _) = mine::root(root).map_err(io::Error::other)?;
     let prefix = prefix(&root)?;
     let commits = log(&root)?;
     let mut blobs = Blobs::open(&root)?;
@@ -36,7 +35,7 @@ pub fn run(root: &Path) -> io::Result<Backfilled> {
     let mut moments = Vec::new();
     for commit in &commits {
         for change in &commit.changes {
-            let note = |path: &[u8]| note_path(&prefix, path);
+            let note = |path: &[u8]| note_path(&root, &prefix, path);
             let before = match change.status {
                 b'A' => None,
                 b'R' => change.from.as_deref().and_then(note),
@@ -137,11 +136,14 @@ fn mint(sha: &str, path: &RelPath) -> NoteKey {
     NoteKey(format!("{:016x}", fnv(bytes.as_bytes())))
 }
 
-/// The workspace path of a repository path, when it is a note under the root.
-fn note_path(prefix: &str, path: &[u8]) -> Option<RelPath> {
+/// The workspace path of a repository path, when it is a note of the mine: under the root, and in
+/// no folder the mine leaves out.
+fn note_path(root: &Path, prefix: &str, path: &[u8]) -> Option<RelPath> {
     let path = std::str::from_utf8(path).ok()?.strip_prefix(prefix)?;
     let path = RelPath::new(path).ok()?;
-    let note = path.extension() == Some("md") && !path.as_str().split('/').any(skipped);
+    let note = path.extension() == Some("md")
+        && !path.as_str().split('/').any(skipped)
+        && !left_out(root, &path);
     note.then_some(path)
 }
 
@@ -364,8 +366,15 @@ mod tests {
         let body = "# Ideas\n\nA line about the garden that stays.\nAnother that stays.\n\
                     And one more that stays the same through the rename.\n";
         git_in(&repo, &["init", "-q"], 1);
+        put(&repo, "notes/.lode.toml", "format = 1\n");
         put(&repo, "outside.md", "- [ ] not in the folder\n");
         put(&repo, "notes/.trash/Scrap.md", "- [ ] thrown away\n");
+        put(&repo, "notes/Other/.lode.toml", "format = 1\n");
+        put(
+            &repo,
+            "notes/Other/Theirs.md",
+            "- [ ] in a mine of its own\n",
+        );
         put(&repo, "notes/pic.png", "png");
         put(&repo, "notes/Old.md", "old\n");
         put(
