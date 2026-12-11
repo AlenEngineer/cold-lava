@@ -321,11 +321,13 @@ fn when_writes(args: &[String]) -> Result<ExitCode> {
     let (root, rest) = split(&words, 1)?;
     let now: when::When = serde_json::from_str(&rest[0]).context("WHEN isn't a When")?;
     let ws = open(&root)?;
-    let item = match &item {
-        Some(id) => Some(ws.item(id).with_context(|| format!("no item {}", id.0))?),
-        None => None,
+    let found = match &item {
+        Some(id) => ws.item(id).map(Some).ok_or_else(|| EditError::NotFound {
+            what: format!("item {}", id.0),
+        }),
+        None => Ok(None),
     };
-    match when::writes(item, now) {
+    match found.and_then(|item| when::writes(item, now)) {
         Ok(writes) => print(&json!(writes)),
         Err(refused) => print(&json!(refused)).map(|_| ExitCode::from(2)),
     }

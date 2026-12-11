@@ -1258,6 +1258,14 @@ const SCENARIOS = {
     await toast(page, "Put back");
     assert.equal(file(PLAN), before);
 
+    const gone = before.replace(/- \[ \] Call the assay office.*\n/, "");
+    writeFileSync(`${EX}/${PLAN}`, gone);
+    await keys(page, "Alt+ArrowDown");
+    await page.waitForSelector(".toast.warn");
+    assert.equal(await page.textContent(".toast.warn .t"), "Not moved: the task isn't in its note any more");
+    await page.waitForFunction(() => ![...document.querySelectorAll(".dayview .block")].some((b) => b.textContent.includes("Call the assay office")));
+    assert.equal(file(PLAN), gone, "a task deleted on disk is moved nowhere");
+    await shot(page, "day-move-gone", theme);
   },
 
   async dayUntimed(theme) {

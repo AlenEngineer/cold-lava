@@ -12,7 +12,6 @@ import {
   addDays,
   checkbox,
   daysFrom,
-  failed,
   itemText,
   longDate,
   plain,
@@ -92,24 +91,18 @@ function shift(by) {
 }
 
 /** Moves the block's time `by` minutes, writing what saving the task's When with it writes. */
-async function retime(block, by) {
+function retime(block, by) {
   const { item, slot } = block;
   const slots = moved(item.times, slot, by);
   if (!slots) return nudge(item.id);
-  let changes;
-  try {
-    ({ changes } = await api.whenWrites(item.id, { ...whenOf(item), times: slots }));
-  } catch (error) {
-    render();
-    return failed(error);
-  }
   const was = slotText(item.times[slot]);
   const said = ({ item: now }) => ({
     title: `Moved to ${slotText(slots[slot])}`,
     detail: [`“${plain(now)}”`, " was at ", mono(was), " in ", mono(now.path)],
     undid: "moving",
   });
-  return edit(item, setting(changes), said, "moved");
+  const changes = async () => setting((await api.whenWrites(item.id, { ...whenOf(item), times: slots })).changes);
+  return edit(item, changes, said, "moved");
 }
 
 /** The day drawn last, and how far down its timeline was scrolled. */
