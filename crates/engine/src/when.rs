@@ -4,7 +4,7 @@
 
 use crate::edit;
 use crate::fields;
-use crate::model::{Day, Item, ItemKind, Slot};
+use crate::model::{Day, EditError, Item, ItemKind, Slot};
 use crate::recur::Recurrence;
 use serde::{Deserialize, Serialize};
 
@@ -141,7 +141,7 @@ impl Rule {
             Unit::Year => "year",
         };
         let every = match every {
-            0 | 1 => format!("every {name}"),
+            1 => format!("every {name}"),
             n => format!("every {n} {name}s"),
         };
         let weekday = |d: &u8| WEEKDAYS.get(usize::from(*d)).copied().unwrap_or("?");
@@ -266,8 +266,10 @@ pub struct Writes {
     pub out: Vec<String>,
 }
 
-/// What saving `now` writes to `item`, or to a new task when `None`.
-pub fn writes(item: Option<&Item>, mut now: When) -> Writes {
+/// What saving `now` writes to `item`, or to a new task when `None`; refused, as the edit that
+/// saves it would be, when a field it changes holds what lode doesn't write there (a day that
+/// isn't one, a rule lode can't follow).
+pub fn writes(item: Option<&Item>, mut now: When) -> Result<Writes, EditError> {
     now.rule = now.rule.map(Rule::worded);
     let was = item.and_then(When::of).unwrap_or_default().fields();
     let field = rule_field(item);
@@ -279,10 +281,15 @@ pub fn writes(item: Option<&Item>, mut now: When) -> Writes {
             was,
         })
         .collect();
+    for change in &changes {
+        if let Some(value) = &change.value {
+            edit::check(&change.name, value)?;
+        }
+    }
     let written = |name: &str, value: &Option<String>| {
         value.as_deref().map(|value| edit::written(name, value))
     };
-    Writes {
+    Ok(Writes {
         set: (changes.iter())
             .filter_map(|c| written(&c.name, &c.value))
             .collect(),
@@ -292,7 +299,7 @@ pub fn writes(item: Option<&Item>, mut now: When) -> Writes {
             .collect(),
         when: now,
         changes,
-    }
+    })
 }
 
 /// The field `item` holds its rule in: `🔁`, or `[repeat:: ]` as the Tasks plugin's Dataview
@@ -377,7 +384,7 @@ mod tests {
             }],
             ..was.clone()
         };
-        let w = writes(Some(item), now);
+        let w = writes(Some(item), now).unwrap();
         let names: Vec<&str> = w.changes.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["time", "repeat", "scheduled", "due"]);
         assert_eq!(
@@ -390,8 +397,52 @@ mod tests {
         );
         assert_eq!(w.out, ["📅 2026-12-10"]);
 
-        let new = writes(None, was.clone());
+        let new = writes(None, was.clone()).unwrap();
         assert_eq!(new.set, ["🔁 every week", "📅 2026-12-10"]);
-        assert!(writes(Some(item), was).changes.is_empty());
+        assert!(writes(Some(item), was.clone()).unwrap().changes.is_empty());
+
+        let rule = |unit, every, days: Vec<u8>, on| Some(Rule::built(unit, every, days, on));
+        let refused = [
+            When {
+                due: Some("tomorrow".into()),
+                ..was.clone()
+            },
+            When {
+                due: Some("2026-12-10\n- [ ] a task of its own".into()),
+                ..was.clone()
+            },
+            When {
+                until: Some("soon".into()),
+                ..was.clone()
+            },
+            When {
+                rule: rule(Unit::Week, 0, vec![], None),
+                ..was.clone()
+            },
+            When {
+                rule: rule(Unit::Week, 1, vec![9], None),
+                ..was.clone()
+            },
+            When {
+                rule: rule(Unit::Month, 1, vec![], Some(MonthOn::Day { day: 40 })),
+                ..was.clone()
+            },
+            When {
+                rule: rule(
+                    Unit::Month,
+                    1,
+                    vec![],
+                    Some(MonthOn::Nth { nth: 7, weekday: 0 }),
+                ),
+                ..was.clone()
+            },
+        ];
+        for now in refused {
+            let w = writes(Some(item), now.clone());
+            assert!(
+                matches!(w, Err(EditError::Refused { .. })),
+                "{now:?}: {w:?}"
+            );
+        }
     }
 }

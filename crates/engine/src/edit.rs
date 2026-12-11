@@ -1139,10 +1139,7 @@ fn first_line(text: &str) -> &str {
 fn with_field(text: &str, name: &str, value: Option<&str>) -> Result<String, EditError> {
     let form = Form::of(name);
     if let Some(v) = value {
-        form.check(name, v)?;
-        if RECURRING.contains(&name) {
-            recurrence(v)?;
-        }
+        check(name, v)?;
     }
     let (range, with) = match (form.find(text, name).as_slice(), value) {
         ([], None) => return Ok(text.to_string()),
@@ -1168,6 +1165,15 @@ fn with_field(text: &str, name: &str, value: Option<&str>) -> Result<String, Edi
     let mut out = text.to_string();
     out.replace_range(range, &with);
     Ok(out)
+}
+
+/// Whether an edit writes `value` in field `name`, or why it refuses to.
+pub(crate) fn check(name: &str, value: &str) -> Result<(), EditError> {
+    Form::of(name).check(name, value)?;
+    if RECURRING.contains(&name) {
+        recurrence(value)?;
+    }
+    Ok(())
 }
 
 /// How a field is written.

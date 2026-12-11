@@ -41,7 +41,8 @@ lode: Markdown notes as data. Prints JSON; ROOT is the workspace folder, `.` whe
   lode when [ROOT] WHEN           what saving a When (a task's days, times and repeat, as an
                                   item's `when` holds them) writes to a new task, without writing:
                                   the When with its rule worded, each field that changes and the
-                                  fields as the line will hold them
+                                  fields as the line will hold them; one that saving would refuse
+                                  prints its refusal and exits with 2
       --item ID                    what it writes to that task instead
   lode add [ROOT] TEXT            a new task at the end of today's inbox note
       --to PATH                    at the end of the note at PATH instead, made when missing
@@ -322,7 +323,10 @@ fn when_writes(args: &[String]) -> Result<ExitCode> {
         Some(id) => Some(ws.item(id).with_context(|| format!("no item {}", id.0))?),
         None => None,
     };
-    print(&json!(when::writes(item, now)))
+    match when::writes(item, now) {
+        Ok(writes) => print(&json!(writes)),
+        Err(refused) => print(&json!(refused)).map(|_| ExitCode::from(2)),
+    }
 }
 
 /// The workspace, the Query and `--text-output` that a query's words give.

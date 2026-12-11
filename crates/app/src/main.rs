@@ -190,7 +190,7 @@ async fn when_writes(
             Some(id) => Some(ws.item(id).ok_or("That task isn't there any more.")?),
             None => None,
         };
-        Ok(lode_engine::when::writes(found, when))
+        lode_engine::when::writes(found, when).map_err(|e| e.to_string())
     })?
 }
 
