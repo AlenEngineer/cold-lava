@@ -720,7 +720,9 @@ impl Default for Inbox {
 /// to a note or file in the workspace is `<a data-path="<RelPath>">` (`data-subpath` when it
 /// has one; class `unresolved` and no `data-path` when it leads nowhere), an outside link is
 /// `<a href>` with class `external`, and an embedded image is `<img data-path>` for the client
-/// to load. Raw HTML in the note is cleaned to a safe subset. Frontmatter isn't rendered.
+/// to load. A tag is `<a class="tag" data-tag="<name>">`, and each of a task's fields, where
+/// `parse` reads it, is `<span class="task-field" data-field="<name>">` holding the field as
+/// written. Raw HTML in the note is cleaned to a safe subset. Frontmatter isn't rendered.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rendered {
     pub path: RelPath,

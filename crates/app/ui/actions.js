@@ -12,8 +12,8 @@ import { NONE, pickWhen, summary, whenOf } from "./when.js";
 
 const quoted = (item) => `“${plain(item)}”`;
 
-/** The SetField Changes (model.rs) that write the fields `edits` gives. */
-const setting = (writes) => writes.map(({ name, value }) => ({ op: "set-field", name, value }));
+/** The SetField Changes (model.rs) that write the fields `when::writes` gives. */
+export const setting = (writes) => writes.map(({ name, value }) => ({ op: "set-field", name, value }));
 
 /** Moving a task a step among its siblings, up (-1) or down (1). */
 const step = (by, word, side) => ({
@@ -213,13 +213,14 @@ export async function act(name, id = picked()?.dataset.item) {
 /**
  * Makes `change` (or several, saved as one write that the engine makes whole or not at all) to the
  * task `before`: `said(result)` is the toast and what Undo calls the change, `verb` what a refusal
- * says wasn't done.
+ * says wasn't done. `change` may be a function that asks the engine for the changes, so asking
+ * waits for the last write and a refusal is told like the edit's.
  */
 export async function edit(before, change, said, verb) {
   if (busy) return;
   busy = true;
   try {
-    const changes = [change].flat();
+    const changes = [typeof change === "function" ? await change() : change].flat();
     const result = await api.edit({ path: before.path, item: before.id, rev: before.rev, changes });
     done(said(result), before, result, changes[0].op);
   } catch (error) {

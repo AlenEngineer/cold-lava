@@ -288,28 +288,22 @@ function ownLine(li) {
   else li.querySelector(":scope > p")?.classList.add("own");
 }
 
-/** The emoji the Tasks plugin writes before a field's value, as the engine's fields.rs reads them. */
-const SIGNS = { due: "📅📆🗓", scheduled: "⏳⌛", start: "🛫", created: "➕", done: "✅", cancelled: "❌", recurrence: "🔁", id: "🆔", dependsOn: "⛔" };
-const PRIORITY_SIGNS = { highest: "🔺", high: "⏫", medium: "🔼", low: "🔽", lowest: "⏬" };
-const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** The text of each field the engine read in the task, as its line writes it. */
-function fieldsWritten(task) {
-  const each = Object.entries(task.fields ?? {}).flatMap(([name, value]) => {
-    if (name === "priority") return PRIORITY_SIGNS[value] ? [`${PRIORITY_SIGNS[value]}\\uFE0F?`] : [];
-    if (SIGNS[name]) return [`[${SIGNS[name]}]\\uFE0F?\\s*${escaped(value)}`];
-    return [`[\\[(]\\s*${escaped(name)}\\s*::\\s*${escaped(value)}\\s*[\\])]`];
-  });
-  return each.length ? new RegExp(`\\s*(?:${each.join("|")})`, "gu") : null;
-}
-
-/** Shows a task's fields as the agenda's chips in place of their emoji and brackets; the file keeps them. */
+/**
+ * Shows the fields render.rs marked in a task's line as the agenda's chips, in place of each field
+ * and the space before it; the file keeps them. A field left as written gets no chip.
+ */
 function chips(own, task) {
-  const written = fieldsWritten(task);
-  if (!written) return;
-  const walk = document.createTreeWalker(own, NodeFilter.SHOW_TEXT);
-  for (let node = walk.nextNode(); node; node = walk.nextNode()) node.data = node.data.replace(written, "");
-  own.append(h("span", { class: "chips" }, fieldChips(task)));
+  const written = own.querySelectorAll(".task-field");
+  if (!written.length) return;
+  const names = new Set();
+  for (const field of written) {
+    names.add(field.dataset.field);
+    const before = field.previousSibling;
+    if (before?.nodeType === Node.TEXT_NODE) before.data = before.data.trimEnd();
+    field.remove();
+  }
+  const fields = Object.fromEntries(Object.entries(task.fields ?? {}).filter(([name]) => names.has(name)));
+  own.append(h("span", { class: "chips" }, fieldChips({ ...task, fields, times: names.has("time") ? task.times : [] })));
 }
 
 /**

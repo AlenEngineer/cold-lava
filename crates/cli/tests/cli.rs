@@ -87,6 +87,9 @@ fn queries_and_refusals_come_back_as_json() {
     let unknown = lode(&["toggle", EXAMPLE, "0000000000000000"]);
     assert_eq!(unknown.status.code(), Some(2));
     assert_eq!(json(&unknown)["error"], "not-found");
+    let gone = lode(&["when", EXAMPLE, "--item", "0000000000000000", "{}"]);
+    assert_eq!(gone.status.code(), Some(2));
+    assert_eq!(json(&gone)["error"], "not-found");
 }
 
 #[test]
