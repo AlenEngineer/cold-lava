@@ -34,6 +34,9 @@ on `main` (`git show main:crates/engine/src/<file>`); read it for the rule, port
 
 ## Markdown, the way Obsidian reads it
 
+How the engine reads a vault today, and what the importer will translate once the mine lands
+(see Direction in CLAUDE.md).
+
 - Code blocks, inline code, math and HTML comments hold no links, tags or tasks.
 - A tag is `#` then letters, digits, `_`, `-`, `/`; not all digits (`#42` is not a tag);
   not after a word character (`a#b`). Unicode letters count.
