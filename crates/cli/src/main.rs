@@ -33,6 +33,9 @@ format = 1, and leaves a vault as it is.
       --due-before DAY  --due-after DAY  --done-before DAY  --done-after DAY
       --state STATUS               tasks whose status is todo, doing, done or cancelled
       --started DAY                tasks with no start date, or one on or before DAY
+      --problems                   tasks with a field lode can't trust: a value it can't read, or
+                                   a name written twice. Each is in the task's `problems`, and lode
+                                   changes the task's status and fields only to set or remove it
       --text-output                one line per item, for people
   lode agenda [ROOT] [QUERY]      the open tasks a query finds (all when left out), as the
                                   agenda groups them as of today: overdue, today, the next 7
@@ -358,6 +361,7 @@ fn parsed_query(args: &[String]) -> Result<(PathBuf, Query, bool)> {
             "--done-after" => range(fields::DONE, json!({ "after": value()? })),
             "--state" => json!({ "state": value()? }),
             "--started" => json!({ "started": value()? }),
+            "--problems" => json!({ "problems": true }),
             "--limit" => {
                 let n = value()?;
                 json!({ "limit": n.parse::<usize>().with_context(|| format!("--limit {n}"))? })
@@ -393,8 +397,8 @@ fn merge(base: &mut Value, over: Value) {
     }
 }
 
-/// `path:line  [status] text  due DATE`, the line counted from 1 as editors do, with nothing a
-/// terminal would act on.
+/// `path:line  [status] text  due DATE  (fix WORD: WHY)`, the line counted from 1 as editors do,
+/// with nothing a terminal would act on.
 fn line(item: &Item) -> String {
     let mark = match item.kind {
         ItemKind::Task => format!("[{}] ", item.status.unwrap_or(' ')),
@@ -406,7 +410,15 @@ fn line(item: &Item) -> String {
         .get(fields::DUE)
         .map(|d| format!("  due {d}"))
         .unwrap_or_default();
-    let line = format!("{}:{}  {mark}{}{due}", item.path, item.line + 1, item.text);
+    let problems: String = (item.problems.iter())
+        .map(|p| format!("  (fix {}: {})", p.word, p.why))
+        .collect();
+    let line = format!(
+        "{}:{}  {mark}{}{due}{problems}",
+        item.path,
+        item.line + 1,
+        item.text
+    );
     line.chars()
         .filter(|&c| c == '\t' || !(c.is_control() || c == '\u{2028}' || c == '\u{2029}'))
         .collect()
