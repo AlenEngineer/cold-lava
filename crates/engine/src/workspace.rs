@@ -51,7 +51,8 @@ impl Workspace {
             history: None,
         };
         let root = &workspace.root;
-        let seen = par_map(&walked.files, |path| seen(root, path));
+        let shut = shut(root, &walked.files);
+        let seen = par_map(&walked.files, |path| seen(root, path, &shut));
         for (path, seen) in walked.files.iter().zip(seen) {
             workspace.put(path, seen);
         }
@@ -88,7 +89,7 @@ impl Workspace {
 
     /// The text of the note at `path` as it is on disk now, read the way the scan reads it.
     pub(crate) fn text(&self, path: &RelPath) -> Option<String> {
-        match found(&self.root, path) {
+        match found(&self.root, path, &shut(&self.root, [path])) {
             Found::Note(text) => Some(text),
             Found::Nothing | Found::File => None,
         }
@@ -166,9 +167,10 @@ impl Workspace {
             return hits;
         }
         let paths: Vec<&RelPath> = self.notes.keys().collect();
+        let shut = shut(&self.root, self.notes.keys());
         // Some notes at a time, on several threads, so that a common word stops early.
         for some in paths.chunks(1024) {
-            for hit in par_map(some, |path| self.hits(path, &key))
+            for hit in par_map(some, |path| self.hits(path, &key, &shut))
                 .into_iter()
                 .flatten()
             {
@@ -182,8 +184,8 @@ impl Workspace {
     }
 
     /// The lines of the note at `path` that hold `key`, folded.
-    fn hits(&self, path: &RelPath, key: &str) -> Vec<Hit> {
-        let Found::Note(body) = found(&self.root, path) else {
+    fn hits(&self, path: &RelPath, key: &str, shut: &BTreeSet<&str>) -> Vec<Hit> {
+        let Found::Note(body) = found(&self.root, path, shut) else {
             return Vec::new();
         };
         // `search_key` folds each character alone, so a line holds `key` only if the note does.
@@ -301,7 +303,7 @@ impl Workspace {
     /// there, and whether the set of files changed. A note read again has its links led by the
     /// resolver as it is, so a change to the set of files needs `relink` after.
     fn take(&mut self, path: &RelPath) -> (Option<Event>, bool) {
-        let seen = seen(&self.root, path);
+        let seen = seen(&self.root, path, &shut(&self.root, [path]));
         self.put(path, seen)
     }
 
@@ -365,13 +367,14 @@ enum Found {
     Note(String),
 }
 
-fn found(root: &Path, path: &RelPath) -> Found {
+/// What is at `path` now. `shut` holds the folders nothing can be read through, as `shut` found
+/// them for the paths read together with this one.
+fn found(root: &Path, path: &RelPath, shut: &BTreeSet<&str>) -> Found {
     let abs = path.to_fs(root);
     let is_file = fs::symlink_metadata(&abs).is_ok_and(|meta| meta.is_file());
-    let is_link = |at: &Path| fs::symlink_metadata(at).is_ok_and(|meta| meta.is_symlink());
     if !is_file
         || path.as_str().split('/').any(skipped)
-        || folders(root, &abs).any(|at| is_link(at) || mine::leaves_out(at))
+        || path.parent().is_some_and(|folder| shut.contains(folder))
     {
         return Found::Nothing;
     }
@@ -384,10 +387,29 @@ fn found(root: &Path, path: &RelPath) -> Found {
     }
 }
 
+/// The folders `paths` are in that nothing can be read through now: each is, or is in, a symlink
+/// or a folder the mine leaves out, below the root. A folder is asked once however many of
+/// `paths` are in it, so that a scan or a search looks at it once rather than once for each note.
+fn shut<'a>(root: &Path, paths: impl IntoIterator<Item = &'a RelPath>) -> BTreeSet<&'a str> {
+    let is_link = |at: &Path| fs::symlink_metadata(at).is_ok_and(|meta| meta.is_symlink());
+    let mut asked = BTreeMap::new();
+    for path in paths {
+        if let Some(folder) = path.parent() {
+            asked.entry(folder).or_insert_with(|| {
+                folders(root, &path.to_fs(root)).any(|at| is_link(at) || mine::leaves_out(at))
+            });
+        }
+    }
+    asked
+        .into_iter()
+        .filter_map(|(folder, shut)| shut.then_some(folder))
+        .collect()
+}
+
 /// The note at `path` read as if it were at `read_as`, so its items' ids are the ones they would
 /// have there; `None` when there is no note at `path`.
 pub(crate) fn note_as(root: &Path, path: &RelPath, read_as: &RelPath) -> Option<Note> {
-    match found(root, path) {
+    match found(root, path, &shut(root, [path])) {
         Found::Note(text) => Some(parse::note(read_as, &text)),
         Found::Nothing | Found::File => None,
     }
@@ -400,8 +422,8 @@ enum Seen {
     Note(Note),
 }
 
-fn seen(root: &Path, path: &RelPath) -> Seen {
-    match found(root, path) {
+fn seen(root: &Path, path: &RelPath, shut: &BTreeSet<&str>) -> Seen {
+    match found(root, path, shut) {
         Found::Nothing => Seen::Nothing,
         Found::File => Seen::File,
         Found::Note(text) => Seen::Note(parse::note(path, &text)),
@@ -631,6 +653,12 @@ mod tests {
             seen(&ws),
             (both, vec!["Moved in".into()]),
             "the mine moved in has it"
+        );
+        fs::create_dir(dir.join("Other/.obsidian")).unwrap();
+        assert_eq!(
+            ws.search("There"),
+            [],
+            "a vault now, even before its rescan"
         );
 
         write(".lode.toml", "inbox = \"Inbox.md\"\n");
