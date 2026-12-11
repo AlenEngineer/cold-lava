@@ -27,6 +27,7 @@ const ORIGIN = `http://127.0.0.1:${PORT}`;
 const EX = `${HERE}ws/example-mine`;
 const EMPTY = `${HERE}ws/empty`;
 const VAULT = `${HERE}ws/vault`;
+const NESTED = `${HERE}ws/nested`;
 const SHELL = `${process.env.HOME}/.cache/ms-playwright/chromium_headless_shell-1187/chrome-linux/headless_shell`;
 const STUB = readFileSync(`${HERE}stub.js`, "utf8");
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -275,10 +276,18 @@ const SCENARIOS = {
     await keys(page, "Enter");
     await page.waitForFunction(() => document.getElementById("fr-err").textContent.includes("no folder"));
     await shot(page, "first-run-error", theme);
-    await page.fill("#fr-path", VAULT);
-    await keys(page, "Enter");
-    await page.waitForFunction(() => document.getElementById("fr-err").textContent.includes("is an Obsidian vault"));
-    await shot(page, "first-run-vault", theme);
+    // docs/mine.md's rows that open nothing, each in its own words.
+    for (const [folder, says, name] of [
+      [VAULT, "is an Obsidian vault", "first-run-vault"],
+      [`${HERE}ws/broken`, "/.lode.toml:2 isn't valid TOML", "first-run-broken"],
+      [`${HERE}ws/old`, "put back format = 1", "first-run-old"],
+      [`${HERE}ws/plain`, "Run `lode init` on it", "first-run-plain"],
+    ]) {
+      await page.fill("#fr-path", folder);
+      await keys(page, "Enter");
+      await page.waitForFunction((says) => document.getElementById("fr-err").textContent.includes(says), says);
+      await shot(page, name, theme);
+    }
     await page.fill("#fr-path", EMPTY);
     await keys(page, "Enter");
     await page.waitForSelector(".empty h2");
@@ -910,9 +919,46 @@ const SCENARIOS = {
     assert.match(await page.textContent(".toast.warn .d"), /can't know what \[\?\] means/);
     assert.equal(file(ASH), before, "a refusal writes nothing");
     await shot(page, "refused-symbol", theme);
-    await keys(page, "o");
+    await page.click('.toast.warn button:has-text("Open in editor")');
     await sleep(200);
-    assert.deepEqual((await calls()).filter(([c]) => c === "open_in_obsidian").at(-1), ["open_in_obsidian", { path: ASH }]);
+    assert.deepEqual((await calls()).filter(([c]) => c === "open_in_editor").at(-1), ["open_in_editor", { path: ASH }]);
+  },
+
+  async closed(theme) {
+    fixtures();
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    const mine = readFileSync(`${EX}/.lode.toml`, "utf8");
+    writeFileSync(`${EX}/.lode.toml`, "format = 2\n");
+    const refused = spawnSync(LODE, ["summary", EX], { encoding: "utf8" });
+    writeFileSync(`${EX}/.lode.toml`, mine);
+    assert.equal(refused.status, 1, "a mine whose .lode.toml says format = 2 opens nothing");
+    const why = refused.stderr.trim().replace(/^lode: /, "");
+    // The app drops the mine before it says so, so a change still being read as it closes fails:
+    // that says nothing over the first-run screen.
+    await fetch(`${ORIGIN}/harness/reset`, { method: "POST", body: "{}" });
+    await page.evaluate((why) => {
+      window.__harnessEmit("workspace-changed", []);
+      window.__harnessEmit("workspace-closed", why);
+    }, why);
+    await page.waitForSelector("#firstrun:not([hidden])");
+    await sleep(300);
+    assert.deepEqual(await toastTitles(page), [], "no toast over the closed mine's words");
+    assert.equal(await page.inputValue("#fr-path"), EX, "the folder is there to open again once it's fixed");
+    assert.equal(await page.textContent("#fr-err"), why);
+    assert.equal(await page.isHidden("#app"), true, "nothing of the closed mine stays on screen");
+    assert.equal(await page.isHidden("#fr-cancel"), true, "no way back into a closed mine");
+    await shot(page, "closed", theme);
+  },
+
+  async leftOut(theme) {
+    const page = await open(theme, { startup: NESTED });
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "g", "n");
+    await page.waitForSelector(".nrow");
+    const sub = "2 notes in 1 folder · Their notes has its own .lode.toml, so it's left out";
+    assert.equal(await page.textContent(".view-head .sub"), sub);
+    await shot(page, "left-out", theme);
   },
 
   async refusedField(theme) {
