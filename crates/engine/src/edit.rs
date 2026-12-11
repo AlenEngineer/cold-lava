@@ -612,6 +612,21 @@ impl Rewrite {
                 why: format!("{}: {why}", src.path),
             });
         }
+        let held = |seen: &[Seen], id: &str| {
+            let ids = seen.iter().filter_map(|s| s.block_id.as_deref());
+            ids.filter(|b| *b == id).count()
+        };
+        let ids = got.iter().filter_map(|s| s.block_id.as_deref());
+        if let Some(twice) = ids
+            .clone()
+            .find(|id| held(&got, id) > held(&src.seen, id).max(1))
+        {
+            return Err(refused(format!(
+                "{} already has a block with the id ^{twice}, and a block id names one block in \
+                 a note",
+                src.path
+            )));
+        }
         Ok(Rewrite {
             path: src.path.clone(),
             old: src.file.clone(),
@@ -2002,6 +2017,16 @@ mod tests {
                 today()
             ),
             "dated the day it was made, as the Tasks plugin is set to, unless its words date it"
+        );
+        let req = CreateRequest {
+            place: None,
+            text: "Call Bo again ^bo".into(),
+            changes: Vec::new(),
+        };
+        let twice = create(&mut ws, &req, today());
+        assert!(
+            matches!(&twice, Err(EditError::Refused { why }) if why.contains("^bo")),
+            "a block id the note has is refused: {twice:?}"
         );
     }
 
