@@ -74,7 +74,7 @@ export const emptyState = (glyph, title, text, ...actions) =>
 
 /**
  * A notice at the foot of the window, with actions `{ label, run, key, glyph }`. A new `ok` one
- * replaces the last; a `warn` one stays until it is dismissed, unless given a `timeout`.
+ * replaces the last; a `warn` one stays until it is dismissed, unless given a `timeout`. Returns it.
  */
 export function toast({ kind = "ok", glyph = "check", title, detail, actions = [], timeout = kind === "warn" ? 0 : 6000 }) {
   const box = document.getElementById("toasts");
@@ -109,6 +109,7 @@ export function toast({ kind = "ok", glyph = "check", title, detail, actions = [
   if (kind === "ok") box.querySelectorAll(".toast.ok").forEach((old) => old.remove());
   box.append(t);
   if (timeout) setTimeout(close, timeout);
+  return t;
 }
 
 export const dismissWarnings = () => document.querySelectorAll(".toast.warn").forEach((t) => t.remove());

@@ -267,7 +267,7 @@ export async function add(text, place, label, when = NONE) {
     });
     return null;
   } catch (error) {
-    const said = told(error, { path: place?.path ?? S.summary.inbox });
+    const said = told(error, { path: place?.path ?? S.summary.inbox?.path });
     if (said.reread) refresh();
     return said;
   } finally {
@@ -445,7 +445,7 @@ const inEditor = (item) => ({
   run: () => api.openInEditor(item.path).catch(failed),
 });
 
-const sentence = (words) => {
+export const sentence = (words) => {
   const s = words.charAt(0).toUpperCase() + words.slice(1);
   return /[.!?]$/.test(s) ? s : `${s}.`;
 };
@@ -469,7 +469,7 @@ const REFUSALS = {
     detail: "Another program changed or removed it, so lode wrote nothing.",
     reread: true,
   }),
-  refused: (e, item) => ({ reason: "lode can't make this change", detail: sentence(e.why), actions: [inEditor(item)] }),
+  refused: (e, item) => ({ reason: "lode can't make this change", detail: sentence(e.why), actions: item.path ? [inEditor(item)] : [] }),
   "read-back": (e) => ({ reason: "the change didn't read back as meant", detail: `${sentence(e.why)} lode wrote nothing.` }),
   io: (e) => ({ reason: "lode couldn't read or write the note", detail: sentence(e.why) }),
 };

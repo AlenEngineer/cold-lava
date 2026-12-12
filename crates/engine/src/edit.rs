@@ -17,12 +17,6 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::{fs, io};
 
-/// What is refused while lode can't follow a setting, and `why`, as a sentence without a
-/// subject: the refusal of a new task, and what a client says when it opens the workspace.
-pub fn refusing(why: &str) -> String {
-    format!("new tasks in the inbox are refused until lode can follow {why}")
-}
-
 /// `req` made on `today`: the day a tick writes as done and a next occurrence counts from.
 pub fn apply(ws: &mut Workspace, req: &EditRequest, today: Day) -> Result<EditResult, EditError> {
     let src = Source::read(ws.root(), &req.path)?;
@@ -129,10 +123,7 @@ pub fn create(
     let place = match &req.place {
         Some(place) => place.clone(),
         None => Place {
-            path: ws
-                .settings()
-                .inbox_on(today)
-                .map_err(|why| refused(refusing(&why)))?,
+            path: ws.settings().inbox_on(today).map_err(refused)?.path,
             at: At::End,
         },
     };

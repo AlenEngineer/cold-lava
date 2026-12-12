@@ -410,11 +410,13 @@ const SCENARIOS = {
     await page.waitForSelector(".agenda .row");
     await toast(page, "Can't follow a setting");
     assert.match(await page.textContent(".toast .d"), /date "Do MMMM YYYY": .*"Do" isn't one/);
+    await page.click(".toast.warn .x");
+    await page.waitForFunction(() => !document.querySelector(".toast"));
     await keys(page, "n");
     await page.waitForSelector("#new-text:focus");
     assert.equal(await page.textContent(".dest"), "Inboxrefused", "no note named for an inbox lode won't add to");
-    assert.deepEqual(await toastTitles(page), ["Can't follow a setting"], "nothing read from a note that isn't there");
-    assert.match(await page.textContent(".compose .tip.refused"), /adds nothing to the inbox/);
+    assert.deepEqual(await toastTitles(page), [], "nothing read from a note that isn't there");
+    assert.match(await page.textContent(".compose .tip.refused"), /^New tasks in the inbox are refused .*"Do" isn't one\. Pick another place\.$/);
     await page.keyboard.type("Call the observatory about the permit");
     await shot(page, "refused-inbox", theme);
     await keys(page, "Enter");
@@ -431,9 +433,30 @@ const SCENARIOS = {
     await page.waitForSelector("#new-text:focus");
     assert.match(await page.textContent(".dest"), /Field Season › Doing/);
     await keys(page, "Enter");
-    // Under the setting's toast, which stays until dismissed.
-    await page.waitForFunction(() => [...document.querySelectorAll(".toast .t")].some((t) => t.textContent === "Added"));
+    await page.waitForFunction(() => document.querySelector(".agenda .row.selected")?.textContent.includes("about the permit"));
     assert.match(file("Inbox/Field Season.md"), /\n- \[ \] Call the observatory about the permit\n/, "another place still takes it");
+    assert.deepEqual(await toastTitles(page), ["Added"], "a warning dismissed stays dismissed while lode still refuses");
+
+    // Broken another way with the mine open: the warning says the new why.
+    writeFileSync(`${EX}/.lode.toml`, 'format = 1\ninbox = "/Journal/{date}"\n');
+    await page.evaluate(() => window.__harnessEmit("workspace-changed", [{ event: "rescanned" }]));
+    await page.waitForFunction(() => document.querySelector(".toast.warn .d")?.textContent.includes('it starts with "/"'));
+    assert.match(await page.textContent(".toast.warn .d"), /^New tasks .* inbox "\/Journal\/\{date\}\.md" isn't a path in the mine: it starts with "\/"\.$/);
+    await shot(page, "refused-inbox-path", theme);
+
+    // Fixed with the mine open: the warning goes, and the inbox is today's note as `date` names it.
+    writeFileSync(`${EX}/.lode.toml`, 'format = 1\ninbox = "Journal/{date}"\ndate = "D MMMM YYYY"\n');
+    await page.evaluate(() => window.__harnessEmit("workspace-changed", [{ event: "rescanned" }]));
+    await page.waitForFunction(() => !document.querySelector(".toast.warn"));
+    await keys(page, "n");
+    await page.waitForSelector("#new-text:focus");
+    assert.equal(await page.textContent(".dest"), "InboxJournal/9 December 2026.mdnew note");
+    assert.equal(await page.textContent(".compose .opts + .tip"), "The inbox is today's daily note, unless you pick another place.");
+    await page.keyboard.type("Ask about the permit fee");
+    await shot(page, "fixed-inbox", theme);
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.querySelector(".agenda .row.selected")?.textContent.includes("permit fee"));
+    assert.equal(file("Journal/9 December 2026.md"), "- [ ] Ask about the permit fee\n");
   },
 
   async dates(theme) {

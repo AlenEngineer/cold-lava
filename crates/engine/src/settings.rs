@@ -1,6 +1,7 @@
-//! The workspace's settings, from lode's own `.lode.toml`.
+//! The mine's settings, from its `.lode.toml` (docs/mine.md): where a new task with no place goes,
+//! and how a daily inbox note's name writes the day.
 
-use crate::model::{DateFormat, Inbox, RelPath, Settings};
+use crate::model::{Day, InboxNote, RelPath};
 use serde::Deserialize;
 
 /// `.lode.toml` as written. `format` decides whether the folder is a mine (`mine.rs`), so it is
@@ -13,53 +14,88 @@ pub(crate) struct Lode {
     date: Option<toml::Value>,
 }
 
-/// Never fails: a setting the mine's `.lode.toml` leaves out is its default. While lode can't
-/// follow `inbox` or `date`, `Settings::unread` says why, so a client can say so, and a new task
-/// that would go to the inbox is refused.
+/// What the mine's `.lode.toml` sets, read when the mine opens. A setting it leaves out is its
+/// default.
+pub struct Settings {
+    /// Where a new task with no place goes; else, while lode can't follow `inbox` or `date`, what
+    /// it refuses and why.
+    inbox: Result<Inbox, String>,
+}
+
+/// Where `.lode.toml`'s `inbox` puts a new task with no place.
+enum Inbox {
+    /// One note, every day.
+    Note(RelPath),
+    /// A note a day: `pattern`, like `Journal/{date}.md`, with `{date}` standing for the day as
+    /// `date` writes it.
+    Daily { pattern: String, date: DateFormat },
+}
+
+impl Settings {
+    /// The inbox note on `day`; else what lode refuses and why, while it can't follow `inbox` or
+    /// `date`.
+    pub fn inbox_on(&self, day: Day) -> Result<InboxNote, String> {
+        match &self.inbox {
+            Ok(Inbox::Note(path)) => Ok(InboxNote {
+                path: path.clone(),
+                daily: false,
+            }),
+            Ok(Inbox::Daily { pattern, date }) => Ok(InboxNote {
+                path: named(pattern, date, &date.write(day)).map_err(|why| refusing(&why))?,
+                daily: true,
+            }),
+            Err(refusing) => Err(refusing.clone()),
+        }
+    }
+
+    /// What `inbox_on` refuses with on every day while lode can't follow `inbox` or `date`, for a
+    /// client to say when it opens the mine.
+    pub fn refusing(&self) -> Option<&str> {
+        self.inbox.as_ref().err().map(String::as_str)
+    }
+}
+
+/// What lode refuses while it can't follow `inbox` or `date`, and `why`.
+fn refusing(why: &str) -> String {
+    format!("new tasks in the inbox are refused until lode can follow .lode.toml: {why}")
+}
+
+/// Never fails: a setting lode can't follow refuses what it sets, and `Settings::refusing` says
+/// why.
 pub(crate) fn load(lode: &Lode) -> Settings {
-    match inbox(lode) {
-        Ok(inbox) => Settings {
-            inbox,
-            unread: Vec::new(),
-        },
-        Err(unread) => Settings {
-            inbox: Inbox::default(),
-            unread,
-        },
+    Settings {
+        inbox: inbox(lode).map_err(|why| refusing(&why)),
     }
 }
 
 /// The inbox `.lode.toml` sets: `inbox = "Inbox.md"` is one note, `inbox = "Journal/{date}.md"`
-/// one a day, its `{date}` written as `date` says, and `.md` is added to a path without it. Else
-/// why lode can't follow `inbox` or `date`: a wrong type, a token `date` doesn't have, or a path
-/// lode refuses. A path is checked once both can be read.
-fn inbox(lode: &Lode) -> Result<Inbox, Vec<String>> {
-    let (path, date) = match (path(lode), date(lode)) {
-        (Ok(path), Ok(date)) => (path, date),
-        (path, date) => return Err([path.err(), date.err()].into_iter().flatten().collect()),
-    };
-    let Some(path) = path else {
-        return Ok(Inbox::default());
-    };
-    let shaped = RelPath::new(path.replace("{date}", &date.shape()));
-    let shaped = shaped.map_err(|e| vec![format!(".lode.toml: inbox {path:?}: {e}")])?;
-    Ok(if path.contains("{date}") {
-        Inbox::Daily {
-            pattern: path,
-            date,
+/// one a day, its `{date}` written as `date` says. Else why lode can't follow `inbox` or `date`:
+/// a wrong type, a token `date` doesn't have, or a path a mine can't hold. The path is checked
+/// once both can be read, with the date as its tokens' names (`DateFormat::shape`), so a daily
+/// path is refused when the mine opens rather than on whichever day first writes it.
+fn inbox(lode: &Lode) -> Result<Inbox, String> {
+    let (pattern, date) = match (pattern(lode), date(lode)) {
+        (Ok(pattern), Ok(date)) => (pattern, date),
+        (pattern, date) => {
+            let whys: Vec<String> = [pattern.err(), date.err()].into_iter().flatten().collect();
+            return Err(whys.join("; "));
         }
+    };
+    let path = named(&pattern, &date, &date.shape())?;
+    Ok(if pattern.contains("{date}") {
+        Inbox::Daily { pattern, date }
     } else {
-        Inbox::Note { path: shaped }
+        Inbox::Note(path)
     })
 }
 
-/// `.lode.toml`'s `inbox` as written, `.md` added when missing: `None` when it sets none.
-fn path(lode: &Lode) -> Result<Option<String>, String> {
+/// `.lode.toml`'s `inbox` as written, `.md` added when missing: `Inbox.md` when it sets none.
+fn pattern(lode: &Lode) -> Result<String, String> {
     match &lode.inbox {
-        None => Ok(None),
-        Some(toml::Value::String(path)) if path.ends_with(".md") => Ok(Some(path.clone())),
-        Some(toml::Value::String(path)) => Ok(Some(format!("{path}.md"))),
-        Some(_) => Err(".lode.toml: inbox is a path in quotes, like inbox = \"Inbox.md\"".into()),
+        None => Ok("Inbox.md".into()),
+        Some(toml::Value::String(path)) if path.ends_with(".md") => Ok(path.clone()),
+        Some(toml::Value::String(path)) => Ok(format!("{path}.md")),
+        Some(_) => Err("inbox is a path in quotes, like inbox = \"Inbox.md\"".into()),
     }
 }
 
@@ -68,18 +104,130 @@ fn date(lode: &Lode) -> Result<DateFormat, String> {
     let written = match &lode.date {
         None => "YYYY-MM-DD",
         Some(toml::Value::String(written)) => written,
-        Some(_) => {
-            return Err(
-                ".lode.toml: date is a format in quotes, like date = \"DD.MM.YYYY\"".into(),
-            );
-        }
+        Some(_) => return Err("date is a format in quotes, like date = \"DD.MM.YYYY\"".into()),
     };
-    DateFormat::parse(written).map_err(|why| format!(".lode.toml: date {written:?}: {why}"))
+    DateFormat::parse(written).map_err(|why| format!("date {written:?}: {why}"))
+}
+
+/// The note `pattern` names with `written`, a day as `date` writes it, in place of `{date}`; else
+/// why it names none, blaming `date` when `pattern` is a path with `{date}` as it is. The same
+/// when the mine opens, with the date's shape, and on each day.
+fn named(pattern: &str, date: &DateFormat, written: &str) -> Result<RelPath, String> {
+    RelPath::new(pattern.replace("{date}", written)).map_err(|bad| match RelPath::new(pattern) {
+        Err(own) => format!("inbox {own}"),
+        Ok(_) => format!("date {:?} can't name the inbox: {bad}", date.written),
+    })
+}
+
+/// How a day is written in a daily inbox note's name: `.lode.toml`'s `date`, read once into
+/// tokens and text (docs/mine.md). Month and weekday names are English, as chrono writes them.
+struct DateFormat {
+    written: String,
+    pieces: Vec<Piece>,
+}
+
+enum Piece {
+    Text(String),
+    /// A token as written, and the strftime chrono writes it with.
+    Token(&'static str, &'static str),
+}
+
+/// The tokens `date` reads, each before the shorter ones that start like it, and what writes
+/// each; chrono writes every one of them for any date. `Do` and `dd` are Obsidian's `9th` and
+/// `Sa`, which lode can't write: without them here, `dd` would read as `d` twice.
+const TOKENS: [(&str, Option<&str>); 19] = [
+    ("YYYY", Some("%Y")),
+    ("YY", Some("%y")),
+    ("MMMM", Some("%B")),
+    ("MMM", Some("%b")),
+    ("MM", Some("%m")),
+    ("M", Some("%-m")),
+    ("Do", None),
+    ("DDDD", Some("%j")),
+    ("DDD", Some("%-j")),
+    ("DD", Some("%d")),
+    ("D", Some("%-d")),
+    ("dddd", Some("%A")),
+    ("ddd", Some("%a")),
+    ("dd", None),
+    ("d", Some("%w")),
+    ("E", Some("%u")),
+    ("WW", Some("%V")),
+    ("W", Some("%-V")),
+    ("GGGG", Some("%G")),
+];
+
+impl DateFormat {
+    /// `written` as a date format, or why it isn't one: a word of ASCII letters outside
+    /// `[brackets]` that isn't tokens lode writes. Anything else is text written as it is.
+    fn parse(written: &str) -> Result<DateFormat, String> {
+        let mut pieces = Vec::new();
+        let mut rest = written;
+        while let Some(c) = rest.chars().next() {
+            let bracketed = rest.strip_prefix('[').and_then(|r| r.split_once(']'));
+            let token = TOKENS.iter().find(|(token, _)| rest.starts_with(token));
+            let (piece, len) = match (bracketed, token) {
+                (Some((text, _)), _) => (Piece::Text(text.into()), text.len() + 2),
+                (None, Some(&(token, Some(strftime)))) => {
+                    (Piece::Token(token, strftime), token.len())
+                }
+                (None, _) if c.is_ascii_alphabetic() => {
+                    return Err(unknown(word(written, written.len() - rest.len())));
+                }
+                (None, _) => (Piece::Text(c.into()), c.len_utf8()),
+            };
+            pieces.push(piece);
+            rest = &rest[len..];
+        }
+        Ok(DateFormat {
+            written: written.into(),
+            pieces,
+        })
+    }
+
+    /// `day` as this format writes it.
+    fn write(&self, day: Day) -> String {
+        let pieces = self.pieces.iter().map(|piece| match piece {
+            Piece::Text(text) => text.clone(),
+            Piece::Token(_, strftime) => day.date().format(strftime).to_string(),
+        });
+        pieces.collect()
+    }
+
+    /// The format with each token as its name. A token writes at least one character and never a
+    /// `.`, `/` or `\`, and neither does its name, so a path holding this is one a mine can hold
+    /// exactly when it is one holding any day.
+    fn shape(&self) -> String {
+        let pieces = self.pieces.iter().map(|piece| match piece {
+            Piece::Text(text) => text.as_str(),
+            Piece::Token(token, _) => token,
+        });
+        pieces.collect()
+    }
+}
+
+/// The word of ASCII letters in `written` around byte `at`, tokens and all: what the person wrote
+/// as one, like `Mo` or `Daily`.
+fn word(written: &str, at: usize) -> &str {
+    let letter = |c: char| c.is_ascii_alphabetic();
+    let start = written[..at].trim_end_matches(letter).len();
+    let end = written.len() - written[at..].trim_start_matches(letter).len();
+    &written[start..end]
+}
+
+/// Why `date` can't be read: `word` isn't tokens lode writes.
+fn unknown(word: &str) -> String {
+    let tokens = TOKENS.iter().filter(|(_, strftime)| strftime.is_some());
+    let tokens: Vec<&str> = tokens.map(|(token, _)| *token).collect();
+    format!(
+        "its tokens are {} and text in [brackets]: {word:?} isn't one",
+        tokens.join(", ")
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::model::{CreateRequest, Day, EditError};
+    use crate::model::{CreateRequest, Day, EditError, InboxNote, RelPath};
     use crate::workspace::Workspace;
 
     #[test]
@@ -92,12 +240,16 @@ mod tests {
         let rows = [
             ("inbox = 3", &["inbox is a path in quotes"][..]),
             (
+                "inbox = 3\ndate = 2026",
+                &["inbox is a path in quotes", "date is a format in quotes"],
+            ),
+            (
                 "inbox = \"/Journal/{date}\"",
-                &["inbox \"/Journal/{date}.md\"", "\"/Journal/YYYY-MM-DD.md\""],
+                &["inbox \"/Journal/{date}.md\" isn't a path in the mine: it starts with \"/\""],
             ),
             (
                 "inbox = \"Journal/{date}\"\ndate = \"YYYY/MM/\"",
-                &["\"Journal/YYYY/MM/.md\""],
+                &["date \"YYYY/MM/\" can't name the inbox: \"Journal/YYYY/MM/.md\" isn't"],
             ),
             ("date = 2026", &["date is a format in quotes"]),
             (
@@ -106,17 +258,22 @@ mod tests {
             ),
             ("date = \"dd\"", &["\"dd\" isn't one"]),
             ("date = \"YYYY-MM-DD hh\"", &["\"hh\" isn't one"]),
+            ("date = \"YYYY-MM-DD Daily\"", &["\"Daily\" isn't one"]),
         ];
         for (set, said) in rows {
             let lode = format!("format = 1\n{set}\n");
             std::fs::write(root.join(".lode.toml"), &lode).unwrap();
             let mut ws = Workspace::open(&root).unwrap();
-            let unread = ws.settings().unread.clone();
-            let [why] = &unread[..] else {
-                panic!("{lode}: {unread:?}")
+            let summary = ws.summary(day);
+            let [refusing] = &summary.refusing[..] else {
+                panic!("{lode}: {:?}", summary.refusing)
             };
-            assert!(said.iter().all(|s| why.contains(s)), "{lode}: {why}");
-            assert_eq!(ws.summary(day).inbox, None, "{lode}");
+            assert!(
+                said.iter().all(|s| refusing.contains(s)),
+                "{lode}: {refusing}"
+            );
+            assert_eq!(summary.inbox, None, "{lode}");
+            assert_eq!(ws.settings().refusing(), Some(refusing.as_str()), "{lode}");
             let add = CreateRequest {
                 place: None,
                 text: "Call".into(),
@@ -124,7 +281,7 @@ mod tests {
             };
             let added = crate::edit::create(&mut ws, &add, day);
             let refused =
-                |e: &EditError| matches!(e, EditError::Refused { why: r } if r.contains(why));
+                |e: &EditError| matches!(e, EditError::Refused { why } if why == refusing);
             assert!(added.as_ref().is_err_and(refused), "{lode}: {added:?}");
         }
         assert!(!root.join("Inbox.md").exists(), "not added to as Inbox.md");
@@ -149,14 +306,19 @@ mod tests {
         let inbox = |day: &str| {
             let day = Day::parse(day).unwrap();
             let summary = Workspace::open(&root).unwrap().summary(day);
-            summary.inbox.map(|path| path.to_string())
+            assert!(summary.refusing.is_empty(), "{:?}", summary.refusing);
+            summary.inbox
         };
-        assert_eq!(inbox("2026-12-09").as_deref(), Some("Inbox.md"));
+        let note = |path: &str, daily| {
+            let path = RelPath::new(path).unwrap();
+            Some(InboxNote { path, daily })
+        };
+        assert_eq!(inbox("2026-12-09"), note("Inbox.md", false));
         let write = |text: &str| std::fs::write(root.join(".lode.toml"), text).unwrap();
         write("# mine\nformat = 1\ninbox = 'Tasks.md'\n");
-        assert_eq!(inbox("2026-12-09").as_deref(), Some("Tasks.md"));
+        assert_eq!(inbox("2026-12-09"), note("Tasks.md", false));
         // `date`, a day, and the day as it writes it. 2027-01-03 is a Sunday in the 53rd week of
-        // 2026, as ISO counts weeks; 2026-01-05 is in the 2nd.
+        // 2026, as ISO counts weeks; 2026-01-05 is in the 2nd; 2027-02-03 is the year's 34th day.
         let rows = [
             (None, "2027-01-03", "2027-01-03"),
             (Some("YYYY"), "2027-01-03", "2027"),
@@ -165,8 +327,8 @@ mod tests {
             (Some("MMM"), "2027-01-03", "Jan"),
             (Some("MM"), "2027-01-03", "01"),
             (Some("M"), "2027-01-03", "1"),
-            (Some("DDDD"), "2027-01-03", "003"),
-            (Some("DDD"), "2027-01-03", "3"),
+            (Some("DDDD"), "2027-02-03", "034"),
+            (Some("DDD"), "2027-02-03", "34"),
             (Some("DD"), "2027-01-03", "03"),
             (Some("D"), "2027-01-03", "3"),
             (Some("dddd"), "2027-01-03", "Sunday"),
@@ -176,7 +338,6 @@ mod tests {
             (Some("WW"), "2026-01-05", "02"),
             (Some("W"), "2026-01-05", "2"),
             (Some("GGGG"), "2027-01-03", "2026"),
-            (Some("DD.MM.YYYY"), "2027-01-03", "03.01.2027"),
             (Some("YYYY/MM/DD"), "2027-01-03", "2027/01/03"),
             (Some("[Week] W, dddd"), "2027-01-03", "Week 53, Sunday"),
         ];
@@ -185,7 +346,7 @@ mod tests {
             let date = date.unwrap_or_default();
             write(&format!("format = 1\ninbox = \"Todo/{{date}}\"\n{date}"));
             let want = format!("Todo/{written}.md");
-            assert_eq!(inbox(day), Some(want), "{date}");
+            assert_eq!(inbox(day), note(&want, true), "{date}");
         }
     }
 }

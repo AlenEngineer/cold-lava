@@ -3,12 +3,13 @@
 use crate::history::History;
 use crate::mine::{self, Unopened};
 use crate::model::{
-    Day, Event, Hit, Item, ItemId, ItemKind, Link, Note, RelPath, Resolution, Settings, Summary,
-    TagCount, search_key,
+    Day, Event, Hit, Item, ItemId, ItemKind, Link, Note, RelPath, Resolution, Summary, TagCount,
+    search_key,
 };
+use crate::parse;
 use crate::resolve::Resolver;
+use crate::settings::{self, Settings};
 use crate::watch::News;
-use crate::{parse, settings};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -129,7 +130,8 @@ impl Workspace {
         notes.collect()
     }
 
-    /// The workspace counted, with its tags and folders, and its inbox note on `today`.
+    /// The workspace counted, with its tags and folders, and its inbox note on `today` or what lode
+    /// refuses while it can't follow a setting.
     pub fn summary(&self, today: Day) -> Summary {
         let items = self.notes.values().flat_map(|note| &note.items);
         let tasks: Vec<_> = items.filter(|i| i.kind == ItemKind::Task).collect();
@@ -150,6 +152,10 @@ impl Workspace {
                 path.match_indices('/').map(move |(i, _)| &path[..i])
             })
             .collect();
+        let (inbox, refusing) = match self.settings.inbox_on(today) {
+            Ok(inbox) => (Some(inbox), Vec::new()),
+            Err(refusing) => (None, vec![refusing]),
+        };
         Summary {
             notes: self.notes.len(),
             tasks: tasks.len(),
@@ -158,8 +164,8 @@ impl Workspace {
             tags,
             folders: folders.into_iter().map(String::from).collect(),
             left_out: self.left_out.iter().cloned().collect(),
-            // Why lode refuses new tasks in the inbox is said once, from `Settings::unread`.
-            inbox: self.settings.inbox_on(today).ok(),
+            inbox,
+            refusing,
         }
     }
 

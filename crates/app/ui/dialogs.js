@@ -3,7 +3,7 @@
 // one is open the window behind it is inert and the keys are the dialog's; a picker opens over the
 // new-task dialog, which waits hidden.
 
-import { add } from "./actions.js";
+import { add, sentence } from "./actions.js";
 import * as api from "./api.js";
 import { S, paintSel, picked } from "./app.js";
 import { combo, fold, h, icon, kbd, mono } from "./dom.js";
@@ -228,8 +228,9 @@ const here = () => (S.view === "notes" ? S.page?.note.path : picked()?.dataset.p
  */
 export async function newTask() {
   if (dialogOpen() || !S.summary) return;
-  // Absent while lode refuses new tasks in the inbox; adding there says why.
-  const inbox = S.summary.inbox ?? null;
+  // `inbox` is absent while lode refuses new tasks there, and `refusing` says why.
+  const { inbox: todays, refusing = [] } = S.summary;
+  const inbox = todays?.path ?? null;
   // Only the engine saying there's no note there makes it new: a failed read is said, not guessed.
   const fresh = inbox !== null && (await api.note(inbox).catch(failed)) === null;
   if (dialogOpen()) return;
@@ -245,12 +246,11 @@ export async function newTask() {
   });
   const dates = h("button", { class: "when-btn", type: "button", title: "Dates, times and repeat (↑)", onclick: () => date() });
   const dest = h("button", { class: "dest", type: "button", title: "Put it somewhere else (↓)", onclick: () => choose() });
-  const daily = S.ws.settings?.inbox?.kind === "daily";
   const inboxSaid = h("p", {
     class: inbox ? "tip" : "tip refused",
     text: inbox
-      ? `The inbox is ${daily ? "today's daily note" : "the note new tasks go to"}, unless you pick another place.`
-      : "lode can't follow the inbox's settings in .lode.toml, so it adds nothing to the inbox until they're fixed. Pick another place.",
+      ? `The inbox is ${todays.daily ? "today's daily note" : "the note new tasks go to"}, unless you pick another place.`
+      : `${refusing.map(sentence).join(" ")} Pick another place.`,
   });
   const err = h("div", { class: "err", role: "alert" });
   const shut = () => close(root);

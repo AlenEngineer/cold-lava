@@ -303,7 +303,7 @@ fn the_summary_and_a_search_come_back_as_json() {
         summary["notes"].as_u64().is_some_and(|n| n > 20),
         "{summary}"
     );
-    let inbox = summary["inbox"].as_str().unwrap_or_default();
+    let inbox = summary["inbox"]["path"].as_str().unwrap_or_default();
     assert!(inbox.starts_with("Journal/"), "today's daily note: {inbox}");
     let unset = json(&lode_on(Some(""), &["summary", EXAMPLE]));
     assert_eq!(
@@ -315,6 +315,7 @@ fn the_summary_and_a_search_come_back_as_json() {
     assert_eq!(hits[0]["path"], "Inbox/Loose thought.md", "{hits}");
 }
 
+/// The CLI's only check that `lode add` without `--to` succeeds.
 #[test]
 fn lode_add_writes_to_todays_note_named_as_the_date_setting_says() {
     let dir = mine("cli-daily");

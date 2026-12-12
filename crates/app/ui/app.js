@@ -2,7 +2,7 @@
 // changed; the view on screen and the row picked in it; opening a folder; the keys, a view's own
 // (its `keys`) before the window's.
 
-import { ACTIONS, act, noRedo, settleRewrite } from "./actions.js";
+import { ACTIONS, act, noRedo, sentence, settleRewrite } from "./actions.js";
 import * as api from "./api.js";
 import { dialogOpen } from "./dialogs.js";
 import { combo, dismissNotices, dismissWarnings, emptyState, h, icon, mono, plural, toast } from "./dom.js";
@@ -59,6 +59,8 @@ const START = () => ({
   quietAll: false,
   backfilled: false,
   graph: null,
+  /** What lode refuses while it can't follow a setting, as the summary last said it, and the warnings saying so. */
+  refusing: { said: "", warnings: [] },
 });
 
 /**
@@ -105,9 +107,19 @@ export function refresh() {
 async function load() {
   const [summary, agenda] = await Promise.all([api.summary(), api.agenda(FIRST_QUERY, today()), VIEWS[S.view].load()]);
   if (!S.ws) return;
+  warn(summary.refusing ?? []);
   S.summary = summary;
   S.agenda = agenda;
   S.open = tasksOf(agenda);
+}
+
+/** Warns when lode starts refusing something because it can't follow a setting, and takes the warning back once it stops. */
+function warn(refusing) {
+  const said = refusing.join("\n");
+  if (said === S.refusing.said) return;
+  for (const warning of S.refusing.warnings) warning.remove();
+  const warnings = refusing.map((why) => toast({ kind: "warn", glyph: "alert", title: "Can't follow a setting", detail: sentence(why) }));
+  S.refusing = { said, warnings };
 }
 
 const SCROLLERS = ".scroll, .nrows, .note";
@@ -442,7 +454,6 @@ async function openFolder(path) {
     closeFirstRun();
     dismissWarnings();
     $("app").hidden = false;
-    for (const refused of ws.refusing ?? []) toast({ kind: "warn", glyph: "alert", title: "Can't follow a setting", detail: refused });
     if (ws.unremembered) toast({ kind: "warn", glyph: "alert", title: "Won't reopen this folder next time", detail: ws.unremembered });
     await refresh();
   } catch (error) {
