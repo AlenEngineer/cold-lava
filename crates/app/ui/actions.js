@@ -6,7 +6,7 @@
 import * as api from "./api.js";
 import { CANCELLED, S, flash, hold, openNote, picked, refresh, render, renamed, rowOf, select, showQuery } from "./app.js";
 import { newTask, pickPlace, popup } from "./dialogs.js";
-import { h, kbd, mono, plural, toast } from "./dom.js";
+import { h, kbd, mono, plural, sentence, toast } from "./dom.js";
 import { dateOf, failed, plain, shortDate, titleOf, today } from "./items.js";
 import { NONE, pickWhen, summary, whenOf } from "./when.js";
 
@@ -444,11 +444,6 @@ const inEditor = (item) => ({
   glyph: "edit",
   run: () => api.openInEditor(item.path).catch(failed),
 });
-
-export const sentence = (words) => {
-  const s = words.charAt(0).toUpperCase() + words.slice(1);
-  return /[.!?]$/.test(s) ? s : `${s}.`;
-};
 
 /** What each `EditError` (model.rs) means to the person, and whether the view is read again. */
 const REFUSALS = {

@@ -3,10 +3,10 @@
 // one is open the window behind it is inert and the keys are the dialog's; a picker opens over the
 // new-task dialog, which waits hidden.
 
-import { add, sentence } from "./actions.js";
+import { add } from "./actions.js";
 import * as api from "./api.js";
 import { S, paintSel, picked } from "./app.js";
-import { combo, fold, h, icon, kbd, mono } from "./dom.js";
+import { combo, fold, h, icon, kbd, mono, sentence } from "./dom.js";
 import { failed } from "./items.js";
 import { NONE, pickWhen, summary } from "./when.js";
 

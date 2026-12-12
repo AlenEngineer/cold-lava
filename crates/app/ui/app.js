@@ -2,10 +2,10 @@
 // changed; the view on screen and the row picked in it; opening a folder; the keys, a view's own
 // (its `keys`) before the window's.
 
-import { ACTIONS, act, noRedo, sentence, settleRewrite } from "./actions.js";
+import { ACTIONS, act, noRedo, settleRewrite } from "./actions.js";
 import * as api from "./api.js";
 import { dialogOpen } from "./dialogs.js";
-import { combo, dismissNotices, dismissWarnings, emptyState, h, icon, mono, plural, toast } from "./dom.js";
+import { combo, dismissNotices, dismissWarnings, emptyState, h, icon, mono, plural, sentence, toast } from "./dom.js";
 import { failed, tasksOf, titleOf, today } from "./items.js";
 import * as agenda from "./views/agenda.js";
 import * as day from "./views/day.js";

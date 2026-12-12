@@ -41,7 +41,8 @@ impl Settings {
                 daily: false,
             }),
             Ok(Inbox::Daily { pattern, date }) => Ok(InboxNote {
-                path: named(pattern, date, &date.write(day)).map_err(|why| refusing(&why))?,
+                // Can't fail on a day once `load` named the path with `shape()` (see `shape`).
+                path: named(pattern, date, &date.write(day)).map_err(|why| refusal(&why))?,
                 daily: true,
             }),
             Err(refusing) => Err(refusing.clone()),
@@ -56,7 +57,7 @@ impl Settings {
 }
 
 /// What lode refuses while it can't follow `inbox` or `date`, and `why`.
-fn refusing(why: &str) -> String {
+fn refusal(why: &str) -> String {
     format!("new tasks in the inbox are refused until lode can follow .lode.toml: {why}")
 }
 
@@ -64,7 +65,7 @@ fn refusing(why: &str) -> String {
 /// why.
 pub(crate) fn load(lode: &Lode) -> Settings {
     Settings {
-        inbox: inbox(lode).map_err(|why| refusing(&why)),
+        inbox: inbox(lode).map_err(|why| refusal(&why)),
     }
 }
 
@@ -109,11 +110,11 @@ fn date(lode: &Lode) -> Result<DateFormat, String> {
     DateFormat::parse(written).map_err(|why| format!("date {written:?}: {why}"))
 }
 
-/// The note `pattern` names with `written`, a day as `date` writes it, in place of `{date}`; else
+/// The note `pattern` names with `day`, a day as `date` writes it, in place of `{date}`; else
 /// why it names none, blaming `date` when `pattern` is a path with `{date}` as it is. The same
 /// when the mine opens, with the date's shape, and on each day.
-fn named(pattern: &str, date: &DateFormat, written: &str) -> Result<RelPath, String> {
-    RelPath::new(pattern.replace("{date}", written)).map_err(|bad| match RelPath::new(pattern) {
+fn named(pattern: &str, date: &DateFormat, day: &str) -> Result<RelPath, String> {
+    RelPath::new(pattern.replace("{date}", day)).map_err(|bad| match RelPath::new(pattern) {
         Err(own) => format!("inbox {own}"),
         Ok(_) => format!("date {:?} can't name the inbox: {bad}", date.written),
     })
@@ -133,16 +134,17 @@ enum Piece {
 }
 
 /// The tokens `date` reads, each before the shorter ones that start like it, and what writes
-/// each; chrono writes every one of them for any date. `Do` and `dd` are Obsidian's `9th` and
-/// `Sa`, which lode can't write: without them here, `dd` would read as `d` twice.
-const TOKENS: [(&str, Option<&str>); 19] = [
+/// each; chrono writes every one of them for any date, at least one character and never a `.`,
+/// `/` or `\`, which `DateFormat::shape` counts on. `dd` is Obsidian's `Sa`, which lode can't
+/// write: it is the one token refused by name, since without it `dd` would read as `d` twice.
+/// Any other word lode doesn't know, like `Do`, is refused whole by the word rule in `parse`.
+const TOKENS: [(&str, Option<&str>); 18] = [
     ("YYYY", Some("%Y")),
     ("YY", Some("%y")),
     ("MMMM", Some("%B")),
     ("MMM", Some("%b")),
     ("MM", Some("%m")),
     ("M", Some("%-m")),
-    ("Do", None),
     ("DDDD", Some("%j")),
     ("DDD", Some("%-j")),
     ("DD", Some("%d")),
@@ -194,9 +196,9 @@ impl DateFormat {
         pieces.collect()
     }
 
-    /// The format with each token as its name. A token writes at least one character and never a
-    /// `.`, `/` or `\`, and neither does its name, so a path holding this is one a mine can hold
-    /// exactly when it is one holding any day.
+    /// The format with each token as its name. Neither a token's name nor what it writes (see
+    /// `TOKENS`) is empty or holds a `.`, `/` or `\`, so a path holding this is one a mine can
+    /// hold exactly when it is one holding any day.
     fn shape(&self) -> String {
         let pieces = self.pieces.iter().map(|piece| match piece {
             Piece::Text(text) => text.as_str(),

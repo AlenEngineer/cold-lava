@@ -3,7 +3,7 @@
 Notes as data. People write Markdown in an editor; lode reads the workspace into notes and
 items (tasks, headings, list items) with stable ids, answers queries, and makes small safe edits
 (tick a task, set a field). Every client goes through the engine. lode is becoming its own notes
-app whose home is a mine (see Direction); the engine reads a mine as `docs/mine.md` says.
+app whose home is a mine (see Direction).
 
 ## Direction
 
