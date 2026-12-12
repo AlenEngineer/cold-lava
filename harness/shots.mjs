@@ -1059,6 +1059,100 @@ const SCENARIOS = {
     assert.equal(await page.locator('#note .page a[data-path="Concepts/Lava.md"]').count(), 1);
   },
 
+  async ambiguousLinks(theme) {
+    fixtures();
+    // A second note named Lode: every [[Lode]] in the mine now leads to neither.
+    writeFileSync(`${EX}/Mines/Lode.md`, "# Lode\n\nA vein of ore, as the miners say it.\n");
+    writeFileSync(
+      `${EX}/Inbox/Lode links.md`,
+      [
+        "# Lode links",
+        "",
+        "Which [[Lode]] is meant here? Two notes have the name.",
+        "",
+        "- [[Concepts/Lode]] by its path from the top",
+        "- [[./Loose thought|The loose thought]] beside this note",
+        "- [Potosí](../Mines/Potos%C3%AD.md) as a Markdown link",
+        "- [[#Lode links|This note's heading]]",
+        "- [[Tambora]] has no note yet",
+        "",
+        "%%",
+        "- [ ] Ask the assay office which lode they meant",
+        "%%",
+        "",
+      ].join("\n"),
+    );
+    const could = "“Lode” could be Concepts/Lode.md or Mines/Lode.md";
+    try {
+      const page = await open(theme, { height: 900 });
+      await page.waitForSelector(".agenda .row");
+      await keys(page, "g", "n");
+      await page.waitForSelector("#nrows .nrow");
+      const toFix = () =>
+        page.evaluate(() => {
+          const rows = [];
+          let under = false;
+          for (const li of document.querySelectorAll("#nrows > li")) {
+            if (li.classList.contains("folder-label")) under = li.textContent === "Links to fix";
+            else if (under) rows.push(`${li.querySelector(".title").textContent}: ${li.querySelector(".where").textContent}`);
+          }
+          return rows;
+        });
+      const notes = ["Hydrothermal Vent", "Porphyry Copper", "Lode links", "Comstock Lode", "Kalgoorlie", "Potosí", "Prospecting Trip"];
+      assert.deepEqual(await toFix(), notes.map((note) => `${note}: ${could}`));
+
+      await page.locator("#nrows .nrow", { hasText: "Lode links" }).first().click();
+      await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Lode links");
+      const ambiguous = page.locator("#note .page a.ambiguous");
+      assert.equal(await ambiguous.textContent(), "Lode");
+      assert.equal(await ambiguous.getAttribute("title"), could);
+      assert.deepEqual(await pageTasks(page), [["Ask the assay of", false]], "a task between two %% is a task");
+      assert.match(await page.textContent("#note .page"), /%%/);
+      const either = await page.evaluate(() => [...document.querySelectorAll("#note .links li.ambiguous .either button")].map((b) => b.textContent));
+      assert.deepEqual(either, ["Concepts/Lode.md", "Mines/Lode.md"]);
+      await shot(page, "links-ambiguous", theme);
+
+      await ambiguous.click();
+      await toast(page, could);
+      await shot(page, "links-ambiguous-toast", theme);
+      await page.click(".toast.warn .x");
+      await page.waitForFunction(() => !document.querySelector(".toast.warn"));
+
+      await page.click('#note .links .either button:text-is("Concepts/Lode.md")');
+      await page.waitForFunction(() => document.querySelector("#note .path")?.textContent === "Concepts/Lode.md");
+      const backlinks = await page.evaluate(() => {
+        const sect = [...document.querySelectorAll("#note .side-col .sect")].find((s) => s.querySelector("h3").textContent.startsWith("Backlinks"));
+        return [...sect.querySelectorAll(".wikilink")].map((b) => b.textContent);
+      });
+      assert.deepEqual(backlinks, ["Lode links"], "the link by its path is a backlink; the seven that could mean this note are not");
+      const property = (name) =>
+        page.evaluate((name) => [...document.querySelectorAll("#note .props tr")].find((tr) => tr.querySelector("th").textContent === name)?.querySelector("td").textContent, name);
+      assert.equal(await property("aliases"), "VeinMother Lode", "aliases are a property like any other");
+      await shot(page, "links-by-path", theme);
+
+      const VENT = "Concepts/Hydrothermal Vent.md";
+      const ventToFix = page.locator("#nrows .nrow", { hasText: could }).filter({ hasText: "Hydrothermal Vent" });
+      await ventToFix.click();
+      await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Hydrothermal Vent");
+      writeFileSync(`${EX}/${VENT}`, file(VENT).replace("[[Lode]]", "[[Concepts/Lode]]"));
+      await page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), VENT);
+      await ventToFix.waitFor({ state: "detached" });
+      assert.deepEqual(await toFix(), notes.filter((note) => note !== "Hydrothermal Vent").map((note) => `${note}: ${could}`));
+      assert.equal(await page.textContent("#note h1"), "Hydrothermal Vent", "the page stays on the note whose link was fixed");
+      await shot(page, "links-fixed", theme);
+
+      await keys(page, "g", "q");
+      await page.waitForSelector(".results tbody tr");
+      await keys(page, "/");
+      await page.keyboard.type("Write up what we found");
+      await page.waitForFunction(() => document.querySelectorAll(".results tbody tr").length === 1);
+      await page.click(".results tbody tr .wikilink");
+      await toast(page, could);
+    } finally {
+      fixtures();
+    }
+  },
+
   async rawHtml(theme) {
     const page = await open(theme);
     await page.waitForSelector(".agenda .row");

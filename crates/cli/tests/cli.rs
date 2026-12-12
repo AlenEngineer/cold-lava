@@ -186,6 +186,35 @@ fn the_summary_and_a_search_come_back_as_json() {
 }
 
 #[test]
+fn a_link_by_a_name_two_notes_have_is_listed_with_both_and_leads_to_neither() {
+    let mine = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-ambiguous");
+    let _ = std::fs::remove_dir_all(&mine);
+    for (path, text) in [
+        (".lode.toml", "format = 1\n"),
+        ("Trip.md", "Pack for [[Lode]] and [[Concepts/Lode]].\n"),
+        ("Concepts/Lode.md", "# Lode\n"),
+        ("Mines/Lode.md", "# Lode\n"),
+    ] {
+        let at = mine.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+    let root = mine.to_str().unwrap();
+    let listed = json(&lode(&["links", root, "--ambiguous"]));
+    let link = serde_json::json!({
+        "target": "Lode", "embed": false, "form": "wiki", "line": 0,
+        "ambiguous": ["Concepts/Lode.md", "Mines/Lode.md"],
+    });
+    assert_eq!(
+        listed,
+        serde_json::json!([{ "from": "Trip.md", "link": link }])
+    );
+    let graph = json(&lode(&["links", root]));
+    assert_eq!(graph["Trip.md"], serde_json::json!(["Concepts/Lode.md"]));
+    std::fs::remove_dir_all(&mine).unwrap();
+}
+
+#[test]
 fn tasks_with_a_field_lode_cant_trust_are_found_counted_and_shown_with_why() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-problems");
     let _ = std::fs::remove_dir_all(&dir);

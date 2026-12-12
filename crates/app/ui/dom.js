@@ -37,6 +37,9 @@ export const kbd = (...keys) => keys.map((key) => h("kbd", { text: key }));
 export const mono = (text) => h("span", { class: "mono", text });
 export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
+/** A list as said in a sentence: `a`, `a or b`, `a, b or c`. */
+export const either = (list) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} or ${list.at(-1)}`);
+
 const CAPS = { " ": "Space", Delete: "Del", Backspace: "⌫", ArrowUp: "↑", ArrowDown: "↓" };
 
 /** A key as the keymap names it (`Shift+Delete`), as the keys to press together. */
