@@ -1105,7 +1105,7 @@ const SCENARIOS = {
       await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Lode links");
       const ambiguous = page.locator("#note .page a.ambiguous");
       assert.equal(await ambiguous.textContent(), "Lode");
-      assert.equal(await ambiguous.getAttribute("title"), "Could be Concepts/Lode.md or Mines/Lode.md");
+      assert.equal(await ambiguous.getAttribute("title"), could);
       const leads = await page.evaluate(() => [...document.querySelectorAll("#note .page a[data-path]")].map((a) => `${a.textContent} → ${a.dataset.path}`));
       assert.deepEqual(leads, [
         "Concepts/Lode → Concepts/Lode.md",

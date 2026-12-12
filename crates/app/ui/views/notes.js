@@ -4,8 +4,8 @@
 import { menu, rewriting } from "../actions.js";
 import * as api from "../api.js";
 import { S, emptyWorkspace, external, keep, openNote, openPath, paintSel, placeAt, placeName, queryTag, refresh, select, travel } from "../app.js";
-import { either, emptyState, fold, h, hints, icon, kbd, mono, plural, viewHead } from "../dom.js";
-import { checkbox, couldBe, failed, fieldChips, problems, titleOf } from "../items.js";
+import { emptyState, fold, h, hints, icon, kbd, mono, plural, viewHead } from "../dom.js";
+import { checkbox, could, couldBe, failed, fieldChips, problems, titleOf } from "../items.js";
 
 /**
  * The list's rows in order: the links to fix, then every note; or when searching, the notes found
@@ -192,13 +192,13 @@ const hitRow = (hit, words) =>
 
 /** A link to fix: the note it is in, its line, and the files it could mean. */
 const linkRow = ({ key, path, link }) => {
-  const could = `“${link.target}” could be ${either(link.ambiguous)}`;
+  const text = could(link.target, link.ambiguous);
   return h(
     "li",
     { class: "nrow", data: { key, path } },
     h("span", { class: "title", text: titleOf(path) }),
     h("span", { class: "open", text: `line ${link.line + 1}` }),
-    h("span", { class: "where", title: could }, h("span", { class: "tags", text: could })),
+    h("span", { class: "where", title: text }, h("span", { class: "tags", text })),
   );
 };
 
@@ -350,7 +350,7 @@ function linked(a) {
   const href = a.getAttribute("href");
   a.removeAttribute("href");
   if (a.classList.contains("unresolved")) a.title = "No note by this name yet";
-  else if (ambiguous) a.title = `Could be ${either(JSON.parse(ambiguous))}`;
+  else if (ambiguous) a.title = could(a.textContent, JSON.parse(ambiguous));
   else if (tag) a.title = `Query #${tag}`;
   else if (path) a.title = subpath ? `${path} › ${subpath}` : path;
   else if (href) {
@@ -472,7 +472,7 @@ function leads(l, opens) {
   if (l.resolved) return opens(l.resolved, l.display || l.target);
   if (l.ambiguous)
     return [
-      h("span", { class: "unres", title: `Could be ${either(l.ambiguous)}`, text: l.target }),
+      h("span", { class: "unres", title: could(l.target, l.ambiguous), text: l.target }),
       h("span", { class: "kind", text: `${l.ambiguous.length} files have this name` }),
     ];
   return [

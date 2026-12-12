@@ -167,9 +167,12 @@ async function follow(item, target) {
   toast({ kind: "warn", glyph: "alert", title, timeout: 5000 });
 }
 
-/** Says why a link that two or more files have the name of leads to none of them: `files`, by path. */
+/** Which files a link by `name`, a name two or more files have, could mean: `files`, by path. */
+export const could = (name, files) => `“${name}” could be ${either(files)}`;
+
+/** Says why a link that two or more files have the name of leads to none of them. */
 export const couldBe = (name, files) =>
-  toast({ kind: "warn", glyph: "alert", title: `“${name}” could be ${either(files)}`, detail: "Write the path of the one you mean.", timeout: 8000 });
+  toast({ kind: "warn", glyph: "alert", title: could(name, files), detail: "Write the path of the one you mean.", timeout: 8000 });
 
 /** A task's checkbox, named after its words; a status besides to do and done is said after them. */
 export function checkbox(item) {
