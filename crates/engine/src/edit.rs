@@ -128,16 +128,13 @@ pub fn create(
 ) -> Result<EditResult, EditError> {
     let place = match &req.place {
         Some(place) => place.clone(),
-        None => {
-            let settings = ws.settings();
-            if let Some(why) = settings.unread.first() {
-                return Err(refused(refusing(why)));
-            }
-            Place {
-                path: settings.inbox.path_on(today),
-                at: At::End,
-            }
-        }
+        None => Place {
+            path: ws
+                .settings()
+                .inbox_on(today)
+                .map_err(|why| refused(refusing(&why)))?,
+            at: At::End,
+        },
     };
     markdown(&place.path)?;
     let line = format!("- [ ] {}", one_line(&req.text)?);

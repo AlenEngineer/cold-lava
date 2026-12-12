@@ -31,10 +31,13 @@ class Refused(Exception):
         self.error = error
 
 
-def lode(*args, today=TODAY):
+def lode(*args, today=TODAY, said=None):
+    """The CLI's answer. `said`, a list, takes what it said on stderr beside a success, a line each."""
     env = {**os.environ, "LODE_TODAY": today}
     p = subprocess.run([str(LODE), *args], capture_output=True, text=True, env=env)
     if p.returncode == 0:
+        if said is not None:
+            said.extend(line.removeprefix("lode: ") for line in p.stderr.splitlines())
         return json.loads(p.stdout)
     if p.returncode == 2:
         raise Refused(json.loads(p.stdout))
@@ -60,9 +63,12 @@ def open_workspace(path):
     if not p.is_dir():
         raise Refused(f"{typed} is a file. Pick the folder your notes are in.")
     p = p.resolve()
-    lode("summary", str(p))
+    # What lode refuses while it can't follow a setting, as live.rs's `Opened::refusing`: the CLI
+    # says each on stderr when it opens the mine.
+    refusing = []
+    lode("summary", str(p), said=refusing)
     state["root"] = str(p)
-    return {"root": str(p), "name": p.name, "settings": {}, "unwatched": None}
+    return {"root": str(p), "name": p.name, "settings": {}, "refusing": refusing, "unwatched": None}
 
 
 def history():

@@ -158,7 +158,8 @@ impl Workspace {
             tags,
             folders: folders.into_iter().map(String::from).collect(),
             left_out: self.left_out.iter().cloned().collect(),
-            inbox: self.settings.inbox.path_on(today),
+            // Why lode refuses new tasks in the inbox is said once, from `Settings::unread`.
+            inbox: self.settings.inbox_on(today).ok(),
         }
     }
 

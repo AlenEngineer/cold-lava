@@ -389,13 +389,31 @@ impl Status {
 /// Where a new task goes in this workspace. From `.lode.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
-    /// From `.lode.toml`'s `inbox` (`"Inbox.md"`, or `"Journal/{date}.md"` for a daily note),
-    /// else `Inbox.md`.
+    /// From `.lode.toml`'s `inbox` (`"Inbox.md"`, or `"Journal/{date}.md"` for a daily note)
+    /// and `date`, else `Inbox.md`.
     pub inbox: Inbox,
-    /// The settings lode couldn't follow, each with why: the inbox is the default, and a new
-    /// task that would go there is refused.
+    /// The settings lode couldn't follow, each with why. While one is here, a new task that would
+    /// go to the inbox is refused.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub unread: Vec<String>,
+}
+
+impl Settings {
+    /// The inbox note on `day`, or why lode refuses to add to it: a setting it can't follow.
+    pub fn inbox_on(&self, day: Day) -> Result<RelPath, String> {
+        if let Some(why) = self.unread.first() {
+            return Err(why.clone());
+        }
+        match &self.inbox {
+            Inbox::Note { path } => Ok(path.clone()),
+            // Read only once its path, with the date as its tokens, was one lode takes, which
+            // makes it one on every day (`DateFormat::shape`).
+            Inbox::Daily { pattern, date } => {
+                RelPath::new(pattern.replace("{date}", &date.write(day)))
+                    .map_err(|e| format!(".lode.toml: inbox {pattern:?}: {e}"))
+            }
+        }
+    }
 }
 
 /// A day, written `YYYY-MM-DD`: four digits, two, two, and a day the calendar has. Every day lode
@@ -465,6 +483,121 @@ impl fmt::Display for Day {
     }
 }
 
+/// How a day is written in a daily inbox's name: `.lode.toml`'s `date`, read once into tokens and
+/// text (docs/mine.md). Month and weekday names are English, as chrono writes them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct DateFormat {
+    written: String,
+    pieces: Vec<Piece>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Piece {
+    Text(String),
+    /// A token as written, and the strftime chrono writes it with.
+    Token(&'static str, &'static str),
+}
+
+/// The tokens `date` reads, each before the shorter ones that start like it, and what writes
+/// each; chrono writes every one of them for any date. `Do` and `dd` are Obsidian's `9th` and
+/// `Sa`, which lode can't write: without them here, `dd` would read as `d` twice.
+const TOKENS: [(&str, Option<&str>); 19] = [
+    ("YYYY", Some("%Y")),
+    ("YY", Some("%y")),
+    ("MMMM", Some("%B")),
+    ("MMM", Some("%b")),
+    ("MM", Some("%m")),
+    ("M", Some("%-m")),
+    ("Do", None),
+    ("DDDD", Some("%j")),
+    ("DDD", Some("%-j")),
+    ("DD", Some("%d")),
+    ("D", Some("%-d")),
+    ("dddd", Some("%A")),
+    ("ddd", Some("%a")),
+    ("dd", None),
+    ("d", Some("%w")),
+    ("E", Some("%u")),
+    ("WW", Some("%V")),
+    ("W", Some("%-V")),
+    ("GGGG", Some("%G")),
+];
+
+impl DateFormat {
+    /// `written` as a date format, or why it isn't one: a token lode can't write, or another
+    /// ASCII letter outside `[brackets]`. Anything else is text written as it is.
+    pub fn parse(written: &str) -> Result<DateFormat, String> {
+        let mut pieces = Vec::new();
+        let mut rest = written;
+        while let Some(c) = rest.chars().next() {
+            let bracketed = rest.strip_prefix('[').and_then(|r| r.split_once(']'));
+            let token = TOKENS.iter().find(|(token, _)| rest.starts_with(token));
+            let (piece, len) = match (bracketed, token) {
+                (Some((text, _)), _) => (Piece::Text(text.into()), text.len() + 2),
+                (None, Some(&(token, Some(strftime)))) => {
+                    (Piece::Token(token, strftime), token.len())
+                }
+                (None, Some(&(token, None))) => return Err(unknown(token)),
+                (None, None) if c.is_ascii_alphabetic() => {
+                    let end = rest.find(|other: char| other != c).unwrap_or(rest.len());
+                    return Err(unknown(&rest[..end]));
+                }
+                (None, None) => (Piece::Text(c.into()), c.len_utf8()),
+            };
+            pieces.push(piece);
+            rest = &rest[len..];
+        }
+        Ok(DateFormat {
+            written: written.into(),
+            pieces,
+        })
+    }
+
+    /// `day` as this format writes it.
+    pub fn write(&self, day: Day) -> String {
+        let pieces = self.pieces.iter().map(|piece| match piece {
+            Piece::Text(text) => text.clone(),
+            Piece::Token(_, strftime) => day.date().format(strftime).to_string(),
+        });
+        pieces.collect()
+    }
+
+    /// The format with each token as written. A token writes at least one character and never a
+    /// `.`, `/` or `\`, and neither does its name, so a path holding this is one lode takes exactly
+    /// when it is one holding any day.
+    pub(crate) fn shape(&self) -> String {
+        let pieces = self.pieces.iter().map(|piece| match piece {
+            Piece::Text(text) => text.as_str(),
+            Piece::Token(token, _) => token,
+        });
+        pieces.collect()
+    }
+}
+
+/// Why `date` can't be read: `token` isn't one lode writes.
+fn unknown(token: &str) -> String {
+    let tokens = TOKENS.iter().filter(|(_, strftime)| strftime.is_some());
+    let tokens: Vec<&str> = tokens.map(|(token, _)| *token).collect();
+    format!(
+        "its tokens are {} and text in [brackets]: {token:?} isn't one",
+        tokens.join(", ")
+    )
+}
+
+impl TryFrom<String> for DateFormat {
+    type Error = String;
+    fn try_from(s: String) -> Result<DateFormat, String> {
+        DateFormat::parse(&s)
+    }
+}
+
+impl From<DateFormat> for String {
+    fn from(date: DateFormat) -> String {
+        date.written
+    }
+}
+
 /// Which items to return. Every condition set must hold; an empty query returns every item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -519,8 +652,10 @@ pub struct Summary {
     /// The folders left out of the mine because each holds its own `.lode.toml` or `.obsidian/`,
     /// sorted.
     pub left_out: Vec<RelPath>,
-    /// Where a task with no place goes today.
-    pub inbox: RelPath,
+    /// Where a task with no place goes today. None while lode refuses new tasks in the inbox,
+    /// and `Settings::unread` says why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inbox: Option<RelPath>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -656,21 +791,9 @@ pub struct FileBefore {
 pub enum Inbox {
     /// One note, always.
     Note { path: RelPath },
-    /// One note per day: `pattern` with `{date}` standing for today as `YYYY-MM-DD`, like
+    /// One note per day: `pattern` with `{date}` standing for the day as `date` writes it, like
     /// `Journal/{date}.md`.
-    Daily { pattern: String },
-}
-
-impl Inbox {
-    /// The inbox note on `day`. A daily pattern that doesn't make a workspace path falls back
-    /// to `Inbox.md`.
-    pub fn path_on(&self, day: Day) -> RelPath {
-        match self {
-            Inbox::Note { path } => path.clone(),
-            Inbox::Daily { pattern } => RelPath::new(pattern.replace("{date}", &day.to_string()))
-                .unwrap_or_else(|_| RelPath("Inbox.md".into())),
-        }
-    }
+    Daily { pattern: String, date: DateFormat },
 }
 
 impl Default for Inbox {

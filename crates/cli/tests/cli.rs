@@ -316,6 +316,22 @@ fn the_summary_and_a_search_come_back_as_json() {
 }
 
 #[test]
+fn lode_add_writes_to_todays_note_named_as_the_date_setting_says() {
+    let dir = mine("cli-daily");
+    let lode_toml = "format = 1\ninbox = \"Journal/{date}\"\ndate = \"DD.MM.YYYY\"\n";
+    std::fs::write(dir.join(".lode.toml"), lode_toml).unwrap();
+    let added = lode_on(
+        Some("2026-12-12"),
+        &["add", dir.to_str().unwrap(), "Call Ana due:2026-12-24"],
+    );
+    assert_eq!(added.status.code(), Some(0), "{added:?}");
+    assert_eq!(json(&added)["created"]["path"], "Journal/12.12.2026.md");
+    let note = std::fs::read_to_string(dir.join("Journal/12.12.2026.md")).unwrap();
+    assert_eq!(note, "- [ ] Call Ana due:2026-12-24\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_link_by_a_name_two_notes_have_is_listed_with_both_and_leads_to_neither() {
     let mine = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-ambiguous");
     let _ = std::fs::remove_dir_all(&mine);
