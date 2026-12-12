@@ -424,17 +424,7 @@ fn escaped(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-
-    fn workspace(name: &str, files: &[(&str, &str)]) -> Workspace {
-        let dir = crate::write::tests::folder(name);
-        for (path, text) in files {
-            let at = dir.join(path);
-            fs::create_dir_all(at.parent().unwrap()).unwrap();
-            fs::write(at, text).unwrap();
-        }
-        Workspace::open(&dir).unwrap()
-    }
+    use crate::write::tests::workspace;
 
     fn page(ws: &Workspace, path: &str) -> String {
         note(ws, &RelPath::new(path).unwrap()).unwrap().html

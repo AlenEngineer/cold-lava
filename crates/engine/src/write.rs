@@ -372,6 +372,7 @@ fn rename_new(_: &Path, _: &Path) -> io::Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::workspace::Workspace;
 
     /// An empty folder of the test's own under the workspace's `target/`: `/tmp` is memory here.
     pub(crate) fn folder(name: &str) -> PathBuf {
@@ -381,6 +382,17 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// The workspace in `folder(name)` that holds `files`, each a path and its text.
+    pub(crate) fn workspace(name: &str, files: &[(&str, &str)]) -> Workspace {
+        let dir = folder(name);
+        for (path, text) in files {
+            let at = dir.join(path);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, text).unwrap();
+        }
+        Workspace::open(&dir).unwrap()
     }
 
     fn rel(s: &str) -> RelPath {

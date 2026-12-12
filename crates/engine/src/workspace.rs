@@ -508,6 +508,7 @@ fn walk(root: &Path, start: &Path) -> Vec<RelPath> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::write::tests::workspace;
 
     fn rel(path: &str) -> RelPath {
         RelPath::new(path).unwrap()
@@ -623,19 +624,9 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    fn workspace_of(name: &str, files: &[(&str, &str)]) -> Workspace {
-        let dir = crate::write::tests::folder(name);
-        for (path, text) in files {
-            let at = dir.join(path);
-            fs::create_dir_all(at.parent().unwrap()).unwrap();
-            fs::write(at, text).unwrap();
-        }
-        Workspace::open(&dir).unwrap()
-    }
-
     #[test]
     fn a_summary_counts_notes_tasks_tags_and_folders() {
-        let ws = workspace_of(
+        let ws = workspace(
             "workspace-summary",
             &[
                 (
@@ -664,7 +655,7 @@ mod tests {
     #[test]
     fn search_finds_lines_with_case_and_accents_folded() {
         let long = format!("kilauea {}", "x".repeat(300));
-        let ws = workspace_of(
+        let ws = workspace(
             "workspace-search",
             &[
                 (

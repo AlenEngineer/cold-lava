@@ -90,8 +90,7 @@ fn normalize(dir: &str, rel: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use crate::model::{RelPath, Resolution};
-    use crate::workspace::Workspace;
-    use std::fs;
+    use crate::write::tests::workspace;
 
     fn rel(path: &str) -> RelPath {
         RelPath::new(path).unwrap()
@@ -155,29 +154,25 @@ mod tests {
             ),
             ("[x](Beside.md)", None, "a Markdown link never by a name"),
         ];
-        let dir = crate::write::tests::folder("resolve-table");
         let trip: Vec<&str> = rows.iter().map(|(written, ..)| *written).collect();
         let trip = trip.join("\n");
-        let files = [
-            (".lode.toml", "format = 1\n"),
-            ("Notes/Trip.md", trip.as_str()),
-            ("Lode.md", ""),
-            ("Concepts/Lode.md", ""),
-            ("Mines/Assay.md", ""),
-            ("Notes/Assay.md", ""),
-            ("Projects/Assay Log.md", ""),
-            ("Maps/deep/map.pdf", ""),
-            ("Work/Sub/Plan.md", ""),
-            ("Notes/ticket.pdf", ""),
-            ("Notes/Beside.md", ""),
-            ("My Note.md", ""),
-        ];
-        for (path, text) in files {
-            let at = dir.join(path);
-            fs::create_dir_all(at.parent().unwrap()).unwrap();
-            fs::write(at, text).unwrap();
-        }
-        let ws = Workspace::open(&dir).unwrap();
+        let ws = workspace(
+            "resolve-table",
+            &[
+                (".lode.toml", "format = 1\n"),
+                ("Notes/Trip.md", &trip),
+                ("Lode.md", ""),
+                ("Concepts/Lode.md", ""),
+                ("Mines/Assay.md", ""),
+                ("Notes/Assay.md", ""),
+                ("Projects/Assay Log.md", ""),
+                ("Maps/deep/map.pdf", ""),
+                ("Work/Sub/Plan.md", ""),
+                ("Notes/ticket.pdf", ""),
+                ("Notes/Beside.md", ""),
+                ("My Note.md", ""),
+            ],
+        );
         let links = &ws.note(&rel("Notes/Trip.md")).unwrap().links;
         assert_eq!(links.len(), rows.len(), "{links:#?}");
         for ((written, want, rule), link) in rows.iter().zip(links) {
