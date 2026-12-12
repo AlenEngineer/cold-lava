@@ -160,6 +160,26 @@ fn an_obsidian_vault_is_refused_and_nothing_is_written_into_it() {
 }
 
 #[test]
+fn a_control_character_in_a_folder_name_or_a_note_never_reaches_the_terminal() {
+    let top = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-shown");
+    let _ = std::fs::remove_dir_all(&top);
+    let red = top.join("Red\u{1b}[31m");
+    std::fs::create_dir_all(&red).unwrap();
+    let refused = lode(&["query", red.to_str().unwrap()]);
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("Red[31m isn't in a mine"), "{said:?}");
+
+    let dir = mine("cli-shown-mine");
+    std::fs::write(dir.join("n.md"), "- [ ] Ring Ana\u{1b}[2J\n").unwrap();
+    let root = dir.to_str().unwrap();
+    let lines = lode(&["query", root, "--tasks", "--text-output"]);
+    let lines = String::from_utf8_lossy(&lines.stdout);
+    assert!(lines.contains("Ring Ana[2J"), "{lines:?}");
+    std::fs::remove_dir_all(&top).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn lode_init_makes_a_mine_only_where_lode_finds_nothing() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-init");
     let _ = std::fs::remove_dir_all(&dir);

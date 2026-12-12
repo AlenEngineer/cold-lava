@@ -956,3 +956,12 @@ pub fn search_key(s: &str) -> String {
     }
     out
 }
+
+/// `text`, which may hold file names and contents, without what a terminal would act on: control
+/// characters other than tab, and the line and paragraph separators (LESSONS.md, "Text from
+/// outside"). Every message or line a client prints to a terminal goes through it.
+pub fn shown(text: &str) -> String {
+    text.chars()
+        .filter(|&c| c == '\t' || !(c.is_control() || c == '\u{2028}' || c == '\u{2029}'))
+        .collect()
+}

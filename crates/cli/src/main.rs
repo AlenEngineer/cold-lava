@@ -5,7 +5,7 @@ use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
     Note, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit, fields,
-    history, mine, query, recur, render, when,
+    history, mine, query, recur, render, shown, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -430,15 +430,6 @@ fn line(item: &Item) -> String {
         item.line + 1,
         item.text
     ))
-}
-
-/// `text`, which may hold file names and contents, without what a terminal would act on: control
-/// characters other than tab, and the line and paragraph separators (LESSONS.md, "Text from
-/// outside").
-fn shown(text: &str) -> String {
-    text.chars()
-        .filter(|&c| c == '\t' || !(c.is_control() || c == '\u{2028}' || c == '\u{2029}'))
-        .collect()
 }
 
 /// The change to the item with this id, as it is now.
