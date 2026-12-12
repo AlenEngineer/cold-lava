@@ -450,16 +450,18 @@ function outline(headings) {
 /** An embed of a file that isn't a note, such as an image, that no file in the workspace answers. */
 const noFile = (link) => link.embed && /\.[a-z0-9]+$/i.test(link.target) && !/\.md$/i.test(link.target);
 
+/** A button in Links, shown as `text`, that opens the file at `path`. */
+const opens = (path, text) => h("button", { class: "wikilink", type: "button", title: path, text, onclick: () => openPath(path) });
+
 function linksOut(note) {
   const seen = new Set();
   const links = (note.links ?? []).filter((l) => !seen.has(`${l.target}#${l.subpath}`) && seen.add(`${l.target}#${l.subpath}`));
-  const opens = (path, text) => h("button", { class: "wikilink", type: "button", title: path, text, onclick: () => openPath(path) });
   const li = (l) =>
     h(
       "li",
       { class: l.ambiguous ? "ambiguous" : null },
       l.embed ? h("span", { class: "kind", title: "Embedded" }, icon("embed", "sm")) : null,
-      leads(l, opens),
+      leads(l),
       h("span", { class: "ln", text: `line ${l.line + 1}` }),
       l.ambiguous ? h("div", { class: "either" }, l.ambiguous.map((path) => opens(path, path))) : null,
     );
@@ -468,7 +470,7 @@ function linksOut(note) {
 }
 
 /** Where a link in Links leads: its file, the files it could mean, or nowhere yet. */
-function leads(l, opens) {
+function leads(l) {
   if (l.resolved) return opens(l.resolved, l.display || l.target);
   if (l.ambiguous)
     return [
