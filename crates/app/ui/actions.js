@@ -6,7 +6,7 @@
 import * as api from "./api.js";
 import { CANCELLED, S, flash, hold, openNote, picked, refresh, render, renamed, rowOf, select, showQuery } from "./app.js";
 import { newTask, pickPlace, popup } from "./dialogs.js";
-import { h, kbd, mono, plural, toast } from "./dom.js";
+import { h, kbd, mono, plural, sentence, toast } from "./dom.js";
 import { dateOf, failed, plain, shortDate, titleOf, today } from "./items.js";
 import { NONE, pickWhen, summary, whenOf } from "./when.js";
 
@@ -267,7 +267,7 @@ export async function add(text, place, label, when = NONE) {
     });
     return null;
   } catch (error) {
-    const said = told(error, { path: place?.path ?? S.summary.inbox });
+    const said = told(error, { path: place?.path ?? S.summary.inbox?.path });
     if (said.reread) refresh();
     return said;
   } finally {
@@ -445,11 +445,6 @@ const inEditor = (item) => ({
   run: () => api.openInEditor(item.path).catch(failed),
 });
 
-const sentence = (words) => {
-  const s = words.charAt(0).toUpperCase() + words.slice(1);
-  return /[.!?]$/.test(s) ? s : `${s}.`;
-};
-
 /** What each `EditError` (model.rs) means to the person, and whether the view is read again. */
 const REFUSALS = {
   changed: (e, item) => ({
@@ -469,7 +464,7 @@ const REFUSALS = {
     detail: "Another program changed or removed it, so lode wrote nothing.",
     reread: true,
   }),
-  refused: (e, item) => ({ reason: "lode can't make this change", detail: sentence(e.why), actions: [inEditor(item)] }),
+  refused: (e, item) => ({ reason: "lode can't make this change", detail: sentence(e.why), actions: item.path ? [inEditor(item)] : [] }),
   "read-back": (e) => ({ reason: "the change didn't read back as meant", detail: `${sentence(e.why)} lode wrote nothing.` }),
   io: (e) => ({ reason: "lode couldn't read or write the note", detail: sentence(e.why) }),
 };

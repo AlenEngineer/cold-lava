@@ -62,7 +62,7 @@ def open_workspace(path):
     p = p.resolve()
     lode("summary", str(p))
     state["root"] = str(p)
-    return {"root": str(p), "name": p.name, "settings": {}, "unwatched": None}
+    return {"root": str(p), "name": p.name, "unwatched": None}
 
 
 def history():

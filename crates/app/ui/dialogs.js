@@ -6,7 +6,7 @@
 import { add } from "./actions.js";
 import * as api from "./api.js";
 import { S, paintSel, picked } from "./app.js";
-import { combo, fold, h, icon, kbd, mono } from "./dom.js";
+import { combo, fold, h, icon, kbd, mono, sentence } from "./dom.js";
 import { failed } from "./items.js";
 import { NONE, pickWhen, summary } from "./when.js";
 
@@ -228,9 +228,11 @@ const here = () => (S.view === "notes" ? S.page?.note.path : picked()?.dataset.p
  */
 export async function newTask() {
   if (dialogOpen() || !S.summary) return;
-  const inbox = S.summary.inbox;
+  // `inbox` is absent while lode refuses new tasks there, and `refusing` says why.
+  const { inbox: todays, refusing = [] } = S.summary;
+  const inbox = todays?.path ?? null;
   // Only the engine saying there's no note there makes it new: a failed read is said, not guessed.
-  const fresh = (await api.note(inbox).catch(failed)) === null;
+  const fresh = inbox !== null && (await api.note(inbox).catch(failed)) === null;
   if (dialogOpen()) return;
   let place = null;
   let when = NONE;
@@ -244,10 +246,11 @@ export async function newTask() {
   });
   const dates = h("button", { class: "when-btn", type: "button", title: "Dates, times and repeat (↑)", onclick: () => date() });
   const dest = h("button", { class: "dest", type: "button", title: "Put it somewhere else (↓)", onclick: () => choose() });
-  const daily = S.ws.settings?.inbox?.kind === "daily";
   const inboxSaid = h("p", {
-    class: "tip",
-    text: `The inbox is ${daily ? "today's daily note" : "the note new tasks go to"}, unless you pick another place.`,
+    class: inbox ? "tip" : "tip refused",
+    text: inbox
+      ? `The inbox is ${todays.daily ? "today's daily note" : "the note new tasks go to"}, unless you pick another place.`
+      : `${refusing.map(sentence).join(" ")} Pick another place.`,
   });
   const err = h("div", { class: "err", role: "alert" });
   const shut = () => close(root);
@@ -279,8 +282,9 @@ export async function newTask() {
       ...[
         icon(place ? "notes" : "inbox", "sm"),
         h("span", { class: "t", text: place ? place.label : "Inbox" }),
-        mono(place ? place.to.path : inbox),
+        (place || inbox) && mono(place ? place.to.path : inbox),
         !place && fresh && h("span", { class: "chip", text: "new note" }),
+        !place && !inbox && h("span", { class: "chip refused", text: "refused" }),
         icon("p-down", "sm"),
       ].filter(Boolean),
     );

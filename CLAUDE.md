@@ -3,8 +3,7 @@
 Notes as data. People write Markdown in an editor; lode reads the workspace into notes and
 items (tasks, headings, list items) with stable ids, answers queries, and makes small safe edits
 (tick a task, set a field). Every client goes through the engine. lode is becoming its own notes
-app whose home will be a mine (see Direction); today the engine reads Obsidian-flavoured
-Markdown.
+app whose home is a mine (see Direction).
 
 ## Direction
 
@@ -17,10 +16,10 @@ earths"; "let people decide the name by themselves").
 - In the app a lode folder is a mine, as Obsidian says vault, and the person names the folder.
   In the code `workspace` stays the word (coordinator's call), and its rules (writes only
   through `write.rs`) cover a mine.
-- The engine moves to the mine in step 2 of the plan in TODO.md. It opens only a mine, found the
+- The engine moved to the mine in step 2 of the plan in TODO.md. It opens only a mine, found the
   way `docs/mine.md` says, reads a task's statuses and fields, links and `%%` as that file says,
-  and takes its settings only from `.lode.toml`. Until the rest of step 2 lands, it reads no
-  `date` setting. New work doesn't go deeper into Obsidian's features (coordinator's call).
+  and takes its settings only from `.lode.toml`. New work doesn't go deeper into Obsidian's
+  features (coordinator's call).
   `docs/mine.md` is the mine's format (step 1 of the plan in TODO.md); the later steps each wait
   for a go.
 

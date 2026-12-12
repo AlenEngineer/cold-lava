@@ -303,7 +303,7 @@ fn the_summary_and_a_search_come_back_as_json() {
         summary["notes"].as_u64().is_some_and(|n| n > 20),
         "{summary}"
     );
-    let inbox = summary["inbox"].as_str().unwrap_or_default();
+    let inbox = summary["inbox"]["path"].as_str().unwrap_or_default();
     assert!(inbox.starts_with("Journal/"), "today's daily note: {inbox}");
     let unset = json(&lode_on(Some(""), &["summary", EXAMPLE]));
     assert_eq!(
@@ -313,6 +313,23 @@ fn the_summary_and_a_search_come_back_as_json() {
 
     let hits = json(&lode(&["search", EXAMPLE, "OLYMPUS"]));
     assert_eq!(hits[0]["path"], "Inbox/Loose thought.md", "{hits}");
+}
+
+/// The CLI's only check that `lode add` without `--to` succeeds.
+#[test]
+fn lode_add_writes_to_todays_note_named_as_the_date_setting_says() {
+    let dir = mine("cli-daily");
+    let lode_toml = "format = 1\ninbox = \"Journal/{date}\"\ndate = \"DD.MM.YYYY\"\n";
+    std::fs::write(dir.join(".lode.toml"), lode_toml).unwrap();
+    let added = lode_on(
+        Some("2026-12-12"),
+        &["add", dir.to_str().unwrap(), "Call Ana due:2026-12-24"],
+    );
+    assert_eq!(added.status.code(), Some(0), "{added:?}");
+    assert_eq!(json(&added)["created"]["path"], "Journal/12.12.2026.md");
+    let note = std::fs::read_to_string(dir.join("Journal/12.12.2026.md")).unwrap();
+    assert_eq!(note, "- [ ] Call Ana due:2026-12-24\n");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

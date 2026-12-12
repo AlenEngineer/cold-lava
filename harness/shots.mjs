@@ -3,7 +3,7 @@
 import { chromium } from "/home/alen/.cache/mayordomo-shots/node_modules/playwright-core/index.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 // One run at a time on this machine: each holds a headless Chromium of its own, and several at once
 // have run the laptop out of memory.
@@ -399,6 +399,64 @@ const SCENARIOS = {
     await keys(page, "Escape");
     await page.waitForFunction(() => !document.querySelector(".compose"));
     assert.equal(await page.evaluate(() => document.getElementById("app").inert), false);
+  },
+
+  async refusedInbox(theme) {
+    fixtures();
+    // A note a day named by a date lode can't write: `Do` (9th) is no token of lode's.
+    writeFileSync(`${EX}/.lode.toml`, 'format = 1\ninbox = "Journal/{date}"\ndate = "Do MMMM YYYY"\n');
+    const journal = readdirSync(`${EX}/Journal`);
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await toast(page, "Can't follow a setting");
+    assert.match(await page.textContent(".toast .d"), /date "Do MMMM YYYY": .*"Do" isn't one/);
+    await page.click(".toast.warn .x");
+    await page.waitForFunction(() => !document.querySelector(".toast"));
+    await keys(page, "n");
+    await page.waitForSelector("#new-text:focus");
+    assert.equal(await page.textContent(".dest"), "Inboxrefused", "no note named for an inbox lode won't add to");
+    assert.deepEqual(await toastTitles(page), [], "nothing read from a note that isn't there");
+    assert.match(await page.textContent(".compose .tip.refused"), /^New tasks in the inbox are refused .*"Do" isn't one\. Pick another place\.$/);
+    await page.keyboard.type("Call the observatory about the permit");
+    await shot(page, "refused-inbox", theme);
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.querySelector(".compose .err")?.textContent.startsWith("Not added"));
+    assert.match(await page.textContent(".compose .err"), /"Do" isn't one/);
+    await shot(page, "refused-inbox-not-added", theme);
+    assert.deepEqual(readdirSync(`${EX}/Journal`), journal, "a refusal writes nothing");
+    assert.equal(existsSync(`${EX}/Inbox.md`), false, "nor falls back to Inbox.md");
+    await keys(page, "ArrowDown");
+    await page.waitForSelector("#pick-filter:focus");
+    await page.keyboard.type("field doing");
+    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
+    await keys(page, "ArrowDown", "Enter");
+    await page.waitForSelector("#new-text:focus");
+    assert.match(await page.textContent(".dest"), /Field Season › Doing/);
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.querySelector(".agenda .row.selected")?.textContent.includes("about the permit"));
+    assert.match(file("Inbox/Field Season.md"), /\n- \[ \] Call the observatory about the permit\n/, "another place still takes it");
+    assert.deepEqual(await toastTitles(page), ["Added"], "a warning dismissed stays dismissed while lode still refuses");
+
+    // Broken another way with the mine open: the warning says the new why.
+    writeFileSync(`${EX}/.lode.toml`, 'format = 1\ninbox = "/Journal/{date}"\n');
+    await page.evaluate(() => window.__harnessEmit("workspace-changed", [{ event: "rescanned" }]));
+    await page.waitForFunction(() => document.querySelector(".toast.warn .d")?.textContent.includes('it starts with "/"'));
+    assert.match(await page.textContent(".toast.warn .d"), /^New tasks .* inbox "\/Journal\/\{date\}\.md" isn't a path in the mine: it starts with "\/"\.$/);
+    await shot(page, "refused-inbox-path", theme);
+
+    // Fixed with the mine open: the warning goes, and the inbox is today's note as `date` names it.
+    writeFileSync(`${EX}/.lode.toml`, 'format = 1\ninbox = "Journal/{date}"\ndate = "D MMMM YYYY"\n');
+    await page.evaluate(() => window.__harnessEmit("workspace-changed", [{ event: "rescanned" }]));
+    await page.waitForFunction(() => !document.querySelector(".toast.warn"));
+    await keys(page, "n");
+    await page.waitForSelector("#new-text:focus");
+    assert.equal(await page.textContent(".dest"), "InboxJournal/9 December 2026.mdnew note");
+    assert.equal(await page.textContent(".compose .opts + .tip"), "The inbox is today's daily note, unless you pick another place.");
+    await page.keyboard.type("Ask about the permit fee");
+    await shot(page, "fixed-inbox", theme);
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.querySelector(".agenda .row.selected")?.textContent.includes("permit fee"));
+    assert.equal(file("Journal/9 December 2026.md"), "- [ ] Ask about the permit fee\n");
   },
 
   async dates(theme) {

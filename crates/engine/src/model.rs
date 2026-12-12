@@ -12,12 +12,16 @@ use std::path::{Path, PathBuf};
 #[serde(try_from = "String", into = "String")]
 pub struct RelPath(String);
 
+/// A path that isn't a `RelPath`, and the rule it breaks in a person's words.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BadPath(pub String);
+pub struct BadPath {
+    pub path: String,
+    pub why: &'static str,
+}
 
 impl fmt::Display for BadPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "not a workspace path: {:?}", self.0)
+        write!(f, "{:?} isn't a path in the mine: {}", self.path, self.why)
     }
 }
 
@@ -26,11 +30,27 @@ impl std::error::Error for BadPath {}
 impl RelPath {
     pub fn new(s: impl Into<String>) -> Result<Self, BadPath> {
         let s = s.into();
-        let ok = !s.is_empty()
-            && !s.contains('\\')
-            && !s.contains('\0')
-            && s.split('/').all(|p| !p.is_empty() && !p.starts_with('.'));
-        if ok { Ok(RelPath(s)) } else { Err(BadPath(s)) }
+        let any_name = |rule: fn(&str) -> bool| s.split('/').any(rule);
+        let why = if s.is_empty() {
+            "it's empty"
+        } else if s.starts_with('/') {
+            "it starts with \"/\""
+        } else if s.ends_with('/') {
+            "it ends with \"/\""
+        } else if s.contains("//") {
+            "it holds \"//\""
+        } else if any_name(|name| name == "..") {
+            "it holds \"..\""
+        } else if any_name(|name| name.starts_with('.')) {
+            "a name in it starts with \".\""
+        } else if s.contains('\\') {
+            "it holds a backslash"
+        } else if s.contains('\0') {
+            "it holds a NUL character"
+        } else {
+            return Ok(RelPath(s));
+        };
+        Err(BadPath { path: s, why })
     }
 
     /// The workspace path of `abs` under `root`, or `None` when it is outside, hidden, or not UTF-8.
@@ -386,18 +406,6 @@ impl Status {
     }
 }
 
-/// Where a new task goes in this workspace. From `.lode.toml`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Settings {
-    /// From `.lode.toml`'s `inbox` (`"Inbox.md"`, or `"Journal/{date}.md"` for a daily note),
-    /// else `Inbox.md`.
-    pub inbox: Inbox,
-    /// The settings lode couldn't follow, each with why: the inbox is the default, and a new
-    /// task that would go there is refused.
-    #[serde(skip_serializing_if = "Vec::is_empty", default)]
-    pub unread: Vec<String>,
-}
-
 /// A day, written `YYYY-MM-DD`: four digits, two, two, and a day the calendar has. Every day lode
 /// is given (a query's, `LODE_TODAY`, a date field it writes) is read as one, or refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -519,8 +527,14 @@ pub struct Summary {
     /// The folders left out of the mine because each holds its own `.lode.toml` or `.obsidian/`,
     /// sorted.
     pub left_out: Vec<RelPath>,
-    /// Where a task with no place goes today.
-    pub inbox: RelPath,
+    /// Where a task with no place goes today. None while lode refuses new tasks in the inbox,
+    /// and `refusing` says why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inbox: Option<InboxNote>,
+    /// What lode refuses while it can't follow a setting in `.lode.toml`, and why: a sentence
+    /// each.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub refusing: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -610,7 +624,7 @@ pub struct EditRequest {
 /// is refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateRequest {
-    /// `None`: at the end of today's inbox note (`Settings::inbox`), made when missing.
+    /// `None`: at the end of today's inbox note (`Summary::inbox`), made when missing.
     #[serde(default)]
     pub place: Option<Place>,
     pub text: String,
@@ -650,35 +664,13 @@ pub struct FileBefore {
     pub after: Rev,
 }
 
-/// Where a new task goes when no place is given.
+/// The inbox note on a day: where a new task goes when no place is given, as `.lode.toml`'s
+/// `inbox` and `date` name it (`settings.rs`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum Inbox {
-    /// One note, always.
-    Note { path: RelPath },
-    /// One note per day: `pattern` with `{date}` standing for today as `YYYY-MM-DD`, like
-    /// `Journal/{date}.md`.
-    Daily { pattern: String },
-}
-
-impl Inbox {
-    /// The inbox note on `day`. A daily pattern that doesn't make a workspace path falls back
-    /// to `Inbox.md`.
-    pub fn path_on(&self, day: Day) -> RelPath {
-        match self {
-            Inbox::Note { path } => path.clone(),
-            Inbox::Daily { pattern } => RelPath::new(pattern.replace("{date}", &day.to_string()))
-                .unwrap_or_else(|_| RelPath("Inbox.md".into())),
-        }
-    }
-}
-
-impl Default for Inbox {
-    fn default() -> Self {
-        Inbox::Note {
-            path: RelPath("Inbox.md".into()),
-        }
-    }
+pub struct InboxNote {
+    pub path: RelPath,
+    /// A note a day, named by the day (`inbox = "Journal/{date}.md"`), rather than one note.
+    pub daily: bool,
 }
 
 /// A note as HTML for reading. Every task's `<li>` and every heading carries
@@ -985,4 +977,31 @@ pub fn shown(text: &str) -> String {
     text.chars()
         .filter(|&c| c == '\t' || !(c.is_control() || c == '\u{2028}' || c == '\u{2029}'))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RelPath;
+
+    #[test]
+    fn a_path_a_mine_cant_hold_is_refused_with_the_rule_it_breaks() {
+        assert!(RelPath::new("Journal/9 December 2026.md").is_ok());
+        let rows = [
+            ("", "it's empty"),
+            ("/Journal/x.md", "it starts with \"/\""),
+            ("Journal/", "it ends with \"/\""),
+            ("Journal//x.md", "it holds \"//\""),
+            ("../Elsewhere.md", "it holds \"..\""),
+            ("Journal/.x.md", "a name in it starts with \".\""),
+            ("Journal\\x.md", "it holds a backslash"),
+            ("x\0.md", "it holds a NUL character"),
+        ];
+        for (path, why) in rows {
+            assert_eq!(
+                RelPath::new(path).map_err(|bad| bad.why),
+                Err(why),
+                "{path:?}"
+            );
+        }
+    }
 }

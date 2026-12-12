@@ -604,6 +604,8 @@ button.chip:hover { background: var(--sel); color: var(--text); }
 .when-btn .t.none { font-weight: 400; color: var(--text-2); }
 .dest .mono { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .dest .chip { margin: 0; }
+.dest .chip.refused { background: var(--warn-soft); color: var(--warn); }
+.compose .tip.refused { color: var(--warn); }
 .compose .err { display: flex; gap: 6px; align-items: flex-start; margin-top: 12px; color: var(--danger); font-size: 12.5px; }
 .compose .err:empty { display: none; }
 .compose .input.shake { animation: shake 320ms ease; }

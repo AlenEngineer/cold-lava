@@ -31,6 +31,7 @@ mine's root, wherever ROOT is.
   lode note [ROOT] PATH           one note and the links to it
   lode render [ROOT] PATH         one note as HTML for reading
   lode summary [ROOT]             counts, tags, folders, the folders left out and today's inbox
+                                  note, or what lode refuses while it can't follow a setting
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
   lode query [ROOT] [QUERY]       items matching a Query, as JSON; a DAY is YYYY-MM-DD
       --tasks  --open  --tag T  --path P  --text T  --limit N
@@ -84,7 +85,9 @@ mine's root, wherever ROOT is.
       --opened PATH                instead, log that the note at PATH was opened
 
 A mine's .lode.toml holds format = 1 and may set the inbox: `inbox = \"Inbox.md\"`, or
-`\"Journal/{date}.md\"` for a note a day; Inbox.md when unset. A folder with its own .lode.toml
+`\"Journal/{date}.md\"` for a note a day; Inbox.md when unset. `date = \"DD.MM.YYYY\"` says how
+{date} is written, YYYY-MM-DD when unset. While lode can't follow `inbox` or `date`, each command
+says why on stderr, and lode refuses new tasks in the inbox. A folder with its own .lode.toml
 or .obsidian/ is left out of the mine around it, and `lode summary` lists it in `left_out`.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
 Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
@@ -212,12 +215,12 @@ fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
     Ok((root, rest))
 }
 
-/// The mine `folder` is in, read. A setting lode couldn't follow is said on stderr, since the
-/// inbox is then the default.
+/// The mine `folder` is in, read. While lode can't follow a setting, stderr says what it refuses
+/// and why.
 fn open(folder: &Path) -> Result<Workspace> {
     let ws = Workspace::open(&mine::find(folder)?)?;
-    for why in &ws.settings().unread {
-        eprintln!("lode: {}", shown(&edit::refusing(why)));
+    if let Some(refusing) = ws.settings().refusing() {
+        eprintln!("lode: {}", shown(refusing));
     }
     Ok(ws)
 }
@@ -527,8 +530,7 @@ fn history_of(args: &[String]) -> Result<ExitCode> {
             "--backfill" => backfill = true,
             "--opened" => {
                 let path = args.next().context("--opened needs the note's PATH")?;
-                opened =
-                    Some(RelPath::new(path.as_str()).map_err(|e| anyhow!("bad path: {}", e.0))?);
+                opened = Some(RelPath::new(path.as_str())?);
             }
             _ => words.push(arg.clone()),
         }
