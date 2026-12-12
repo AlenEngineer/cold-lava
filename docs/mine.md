@@ -4,47 +4,50 @@ A mine is the folder lode keeps a person's notes in. The person names it. This f
 reads and writes in a mine. `example-mine/` is a mine made from `example-workspace/` by these
 rules.
 
-lode moves to the mine in step 2 of "The mine" in `TODO.md`. Today it reads a task's statuses and
-fields, links and `%%` as this file says, takes its settings only from `.lode.toml`, and opens no
-folder that holds `.obsidian/` unless its `.lode.toml` says `format = 1`. Until the rest of step 2
-lands, it opens any other folder. Where this file and LESSONS.md disagree, this file is the mine
-and LESSONS.md is what the importer translates.
+lode moves to the mine in step 2 of "The mine" in `TODO.md`. Today it opens only a mine, found by
+the table below, reads a task's statuses and fields, links and `%%` as this file says, and takes
+its settings only from `.lode.toml`. `lode init` makes a mine; `lode import` and the app's offers
+come in later steps. Until the rest of step 2 lands, lode reads no `date` setting and falls back to
+`Inbox.md` from a daily inbox path it refuses. Where this file and LESSONS.md disagree, this file
+is the mine and LESSONS.md is what the importer translates.
 
 ## A folder whose `.lode.toml` says `format = 1` is a mine
 
 - Notes are `.md` files anywhere in the folder. Every other file is an attachment, and lode never
   reads what is inside one: a task line in a `.csv` is not a task.
-- `.lode.toml` sits at the root and holds `format = 1`. Today's lode never writes that key, so a
-  vault that has a `.lode.toml` from before the mine is still not a mine. The engine opens only a
-  mine.
-- lode finds a folder's mine the way git finds a repository. It looks for the nearest
-  `.lode.toml` at the folder or above it, and for the nearest `.obsidian/` at the folder or above
-  it. What it finds decides, the first row that matches answering:
+- `.lode.toml` sits at the root and holds `format = 1`. lode before the mine never wrote that
+  key, so a vault or a workspace with a `.lode.toml` from before the mine is not a mine. The engine
+  opens only a mine.
+- lode finds a folder's mine the way git finds a repository. It looks at the folder, then at each
+  folder above it, for the nearest one that holds a `.lode.toml` or `.obsidian/`. What that folder
+  holds decides, the first row that matches answering:
 
   | Found | lode |
   | --- | --- |
   | A `.lode.toml` that isn't valid TOML, or has a `format` other than `1` | Opens nothing, and names the file and the line to fix. |
-  | A `.lode.toml` with `format = 1` | Opens that folder's mine, so a subfolder opens the mine it is in. |
-  | A `.lode.toml` without `format`, or `.obsidian/` | Opens nothing. It is a workspace from before the mine or a vault: lode names the folder to run `lode import` on: the one holding `.obsidian/` when it found one, else the one holding the `.lode.toml`. For a `.lode.toml` without `format`, it adds: if this was a mine, put back `format = 1`. |
-  | Nothing | Opens nothing, and says to run `lode init`. |
+  | A `.lode.toml` with `format = 1` | Opens that folder's mine, so a subfolder opens the mine it is in. An `.obsidian/` beside it changes nothing. |
+  | A `.lode.toml` without `format`, or `.obsidian/` | Opens nothing. It is a workspace from before the mine or a vault, and lode names that folder to run `lode import` on. So a subfolder with a `.lode.toml` from before the mine, in a mine also opened in Obsidian, is told to import the subfolder. For a `.lode.toml` without `format`, lode adds: if this was a mine, put back `format = 1`. |
+  | Neither | Opens nothing, and says to run `lode init`. |
 
   The app offers the same.
 - Two commands make a mine, and both write `format = 1`: `lode init FOLDER` and `lode import
   VAULT MINE`. The app asks before either. Both refuse a `FOLDER` or `MINE` for which the table
   finds anything, with that row's message (for a mine: the folder of the mine it is in), and
   `lode import` also refuses a `MINE` inside `VAULT`. So neither writes into a
-  vault, and no mine is made inside another.
+  vault, and no mine is made inside another. The table looks only upward, so a vault or a mine
+  inside `FOLDER` doesn't stop `lode init`, and the new mine leaves that folder out.
 - `VAULT` is a folder for which the table finds a `.lode.toml` without `format`, `.obsidian/`, or
   nothing.
-- lode leaves out of a mine any subfolder with its own `.lode.toml`, and lists the folders it
-  left out. Opening that subfolder gets its own answer from the table.
+- lode leaves out of a mine any subfolder with its own `.lode.toml` or `.obsidian/`, and lists
+  the folders it left out. So it reads and writes nothing in a vault inside a mine. Opening that
+  subfolder gets its own answer from the table.
 - A mine someone moves into a vault by hand is still a mine, and lode writes to it. Nobody does
   this yet, so nothing stops it.
 - A mine someone also opens in Obsidian gets an `.obsidian/` folder. It stays a mine, and lode
   skips that folder as it skips every name starting with `.`.
 - `.lode/` holds lode's own data, such as the history log. A person never edits it.
 - lode skips names starting with `.`, folders named `node_modules`, symlinks, and subfolders with
-  their own `.lode.toml`.
+  their own `.lode.toml` or `.obsidian/`.
 
 ## Settings are `.lode.toml`
 

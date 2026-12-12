@@ -61,7 +61,7 @@ it still reads as Obsidian does, until the mine's own rules for it land.
 ## Text from outside
 
 - File contents and names are shown to a person: strip control characters (keep tab) and
-  U+2028/2029 before printing to a terminal.
+  U+2028/2029 before printing to a terminal: `model::shown`.
 - Search folds both sides (lowercase, accents, ʻokina): `model::search_key`.
 
 ## How the old project went wrong

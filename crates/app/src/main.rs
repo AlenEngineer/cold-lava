@@ -5,12 +5,13 @@ mod editor;
 mod live;
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
-use live::{Live, Opened, folder_name};
+use live::{Live, Opened, folder_name, title};
 use lode_engine::agenda::Agenda;
 use lode_engine::when::{When, Writes};
 use lode_engine::{
     Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, Item, ItemId, Link,
-    Note, Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, search_key,
+    Note, Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, mine,
+    search_key,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
@@ -66,19 +67,17 @@ async fn startup(app: AppHandle) -> Option<String> {
     named.or_else(|| last_opened(&app))
 }
 
+/// Opens the mine the folder `path` is in, or says why lode opens nothing there.
 #[tauri::command]
 async fn open_workspace(
     app: AppHandle,
     live: State<'_, Live>,
     path: String,
 ) -> Result<Opened, String> {
-    let root = folder(&app, &path)?;
+    let root = mine::find(&folder(&app, &path)?).map_err(|e| e.to_string())?;
     let mut opened = live.open(&app, &root)?;
     opened.unremembered = remember(&app, &root).err();
-    if let Some(window) = app.get_webview_window("main") {
-        // The title only repeats the folder name the sidebar shows; a window without one is fine.
-        let _ = window.set_title(&format!("{} – lode", opened.name));
-    }
+    title(&app, Some(&opened.name));
     Ok(opened)
 }
 

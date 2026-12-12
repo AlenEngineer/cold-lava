@@ -392,8 +392,8 @@ pub struct Settings {
     /// From `.lode.toml`'s `inbox` (`"Inbox.md"`, or `"Journal/{date}.md"` for a daily note),
     /// else `Inbox.md`.
     pub inbox: Inbox,
-    /// The settings files lode couldn't read or follow, each with why: the inbox is the
-    /// default, and a new task that would go there is refused.
+    /// The settings lode couldn't follow, each with why: the inbox is the default, and a new
+    /// task that would go there is refused.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub unread: Vec<String>,
 }
@@ -516,6 +516,9 @@ pub struct Summary {
     pub tags: Vec<TagCount>,
     /// Every folder with a note in it or under it, sorted.
     pub folders: Vec<String>,
+    /// The folders left out of the mine because each holds its own `.lode.toml` or `.obsidian/`,
+    /// sorted.
+    pub left_out: Vec<RelPath>,
     /// Where a task with no place goes today.
     pub inbox: RelPath,
 }
@@ -973,4 +976,13 @@ pub fn search_key(s: &str) -> String {
         out.extend(base.to_lowercase());
     }
     out
+}
+
+/// `text`, which may hold file names and contents, without what a terminal would act on: control
+/// characters other than tab, and the line and paragraph separators (LESSONS.md, "Text from
+/// outside"). Every message or line a client prints to a terminal goes through it.
+pub fn shown(text: &str) -> String {
+    text.chars()
+        .filter(|&c| c == '\t' || !(c.is_control() || c == '\u{2028}' || c == '\u{2029}'))
+        .collect()
 }

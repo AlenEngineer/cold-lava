@@ -438,11 +438,11 @@ export function rewriting(item) {
   return [input, h("div", { class: "rewrite-keys" }, kbd("Enter"), "save", kbd("Esc"), "leave it as it was")];
 }
 
-const inObsidian = (item) => ({
-  label: "Open in Obsidian",
-  key: "o",
-  glyph: "out",
-  run: () => api.openInObsidian(item.path).catch(failed),
+const inEditor = (item) => ({
+  label: "Open in editor",
+  key: "e",
+  glyph: "edit",
+  run: () => api.openInEditor(item.path).catch(failed),
 });
 
 const sentence = (words) => {
@@ -469,7 +469,7 @@ const REFUSALS = {
     detail: "Another program changed or removed it, so lode wrote nothing.",
     reread: true,
   }),
-  refused: (e, item) => ({ reason: "lode can't make this change", detail: sentence(e.why), actions: [inObsidian(item)] }),
+  refused: (e, item) => ({ reason: "lode can't make this change", detail: sentence(e.why), actions: [inEditor(item)] }),
   "read-back": (e) => ({ reason: "the change didn't read back as meant", detail: `${sentence(e.why)} lode wrote nothing.` }),
   io: (e) => ({ reason: "lode couldn't read or write the note", detail: sentence(e.why) }),
 };

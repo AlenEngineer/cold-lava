@@ -93,7 +93,8 @@ export function refresh() {
         if (!again) render();
       }
     } catch (error) {
-      failed(error);
+      // A read cut short by the mine closing says nothing: the first-run screen says why.
+      if (S.ws) failed(error);
     } finally {
       reading = null;
     }
@@ -103,6 +104,7 @@ export function refresh() {
 
 async function load() {
   const [summary, agenda] = await Promise.all([api.summary(), api.agenda(FIRST_QUERY, today()), VIEWS[S.view].load()]);
+  if (!S.ws) return;
   S.summary = summary;
   S.agenda = agenda;
   S.open = tasksOf(agenda);
@@ -395,11 +397,19 @@ export function external(where) {
   open(path).then(opening, failed);
 }
 
+/** The folders the mine leaves out, each holding its own .lode.toml or .obsidian/, as a clause: "" when none. */
+export function leftOut() {
+  const folders = S.summary?.left_out ?? [];
+  if (!folders.length) return "";
+  const one = folders.length === 1;
+  return `${folders.join(", ")} ${one ? "has its" : "have their"} own .lode.toml or .obsidian/, so ${one ? "it's" : "they're"} left out`;
+}
+
 export const emptyWorkspace = () =>
   emptyState(
     "inbox",
     "No notes in this folder yet",
-    `lode reads every .md file in ${S.ws.root} and its subfolders (hidden folders are skipped). Write a note in your editor and it shows up here at once.`,
+    `lode reads every .md file in ${S.ws.root} and its subfolders, but not hidden folders or a folder with its own .lode.toml or .obsidian/.${leftOut() ? ` Here, ${leftOut()}.` : ""} Write a note in your editor and it shows up here at once.`,
     h("button", { class: "btn", type: "button", onclick: () => askForFolder(S.ws.root) }, icon("folder", "sm"), "Choose another folder"),
   );
 
@@ -416,6 +426,15 @@ function askForFolder(path = "", why = "") {
 
 const closeFirstRun = () => ($("firstrun").hidden = true);
 
+/** The open mine stopped opening, as when its .lode.toml lost `format = 1`: the first-run screen says why. */
+function closed(why) {
+  const root = S.ws?.root ?? "";
+  Object.assign(S, START(), { ws: null, summary: null, open: [] });
+  $("app").hidden = true;
+  dismissWarnings();
+  askForFolder(root, why);
+}
+
 async function openFolder(path) {
   try {
     const ws = await api.openWorkspace(path);
@@ -423,7 +442,7 @@ async function openFolder(path) {
     closeFirstRun();
     dismissWarnings();
     $("app").hidden = false;
-    for (const refused of ws.refusing ?? []) toast({ kind: "warn", glyph: "alert", title: "Can't read a settings file", detail: refused });
+    for (const refused of ws.refusing ?? []) toast({ kind: "warn", glyph: "alert", title: "Can't follow a setting", detail: refused });
     if (ws.unremembered) toast({ kind: "warn", glyph: "alert", title: "Won't reopen this folder next time", detail: ws.unremembered });
     await refresh();
   } catch (error) {
@@ -553,6 +572,7 @@ async function start() {
   document.addEventListener("keydown", onKey);
   window.addEventListener("focus", () => refresh());
   api.onChanged(() => refresh());
+  api.onClosed((e) => closed(e.payload));
   api.onDrag({
     enter: () => ($("drop").hidden = false),
     leave: () => ($("drop").hidden = true),

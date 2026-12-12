@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn open_tasks_fall_in_their_groups_in_order_and_later_starts_wait() {
-        let dir = crate::write::tests::folder("agenda");
+        let dir = crate::write::tests::mine("agenda");
         let tasks = [
             "- [ ] Old low due:2026-12-01 priority:low",
             "- [ ] Older due:2026-11-30",

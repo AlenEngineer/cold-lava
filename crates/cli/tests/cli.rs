@@ -20,6 +20,16 @@ fn json(out: &Output) -> Value {
     serde_json::from_slice(&out.stdout).expect("stdout is one JSON document")
 }
 
+/// A new folder of the tests' own, made a mine by `lode init`.
+fn mine(name: &str) -> std::path::PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let init = lode(&["init", dir.to_str().unwrap()]);
+    assert_eq!(init.status.code(), Some(0), "{init:?}");
+    dir
+}
+
 #[test]
 fn a_mistake_exits_1_with_its_reason_on_stderr_only() {
     let mistakes: [(Option<&str>, &[&str]); 17] = [
@@ -94,56 +104,176 @@ fn queries_and_refusals_come_back_as_json() {
 
 #[test]
 fn an_obsidian_vault_is_refused_and_nothing_is_written_into_it() {
-    let vault = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-vault");
-    let _ = std::fs::remove_dir_all(&vault);
-    std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+    let top = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-vault");
+    let _ = std::fs::remove_dir_all(&top);
     let trip = "- [ ] Pack the kit 📅 2026-12-12\n";
-    std::fs::write(vault.join("Trip.md"), trip).unwrap();
-    let root = vault.to_str().unwrap();
-    for args in [
-        &["query", root][..],
-        &["toggle", root, "0000000000000000"],
-        &["add", root, "Call Ana"],
-        &["history", root, "--backfill"],
+    let today = Some("2026-12-11");
+    // A vault on its own, and a vault inside a mine, which leaves it out.
+    for (vault, mine) in [
+        (top.join("Alone"), None),
+        (top.join("Mine/Vault"), Some(top.join("Mine"))),
     ] {
-        let out = lode_on(Some("2026-12-11"), args);
-        assert_eq!(out.status.code(), Some(1), "{args:?}");
-        let said = String::from_utf8_lossy(&out.stderr);
-        assert!(said.contains("is an Obsidian vault"), "{args:?}: {said}");
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        std::fs::write(vault.join("Trip.md"), trip).unwrap();
+        if let Some(mine) = &mine {
+            let mine = mine.to_str().unwrap();
+            let init = lode(&["init", mine]);
+            assert_eq!(init.status.code(), Some(0), "{init:?}");
+            let summary = json(&lode_on(today, &["summary", mine]));
+            assert_eq!(summary["left_out"], serde_json::json!(["Vault"]));
+            let tasks = json(&lode(&["query", mine, "--tasks"]));
+            assert_eq!(
+                tasks,
+                serde_json::json!([]),
+                "the vault's tasks aren't the mine's"
+            );
+            for to in ["Vault/Trip.md", "Vault/New.md"] {
+                let add = lode_on(today, &["add", mine, "Call Ana", "--to", to]);
+                assert_eq!(add.status.code(), Some(2), "{to}: {add:?}");
+            }
+        }
+        let root = vault.to_str().unwrap();
+        for args in [
+            &["query", root][..],
+            &["toggle", root, "0000000000000000"],
+            &["add", root, "Call Ana"],
+            &["history", root, "--backfill"],
+            &["init", root],
+        ] {
+            let out = lode_on(today, args);
+            assert_eq!(out.status.code(), Some(1), "{args:?}");
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(said.contains("is an Obsidian vault"), "{args:?}: {said}");
+        }
+        let mut names: Vec<String> = std::fs::read_dir(&vault)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, [".obsidian", "Trip.md"], "nothing new in {root}");
+        assert_eq!(
+            std::fs::read_to_string(vault.join("Trip.md")).unwrap(),
+            trip
+        );
     }
-    let mut names: Vec<String> = std::fs::read_dir(&vault)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    assert_eq!(names, [".obsidian", "Trip.md"], "nothing new in the vault");
+    std::fs::remove_dir_all(&top).unwrap();
+}
+
+#[test]
+fn a_control_character_in_a_folder_name_or_a_note_never_reaches_the_terminal() {
+    let top = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-shown");
+    let _ = std::fs::remove_dir_all(&top);
+    let red = top.join("Red\u{1b}[31m");
+    std::fs::create_dir_all(&red).unwrap();
+    let refused = lode(&["query", red.to_str().unwrap()]);
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("Red[31m isn't in a mine"), "{said:?}");
+
+    let dir = mine("cli-shown-mine");
+    std::fs::write(dir.join("n.md"), "- [ ] Ring Ana\u{1b}[2J\n").unwrap();
+    let root = dir.to_str().unwrap();
+    let lines = lode(&["query", root, "--tasks", "--text-output"]);
+    let lines = String::from_utf8_lossy(&lines.stdout);
+    assert!(lines.contains("Ring Ana[2J"), "{lines:?}");
+    std::fs::remove_dir_all(&top).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn lode_init_makes_a_mine_only_where_lode_finds_nothing() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-init");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Sub")).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let (root, sub) = (dir.to_str().unwrap(), dir.join("Sub"));
+    let made = lode(&["init", root]);
+    assert_eq!(made.status.code(), Some(0), "{made:?}");
+    assert_eq!(json(&made)["mine"], root);
+    let lode_toml = std::fs::read_to_string(dir.join(".lode.toml")).unwrap();
+    assert_eq!(lode_toml, "format = 1\n");
+    for (folder, found) in [
+        (root, "is a mine already"),
+        (sub.to_str().unwrap(), "is in the mine at"),
+    ] {
+        let out = lode(&["init", folder]);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{folder}");
+        assert!(said.contains(found), "{folder}: {said}");
+    }
+    assert!(!sub.join(".lode.toml").exists(), "no mine inside another");
+    let from_sub = lode(&["query", sub.to_str().unwrap()]);
     assert_eq!(
-        std::fs::read_to_string(vault.join("Trip.md")).unwrap(),
-        trip
-    );
-    std::fs::write(vault.join(".lode.toml"), "format = 1\n").unwrap();
-    let out = lode_on(Some("2026-12-11"), &["query", root]);
-    assert_eq!(
-        out.status.code(),
+        from_sub.status.code(),
         Some(0),
-        "a mine also opened in Obsidian opens"
+        "a folder in a mine opens it"
     );
-    std::fs::write(vault.join(".lode.toml"), "format = \n").unwrap();
-    let out = lode_on(Some("2026-12-11"), &["query", root]);
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn lode_watch_ends_with_why_when_the_mine_stops_opening_but_not_while_lode_toml_is_saved() {
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let dir = mine("cli-watch-closes");
+    let lode_toml = dir.join(".lode.toml");
+    let mut watch = Command::new(env!("CARGO_BIN_EXE_lode"))
+        .args(["watch", dir.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (said, lines) = std::sync::mpsc::channel();
+    let out = BufReader::new(watch.stdout.take().unwrap());
+    std::thread::spawn(move || out.lines().for_each(|line| drop(said.send(line))));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    for n in 0.. {
+        assert!(
+            Instant::now() < deadline,
+            "lode watch never said a note changed"
+        );
+        std::fs::write(dir.join("n.md"), format!("- [ ] {n}\n")).unwrap();
+        if lines.recv_timeout(Duration::from_millis(100)).is_ok() {
+            break;
+        }
+    }
+
+    // vim saves so: the old file moved aside, and a new one written a moment later.
+    std::fs::rename(&lode_toml, dir.join(".lode.toml~")).unwrap();
+    std::thread::sleep(Duration::from_millis(10));
+    std::fs::write(&lode_toml, "format = 1\ninbox = \"Inbox.md\"\n").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
     assert!(
-        said.contains(".lode.toml"),
-        "names the file it can't read: {said}"
+        watch.try_wait().unwrap().is_none(),
+        "the mine opens, so it is still watched"
     );
-    std::fs::remove_dir_all(&vault).unwrap();
+
+    std::fs::write(&lode_toml, "format = 2\n").unwrap();
+    let ended = loop {
+        if let Some(ended) = watch.try_wait().unwrap() {
+            break ended;
+        }
+        if Instant::now() > deadline + Duration::from_secs(10) {
+            watch.kill().unwrap();
+            panic!("lode watch kept watching a folder that no longer opens");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let mut why = String::new();
+    watch
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut why)
+        .unwrap();
+    assert_eq!(ended.code(), Some(1));
+    assert!(why.contains(".lode.toml:1 says format = 2"), "{why}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
 fn set_status_takes_the_word_an_items_state_holds_and_cancel_sets_cancelled() {
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-statuses");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mine("cli-statuses");
     std::fs::write(dir.join("n.md"), "- [ ] a\n- [ ] b\n").unwrap();
     let root = dir.to_str().unwrap();
     let tasks = json(&lode(&["query", root, "--tasks"]));
@@ -216,9 +346,7 @@ fn a_link_by_a_name_two_notes_have_is_listed_with_both_and_leads_to_neither() {
 
 #[test]
 fn tasks_with_a_field_lode_cant_trust_are_found_counted_and_shown_with_why() {
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-problems");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mine("cli-problems");
     let note = "- [ ] Water the fern every:fortnightly\n- [ ] Pack due:2026-12-12\n";
     std::fs::write(dir.join("n.md"), note).unwrap();
     let root = dir.to_str().unwrap();
@@ -250,9 +378,7 @@ fn tasks_with_a_field_lode_cant_trust_are_found_counted_and_shown_with_why() {
 #[test]
 fn opened_with_a_log_it_cant_read_exits_1_since_nothing_was_logged() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-opened-unread");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = mine("cli-opened-unread");
     std::fs::write(dir.join("a.md"), "# A\n").unwrap();
     let root = dir.to_str().unwrap();
     assert_eq!(lode(&["history", root]).status.code(), Some(0));

@@ -13,13 +13,17 @@ use tauri::{AppHandle, Emitter, Manager};
 /// Sent to the UI with the `Event`s the watcher's news made.
 const CHANGED: &str = "workspace-changed";
 
+/// Sent to the UI with why, in words, when the open workspace stops opening (its `.lode.toml`
+/// broke, went, or lost `format = 1`). It is closed: nothing more is read from it or written to it.
+const CLOSED: &str = "workspace-closed";
+
 /// What the UI is told about the workspace it opened.
 #[derive(Serialize)]
 pub struct Opened {
     pub root: String,
     pub name: String,
     pub settings: Settings,
-    /// What lode refuses while a settings file is unread, and why: one sentence each.
+    /// What lode refuses while it can't follow a setting, and why: one sentence each.
     pub refusing: Vec<String>,
     /// Why changes other programs make won't show until the workspace is opened again.
     pub unwatched: Option<String>,
@@ -90,12 +94,24 @@ impl Live {
         catch(|| f(&mut open.ws))
     }
 
-    /// Applies news to opening `id`; `None` once another workspace is open.
-    fn heard(&self, id: u64, news: Vec<News>) -> Option<Vec<Event>> {
+    /// Applies news to opening `id`: what changed, or why the workspace no longer opens, which
+    /// closes it. `None` once another workspace is open, or this one closed.
+    fn heard(&self, id: u64, news: Vec<News>) -> Option<Result<Vec<Event>, String>> {
         let mut open = self.lock();
-        let open = open.as_mut().filter(|open| open.id == id)?;
-        let events = catch(|| open.ws.heard(news));
-        Some(events.unwrap_or_default())
+        let opened = open.as_mut().filter(|open| open.id == id)?;
+        match catch(|| opened.ws.heard(news)) {
+            Ok(Ok(events)) => Some(Ok(events)),
+            Ok(Err(unopened)) => {
+                *open = None;
+                Some(Err(unopened.to_string()))
+            }
+            // A bug in the engine: the window misses this change until the next one, and stderr
+            // says why.
+            Err(bug) => {
+                eprintln!("lode: {bug}");
+                Some(Ok(Vec::new()))
+            }
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Open>> {
@@ -103,26 +119,45 @@ impl Live {
     }
 }
 
-/// The folder's own name, which is also what Obsidian calls the vault.
+/// The folder's own name, which is the mine's: the person names the folder.
 pub fn folder_name(root: &Path) -> String {
     root.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
 
-/// Applies the watcher's news a burst at a time, and tells the UI what changed.
+/// Names the open mine in the window's title, or only lode once none is open.
+pub fn title(app: &AppHandle, mine: Option<&str>) {
+    let title = mine.map_or_else(|| "lode".into(), |name| format!("{name} – lode"));
+    if let Some(window) = app.get_webview_window("main") {
+        // The title only repeats the folder name the sidebar shows; a window without one is fine.
+        let _ = window.set_title(&title);
+    }
+}
+
+/// Applies the watcher's news a burst at a time, and tells the UI what changed, or that the
+/// workspace closed.
 fn follow(app: &AppHandle, news: &Receiver<News>, id: u64) {
     let live = app.state::<Live>();
     while let Ok(first) = news.recv() {
         let burst = std::iter::once(first).chain(news.try_iter()).collect();
-        let Some(events) = live.heard(id, burst) else {
-            return;
-        };
-        // The window then misses this change until the next one; it can't be told, so stderr is.
-        if !events.is_empty()
-            && let Err(e) = app.emit(CHANGED, events)
-        {
-            eprintln!("lode: couldn't tell the window what changed: {e}");
+        // A window that can't be told shows the old view until it is next told; stderr says so.
+        match live.heard(id, burst) {
+            None => return,
+            Some(Err(why)) => {
+                title(app, None);
+                if let Err(e) = app.emit(CLOSED, why) {
+                    eprintln!("lode: couldn't tell the window the workspace closed: {e}");
+                }
+                return;
+            }
+            Some(Ok(events)) => {
+                if !events.is_empty()
+                    && let Err(e) = app.emit(CHANGED, events)
+                {
+                    eprintln!("lode: couldn't tell the window what changed: {e}");
+                }
+            }
         }
     }
 }

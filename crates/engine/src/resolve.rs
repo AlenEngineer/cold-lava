@@ -159,7 +159,6 @@ mod tests {
         let ws = workspace(
             "resolve-table",
             &[
-                (".lode.toml", "format = 1\n"),
                 ("Notes/Trip.md", &trip),
                 ("Lode.md", ""),
                 ("Concepts/Lode.md", ""),

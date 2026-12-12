@@ -845,7 +845,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_log_lode_cant_write_is_said_and_the_notes_still_read() {
-        let dir = crate::write::tests::folder("history-unkept");
+        let dir = crate::write::tests::mine("history-unkept");
         let elsewhere = crate::write::tests::folder("history-unkept-elsewhere");
         std::os::unix::fs::symlink(&elsewhere, dir.join(".lode")).unwrap();
         fs::write(dir.join("a.md"), "# A\n").unwrap();
@@ -860,7 +860,7 @@ mod tests {
 
     #[test]
     fn a_log_line_that_isnt_utf8_is_passed_over_and_a_log_lode_cant_read_shows_nothing() {
-        let dir = crate::write::tests::folder("history-utf8");
+        let dir = crate::write::tests::mine("history-utf8");
         fs::write(dir.join("a.md"), "# A\n").unwrap();
         recording(&dir);
         let log = dir.join(FOLDER).join(format!("{}.jsonl", machine()));
@@ -902,7 +902,7 @@ mod tests {
             );
 
             fs::write(dir.join("b.md"), "- [ ] Fix the log\n").unwrap();
-            stopped.heard([News::Path(rel("b.md"))]);
+            stopped.heard([News::Path(rel("b.md"))]).unwrap();
             assert_eq!(unkept(&stopped), None, "recording again");
             let today = day(
                 &activity(&stopped),
@@ -914,7 +914,7 @@ mod tests {
 
     #[test]
     fn a_note_keeps_its_key_through_edits_renames_and_restarts() {
-        let dir = crate::write::tests::folder("history-key");
+        let dir = crate::write::tests::mine("history-key");
         let trip = "# Trip\n\n- [ ] Pack the tent\n- [ ] Book the ferry\n- [ ] Buy maps\n";
         fs::write(dir.join("a.md"), trip).unwrap();
         let mut ws = recording(&dir);
@@ -937,7 +937,8 @@ mod tests {
         let ferry = fs::read_to_string(dir.join("b.md")).unwrap();
         let ferry = ferry.replace("- [ ] Book the ferry", "- [x] Book the ferry");
         fs::write(dir.join("b.md"), ferry).unwrap();
-        ws.heard([News::Path(rel("a.md")), News::Path(rel("b.md"))]);
+        ws.heard([News::Path(rel("a.md")), News::Path(rel("b.md"))])
+            .unwrap();
         assert_eq!(
             note(&activity(&ws), "b.md").key,
             key,
@@ -984,7 +985,7 @@ mod tests {
 
     #[test]
     fn the_git_history_and_the_live_one_are_one_note_counted_once_a_day() {
-        let dir = crate::write::tests::folder("history-git");
+        let dir = crate::write::tests::mine("history-git");
         let at = |d: u32, h: u32| Local.with_ymd_and_hms(2026, 1, d, h, 0, 0).unwrap();
         let line = |key: &str, when: DateTime<Local>, what: &str, path: &str| {
             let at = when.to_rfc3339_opts(SecondsFormat::Secs, false);

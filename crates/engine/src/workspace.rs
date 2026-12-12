@@ -1,18 +1,18 @@
 //! A workspace in memory: every note parsed, links resolved, backlinks known.
 
 use crate::history::History;
+use crate::mine::{self, Unopened};
 use crate::model::{
     Day, Event, Hit, Item, ItemId, ItemKind, Link, Note, RelPath, Resolution, Settings, Summary,
     TagCount, search_key,
 };
 use crate::resolve::Resolver;
-use crate::settings::Lode;
 use crate::watch::News;
 use crate::{parse, settings};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::{fmt, fs, io};
 use walkdir::WalkDir;
 
 pub struct Workspace {
@@ -21,90 +21,39 @@ pub struct Workspace {
     notes: BTreeMap<RelPath, Note>,
     /// Every file a link can lead to: the notes, attachments, and `.md` files that aren't text.
     files: BTreeSet<RelPath>,
+    /// The folders left out because each holds its own `.lode.toml` or `.obsidian/` (docs/mine.md).
+    left_out: BTreeSet<RelPath>,
     /// Over `files`, made again whenever they change.
     resolver: Resolver,
     /// Set by `history::start`: the changes the workspace reads are logged.
     pub(crate) history: Option<History>,
 }
 
-/// Why `Workspace::open` opens nothing.
-#[derive(Debug)]
-pub enum Unopened {
-    /// The folder holds `.obsidian/` and its `.lode.toml` doesn't say `format = 1`: it is an
-    /// Obsidian vault, which lode doesn't read or write.
-    Vault(PathBuf),
-    /// The folder holds `.obsidian/`, and lode can't read its `.lode.toml` to tell whether it is
-    /// a mine.
-    Settings(PathBuf, String),
-    /// The folder can't be read, or isn't one.
-    Unreadable(PathBuf, io::Error),
-}
-
-impl fmt::Display for Unopened {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Unopened::Vault(root) => write!(
-                f,
-                "{} is an Obsidian vault: it holds .obsidian/. lode now reads a mine \
-                 (docs/mine.md) and leaves a vault as it is. `lode import` will bring a vault \
-                 into a mine; it isn't built yet.",
-                root.display()
-            ),
-            Unopened::Settings(root, why) => write!(
-                f,
-                "{} holds .obsidian/, and lode can't read its {why}, so it can't tell whether \
-                 the folder is a mine",
-                root.display()
-            ),
-            Unopened::Unreadable(root, e) => {
-                write!(f, "can't read the workspace {}: {e}", root.display())
-            }
-        }
-    }
-}
-
-impl std::error::Error for Unopened {}
-
-/// Refuses a folder lode doesn't open: one that holds `.obsidian/` is an Obsidian vault, unless
-/// its `.lode.toml` says `format = 1`, which makes it a mine someone also opens in Obsidian.
-pub(crate) fn not_a_vault(
-    root: &Path,
-    lode: &Result<Option<Lode>, String>,
-) -> Result<(), Unopened> {
-    match root.join(".obsidian").try_exists() {
-        Ok(false) => Ok(()),
-        Ok(true) => match lode {
-            Ok(Some(lode)) if lode.is_mine() => Ok(()),
-            Ok(_) => Err(Unopened::Vault(root.to_path_buf())),
-            Err(why) => Err(Unopened::Settings(root.to_path_buf(), why.clone())),
-        },
-        Err(e) => Err(Unopened::Unreadable(root.to_path_buf(), e)),
-    }
-}
-
 impl Workspace {
-    /// Scans `root`: every `.md` file is a note, every other file can be linked to. Hidden
-    /// folders, `node_modules` and symlinks are skipped.
+    /// Reads the mine whose root is `root`: every `.md` file is a note, every other file can be
+    /// linked to. Hidden folders, `node_modules`, symlinks and folders with their own
+    /// `.lode.toml` or `.obsidian/` are skipped. Any other folder opens nothing and says why in
+    /// docs/mine.md's words; `mine::find` gives the root of the mine a folder is in.
     pub fn open(root: &Path) -> Result<Self, Unopened> {
-        let unreadable = |e| Unopened::Unreadable(root.to_path_buf(), e);
-        let root = root.canonicalize().map_err(unreadable)?;
-        // A file, or a folder that can't be listed, is an error rather than an empty workspace.
-        fs::read_dir(&root).map_err(unreadable)?;
-        let lode = settings::read(&root);
-        not_a_vault(&root, &lode)?;
-        let settings = settings::load(&lode);
+        let (root, lode) = mine::root(root)?;
+        // A folder that can't be listed is an error rather than an empty workspace.
+        if let Err(why) = fs::read_dir(&root) {
+            return Err(Unopened::Unreadable { at: root, why });
+        }
+        let walked = walk(&root, &root);
         let mut workspace = Workspace {
             root,
-            settings,
+            settings: settings::load(&lode),
             notes: BTreeMap::new(),
             files: BTreeSet::new(),
+            left_out: walked.left_out.into_iter().collect(),
             resolver: Resolver::new([]),
             history: None,
         };
-        let paths = walk(&workspace.root, &workspace.root);
         let root = &workspace.root;
-        let seen = par_map(&paths, |path| seen(root, path));
-        for (path, seen) in paths.iter().zip(seen) {
+        let shut = shut(root, &walked.files);
+        let seen = par_map(&walked.files, |path| seen(root, path, &shut));
+        for (path, seen) in walked.files.iter().zip(seen) {
             workspace.put(path, seen);
         }
         workspace.relink();
@@ -140,7 +89,7 @@ impl Workspace {
 
     /// The text of the note at `path` as it is on disk now, read the way the scan reads it.
     pub(crate) fn text(&self, path: &RelPath) -> Option<String> {
-        match found(&self.root, path) {
+        match found(&self.root, path, &shut(&self.root, [path])) {
             Found::Note(text) => Some(text),
             Found::Nothing | Found::File => None,
         }
@@ -208,6 +157,7 @@ impl Workspace {
             problem_tasks: tasks.iter().filter(|t| !t.problems.is_empty()).count(),
             tags,
             folders: folders.into_iter().map(String::from).collect(),
+            left_out: self.left_out.iter().cloned().collect(),
             inbox: self.settings.inbox.path_on(today),
         }
     }
@@ -223,9 +173,10 @@ impl Workspace {
             return hits;
         }
         let paths: Vec<&RelPath> = self.notes.keys().collect();
+        let shut = shut(&self.root, self.notes.keys());
         // Some notes at a time, on several threads, so that a common word stops early.
         for some in paths.chunks(1024) {
-            for hit in par_map(some, |path| self.hits(path, &key))
+            for hit in par_map(some, |path| self.hits(path, &key, &shut))
                 .into_iter()
                 .flatten()
             {
@@ -239,8 +190,8 @@ impl Workspace {
     }
 
     /// The lines of the note at `path` that hold `key`, folded.
-    fn hits(&self, path: &RelPath, key: &str) -> Vec<Hit> {
-        let Found::Note(body) = found(&self.root, path) else {
+    fn hits(&self, path: &RelPath, key: &str, shut: &BTreeSet<&str>) -> Vec<Hit> {
+        let Found::Note(body) = found(&self.root, path, shut) else {
             return Vec::new();
         };
         // `search_key` folds each character alone, so a line holds `key` only if the note does.
@@ -274,6 +225,7 @@ impl Workspace {
     }
 
     /// Reads settings and every file again. A workspace that records catches up on its history.
+    /// A folder that no longer opens is `Err`, and the workspace is as it was.
     pub fn rescan(&mut self) -> Result<(), Unopened> {
         let recording = self.history.is_some();
         *self = Workspace::open(&self.root)?;
@@ -286,10 +238,10 @@ impl Workspace {
     /// Applies what the watcher heard, a batch at a time, so a rename's two paths are read
     /// together. A path is read again with everything under it, since a folder moves in or out
     /// whole, and a note whose links lead elsewhere afterwards is `NoteChanged`. A rescan that
-    /// fails (the root is gone, or the folder no longer opens, as after `.lode.toml` loses
-    /// `format = 1` beside `.obsidian/`) changes nothing and says nothing. A history stopped on
-    /// a log lode couldn't read starts again first, if it can.
-    pub fn heard(&mut self, news: impl IntoIterator<Item = News>) -> Vec<Event> {
+    /// finds the folder no longer opens (its `.lode.toml` broke, went, or lost `format = 1`) is
+    /// `Err` and leaves the workspace as it was, for the caller to close. A history stopped on a
+    /// log lode couldn't read starts again first, if it can.
+    pub fn heard(&mut self, news: impl IntoIterator<Item = News>) -> Result<Vec<Event>, Unopened> {
         if let Some(History::Stopped { .. }) = self.history {
             crate::history::start(self);
         }
@@ -297,18 +249,22 @@ impl Workspace {
         for news in news {
             let path = match news {
                 News::Path(path) => path,
-                News::Rescan => {
-                    return self
-                        .rescan()
-                        .map_or(Vec::new(), |()| vec![Event::Rescanned]);
-                }
+                News::Rescan => return self.rescan().map(|()| vec![Event::Rescanned]),
             };
-            let under = |file: &&RelPath| {
+            let under = |file: &RelPath| {
                 let rest = file.as_str().strip_prefix(path.as_str());
                 rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
             };
-            paths.extend(self.files.iter().filter(under).cloned());
-            paths.extend(walk(&self.root, &path.to_fs(&self.root)));
+            paths.extend(self.files.iter().filter(|file| under(file)).cloned());
+            // Nothing in a folder left out is the mine's, nor are the mines inside it.
+            let walked = if left_out(&self.root, &path) {
+                Walked::default()
+            } else {
+                walk(&self.root, &path.to_fs(&self.root))
+            };
+            self.left_out.retain(|folder| !under(folder));
+            self.left_out.extend(walked.left_out);
+            paths.extend(walked.files);
         }
         let mut listed = false;
         let mut told = BTreeSet::new();
@@ -331,7 +287,7 @@ impl Workspace {
         }
         let others = others.difference(&told).cloned();
         events.extend(others.map(|path| Event::NoteChanged { path }));
-        events
+        Ok(events)
     }
 
     /// The note at `path` as it is before it is read again, for the history; `None` when the
@@ -353,7 +309,7 @@ impl Workspace {
     /// there, and whether the set of files changed. A note read again has its links led by the
     /// resolver as it is, so a change to the set of files needs `relink` after.
     fn take(&mut self, path: &RelPath) -> (Option<Event>, bool) {
-        let seen = seen(&self.root, path);
+        let seen = seen(&self.root, path, &shut(&self.root, [path]));
         self.put(path, seen)
     }
 
@@ -407,7 +363,8 @@ impl Workspace {
 
 /// What the scan finds at a workspace path.
 enum Found {
-    /// Nothing, a folder, a symlink or something reached through one, or something skipped.
+    /// Nothing, a folder, a symlink or something reached through one, something skipped, or
+    /// something in a folder the mine leaves out.
     Nothing,
     /// A file a link can lead to that isn't a note: an attachment, or a `.md` file that isn't
     /// UTF-8.
@@ -416,12 +373,15 @@ enum Found {
     Note(String),
 }
 
-fn found(root: &Path, path: &RelPath) -> Found {
+/// What is at `path` now. `shut` holds the folders nothing can be read through, as `shut` found
+/// them for the paths read together with this one.
+fn found(root: &Path, path: &RelPath, shut: &BTreeSet<&str>) -> Found {
     let abs = path.to_fs(root);
     let is_file = fs::symlink_metadata(&abs).is_ok_and(|meta| meta.is_file());
-    let is_link = |at: &Path| fs::symlink_metadata(at).is_ok_and(|meta| meta.is_symlink());
-    let mut folders = abs.ancestors().skip(1).take_while(|at| *at != root);
-    if !is_file || path.as_str().split('/').any(skipped) || folders.any(is_link) {
+    if !is_file
+        || path.as_str().split('/').any(skipped)
+        || path.parent().is_some_and(|folder| shut.contains(folder))
+    {
         return Found::Nothing;
     }
     if path.extension() != Some("md") {
@@ -433,10 +393,29 @@ fn found(root: &Path, path: &RelPath) -> Found {
     }
 }
 
+/// The folders `paths` are in that nothing can be read through now: each is, or is in, a symlink
+/// or a folder the mine leaves out, below the root. A folder is asked once however many of
+/// `paths` are in it, so that a scan or a search looks at it once rather than once for each note.
+fn shut<'a>(root: &Path, paths: impl IntoIterator<Item = &'a RelPath>) -> BTreeSet<&'a str> {
+    let is_link = |at: &Path| fs::symlink_metadata(at).is_ok_and(|meta| meta.is_symlink());
+    let mut asked = BTreeMap::new();
+    for path in paths {
+        if let Some(folder) = path.parent() {
+            asked.entry(folder).or_insert_with(|| {
+                folders(root, &path.to_fs(root)).any(|at| is_link(at) || mine::leaves_out(at))
+            });
+        }
+    }
+    asked
+        .into_iter()
+        .filter_map(|(folder, shut)| shut.then_some(folder))
+        .collect()
+}
+
 /// The note at `path` read as if it were at `read_as`, so its items' ids are the ones they would
 /// have there; `None` when there is no note at `path`.
 pub(crate) fn note_as(root: &Path, path: &RelPath, read_as: &RelPath) -> Option<Note> {
-    match found(root, path) {
+    match found(root, path, &shut(root, [path])) {
         Found::Note(text) => Some(parse::note(read_as, &text)),
         Found::Nothing | Found::File => None,
     }
@@ -449,8 +428,8 @@ enum Seen {
     Note(Note),
 }
 
-fn seen(root: &Path, path: &RelPath) -> Seen {
-    match found(root, path) {
+fn seen(root: &Path, path: &RelPath, shut: &BTreeSet<&str>) -> Seen {
+    match found(root, path, shut) {
         Found::Nothing => Seen::Nothing,
         Found::File => Seen::File,
         Found::Note(text) => Seen::Note(parse::note(path, &text)),
@@ -484,25 +463,50 @@ pub(crate) fn skipped(name: &str) -> bool {
     name.starts_with('.') || name == "node_modules"
 }
 
-/// The files at or under `start`, by their workspace paths. Goes into no symlink and no
-/// skipped folder.
-fn walk(root: &Path, start: &Path) -> Vec<RelPath> {
+/// Whether a folder `path` is in, below the root, holds its own `.lode.toml` or `.obsidian/`,
+/// which leaves it out of the mine (docs/mine.md). Asked of the folders as they are now.
+pub(crate) fn left_out(root: &Path, path: &RelPath) -> bool {
+    folders(root, &path.to_fs(root)).any(mine::leaves_out)
+}
+
+/// The folders `abs` is in, below `root`, nearest first.
+fn folders<'a>(root: &'a Path, abs: &'a Path) -> impl Iterator<Item = &'a Path> {
+    abs.ancestors().skip(1).take_while(move |at| *at != root)
+}
+
+/// What the scan finds at or under a path.
+#[derive(Default)]
+struct Walked {
+    /// The files, by their workspace paths.
+    files: Vec<RelPath>,
+    /// The folders left out because each holds its own `.lode.toml` or `.obsidian/`.
+    left_out: Vec<RelPath>,
+}
+
+/// The files at or under `start`, by their workspace paths. Goes into no symlink, no skipped
+/// folder and no folder the mine leaves out.
+fn walk(root: &Path, start: &Path) -> Walked {
+    let mut left_out = Vec::new();
     let walk = WalkDir::new(start)
         .follow_links(false)
         .follow_root_links(false);
     let walk = walk.into_iter().filter_entry(|entry| {
-        entry.path() == root
-            || entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| !skipped(name))
+        if entry.path() == root {
+            return true;
+        }
+        let named = (entry.file_name().to_str()).is_some_and(|name| !skipped(name));
+        let own = named && entry.file_type().is_dir() && mine::leaves_out(entry.path());
+        if own {
+            left_out.extend(RelPath::from_fs(root, entry.path()));
+        }
+        named && !own
     });
     let files = walk
         .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_file());
-    files
+        .filter(|entry| entry.file_type().is_file())
         .filter_map(|entry| RelPath::from_fs(root, entry.path()))
-        .collect()
+        .collect();
+    Walked { files, left_out }
 }
 
 #[cfg(test)]
@@ -546,6 +550,7 @@ mod tests {
             fs::create_dir_all(at.parent().unwrap()).unwrap();
             fs::write(at, bytes).unwrap();
         };
+        write(".lode.toml", b"format = 1\n");
         write("a.md", b"See [[b]], ![[pic.png]] and [[c]].\n");
         write("sub/b.md", b"# B\n");
         write("pic.png", b"");
@@ -577,30 +582,33 @@ mod tests {
         let news = |path: &str| News::Path(rel(path));
 
         write("c.md", b"# C\n");
-        assert_eq!(ws.heard([news("c.md")]), [added("c.md"), changed("a.md")]);
+        assert_eq!(
+            ws.heard([news("c.md")]).unwrap(),
+            [added("c.md"), changed("a.md")]
+        );
         assert_eq!(leads(&ws, "a.md"), links("sub/b.md", to("c.md")));
 
         write("sub/b.md", b"# B\n");
         assert_eq!(
-            ws.heard([news("sub/b.md")]),
+            ws.heard([news("sub/b.md")]).unwrap(),
             Vec::<Event>::new(),
             "the same bytes"
         );
 
         fs::rename(dir.join("sub"), dir.join("moved")).unwrap();
         assert_eq!(
-            ws.heard([news("sub")]),
+            ws.heard([news("sub")]).unwrap(),
             [removed("sub/b.md"), changed("a.md")]
         );
         assert_eq!(
-            ws.heard([news("moved")]),
+            ws.heard([news("moved")]).unwrap(),
             [added("moved/b.md"), changed("a.md")]
         );
         assert_eq!(linking(&ws, "moved/b.md"), ["a.md"]);
 
         write("other/b.md", b"# Another B\n");
         assert_eq!(
-            ws.heard([news("other")]),
+            ws.heard([news("other")]).unwrap(),
             [added("other/b.md"), changed("a.md")],
             "a second b leaves [[b]] leading to neither"
         );
@@ -612,15 +620,77 @@ mod tests {
         assert!(linking(&ws, "moved/b.md").is_empty());
         fs::remove_dir_all(dir.join("other")).unwrap();
         assert_eq!(
-            ws.heard([news("other")]),
+            ws.heard([news("other")]).unwrap(),
             [removed("other/b.md"), changed("a.md")]
         );
         assert!(ws.ambiguous().is_empty());
         assert_eq!(linking(&ws, "moved/b.md"), ["a.md"]);
 
         fs::remove_file(dir.join("c.md")).unwrap();
-        assert_eq!(ws.heard([news("c.md")]), [removed("c.md"), changed("a.md")]);
+        assert_eq!(
+            ws.heard([news("c.md")]).unwrap(),
+            [removed("c.md"), changed("a.md")]
+        );
         assert_eq!(leads(&ws, "a.md"), links("moved/b.md", None));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_with_its_own_lode_toml_is_left_out_and_a_root_that_stops_being_a_mine_closes() {
+        let dir = crate::write::tests::mine("workspace-left-out");
+        let write = |path: &str, text: &str| {
+            let at = dir.join(path);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, text).unwrap();
+        };
+        write("a.md", "- [ ] Here\n");
+        write("Other/b.md", "- [ ] There\n");
+        write("Other/.lode.toml", "format = 1\n");
+        let mut ws = Workspace::open(&dir).unwrap();
+        let day = Day::parse("2026-12-10").unwrap();
+        let seen = |ws: &Workspace| -> (Vec<String>, Vec<String>) {
+            let notes = ws.notes().map(|note| note.path.to_string()).collect();
+            let left = ws
+                .summary(day)
+                .left_out
+                .iter()
+                .map(RelPath::to_string)
+                .collect();
+            (notes, left)
+        };
+        assert_eq!(seen(&ws), (vec!["a.md".into()], vec!["Other".into()]));
+
+        write("Other/b.md", "- [ ] There, changed\n");
+        let news = ws.heard([News::Path(rel("Other/b.md"))]).unwrap();
+        assert_eq!(news, [], "a note in a folder left out is no news");
+        fs::remove_file(dir.join("Other/.lode.toml")).unwrap();
+        assert_eq!(ws.heard([News::Rescan]).unwrap(), [Event::Rescanned]);
+        let both = vec!["Other/b.md".into(), "a.md".into()];
+        assert_eq!(seen(&ws), (both.clone(), vec![]));
+
+        let outside = crate::write::tests::mine("workspace-left-out-outside");
+        fs::write(outside.join("c.md"), "- [ ] Elsewhere\n").unwrap();
+        fs::rename(&outside, dir.join("Moved in")).unwrap();
+        let news = ws.heard([News::Path(rel("Moved in"))]).unwrap();
+        assert_eq!(news, [], "a mine moved in stays its own");
+        assert_eq!(seen(&ws), (both.clone(), vec!["Moved in".into()]));
+        write("Moved in/Its own/.lode.toml", "format = 1\n");
+        ws.heard([News::Path(rel("Moved in/Its own"))]).unwrap();
+        assert_eq!(
+            seen(&ws),
+            (both, vec!["Moved in".into()]),
+            "the mine moved in has it"
+        );
+        fs::create_dir(dir.join("Other/.obsidian")).unwrap();
+        assert_eq!(
+            ws.search("There"),
+            [],
+            "a vault now, even before its rescan"
+        );
+
+        write(".lode.toml", "inbox = \"Inbox.md\"\n");
+        let closed = ws.heard([News::Rescan]);
+        assert!(closed.is_err(), "{closed:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 
