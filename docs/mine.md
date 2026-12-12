@@ -4,12 +4,11 @@ A mine is the folder lode keeps a person's notes in. The person names it. This f
 reads and writes in a mine. `example-mine/` is a mine made from `example-workspace/` by these
 rules.
 
-lode moves to the mine in step 2 of "The mine" in `TODO.md`. Today it opens only a mine, found by
-the table below, reads a task's statuses and fields, links and `%%` as this file says, and takes
-its settings only from `.lode.toml`. `lode init` makes a mine; `lode import` and the app's offers
-come in later steps. Until the rest of step 2 lands, lode reads no `date` setting and falls back to
-`Inbox.md` from a daily inbox path it refuses. Where this file and LESSONS.md disagree, this file
-is the mine and LESSONS.md is what the importer translates.
+lode moved to the mine in step 2 of "The mine" in `TODO.md`. It opens only a mine, found by the
+table below, reads a task's statuses and fields, links and `%%` as this file says, and takes its
+settings only from `.lode.toml`. `lode init` makes a mine; `lode import` and the app's offers come
+in later steps. Where this file and LESSONS.md disagree, this file is the mine and LESSONS.md is
+what the importer translates.
 
 ## A folder whose `.lode.toml` says `format = 1` is a mine
 
@@ -55,13 +54,12 @@ is the mine and LESSONS.md is what the importer translates.
 | --- | --- | --- |
 | `format` | `1`. Required. Any other value, or none, and the folder is not a mine. | none |
 | `inbox` | Where `lode add` writes: one note (`"Inbox.md"`) or a note a day (`"Journal/{date}.md"`). `.md` is added when missing. | `"Inbox.md"` |
-| `date` | How `{date}` in `inbox` is written: `YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DDDD`, `DDD`, `DD`, `D`, `dddd`, `ddd`, `d`, `E`, `WW`, `W`, `GGGG`, text in `[brackets]`, and anything that isn't an ASCII letter as itself. It may hold `/`. Any other ASCII letter makes `date` unreadable. | `"YYYY-MM-DD"` |
+| `date` | How `{date}` in `inbox` is written: `YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DDDD`, `DDD`, `DD`, `D`, `dddd`, `ddd`, `d`, `E`, `WW`, `W`, `GGGG`, text in `[brackets]`, and anything that isn't an ASCII letter as itself. It may hold `/`. Month and weekday names are English. Any other ASCII letter makes `date` unreadable, and so do `Do` and `dd`, which Obsidian writes as `9th` and `Sa`. | `"YYYY-MM-DD"` |
 
 No other file holds settings. When `.lode.toml` isn't valid TOML, lode doesn't open the folder
 and says why. When it can't read `inbox` or `date` (a wrong type, a path it refuses, a token
 `date` doesn't have), it says why and refuses to add to the inbox until it can, so a task never
-lands in a note the person didn't set. Today lode reads no `date`, and does this for `inbox`
-except a daily path it refuses (`/Journal/{date}`), which falls back to `Inbox.md`.
+lands in a note the person didn't set.
 
 ## Notes are Markdown
 
@@ -178,7 +176,7 @@ the history as removed that day.
 | --- | --- |
 | A daily notes folder with a leading or trailing `/` | Written without it. |
 | A subfolder with its own `.lode.toml` | Its notes are copied with the rest. Its settings and its `.lode/history` are reported, not copied. |
-| `.lode.toml` from before the mine | Its `inbox` carries over, and wins over the daily notes settings. An `inbox` lode refuses today, or one it falls back from to `Inbox.md` (`/Journal/{date}`), is reported, and the importer writes `inbox = "Inbox.md"`. Its `{date}` is `YYYY-MM-DD`, so the importer writes no `date` with it. |
+| `.lode.toml` from before the mine | Its `inbox` carries over, and wins over the daily notes settings. An `inbox` lode refuses (`/Journal/{date}`) is reported, and the importer writes `inbox = "Inbox.md"`. Its `{date}` is `YYYY-MM-DD`, so the importer writes no `date` with it. |
 | Daily notes settings, when no `.lode.toml` sets `inbox` | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`) is reported, and the importer writes `inbox = "Inbox.md"`, so the person sees where tasks go. |
 | The templates folder | Not copied, and reported. A template's empty task would show as an open task. |
 | Other `.obsidian/` settings (graph, plugins) | Not copied, and reported. |

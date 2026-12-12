@@ -81,8 +81,11 @@ holds an `undo`. `lode undo UNDO` puts every file back, and refuses when one cha
 
 `lode add "Call Ana due:2026-12-24"` writes a new task at the end of today's inbox note. The
 inbox is `inbox = "Inbox.md"` in the mine's `.lode.toml`, beside `format = 1`, or a note a day
-with `inbox = "Journal/{date}.md"`, and `Inbox.md` without one. `--to PATH` and `--under ID` put
-the task elsewhere, and `lode create` takes a whole `CreateRequest`.
+with `inbox = "Journal/{date}.md"`, and `Inbox.md` without one. `date = "DD.MM.YYYY"` names the
+day's note `Journal/12.12.2026.md`, and `YYYY-MM-DD` is the date without one;
+[docs/mine.md](docs/mine.md) lists the tokens. While lode can't follow `inbox` or `date`, it says
+why and adds nothing to the inbox until they're fixed. `--to PATH` and `--under ID` put the task
+elsewhere, and `lode create` takes a whole `CreateRequest`.
 
 ## A task's fields
 
