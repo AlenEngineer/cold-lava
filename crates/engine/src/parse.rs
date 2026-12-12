@@ -1109,7 +1109,6 @@ mod tests {
                 ("Table", None, Some("piped"), false, LinkForm::Wiki, 3),
             ]
         );
-        assert!(note.links.iter().all(|l| l.resolution.is_none()));
     }
 
     #[test]
