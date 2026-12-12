@@ -20,7 +20,7 @@ use std::{fs, io};
 /// What is refused while lode can't follow a setting, and `why`, as a sentence without a
 /// subject: the refusal of a new task, and what a client says when it opens the workspace.
 pub fn refusing(why: &str) -> String {
-    format!("new tasks in the inbox are refused until lode can read {why}")
+    format!("new tasks in the inbox are refused until lode can follow {why}")
 }
 
 /// `req` made on `today`: the day a tick writes as done and a next occurrence counts from.
@@ -119,7 +119,7 @@ impl Changed {
 }
 
 /// A new task, `- [ ] ` and its text, at its place: by default at the end of today's inbox note,
-/// which is made when missing. The inbox is refused while lode can't read its setting, since
+/// which is made when missing. The inbox is refused while lode can't follow its setting, since
 /// writing to the default instead would go against what the person set.
 pub fn create(
     ws: &mut Workspace,
