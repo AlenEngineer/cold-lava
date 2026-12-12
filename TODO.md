@@ -19,9 +19,8 @@ approved on 2026-12-10 ("do step 1 then") and step 2 with "go on on step 2"; eac
 waits for its own go.
 
 1. **The mine format** is `docs/mine.md`, with `example-mine/` (#518).
-2. **The engine reads and writes a mine** (#520, #523, #526, #529, #531, and the `date` setting):
-   it opens only a mine, found from any folder in it, and reads it as `docs/mine.md` says; `lode
-   init` makes one.
+2. **The engine reads and writes a mine** (#520, #523, #526, #529, #531, #537): it opens only a
+   mine, found from any folder in it, and reads it as `docs/mine.md` says; `lode init` makes one.
 3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and settings,
    reports what it couldn't translate, refuses a folder that isn't empty or that `docs/mine.md`
    says no mine may be made in. Never writes to the vault. Copies `.lode/history` and keeps
