@@ -35,17 +35,19 @@ on `main` (`git show main:crates/engine/src/<file>`); read it for the rule, port
 ## Markdown, the way Obsidian reads it
 
 What the importer will translate from a vault (see Direction in CLAUDE.md). The engine reads a
-task's fields as docs/mine.md says, `name:value` words; the rest of this list it still reads
-as Obsidian does, until the mine's own rules for it land.
+task's fields (`name:value` words), links and `%%` as docs/mine.md says; the rest of this list
+it still reads as Obsidian does, until the mine's own rules for it land.
 
-- Code blocks, inline code, math and HTML comments hold no links, tags or tasks.
+- Code blocks, inline code, math, HTML comments and `%%comments%%` hold no links, tags or
+  tasks.
 - A tag is `#` then letters, digits, `_`, `-`, `/`; not all digits (`#42` is not a tag);
   not after a word character (`a#b`). Unicode letters count.
 - Wikilinks: `[[target#sub|display]]`, `![[...]]` embeds. `|` inside a table cell is
   written `\|`. Markdown links are percent-encoded and may be relative (`./`, `../`).
-- Link resolution: an exact path (with or without `.md`) wins; otherwise the file name,
-  shallowest path first, then alphabetical. Relative targets resolve from the linking note's
-  folder. Case-insensitive.
+- Link resolution, for wikilinks and Markdown links alike: an exact path (with or without
+  `.md`) wins; otherwise the shallowest file whose path ends with the target, so a name or a
+  partial path (`[[Sub/Note]]`), then alphabetical. `./` and `../` resolve from the linking
+  note's folder, `/` from the root. Case-insensitive.
 - A checkbox list item is a task only when the Tasks plugin's global filter (if set) is in
   its text. Statuses and what toggling does come from the Tasks plugin's `data.json`. The
   engine reads neither: every checkbox item is a task, with one of the mine's four statuses.

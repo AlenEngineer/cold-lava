@@ -5,12 +5,11 @@ reads and writes in a mine. `example-mine/` is a mine made from `example-workspa
 rules.
 
 lode moves to the mine in step 2 of "The mine" in `TODO.md`. Today it opens only a mine, found by
-the table below, reads a task's statuses and fields as this file says, and takes its settings only
-from `.lode.toml`. `lode init` makes a mine; `lode import` and the app's offers come in later
-steps. Until the rest of step 2 lands, lode reads no `date` setting, falls back to `Inbox.md` from
-a daily inbox path it refuses, and reads links and `%%` the Obsidian way LESSONS.md describes.
-Where this file and LESSONS.md disagree, this file is the mine and LESSONS.md is what the importer
-translates.
+the table below, reads a task's statuses and fields, links and `%%` as this file says, and takes
+its settings only from `.lode.toml`. `lode init` makes a mine; `lode import` and the app's offers
+come in later steps. Until the rest of step 2 lands, lode reads no `date` setting and falls back to
+`Inbox.md` from a daily inbox path it refuses. Where this file and LESSONS.md disagree, this file
+is the mine and LESSONS.md is what the importer translates.
 
 ## A folder whose `.lode.toml` says `format = 1` is a mine
 

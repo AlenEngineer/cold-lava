@@ -37,6 +37,8 @@ const START = () => ({
   list: [],
   matches: [],
   hits: [],
+  /** Each link that leads to no file because two or more have its name (`Workspace::ambiguous`), as [note, link]. */
+  ambiguous: [],
   page: null,
   inNote: false,
   q: { ...FIRST_QUERY },

@@ -32,6 +32,7 @@ fn main() {
             summary,
             notes,
             links,
+            ambiguous,
             search,
             note,
             render,
@@ -96,7 +97,7 @@ struct NoteRow {
     open: usize,
 }
 
-/// Every note, or those whose path, aliases and tags hold each word of `search`, folded.
+/// Every note, or those whose path and tags hold each word of `search`, folded.
 #[tauri::command]
 async fn notes(live: State<'_, Live>, search: Option<String>) -> Result<Vec<NoteRow>, String> {
     let words = search_key(search.as_deref().unwrap_or_default());
@@ -112,6 +113,13 @@ async fn links(live: State<'_, Live>) -> Result<BTreeMap<RelPath, Vec<RelPath>>,
         let owned = links.map(|(note, to)| (note.clone(), to.into_iter().cloned().collect()));
         owned.collect()
     })
+}
+
+/// Every link that leads to no note because two or more have the name it gives, with the note it
+/// is in: the Notes list's links to fix.
+#[tauri::command]
+async fn ambiguous(live: State<'_, Live>) -> Result<Vec<(RelPath, Link)>, String> {
+    live.with(|ws| ws.ambiguous())
 }
 
 /// The lines of every note that hold `text`, folded.
@@ -307,8 +315,7 @@ async fn open_in_editor(
 fn note_rows(ws: &Workspace, words: &[&str]) -> Vec<NoteRow> {
     ws.notes()
         .filter(|note| {
-            let (aliases, tags) = (note.aliases.join("\n"), note.tags.join("\n"));
-            let key = search_key(&format!("{}\n{aliases}\n{tags}", note.path));
+            let key = search_key(&format!("{}\n{}", note.path, note.tags.join("\n")));
             words.iter().all(|word| key.contains(word))
         })
         .map(|note| NoteRow {

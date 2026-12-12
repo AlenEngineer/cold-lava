@@ -153,8 +153,9 @@ def task_line(rnd, indent):
 
 
 def link(rnd, names, here, near):
-    """A wikilink, mostly to a note in the same folder or one the note's kind ties it to, in one of
-    the forms Obsidian writes; one in fifty leads nowhere yet."""
+    """A link, mostly to a note in the same folder or one the note's kind ties it to, in one of the
+    forms a mine reads: by name, or a Markdown link by its path from the note's folder (docs/mine.md);
+    one in fifty leads nowhere yet."""
     if rnd.random() < 0.02:
         return f"[[{words(rnd, 2).title()}]]"
     target = rnd.choice(near) if near and rnd.random() < 0.6 else rnd.choice(names)
@@ -166,7 +167,7 @@ def link(rnd, names, here, near):
         return f"[[{stem}#{rnd.choice(['Notes', 'Tasks', 'Links'])}]]"
     if r < 0.18:
         rel = os.path.relpath(target, os.path.dirname(here) or ".").replace(" ", "%20")
-        return f"[{stem}]({rel})"
+        return f"[{stem}]({rel if rel.startswith('../') else './' + rel})"
     return f"[[{stem}]]"
 
 

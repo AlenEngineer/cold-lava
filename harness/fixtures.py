@@ -48,12 +48,6 @@ kanban-plugin: basic
 
 - [x] Renew the park permit #admin done:2026-12-02
 - [-] Buy a second tripod cancelled:2026-12-01
-
-%% kanban:settings
-```
-{"kanban-plugin":"basic"}
-```
-%%
 """
 
 JOURNAL = """---

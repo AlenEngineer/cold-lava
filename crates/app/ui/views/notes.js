@@ -1,16 +1,23 @@
-// Notes: every note, found by its title, path, aliases, tags and words, and the note picked,
-// shown as a page to read.
+// Notes: the links to fix and every note, found by its title, path, tags and words, and the note
+// picked, shown as a page to read.
 
 import { menu, rewriting } from "../actions.js";
 import * as api from "../api.js";
 import { S, emptyWorkspace, external, keep, leftOut, openNote, openPath, paintSel, placeAt, placeName, queryTag, refresh, select, travel } from "../app.js";
 import { emptyState, fold, h, hints, icon, kbd, mono, plural, viewHead } from "../dom.js";
-import { checkbox, failed, fieldChips, problems, titleOf } from "../items.js";
+import { checkbox, could, couldBe, failed, fieldChips, problems, titleOf } from "../items.js";
 
-/** The list's rows in order: every note, or when searching, the notes found by name, then the lines found by their words. */
+/**
+ * The list's rows in order: the links to fix, then every note; or when searching, the notes found
+ * by name, then the lines found by their words.
+ */
 export function rows() {
   const note = (n) => ({ key: n.path, path: n.path, note: n });
-  if (!S.search.trim()) return S.list.map(note);
+  if (!S.search.trim()) {
+    // A link written twice on one line is one row: two rows with one key would hold j still.
+    const fix = new Map(S.ambiguous.map(([path, link]) => [`${path}:${link.line}:${link.target}`, { path, link }]));
+    return [...[...fix].map(([key, row]) => ({ key, ...row })), ...S.list.map(note)];
+  }
   return [...S.matches.map(note), ...S.hits.map((hit) => ({ key: `${hit.path}:${hit.line}`, path: hit.path, hit }))];
 }
 
@@ -49,11 +56,23 @@ function opening(path) {
 }
 
 export async function load() {
+  const was = picked();
   const words = S.search.trim();
-  [S.list, S.matches, S.hits] = await Promise.all([api.notes(), words ? api.notes(words) : [], words ? api.search(words) : []]);
+  [S.list, S.matches, S.hits, S.ambiguous] = await Promise.all([
+    api.notes(),
+    words ? api.notes(words) : [],
+    words ? api.search(words) : [],
+    words ? [] : api.ambiguous(),
+  ]);
+  const now = rows();
+  // A picked row that goes while its note stays, as a link once it is fixed, hands the pick to
+  // that note's first row: the page stays on the note instead of the row now in its place.
+  const sel = S.sel.notes;
+  if (was && sel?.key === was.key && !now.some((row) => row.key === was.key))
+    sel.key = now.find((row) => row.path === was.path)?.key ?? sel.key;
   keep(
     "notes",
-    rows().map((row) => row.key),
+    now.map((row) => row.key),
   );
   await loadPage();
 }
@@ -120,11 +139,11 @@ function list(words) {
   const ul = h("ul", { class: "nrows", id: "nrows", "aria-label": "Notes" });
   let group;
   for (const row of rows()) {
-    const label = row.hit ? "In the text" : words ? null : (row.note.folder ?? "Top level");
+    const label = row.hit ? "In the text" : row.link ? "Links to fix" : words ? null : (row.note.folder ?? "Top level");
     if (label && label !== group)
-      ul.append(h("li", { class: "folder-label", "aria-hidden": "true" }, icon(row.hit ? "search" : "folder", "sm"), label));
+      ul.append(h("li", { class: "folder-label", "aria-hidden": "true" }, icon(row.hit ? "search" : row.link ? "alert" : "folder", "sm"), label));
     group = label ?? group;
-    const li = row.note ? noteRow(row.note, words) : hitRow(row.hit, words);
+    const li = row.note ? noteRow(row.note, words) : row.link ? linkRow(row) : hitRow(row.hit, words);
     li.addEventListener("click", () => select(li));
     ul.append(li);
   }
@@ -140,7 +159,7 @@ function list(words) {
         emptyState(
           "search",
           "No notes match",
-          `No note holds “${words}” in its title, path, aliases, tags or text. The search ignores case and accents.`,
+          `No note holds “${words}” in its title, path, tags or text. The search ignores case and accents.`,
           h("button", { class: "btn", type: "button", onclick: clear }, "Clear the search"),
         ),
       ),
@@ -171,6 +190,18 @@ const hitRow = (hit, words) =>
     h("span", { class: "open", text: `line ${hit.line + 1}` }),
     h("span", { class: "where" }, h("span", { class: "tags" }, highlight(hit.text, words))),
   );
+
+/** A link to fix: the note it is in, its line, and the files it could mean. */
+const linkRow = ({ key, path, link }) => {
+  const text = could(link.target, link.ambiguous);
+  return h(
+    "li",
+    { class: "nrow", data: { key, path } },
+    h("span", { class: "title", text: titleOf(path) }),
+    h("span", { class: "open", text: `line ${link.line + 1}` }),
+    h("span", { class: "where", title: text }, h("span", { class: "tags", text })),
+  );
+};
 
 /** `text` with the first word searched for marked, both folded as the engine's search_key folds them. */
 function highlight(text, words) {
@@ -217,7 +248,6 @@ function page({ note, backlinks, rendered }) {
         : null,
       h("h1", { text: note.title }),
       h("div", { class: "path mono", text: note.path }),
-      note.aliases?.length ? h("div", { class: "aliases", text: `Also called ${note.aliases.join(", ")}` }) : null,
     ),
     h("div", { class: "acts" }, action("out", "Open in Obsidian", "o", "obsidian"), action("edit", "Open in editor", "e", "editor")),
   );
@@ -312,15 +342,16 @@ function chips(own, task) {
 }
 
 /**
- * Says where a link leads, and makes one that leads nowhere (its address was cleaned out) plain
- * text. An address moves to `data-href`, so only `clicked` follows it: a link the webview followed
+ * Says where a link leads, or which files an ambiguous one could mean, and makes one that leads
+ * nowhere (its address was cleaned out) plain text. An address moves to `data-href`, so only `clicked` follows it: a link the webview followed
  * itself would take the window away from lode.
  */
 function linked(a) {
-  const { path, subpath, tag } = a.dataset;
+  const { path, subpath, tag, ambiguous } = a.dataset;
   const href = a.getAttribute("href");
   a.removeAttribute("href");
   if (a.classList.contains("unresolved")) a.title = "No note by this name yet";
+  else if (ambiguous) a.title = could(a.textContent, JSON.parse(ambiguous));
   else if (tag) a.title = `Query #${tag}`;
   else if (path) a.title = subpath ? `${path} › ${subpath}` : path;
   else if (href) {
@@ -328,18 +359,19 @@ function linked(a) {
     a.classList.add("external");
     a.title = href;
   } else a.replaceWith(...a.childNodes);
-  if (tag || path || href) a.tabIndex = 0;
+  if (tag || path || href || ambiguous) a.tabIndex = 0;
 }
 
-/** A click in the page: a link goes where it leads, a tag to its tasks, and a task's line picks it. */
+/** A click in the page: a link goes where it leads or says what it could mean, a tag to its tasks, and a task's line picks it. */
 function clicked(e) {
   const a = e.target.closest("a");
   const line = e.target.closest("li[data-key] > .own");
   if (!a) return line && select(line.parentElement);
   e.preventDefault();
-  const { path, subpath, tag } = a.dataset;
+  const { path, subpath, tag, ambiguous } = a.dataset;
   if (tag) queryTag(tag);
   else if (path) openPath(path).then(() => subpath && S.page?.note.path === path && reveal(target(subpath)));
+  else if (ambiguous) couldBe(a.textContent, JSON.parse(ambiguous));
   else if (a.dataset.href) api.openUrl(a.dataset.href).catch(failed);
 }
 
@@ -390,7 +422,7 @@ function shown(value) {
 }
 
 function properties(note) {
-  const props = Object.entries(note.properties ?? {}).filter(([key]) => key !== "tags" && key !== "aliases");
+  const props = Object.entries(note.properties ?? {}).filter(([key]) => key !== "tags");
   const tags = note.tags ?? [];
   if (!props.length && !tags.length) return null;
   const tr = (key, value) => h("tr", {}, h("th", { text: key }), h("td", {}, value));
@@ -419,30 +451,37 @@ function outline(headings) {
 /** An embed of a file that isn't a note, such as an image, that no file in the workspace answers. */
 const noFile = (link) => link.embed && /\.[a-z0-9]+$/i.test(link.target) && !/\.md$/i.test(link.target);
 
+/** A button in Links, shown as `text`, that opens the file at `path`. */
+const opens = (path, text) => h("button", { class: "wikilink", type: "button", title: path, text, onclick: () => openPath(path) });
+
 function linksOut(note) {
   const seen = new Set();
   const links = (note.links ?? []).filter((l) => !seen.has(`${l.target}#${l.subpath}`) && seen.add(`${l.target}#${l.subpath}`));
   const li = (l) =>
     h(
       "li",
-      {},
+      { class: l.ambiguous ? "ambiguous" : null },
       l.embed ? h("span", { class: "kind", title: "Embedded" }, icon("embed", "sm")) : null,
-      l.resolved
-        ? h("button", {
-            class: "wikilink",
-            type: "button",
-            title: l.resolved,
-            text: l.display || l.target,
-            onclick: () => openPath(l.resolved),
-          })
-        : [
-            h("span", { class: "unres", title: noFile(l) ? "No file by this name in the workspace" : "No note by this name yet", text: l.target }),
-            h("span", { class: "kind", text: noFile(l) ? "file not found" : "no note yet" }),
-          ],
+      leads(l),
       h("span", { class: "ln", text: `line ${l.line + 1}` }),
+      l.ambiguous ? h("div", { class: "either" }, l.ambiguous.map((path) => opens(path, path))) : null,
     );
   const body = links.length ? h("ul", { class: "links" }, links.map(li)) : quiet("This note links to nothing.");
   return h("section", { class: "sect" }, h("h3", {}, icon("fwd", "sm"), "Links", h("span", { class: "n", text: links.length })), body);
+}
+
+/** Where a link in Links leads: its file, the files it could mean, or nowhere yet. */
+function leads(l) {
+  if (l.resolved) return opens(l.resolved, l.display || l.target);
+  if (l.ambiguous)
+    return [
+      h("span", { class: "unres", title: could(l.target, l.ambiguous), text: l.target }),
+      h("span", { class: "kind", text: `${l.ambiguous.length} files have this name` }),
+    ];
+  return [
+    h("span", { class: "unres", title: noFile(l) ? "No file by this name in the workspace" : "No note by this name yet", text: l.target }),
+    h("span", { class: "kind", text: noFile(l) ? "file not found" : "no note yet" }),
+  ];
 }
 
 function linksIn(backlinks) {

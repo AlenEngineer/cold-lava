@@ -1302,6 +1302,7 @@ fn refused(why: impl Into<String>) -> EditError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::write::tests::workspace;
 
     fn today() -> Day {
         Day::parse("2026-12-10").unwrap()
@@ -1421,14 +1422,6 @@ mod tests {
             matches!(&item, Err(EditError::Refused { why }) if why.contains("only a task")),
             "{item:?}"
         );
-    }
-
-    fn workspace(name: &str, files: &[(&str, &str)]) -> Workspace {
-        let root = crate::write::tests::mine(name);
-        for (path, text) in files {
-            fs::write(root.join(path), text).unwrap();
-        }
-        Workspace::open(&root).unwrap()
     }
 
     fn rel(path: &str) -> RelPath {

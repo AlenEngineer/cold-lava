@@ -4,7 +4,7 @@
 import { act, menu, rewriting } from "./actions.js";
 import * as api from "./api.js";
 import { S, openNote, openPath, queryTag, render, select } from "./app.js";
-import { h, icon, mono, plural, toast } from "./dom.js";
+import { either, h, icon, mono, plural, toast } from "./dom.js";
 
 // Dates are the YYYY-MM-DD strings notes hold, read in the computer's own time zone.
 const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -162,9 +162,17 @@ async function follow(item, target) {
   if (page === undefined) return;
   const link = page?.note.links?.find((l) => l.target === target && l.line >= item.line && l.line < item.end_line);
   if (link?.resolved) return openPath(link.resolved);
+  if (link?.ambiguous) return couldBe(target, link.ambiguous);
   const title = link ? `There's no note called “${target}” yet` : "That link isn't in the note any more";
   toast({ kind: "warn", glyph: "alert", title, timeout: 5000 });
 }
+
+/** Which files a link by `name`, a name two or more files have, could mean: `files`, by path. */
+export const could = (name, files) => `“${name}” could be ${either(files)}`;
+
+/** Says why a link that two or more files have the name of leads to none of them. */
+export const couldBe = (name, files) =>
+  toast({ kind: "warn", glyph: "alert", title: could(name, files), detail: "Write the path of the one you mean.", timeout: 8000 });
 
 /** A task's checkbox, named after its words; a status besides to do and done is said after them. */
 export function checkbox(item) {

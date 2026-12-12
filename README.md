@@ -118,3 +118,17 @@ lode follows these rules: `every:3-days`, `every:weekday`, `every:week-on-tuesda
 `every:2-weeks`, `every:month-on-the-last-friday`, `every:january-on-the-15th`, `every:year`,
 each with or without `-when-done`. `lode repeat "every month on the 1st" --times 09:00` prints
 the next days a rule lands on, or why lode can't follow it.
+
+## Links
+
+A link is `[[target]]`, `[[target|shown text]]`, `[[target#Heading]]`, an embed `![[target]]`,
+or a Markdown link `[text](path)`. lode reads `target` with case aside: first as a path from the
+mine's top folder, with or without `.md` (`[[Projects/Assay Log]]`); then, when it starts with
+`./` or `../`, as a path from the linking note's folder; then as a file name only one note or
+attachment has (`[[Assay Log]]`). A Markdown link goes by a path only, percent-decoded:
+`[the log](../Projects/Assay%20Log.md)`. `[[#Heading]]` is a heading in the same note.
+
+A name two or more files share leads to none of them until you write a path. `lode links
+--ambiguous` lists those links, each with the note it is in and the files it could mean, and the
+app lists them at the top of Notes as links to fix. A link never goes by a note's `aliases`,
+which are a property like any other. `%%` is text: a task between two `%%` is a task.

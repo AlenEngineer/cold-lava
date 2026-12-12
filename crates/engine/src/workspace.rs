@@ -3,8 +3,8 @@
 use crate::history::History;
 use crate::mine::{self, Unopened};
 use crate::model::{
-    Day, Event, Hit, Item, ItemId, ItemKind, Link, Note, RelPath, Settings, Summary, TagCount,
-    search_key,
+    Day, Event, Hit, Item, ItemId, ItemKind, Link, Note, RelPath, Resolution, Settings, Summary,
+    TagCount, search_key,
 };
 use crate::resolve::Resolver;
 use crate::watch::News;
@@ -95,29 +95,35 @@ impl Workspace {
         }
     }
 
-    /// The file a link written in `from` with this target leads to, as the notes' links are led.
-    pub(crate) fn resolve(&self, from: &RelPath, target: &str) -> Option<RelPath> {
-        self.resolver.resolve(from, target)
+    /// Where `link`, written in the note at `from`, leads, as the notes' links are led.
+    pub(crate) fn resolve(&self, from: &RelPath, link: &Link) -> Option<Resolution> {
+        self.resolver.resolve(from, link)
     }
 
     /// Every link in another note (or this one) that resolves to `path`, with the note it is in.
     pub fn backlinks(&self, path: &RelPath) -> Vec<(RelPath, Link)> {
-        let to = Some(path);
+        self.links_where(|link| link.resolved() == Some(path))
+    }
+
+    /// Every link that leads to no file because two or more have the name it gives, with the note
+    /// it is in: by note, then as written.
+    pub fn ambiguous(&self) -> Vec<(RelPath, Link)> {
+        self.links_where(|link| matches!(link.resolution, Some(Resolution::Ambiguous(_))))
+    }
+
+    fn links_where(&self, keep: impl Fn(&Link) -> bool) -> Vec<(RelPath, Link)> {
         let links = self.notes.values().flat_map(|note| {
-            let here = note
-                .links
-                .iter()
-                .filter(|link| link.resolved.as_ref() == to);
+            let here = note.links.iter().filter(|link| keep(link));
             here.map(|link| (note.path.clone(), link.clone()))
         });
         links.collect()
     }
 
     /// Each note's links, as the files they lead to in the order written; a link that leads
-    /// nowhere is left out. By path.
+    /// nowhere, or is ambiguous, is left out. By path.
     pub fn links(&self) -> BTreeMap<&RelPath, Vec<&RelPath>> {
         let notes = self.notes.values().map(|note| {
-            let led = note.links.iter().filter_map(|link| link.resolved.as_ref());
+            let led = note.links.iter().filter_map(Link::resolved);
             (&note.path, led.collect())
         });
         notes.collect()
@@ -320,7 +326,7 @@ impl Workspace {
             (Some(old), Some(new)) if old == new.rev => None,
             (old, Some(mut new)) => {
                 for link in &mut new.links {
-                    link.resolved = self.resolver.resolve(&path, &link.target);
+                    link.resolution = self.resolver.resolve(&path, link);
                 }
                 self.notes.insert(path.clone(), new);
                 Some(match old {
@@ -344,9 +350,9 @@ impl Workspace {
         let mut relinked = BTreeSet::new();
         for (path, note) in &mut self.notes {
             for link in &mut note.links {
-                let to = self.resolver.resolve(path, &link.target);
-                if link.resolved != to {
-                    link.resolved = to;
+                let to = self.resolver.resolve(path, link);
+                if link.resolution != to {
+                    link.resolution = to;
                     relinked.insert(path.clone());
                 }
             }
@@ -506,6 +512,7 @@ fn walk(root: &Path, start: &Path) -> Walked {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::write::tests::workspace;
 
     fn rel(path: &str) -> RelPath {
         RelPath::new(path).unwrap()
@@ -517,7 +524,7 @@ mod tests {
         let links = note
             .links
             .iter()
-            .map(|l| (l.target.clone(), l.resolved.as_ref().map(|r| r.to_string())));
+            .map(|l| (l.target.clone(), l.resolved().map(|r| r.to_string())));
         let mut links: Vec<_> = links.collect();
         links.sort();
         links
@@ -599,6 +606,26 @@ mod tests {
         );
         assert_eq!(linking(&ws, "moved/b.md"), ["a.md"]);
 
+        write("other/b.md", b"# Another B\n");
+        assert_eq!(
+            ws.heard([news("other")]).unwrap(),
+            [added("other/b.md"), changed("a.md")],
+            "a second b leaves [[b]] leading to neither"
+        );
+        let ambiguous = ws.ambiguous();
+        let ambiguous: Vec<(&str, &str)> = (ambiguous.iter())
+            .map(|(from, link)| (from.as_str(), link.target.as_str()))
+            .collect();
+        assert_eq!(ambiguous, [("a.md", "b")]);
+        assert!(linking(&ws, "moved/b.md").is_empty());
+        fs::remove_dir_all(dir.join("other")).unwrap();
+        assert_eq!(
+            ws.heard([news("other")]).unwrap(),
+            [removed("other/b.md"), changed("a.md")]
+        );
+        assert!(ws.ambiguous().is_empty());
+        assert_eq!(linking(&ws, "moved/b.md"), ["a.md"]);
+
         fs::remove_file(dir.join("c.md")).unwrap();
         assert_eq!(
             ws.heard([news("c.md")]).unwrap(),
@@ -667,19 +694,9 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    fn workspace_of(name: &str, files: &[(&str, &str)]) -> Workspace {
-        let dir = crate::write::tests::mine(name);
-        for (path, text) in files {
-            let at = dir.join(path);
-            fs::create_dir_all(at.parent().unwrap()).unwrap();
-            fs::write(at, text).unwrap();
-        }
-        Workspace::open(&dir).unwrap()
-    }
-
     #[test]
     fn a_summary_counts_notes_tasks_tags_and_folders() {
-        let ws = workspace_of(
+        let ws = workspace(
             "workspace-summary",
             &[
                 (
@@ -708,7 +725,7 @@ mod tests {
     #[test]
     fn search_finds_lines_with_case_and_accents_folded() {
         let long = format!("kilauea {}", "x".repeat(300));
-        let ws = workspace_of(
+        let ws = workspace(
             "workspace-search",
             &[
                 (

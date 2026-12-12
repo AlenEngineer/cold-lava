@@ -300,9 +300,31 @@ pub struct Link {
     pub form: LinkForm,
     /// 0-based.
     pub line: u32,
-    /// The file it leads to. `parse` leaves it `None`; the workspace fills it in.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resolved: Option<RelPath>,
+    /// Where it leads, by docs/mine.md's rules, written `resolved` or `ambiguous`; `None` when no
+    /// file has the path or the name it gives. `parse` leaves it `None`; the workspace fills it in.
+    #[serde(flatten)]
+    pub resolution: Option<Resolution>,
+}
+
+impl Link {
+    /// The file it leads to, when one does.
+    pub fn resolved(&self) -> Option<&RelPath> {
+        match &self.resolution {
+            Some(Resolution::Resolved(file)) => Some(file),
+            Some(Resolution::Ambiguous(_)) | None => None,
+        }
+    }
+}
+
+/// Where a link's target leads, when any file answers it (docs/mine.md).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Resolution {
+    /// The one file it names.
+    Resolved(RelPath),
+    /// Two or more files have the name it gives, so it leads to none of them until the person
+    /// writes a path: these, by path.
+    Ambiguous(Vec<RelPath>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -318,9 +340,6 @@ pub struct Note {
     /// Frontmatter `tags` then inline tags, without `#`, each once, in that order.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub tags: Vec<String>,
-    /// Frontmatter `aliases`.
-    #[serde(skip_serializing_if = "Vec::is_empty", default)]
-    pub aliases: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub links: Vec<Link>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
@@ -665,11 +684,13 @@ impl Default for Inbox {
 /// A note as HTML for reading. Every task's `<li>` and every heading carries
 /// `data-item="<ItemId>"`, a task's checkbox is `<input type="checkbox" data-item=...>`, a link
 /// to a note or file in the workspace is `<a data-path="<RelPath>">` (`data-subpath` when it
-/// has one; class `unresolved` and no `data-path` when it leads nowhere), an outside link is
-/// `<a href>` with class `external`, and an embedded image is `<img data-path>` for the client
-/// to load. A tag is `<a class="tag" data-tag="<name>">`, and each of a task's fields, where
-/// `parse` reads it, is `<span class="task-field" data-field="<name>">` holding the field as
-/// written. Raw HTML in the note is cleaned to a safe subset. Frontmatter isn't rendered.
+/// has one; class `unresolved` and no `data-path` when it leads nowhere; class `ambiguous` and
+/// `data-ambiguous`, the files it could mean as a JSON list, when two or more have the name it
+/// gives), an outside link is `<a href>` with class `external`, and an embedded image is
+/// `<img data-path>` for the client to load. A tag is `<a class="tag" data-tag="<name>">`, and
+/// each of a task's fields, where `parse` reads it, is
+/// `<span class="task-field" data-field="<name>">` holding the field as written. Raw HTML in the
+/// note is cleaned to a safe subset. Frontmatter isn't rendered.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rendered {
     pub path: RelPath,
