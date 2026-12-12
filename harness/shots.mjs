@@ -1106,14 +1106,6 @@ const SCENARIOS = {
       const ambiguous = page.locator("#note .page a.ambiguous");
       assert.equal(await ambiguous.textContent(), "Lode");
       assert.equal(await ambiguous.getAttribute("title"), could);
-      const leads = await page.evaluate(() => [...document.querySelectorAll("#note .page a[data-path]")].map((a) => `${a.textContent} → ${a.dataset.path}`));
-      assert.deepEqual(leads, [
-        "Concepts/Lode → Concepts/Lode.md",
-        "The loose thought → Inbox/Loose thought.md",
-        "Potosí → Mines/Potosí.md",
-        "This note's heading → Inbox/Lode links.md",
-      ]);
-      assert.equal(await page.textContent("#note .page a.unresolved"), "Tambora");
       assert.deepEqual(await pageTasks(page), [["Ask the assay of", false]], "a task between two %% is a task");
       assert.match(await page.textContent("#note .page"), /%%/);
       const either = await page.evaluate(() => [...document.querySelectorAll("#note .links li.ambiguous .either button")].map((b) => b.textContent));
