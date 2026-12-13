@@ -147,8 +147,9 @@ impl Translated {
 }
 
 /// Writes the mine at `target`: every folder `walked` found, then the notes `translated` holds,
-/// then each attachment and history log copied from `vault`, then, once all of them are on disk,
-/// `lode_toml` last, so an import cut short leaves a folder that isn't a mine. Each folder gets
+/// then each attachment and history log copied from `vault`, then, once all of them are on disk
+/// (and on Linux the folders too), `lode_toml` last, so an import cut short leaves a folder that
+/// isn't a mine. Each folder gets
 /// its permissions in the vault once it is filled, the mine's own last, as it may not let
 /// `lode_toml` in.
 fn fill(

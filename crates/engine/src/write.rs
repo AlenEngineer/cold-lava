@@ -96,7 +96,7 @@ pub(crate) fn create_as_of(
     new: &mut dyn Read,
     source: &dyn Fn() -> io::Result<fs::Metadata>,
 ) -> Result<(), WriteError> {
-    make(root, path.as_str(), new, Some(source), !SYNCFS)
+    make(root, path.as_str(), new, Some(source), sync::EACH)
 }
 
 /// `create_as_of` for lode's own files, which no workspace path names: the history log.
@@ -106,24 +106,42 @@ pub(crate) fn create_own_as_of(
     new: &mut dyn Read,
     source: &dyn Fn() -> io::Result<fs::Metadata>,
 ) -> Result<(), WriteError> {
-    make(root, path, new, Some(source), !SYNCFS)
+    make(root, path, new, Some(source), sync::EACH)
 }
 
-/// Whether `sync_made` puts every file made under a folder on disk at once, with `syncfs`.
-const SYNCFS: bool = cfg!(any(target_os = "linux", target_os = "android"));
+pub(crate) use sync::made as sync_made;
 
-/// Puts every file `create_as_of` made under `root`, and the folders they are in, on disk. On
-/// Linux that is one `syncfs` of `root`'s file system, as a sync per file costs a journal commit
-/// each: 1000 notes took 5 to 10 s on btrfs. Elsewhere each file was synced as it was made.
+/// On Linux, every file `create_as_of` makes under a folder goes on disk at once, as a sync per
+/// file costs a journal commit each: 1000 notes took 5 to 10 s on btrfs.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub(crate) fn sync_made(root: &Path) -> Result<(), WriteError> {
-    let folder = File::open(root).map_err(WriteError::Io)?;
-    rustix::fs::syncfs(&folder).map_err(|e| WriteError::Io(e.into()))
+mod sync {
+    use super::{File, Path, WriteError};
+
+    /// Whether each file is synced as it is made.
+    pub(super) const EACH: bool = false;
+
+    /// Puts every file `create_as_of` made under `root`, and the folders they are in, on disk:
+    /// one `syncfs` of `root`'s file system.
+    pub(crate) fn made(root: &Path) -> Result<(), WriteError> {
+        let folder = File::open(root).map_err(WriteError::Io)?;
+        rustix::fs::syncfs(&folder).map_err(|e| WriteError::Io(e.into()))
+    }
 }
 
+/// Elsewhere each file `create_as_of` makes is synced as it is made, and the folders that hold
+/// them aren't.
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
-pub(crate) fn sync_made(_: &Path) -> Result<(), WriteError> {
-    Ok(())
+mod sync {
+    use super::{Path, WriteError};
+
+    /// Whether each file is synced as it is made.
+    pub(super) const EACH: bool = true;
+
+    /// Nothing: each file `create_as_of` made is on disk already, but not the folders it is in,
+    /// so after the system crashes a folder may have lost a file.
+    pub(crate) fn made(_: &Path) -> Result<(), WriteError> {
+        Ok(())
+    }
 }
 
 /// Makes the folder `path` in `root`, or `root` itself when `path` is `None`, for `lode import`
