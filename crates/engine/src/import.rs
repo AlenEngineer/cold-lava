@@ -56,6 +56,11 @@ impl Reported {
         }
     }
 
+    /// About the file or folder at `path` that isn't copied, and `why`.
+    fn left_out(path: &str, folder: bool, why: &str) -> Self {
+        Reported::entry(path, folder, format!("isn't copied: {why}"))
+    }
+
     /// About the file or folder at `path`, from the vault's root: a folder is written with a
     /// trailing `/`.
     fn entry(path: &str, folder: bool, what: impl Into<String>) -> Self {
@@ -575,7 +580,8 @@ struct Walked {
 }
 
 /// The vault's files as a mine reads them. What a mine wouldn't read (names starting with `.`,
-/// `node_modules`, symlinks) and the templates folder are reported, not copied. Refused when a
+/// `node_modules` folders, symlinks) and the templates folder aren't copied, and each folder and
+/// symlink of them is reported. Refused when a
 /// folder or a file can't be read, before anything is written. `.obsidian/` and `.lode/` are
 /// skipped here: `Obsidian::read` reads the one and `history` the other.
 fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Result<Walked, String> {
@@ -590,10 +596,8 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
         .follow_root_links(false)
         .sort_by_file_name()
         .into_iter();
-    let mut left_out = |path: &str, folder: bool, why: &str| {
-        let what = format!("isn't copied: {why}");
-        reported.push(Reported::entry(path, folder, what));
-    };
+    let mut left_out =
+        |path: &str, folder: bool, why: &str| reported.push(Reported::left_out(path, folder, why));
     let mut templates = 0;
     while let Some(entry) = entries.next() {
         let entry = entry.map_err(|e| {
@@ -629,11 +633,11 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
             continue;
         }
         if entry.path_is_symlink() {
-            left_out(&path, false, "it is a symlink, which a mine skips");
+            left_out(&path, false, SYMLINK);
             continue;
         }
         let Some(path) = RelPath::from_fs(vault, entry.path()) else {
-            left_out(&path, dir, "its name isn't a path a mine can hold");
+            left_out(&path, dir, BAD_NAME);
             if dir {
                 entries.skip_current_dir();
             }
@@ -677,13 +681,18 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
     Ok(walked)
 }
 
+/// Why a symlink isn't copied, in the vault and in its history log.
+const SYMLINK: &str = "it is a symlink, which a mine skips";
+/// Why an entry whose name a mine can't hold isn't copied, in the vault and in its history log.
+const BAD_NAME: &str = "its name isn't a path a mine can hold";
+
 /// Why the import is refused when `at` can't be read: before anything is written.
 fn unreadable(at: &Path, e: &dyn std::fmt::Display) -> String {
     format!("can't read {}: {e}; nothing was written", at.display())
 }
 
-/// The vault's history log, which the import copies as it is. An entry that isn't a file, or a
-/// log that isn't a folder, is reported, not copied. Refused when the log or a file in it can't be
+/// The vault's history log, which the import copies as it is. A `.lode` or a log that isn't a
+/// folder, and an entry that isn't a file or whose name a mine can't hold, is reported, not copied. Refused when the log or a file in it can't be
 /// read.
 fn history(vault: &Path, reported: &mut Vec<Reported>) -> Result<History, String> {
     let mut history = History::default();
@@ -696,7 +705,11 @@ fn history(vault: &Path, reported: &mut Vec<Reported>) -> Result<History, String
         match fs::symlink_metadata(&at) {
             Ok(meta) if meta.is_dir() => folders.push((folder, meta)),
             Ok(meta) => {
-                reported.push(not_history(folder, &meta, holds));
+                reported.push(Reported::left_out(
+                    folder,
+                    meta.is_dir(),
+                    &not_as(&meta, holds),
+                ));
                 return Ok(history);
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(history),
@@ -714,27 +727,25 @@ fn history(vault: &Path, reported: &mut Vec<Reported>) -> Result<History, String
                 fs::File::open(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
                 history.files.push(name.to_string());
             }
-            Some(_) => reported.push(not_history(&path, &meta, "the history log is files")),
-            None => reported.push(Reported::entry(
-                &path,
-                meta.is_dir(),
-                "isn't copied: its name isn't a path a mine can hold",
-            )),
+            Some(_) => {
+                let why = not_as(&meta, "the history log is files");
+                reported.push(Reported::left_out(&path, meta.is_dir(), &why));
+            }
+            None => reported.push(Reported::left_out(&path, meta.is_dir(), BAD_NAME)),
         }
     }
     history.files.sort();
     Ok(history)
 }
 
-/// The report for `path` in lode's data that isn't what `holds` says it should be: a symlink is
-/// skipped as the walk skips one.
-fn not_history(path: &str, meta: &fs::Metadata, holds: &str) -> Reported {
-    let why = if meta.is_symlink() {
-        "it is a symlink, which a mine skips".to_string()
+/// Why an entry of lode's data that isn't what `holds` says isn't copied: a symlink is skipped as
+/// the walk skips one.
+fn not_as(meta: &fs::Metadata, holds: &str) -> String {
+    if meta.is_symlink() {
+        SYMLINK.to_string()
     } else {
         format!("{holds}, and this isn't one")
-    };
-    Reported::entry(path, meta.is_dir(), format!("isn't copied: {why}"))
+    }
 }
 
 /// The mine's `.lode.toml`: `format = 1`, and the `inbox` and `date` that `old`, a `.lode.toml`
