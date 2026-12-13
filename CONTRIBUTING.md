@@ -49,8 +49,8 @@ below with the `ship` skill.
      once all of them are dealt with. A pushed branch is never rebased or force-pushed;
      bring `main` in with a merge commit.
 6. **Merge** with a squash once CI is green and the latest round of both reviews has no
-   finding about the PR. No one else has to approve it. The owner can say "hold" on any PR, and then it
-   waits.
+   finding about the PR. No one else has to approve it. The owner can say "hold" on any PR,
+   and then it waits.
 
 ## Releases
 
