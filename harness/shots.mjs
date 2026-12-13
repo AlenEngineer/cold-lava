@@ -63,10 +63,13 @@ if ((await fetch(`${ORIGIN}/harness/pid`).then((r) => r.json()).catch(() => null
 const browser = await chromium.launch({ executablePath: SHELL });
 const problems = [];
 const calls = async () => (await fetch(`${ORIGIN}/harness/calls`)).json();
+/** The contexts the running scenario opened: closed when it ends, or every page of the run stays open to the end. */
+const opened = [];
 
 /** `clock: false` leaves the page its own time and animation frames, to measure them; `init` runs in the page before the app. */
 async function open(theme, { startup = EX, width = 1280, height = 800, clock = true, init = null } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, deviceScaleFactor: 1 });
+  opened.push(context);
   const page = await context.newPage();
   page.on("console", (m) => {
     if (m.type() === "error" || m.type() === "warning") problems.push(`${theme}: console ${m.type()}: ${m.text()}`);
@@ -2077,6 +2080,8 @@ for (const [name, run] of Object.entries(SCENARIOS)) {
     } catch (error) {
       failed = true;
       console.log(`FAIL ${name} ${theme}: ${error.stack}`);
+    } finally {
+      await Promise.all(opened.splice(0).map((context) => context.close()));
     }
   }
 }
