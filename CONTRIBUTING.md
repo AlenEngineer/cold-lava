@@ -35,15 +35,16 @@ below with the `ship` skill.
 
      The next review checks each one dealt with, and reports it again when its evidence
      still shows the failure or the naming or showing doesn't hold. Otherwise it doesn't
-     report again a finding that is dealt with, or one already in the findings issue unless it sorts that
-     one as about the PR. The author then takes that one out of the issue.
+     report again a finding that is dealt with, or one already in the findings issue
+     unless it sorts that one as about the PR. The author then takes that one out of the
+     issue.
    - Everything else goes into one issue for the PR. The author makes it at the first
      review that has something else, links it from the PR's Reviews section, and adds later
      reviews' other findings to it, leaving out what it already holds. No issue when there
      is nothing else.
    - Once a round's findings about the PR are all dealt with, both reviews run again on
-     the current head. A pushed branch is never rebased or force-pushed; bring `main` in with a
-     merge commit.
+     the current head. A pushed branch is never rebased or force-pushed; bring `main` in
+     with a merge commit.
 6. **Merge** with a squash once CI is green and neither review has a finding about the PR
    left. No one else has to approve it. The owner can say "hold" on any PR, and then it
    waits.
