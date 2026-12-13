@@ -85,11 +85,21 @@ pub(crate) fn create_own(root: &Path, path: &str, new: &[u8]) -> Result<(), Writ
     make(root, path, &mut &new[..], None, true)
 }
 
-/// `create_own` for a note, an attachment or a history log `lode import` copies into a mine,
-/// read from `new`, with `source` the file's metadata where it came from. It keeps when the file
-/// last changed, so the history doesn't see it change on the day of the import, and who may read
-/// and write it. It may not be on disk until `sync_made`.
+/// `create` for a note or an attachment `lode import` copies into a mine, read from `new`, with
+/// `source` the file's metadata where it came from. It keeps when the file last changed, so the
+/// history doesn't see it change on the day of the import, and who may read and write it. It may
+/// not be on disk until `sync_made`.
 pub(crate) fn create_as_of(
+    root: &Path,
+    path: &RelPath,
+    new: &mut dyn Read,
+    source: &fs::Metadata,
+) -> Result<(), WriteError> {
+    make(root, path.as_str(), new, Some(source), !SYNCFS)
+}
+
+/// `create_as_of` for lode's own files, which no workspace path names: the history log.
+pub(crate) fn create_own_as_of(
     root: &Path,
     path: &str,
     new: &mut dyn Read,

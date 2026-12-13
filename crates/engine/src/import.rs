@@ -176,14 +176,8 @@ fn fill(
     };
     let unwritten =
         |path: &str, e: write::WriteError| cut_short(format!("can't write {path}: {e}"));
-    let copy = |path: &str| {
-        let at = path
-            .split('/')
-            .fold(vault.to_path_buf(), |at, part| at.join(part));
-        let (mut file, source) =
-            opened(&at).map_err(|e| cut_short(format!("can't read {}: {e}", at.display())))?;
-        write::create_as_of(target, path, &mut file, &source).map_err(|e| unwritten(path, e))
-    };
+    let read =
+        |at: &Path| opened(at).map_err(|e| cut_short(format!("can't read {}: {e}", at.display())));
     write::create_folder_as_of(target, None, &walked.root)
         .map_err(|e| cut_short(format!("can't make {}: {e}", target.display())))?;
     for (path, source) in &walked.folders {
@@ -191,14 +185,19 @@ fn fill(
             .map_err(|e| unwritten(path.as_str(), e))?;
     }
     for (path, text, source) in &translated.notes {
-        write::create_as_of(target, path.as_str(), &mut text.as_bytes(), source)
+        write::create_as_of(target, path, &mut text.as_bytes(), source)
             .map_err(|e| unwritten(path.as_str(), e))?;
     }
     for path in &translated.attachments {
-        copy(path.as_str())?;
+        let (mut file, source) = read(&path.to_fs(vault))?;
+        write::create_as_of(target, path, &mut file, &source)
+            .map_err(|e| unwritten(path.as_str(), e))?;
     }
     for name in history {
-        copy(&format!("{HISTORY}/{name}"))?;
+        let path = format!("{HISTORY}/{name}");
+        let (mut file, source) = read(&vault.join(HISTORY).join(name))?;
+        write::create_own_as_of(target, &path, &mut file, &source)
+            .map_err(|e| unwritten(&path, e))?;
     }
     // Deepest first: a folder that doesn't let its owner pass would stop the ones inside it.
     for (path, source) in walked.folders.iter().rev() {
