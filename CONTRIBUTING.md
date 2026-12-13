@@ -13,6 +13,14 @@ below with the `ship` skill.
 3. **Open the PR** from the template (`.github/pull_request_template.md`). The title is one
    line a user would understand, because the release notes are written from the titles. A
    user-visible change updates the README in the same PR.
+
+   Verification holds results, not promises, before the reviews start, so the reviews read
+   them. A run still going waits, or Verification lists it as not checked. A result is in the
+   PR itself (the numbers or the log lines that show it, in the description or a comment),
+   not only a path on one machine, and a run another thread or agent owns counts only once
+   its result is there. A change to Verification after a review round is a change the
+   reviews haven't read, so both run again, as in step 5. A promise that can't be kept is
+   such a change.
 4. **Two reviews by two different agents, neither the PR's author**, posted on the PR:
    behaviour (the PR's `lode` and app built in a worktree beside `main`'s, since CI uploads no builds yet, run on the same workspace, and the harness for the app, trying to break what the PR claims) and design (the
    `design-reviewer` agent, against `CLAUDE.md` and `LESSONS.md`). Each reviewer reads the
@@ -56,12 +64,11 @@ below with the `ship` skill.
      commit.
 6. **Merge** with a squash once CI is green, the latest round of both reviews has no finding
    about the PR, any of that round's other findings are in the findings issue, and the
-   description promises nothing still to come. Read it again just before merging: a result
-   it says will be posted, or a run it says is underway, is there and linked, or the merge
-   waits for it. #540 said a run's result would go in a comment before merge, merged 12
-   seconds after its last review, and the comment never came. Evidence the description
-   points to (a log, an output folder) stays where it points until the merge. No one
-   else has to approve it. The owner can say "hold" on any PR, and then it waits.
+   description promises nothing still to come: read it once more just before merging. #540
+   said a run's result would go in a comment before merge and merged 12 seconds after its
+   last review. The run was another thread's, which deleted its output, and the comment
+   never came. No one else has to approve it. The owner can say "hold" on any PR, and then
+   it waits.
 
 ## Releases
 
