@@ -52,9 +52,9 @@ below with the `ship` skill.
    - When a round has findings about the PR, both reviews run again on the current head
      once all of them are dealt with. A pushed branch is never rebased or force-pushed;
      bring `main` in with a merge commit.
-6. **Merge** with a squash once CI is green, the latest round of both reviews has no
-   finding about the PR, and the findings issue holds that round's other findings. No one else has to approve it. The owner can say "hold" on any PR,
-   and then it waits.
+6. **Merge** with a squash once CI is green, the latest round of both reviews has no finding
+   about the PR, and the findings issue holds that round's other findings. No one else has
+   to approve it. The owner can say "hold" on any PR, and then it waits.
 
 ## Releases
 
