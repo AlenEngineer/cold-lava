@@ -40,9 +40,9 @@ below with the `ship` skill.
      findings issue. The next review checks each one dealt with, and reports it again
      when its evidence still shows the failure or the naming or showing doesn't hold.
      Otherwise it doesn't report again a finding that is dealt with, or one already in the
-     findings issue unless it sorts that one as about the PR. When a review sorts a finding
-     in the issue as about the PR, the author deals with it in the PR and takes it out of
-     the issue.
+     findings issue unless it sorts that one as about the PR and the owner's answer didn't
+     put it there. When a review sorts a finding in the issue as about the PR, the author
+     deals with it in the PR and takes it out of the issue.
    - Everything else goes into one issue for the PR, whose body is the list. The author
      makes it in the first round that has something else, links it from the PR's Reviews
      section, and edits the body to add each round's other findings (leaving out what it
@@ -53,8 +53,8 @@ below with the `ship` skill.
      once all of them are dealt with. A pushed branch is never rebased or force-pushed;
      bring `main` in with a merge commit.
 6. **Merge** with a squash once CI is green, the latest round of both reviews has no finding
-   about the PR, and the findings issue holds that round's other findings. No one else has
-   to approve it. The owner can say "hold" on any PR, and then it waits.
+   about the PR, and any of that round's other findings are in the findings issue. No one
+   else has to approve it. The owner can say "hold" on any PR, and then it waits.
 
 ## Releases
 
