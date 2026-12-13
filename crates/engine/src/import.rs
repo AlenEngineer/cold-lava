@@ -581,9 +581,9 @@ struct Walked {
 
 /// The vault's files as a mine reads them. What a mine wouldn't read (names starting with `.`,
 /// `node_modules` folders, symlinks) and the templates folder aren't copied, and each folder and
-/// symlink of them is reported. Refused when a
-/// folder or a file can't be read, before anything is written. `.obsidian/` and `.lode/` are
-/// skipped here: `Obsidian::read` reads the one and `history` the other.
+/// symlink of them is reported. Refused when a folder or a file can't be read, before anything
+/// is written. `.obsidian/` and `.lode/` are skipped here: `Obsidian::read` reads the one and
+/// `history` the other.
 fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Result<Walked, String> {
     let mut walked = Walked {
         root: fs::metadata(vault).map_err(|e| unreadable(vault, &e))?,
@@ -625,6 +625,7 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
                 OBSIDIAN => left_out(&path, dir, "the settings of a vault inside the vault"),
                 "node_modules" if dir => left_out(&path, dir, "a mine skips node_modules folders"),
                 _ if dir => left_out(&path, dir, "a mine skips names starting with ."),
+                _ if entry.path_is_symlink() => left_out(&path, false, SYMLINK),
                 _ => {}
             }
             if dir {
@@ -692,8 +693,8 @@ fn unreadable(at: &Path, e: &dyn std::fmt::Display) -> String {
 }
 
 /// The vault's history log, which the import copies as it is. A `.lode` or a log that isn't a
-/// folder, and an entry that isn't a file or whose name a mine can't hold, is reported, not copied. Refused when the log or a file in it can't be
-/// read.
+/// folder, and an entry that isn't a file or whose name a mine can't hold, is reported, not
+/// copied. Refused when the log or a file in it can't be read.
 fn history(vault: &Path, reported: &mut Vec<Reported>) -> Result<History, String> {
     let mut history = History::default();
     let mut folders = Vec::new();
