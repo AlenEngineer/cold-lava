@@ -400,7 +400,18 @@ impl Obsidian {
         let mut files: Vec<RelPath> = files.into_iter().cloned().collect();
         // Shallowest first, then by path: the file Obsidian picks among those a link could mean.
         files.sort_by_key(|f| (f.as_str().matches('/').count(), f.as_str().to_lowercase()));
-        InVault { files }
+        let (mut exact, mut ends) = (HashMap::new(), HashMap::new());
+        for (at, file) in files.iter().enumerate() {
+            let name = file.as_str().to_lowercase();
+            let bare = name.strip_suffix(".md").map(str::to_string);
+            for name in [Some(name), bare].into_iter().flatten() {
+                for (slash, _) in name.match_indices('/') {
+                    ends.entry(name[slash + 1..].to_string()).or_insert(at);
+                }
+                exact.entry(name).or_insert(at);
+            }
+        }
+        InVault { files, exact, ends }
     }
 }
 
@@ -523,9 +534,13 @@ fn setting<T: serde::de::DeserializeOwned>(
     }
 }
 
-/// Every file of the vault, in the order Obsidian prefers them.
+/// Every file of the vault, in the order Obsidian prefers them, indexed by lowercased path.
 struct InVault {
     files: Vec<RelPath>,
+    /// Each file's path, and a note's without `.md`, to the first file it names.
+    exact: HashMap<String, usize>,
+    /// Each part of those paths after a `/`, to the first file whose path ends with it.
+    ends: HashMap<String, usize>,
 }
 
 impl InVault {
@@ -543,27 +558,12 @@ impl InVault {
             None => resolve::normalize(from.parent().unwrap_or(""), target),
         };
         let from_root = (!relative).then(|| rooted.unwrap_or(target).trim_start_matches('/'));
-        let is = |file: &RelPath, path: &str| {
-            let name = file.as_str().to_lowercase();
-            name == path || name.strip_suffix(".md") == Some(path)
-        };
         let exact = [from_folder.as_deref(), from_root]
             .into_iter()
             .flatten()
-            .find_map(|path| {
-                let path = path.to_lowercase();
-                self.files.iter().find(|f| is(f, &path))
-            });
-        let ends = |file: &RelPath, path: &str| {
-            let name = file.as_str().to_lowercase();
-            [name.as_str(), name.strip_suffix(".md").unwrap_or("")]
-                .iter()
-                .any(|name| name.ends_with(&format!("/{path}")))
-        };
-        exact.or_else(|| {
-            let path = from_root?.to_lowercase();
-            self.files.iter().find(|f| ends(f, &path))
-        })
+            .find_map(|path| self.exact.get(&path.to_lowercase()));
+        let at = exact.or_else(|| self.ends.get(&from_root?.to_lowercase()))?;
+        self.files.get(*at)
     }
 }
 
@@ -1493,6 +1493,9 @@ mod tests {
             ("Y.md", ""),
             ("a/Y.md", ""),
             ("a/X.md", "[y](Y.md)\n"),
+            ("a/b/Dup.md", ""),
+            ("c/Dup.md", ""),
+            ("Z.md", "[[Dup]]\n"),
             ("ro/N.md", ""),
             (".lode/history/m.jsonl", ""),
             (
@@ -1544,6 +1547,11 @@ mod tests {
             note("a/X.md"),
             "[y](a/Y.md)\n",
             "a Markdown link leads from its note's folder first"
+        );
+        assert_eq!(
+            note("Z.md"),
+            "[[c/Dup|Dup]]\n",
+            "a name several notes share leads to the shallowest, as in Obsidian"
         );
         assert_eq!(
             note(".lode.toml"),
