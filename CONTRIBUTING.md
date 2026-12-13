@@ -16,26 +16,31 @@ below with the `ship` skill.
 4. **Two reviews by two different agents, neither the PR's author**, posted on the PR:
    behaviour (the PR's `lode` and app built in a worktree beside `main`'s, since CI uploads no builds yet, run on the same workspace, and the harness for the app, trying to break what the PR claims) and design (the
    `design-reviewer` agent, against `CLAUDE.md` and `LESSONS.md`). Each reviewer reads the
-   PR's description and the review comments already on it, and its brief gives this
-   definition. Each review sorts its findings into two parts. A finding is **about the PR**
+   PR's description and the review comments already on it, and sorts its findings into two
+   parts by this definition, the one every brief points to. A finding is **about the PR**
    when it concerns a line the diff adds or changes, a behaviour the PR claims, or a test of
    that behaviour, including when an older bug is what breaks that behaviour. Anything else
    is **everything else**. If either review calls a finding about the PR, it is.
+5. **Findings.** Set by the owner on 2026-12-12: "after every review, yall should only fix
+   the stuff pertinent to the PR itself, any other finding goes into a monolithic issue with
+   the findings of that PR".
    - Every finding about the PR, must-fix or should-fix, is dealt with in the PR, and nothing
-     else is fixed there (set by the owner on 2026-12-12: "after every review, yall should
-     only fix the stuff pertinent to the PR itself, any other finding goes into a monolithic
-     issue with the findings of that PR"). Dealt with means a fix; dropping the change it is
-     about; for a case CLAUDE.md's "Starting out" says nobody reaches, the PR naming it and
-     saying why; or, for a finding that is wrong, the author showing why on the PR. A review
-     doesn't report again a finding already dealt with on the PR.
+     else is fixed there. Dealt with means one of:
+     - a fix, as a new commit;
+     - dropping the change the finding is about;
+     - for a case CLAUDE.md's "Starting out" says nobody reaches, the PR naming it and
+       saying why;
+     - for a finding whose claim is wrong (not its sorting), the author showing why on the
+       PR. The next review judges whether that holds, and reports the finding again if not.
+
+     A review doesn't report again a finding already dealt with on the PR.
    - Everything else goes into one issue for the PR, made at the first review that has
      something else and linked from the PR's Reviews section. The author adds later
      reviews' other findings to it, leaving out what it already holds. No issue when there
      is nothing else.
-
-   Fixes are new commits on the same PR; after them, both reviews run again. A pushed branch is
-   never rebased or force-pushed; bring `main` in with a merge commit.
-5. **Merge** with a squash once CI is green and neither review has a finding about the PR
+   - After fix commits, both reviews run again. A pushed branch is never rebased or
+     force-pushed; bring `main` in with a merge commit.
+6. **Merge** with a squash once CI is green and neither review has a finding about the PR
    left. No one else has to approve it. The owner can say "hold" on any PR, and then it
    waits.
 
