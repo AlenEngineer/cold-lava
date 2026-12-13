@@ -7,7 +7,7 @@ use crate::fields::{self, Kind};
 use crate::mine::{self, LODE_TOML, OBSIDIAN};
 use crate::model::{ItemKind, Link, LinkForm, RelPath, Resolution};
 use crate::parse::{self, Layout};
-use crate::resolve::Resolver;
+use crate::resolve::{self, Resolver};
 use crate::settings;
 use crate::workspace::skipped;
 use crate::write;
@@ -333,7 +333,7 @@ impl InVault {
         let target = target.trim();
         let relative = target.starts_with("./") || target.starts_with("../");
         let target = if relative {
-            follow(from.parent().unwrap_or(""), target)?
+            resolve::normalize(from.parent().unwrap_or(""), target)?
         } else {
             target.trim_start_matches('/').to_string()
         }
@@ -354,21 +354,6 @@ impl InVault {
                 .flatten()
         })
     }
-}
-
-/// `rel` followed from the folder `dir`: `None` when it leaves the vault.
-fn follow(dir: &str, rel: &str) -> Option<String> {
-    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
-    for part in rel.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            part => parts.push(part),
-        }
-    }
-    Some(parts.join("/"))
 }
 
 /// The vault's files the import copies, and what it leaves out.
