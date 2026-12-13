@@ -39,17 +39,17 @@ below with the `ship` skill.
      A finding that needs the owner's call goes to the owner. The author posts the owner's
      answer as a PR comment, and that answer deals with it: by one of these, or by moving it
      to the findings issue, where the author adds it (making the issue if there is none) and
-     it stays. The next review checks each one dealt with, and reports it again when its
-     evidence still shows the failure or the naming or showing doesn't hold. Otherwise it
-     doesn't report again a finding that is dealt with, or one already in the findings issue
-     unless it sorts that one as about the PR. When a review sorts a finding in the issue as
-     about the PR, the author deals with it in the PR and takes it out of the issue.
+     it stays. The next review checks each fix, naming and showing, and reports the finding
+     again when its evidence still shows the failure or the naming or showing doesn't hold.
+     Otherwise it doesn't report again a finding that is dealt with, or one already in the
+     findings issue unless it sorts that one as about the PR, which an item the owner's
+     answer moved there never is. When a review sorts a finding in the issue as about the
+     PR, the author deals with it in the PR and takes it out of the issue.
    - Everything else goes into one issue for the PR, whose body is the list. The author
      makes it in the first round that has something else, links it from the PR's Reviews
      section, and edits the body to add each round's other findings (leaving out what it
-     already holds) and to remove one that moves into the PR. No issue when there
-     is nothing else. It stays open after the merge, for the owner to decide what to do
-     with it.
+     already holds) and to remove one that moves into the PR. No issue when there is nothing
+     else. It stays open after the merge, for the owner to decide what to do with it.
    - When a round has findings about the PR, including one the owner's answer then moved
      to the issue, both reviews run again on the current head once all of them are dealt
      with. A pushed branch is never rebased or force-pushed; bring `main` in with a merge
