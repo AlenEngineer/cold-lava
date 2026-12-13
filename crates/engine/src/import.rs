@@ -5,7 +5,7 @@
 
 use crate::fields::{self, Kind};
 use crate::mine::{self, LODE_TOML, OBSIDIAN};
-use crate::model::{ItemKind, Link, LinkForm, RelPath, Resolution};
+use crate::model::{ItemKind, Link, LinkForm, RelPath, Resolution, Status};
 use crate::parse::{self, HIDDEN, Layout};
 use crate::resolve::{self, Resolver};
 use crate::settings;
@@ -91,6 +91,7 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
     let in_mine = Resolver::new(copied.iter().copied());
     let mut files: Vec<(&RelPath, Vec<u8>, &fs::Metadata)> = Vec::new();
     let (mut notes, mut attachments) = (0, 0);
+    let mut unknown = BTreeMap::new();
     for (path, source) in &walked.files {
         let bytes = fs::read(path.to_fs(&vault))
             .map_err(|e| format!("can't read {}: {e}; nothing was written", path))?;
@@ -104,7 +105,7 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
                     in_mine: &in_mine,
                     templates: &walked.templates,
                 }
-                .of(&text, &mut reported)
+                .of(&text, &mut reported, &mut unknown)
                 .into_bytes()
             }
             (extension, bytes) => {
@@ -122,6 +123,20 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
             }
         };
         files.push((path, bytes, source));
+    }
+    for (symbol, first) in unknown {
+        let (tasks, them) = match first.tasks {
+            1 => ("its task".to_string(), "it"),
+            n => (format!("its {n} tasks"), "them"),
+        };
+        reported.push(Reported::at(
+            &first.path,
+            Some(first.line),
+            format!(
+                "[{symbol}] isn't a status a mine has: lode reads {tasks} as todo and won't tick \
+                 {them}, here and in every note"
+            ),
+        ));
     }
     let mut logs = Vec::new();
     for (name, source) in &history {
@@ -659,6 +674,15 @@ fn settings_for(
     }
 }
 
+/// A checkbox symbol a mine has no status for and no Tasks plugin status maps: where it is first
+/// seen, and how many tasks have it.
+struct Unknown {
+    path: String,
+    /// Counted from 0.
+    line: u32,
+    tasks: usize,
+}
+
 /// One note's text translated into a mine's.
 struct Translation<'a> {
     path: &'a RelPath,
@@ -670,8 +694,14 @@ struct Translation<'a> {
 
 impl Translation<'_> {
     /// The note's text with each task's status and fields and each link translated. What can't
-    /// be is reported.
-    fn of(&self, text: &str, reported: &mut Vec<Reported>) -> String {
+    /// be is reported, but a checkbox symbol a mine has no status for is counted in `unknown`,
+    /// to be reported once for the vault.
+    fn of(
+        &self,
+        text: &str,
+        reported: &mut Vec<Reported>,
+        unknown: &mut BTreeMap<char, Unknown>,
+    ) -> String {
         let (note, layouts) = parse::read(self.path, text);
         let mut edits: Vec<(Range<usize>, String)> = Vec::new();
         for (item, layout) in note.items.iter().zip(&layouts) {
@@ -703,6 +733,14 @@ impl Translation<'_> {
                     {
                         edits.push((box_at, to.to_string()));
                     }
+                }
+                None if Status::of(symbol).is_none() => {
+                    let first = unknown.entry(symbol).or_insert_with(|| Unknown {
+                        path: self.path.as_str().to_string(),
+                        line: item.line,
+                        tasks: 0,
+                    });
+                    first.tasks += 1;
                 }
                 None => {}
             }
@@ -1262,7 +1300,8 @@ mod tests {
             ("a/X.md", "[y](Y.md)\n"),
             (
                 "Tasks.md",
-                "- [ ] Pay [due:: [[2026-12-22]]]\n- [ ] Ship 📅 [[2026-12-22]]\n",
+                "- [ ] Pay [due:: [[2026-12-22]]]\n- [ ] Ship 📅 [[2026-12-22]]\n\
+                 - [?] Ask\n- [>] Later\n- [?] Ask again\n",
             ),
         ] {
             fs::create_dir_all(vault.join(path).parent().unwrap()).unwrap();
@@ -1318,6 +1357,16 @@ mod tests {
             (".obsidian/plugins/", None, "can't be listed"),
             ("Tasks.md", Some(1), "[due:: [[2026-12-22]]] stays text"),
             ("Tasks.md", Some(2), "📅 [[2026-12-22]] stays text"),
+            (
+                "Tasks.md",
+                Some(3),
+                "[?] isn't a status a mine has: lode reads its 2 tasks",
+            ),
+            (
+                "Tasks.md",
+                Some(4),
+                "[>] isn't a status a mine has: lode reads its task",
+            ),
         ];
         assert_eq!(reported.len(), said.len(), "{reported:#?}");
         for ((path, line, what), (want_path, want_line, word)) in reported.iter().zip(said) {
