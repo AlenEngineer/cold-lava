@@ -50,9 +50,10 @@ below with the `ship` skill.
      already holds) and to remove one that moves into the PR. No issue when there
      is nothing else. It stays open after the merge, for the owner to decide what to do
      with it.
-   - When a round has findings about the PR, both reviews run again on the current head
-     once all of them are dealt with. A pushed branch is never rebased or force-pushed;
-     bring `main` in with a merge commit.
+   - When a round has findings about the PR, including one the owner's answer then moved
+     to the issue, both reviews run again on the current head once all of them are dealt
+     with. A pushed branch is never rebased or force-pushed; bring `main` in with a merge
+     commit.
 6. **Merge** with a squash once CI is green, the latest round of both reviews has no finding
    about the PR, and any of that round's other findings are in the findings issue. No one
    else has to approve it. The owner can say "hold" on any PR, and then it waits.
