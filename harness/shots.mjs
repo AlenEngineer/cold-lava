@@ -4,6 +4,7 @@ import { chromium } from "/home/alen/.cache/mayordomo-shots/node_modules/playwri
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { held } from "./memory.mjs";
 
 // One run at a time on this machine: each holds a headless Chromium of its own, and several at once
 // have run the laptop out of memory.
@@ -63,13 +64,10 @@ if ((await fetch(`${ORIGIN}/harness/pid`).then((r) => r.json()).catch(() => null
 const browser = await chromium.launch({ executablePath: SHELL });
 const problems = [];
 const calls = async () => (await fetch(`${ORIGIN}/harness/calls`)).json();
-/** The contexts the running scenario opened: closed when it ends, or every page of the run stays open to the end. */
-const opened = [];
 
 /** `clock: false` leaves the page its own time and animation frames, to measure them; `init` runs in the page before the app. */
 async function open(theme, { startup = EX, width = 1280, height = 800, clock = true, init = null } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, deviceScaleFactor: 1 });
-  opened.push(context);
   const page = await context.newPage();
   page.on("console", (m) => {
     if (m.type() === "error" || m.type() === "warning") problems.push(`${theme}: console ${m.type()}: ${m.text()}`);
@@ -2074,6 +2072,9 @@ if (unknown.length) {
   server.kill();
   process.exit(1);
 }
+// A full run peaked at 793 MB RSS on 2026-12-13. The page leak #540 fixed reached about 17 GB.
+const PEAK_MB = 2000;
+let peak = { mb: 0 };
 let failed = false;
 for (const [name, run] of Object.entries(SCENARIOS)) {
   if (ONLY && !ONLY.split(",").includes(name)) continue;
@@ -2085,11 +2086,21 @@ for (const [name, run] of Object.entries(SCENARIOS)) {
       failed = true;
       console.log(`FAIL ${name} ${theme}: ${error.stack}`);
     } finally {
-      await Promise.all(opened.splice(0).map((context) => context.close()));
+      try {
+        const now = held();
+        if (now.mb > peak.mb) peak = { ...now, at: `${name} ${theme}` };
+      } finally {
+        await Promise.all(browser.contexts().map((context) => context.close()));
+      }
     }
   }
 }
 fixtures();
+const atPeak = `${peak.mb} MB RSS in ${peak.processes} processes, at the end of ${peak.at}`;
+if (peak.mb > PEAK_MB) {
+  failed = true;
+  console.log(`FAIL peak memory ${atPeak}, over ${PEAK_MB} MB`);
+} else console.log(`peak memory ${atPeak}`);
 if (problems.length) {
   failed = true;
   console.log(problems.join("\n"));
