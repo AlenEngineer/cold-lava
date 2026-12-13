@@ -11,7 +11,7 @@ use crate::parse::{self, HIDDEN, Layout};
 use crate::resolve::{self, Resolver};
 use crate::settings;
 use crate::workspace::skipped;
-use crate::write;
+use crate::write::{self, Folder};
 use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -149,15 +149,14 @@ impl Translated {
 /// Writes the mine at `target`: every folder `walked` found, then the notes `translated` holds,
 /// then each attachment and history log copied from `vault`, then, once all of them are on disk
 /// (and on Linux the folders too), `lode_toml` last, so an import cut short leaves a folder that
-/// isn't a mine. Each folder gets
-/// its permissions in the vault once it is filled, the mine's own last, as it may not let
-/// `lode_toml` in.
+/// isn't a mine. Each folder, lode's own under `.lode/` too, gets its permissions in the vault
+/// once it is filled, the mine's own last, as it may not let `lode_toml` in.
 fn fill(
     vault: &Path,
     target: &Path,
     walked: &Walked,
     translated: &Translated,
-    history: &[String],
+    history: &History,
     lode_toml: &str,
 ) -> Result<(), String> {
     let cut_short = |what: String| {
@@ -173,11 +172,15 @@ fn fill(
     let read = |at: &Path| {
         fs::File::open(at).map_err(|e| cut_short(format!("can't read {}: {e}", at.display())))
     };
-    write::create_folder_as_of(target, None, &walked.root)
+    let folders = (walked.folders.iter())
+        .map(|(path, source)| (Folder::In(path), source))
+        .chain((history.folders.iter()).map(|(path, source)| (Folder::Own(path), source)));
+    let folders: Vec<(Folder, &fs::Metadata)> = folders.collect();
+    write::create_folder_as_of(target, Folder::Root, &walked.root)
         .map_err(|e| cut_short(format!("can't make {}: {e}", target.display())))?;
-    for (path, source) in &walked.folders {
-        write::create_folder_as_of(target, Some(path), source)
-            .map_err(|e| unwritten(path.as_str(), e))?;
+    for (folder, source) in &folders {
+        write::create_folder_as_of(target, *folder, source)
+            .map_err(|e| unwritten(folder.path().unwrap_or_default(), e))?;
     }
     for (path, text, source) in &translated.notes {
         write::create_as_of(target, path, &mut text.as_bytes(), &|| Ok(source.clone()))
@@ -188,22 +191,22 @@ fn fill(
         write::create_as_of(target, path, &mut &file, &|| file.metadata())
             .map_err(|e| unwritten(path.as_str(), e))?;
     }
-    for name in history {
+    for name in &history.files {
         let path = format!("{HISTORY}/{name}");
         let file = read(&vault.join(HISTORY).join(name))?;
         write::create_own_as_of(target, &path, &mut &file, &|| file.metadata())
             .map_err(|e| unwritten(&path, e))?;
     }
     // Deepest first: a folder that doesn't let its owner pass would stop the ones inside it.
-    for (path, source) in walked.folders.iter().rev() {
-        write::keep_folder_as_of(target, Some(path), source)
-            .map_err(|e| unwritten(path.as_str(), e))?;
+    for (folder, source) in folders.iter().rev() {
+        write::keep_folder_as_of(target, *folder, source)
+            .map_err(|e| unwritten(folder.path().unwrap_or_default(), e))?;
     }
     write::sync_made(target)
         .map_err(|e| cut_short(format!("can't sync the files written: {e}")))?;
     write::create_own(target, LODE_TOML, lode_toml.as_bytes())
         .map_err(|e| unwritten(LODE_TOML, e))?;
-    write::keep_folder_as_of(target, None, &walked.root).map_err(|e| {
+    write::keep_folder_as_of(target, Folder::Root, &walked.root).map_err(|e| {
         format!(
             "{} is a mine, but its folder couldn't take the permissions of {}: {e}",
             target.display(),
@@ -212,8 +215,19 @@ fn fill(
     })
 }
 
+/// The folder of lode's own data, in a vault from before the mine and in a mine.
+const LODE: &str = ".lode";
 /// Where lode keeps the history log, which the import copies as it is.
 const HISTORY: &str = ".lode/history";
+
+/// The vault's history log.
+#[derive(Default)]
+struct History {
+    /// `.lode/` and the log's folder, each with its metadata; none when the vault has no log.
+    folders: Vec<(&'static str, fs::Metadata)>,
+    /// Each file's name.
+    files: Vec<String>,
+}
 
 /// The Tasks plugin's settings.
 const TASKS: &str = "plugins/obsidian-tasks-plugin/data.json";
@@ -647,23 +661,27 @@ fn unreadable(at: &Path, e: &dyn std::fmt::Display) -> String {
     format!("can't read {}: {e}; nothing was written", at.display())
 }
 
-/// The vault's history log, which the import copies as it is: each file's name. An entry that
-/// isn't a file, or a log that isn't a folder, is reported, not copied. Refused when the log or
-/// a file in it can't be read.
-fn history(vault: &Path, reported: &mut Vec<Reported>) -> Result<Vec<String>, String> {
+/// The vault's history log, which the import copies as it is. An entry that isn't a file, or a
+/// log that isn't a folder, is reported, not copied. Refused when the log or a file in it can't be
+/// read.
+fn history(vault: &Path, reported: &mut Vec<Reported>) -> Result<History, String> {
     let log = vault.join(HISTORY);
-    let mut files = Vec::new();
+    let mut history = History::default();
     match fs::symlink_metadata(&log) {
-        Ok(meta) if meta.is_dir() => {}
+        Ok(meta) if meta.is_dir() => {
+            let lode = vault.join(LODE);
+            let in_lode = fs::metadata(&lode).map_err(|e| unreadable(&lode, &e))?;
+            history.folders = vec![(LODE, in_lode), (HISTORY, meta)];
+        }
         Ok(_) => {
             reported.push(Reported::at(
                 &format!("{HISTORY}/"),
                 None,
                 "isn't copied: the history log is a folder, and this isn't one",
             ));
-            return Ok(files);
+            return Ok(history);
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(files),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(history),
         Err(e) => return Err(unreadable(&log, &e)),
     }
     for entry in fs::read_dir(&log).map_err(|e| unreadable(&log, &e))? {
@@ -672,7 +690,7 @@ fn history(vault: &Path, reported: &mut Vec<Reported>) -> Result<Vec<String>, St
         let name = entry.file_name().to_string_lossy().to_string();
         if meta.is_file() && entry.file_name().to_str().is_some() {
             fs::File::open(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
-            files.push(name);
+            history.files.push(name);
         } else {
             reported.push(Reported::at(
                 &format!("{HISTORY}/{name}"),
@@ -681,8 +699,8 @@ fn history(vault: &Path, reported: &mut Vec<Reported>) -> Result<Vec<String>, St
             ));
         }
     }
-    files.sort();
-    Ok(files)
+    history.files.sort();
+    Ok(history)
 }
 
 /// The mine's `.lode.toml`: `format = 1`, and the `inbox` and `date` that `old`, a `.lode.toml`
@@ -1430,6 +1448,7 @@ mod tests {
             ("a/Y.md", ""),
             ("a/X.md", "[y](Y.md)\n"),
             ("ro/N.md", ""),
+            (".lode/history/m.jsonl", ""),
             (
                 "Tasks.md",
                 "- [ ] Pay [due:: [[2026-12-22]]]\n- [ ] Ship 📅 [[2026-12-22]]\n\
@@ -1443,7 +1462,14 @@ mod tests {
             fs::set_permissions(vault.join(path), fs::Permissions::from_mode(mode)).unwrap()
         };
         fs::create_dir(vault.join("empty")).unwrap();
-        for (path, set) in [("", 0o700), ("a", 0o700), ("empty", 0o750), ("ro", 0o555)] {
+        for (path, set) in [
+            ("", 0o700),
+            ("a", 0o700),
+            ("empty", 0o750),
+            ("ro", 0o555),
+            (".lode", 0o700),
+            (".lode/history", 0o750),
+        ] {
             mode(path, set);
         }
         mode("a/X.md", 0o600);
@@ -1451,7 +1477,7 @@ mod tests {
         let mine = top.join("Mine");
         let imported = import(&vault, &mine);
         mode(".obsidian/plugins", 0o755);
-        let modes: Vec<u32> = ["", "a", "empty", "ro", "a/X.md"]
+        let modes: Vec<u32> = ["", "a", "empty", "ro", "a/X.md", ".lode", ".lode/history"]
             .iter()
             .map(|path| fs::metadata(mine.join(path)).map_or(0, |m| m.permissions().mode() & 0o777))
             .collect();
@@ -1462,8 +1488,9 @@ mod tests {
         let imported = imported.unwrap();
         assert_eq!(
             modes,
-            [0o700, 0o700, 0o750, 0o555, 0o600],
-            "a folder or a note only its owner could read still is, and empty folders are copied"
+            [0o700, 0o700, 0o750, 0o555, 0o600, 0o700, 0o750],
+            "a folder or a note only its owner could read still is, lode's own folders too, and \
+             empty folders are copied"
         );
 
         let note = |path: &str| fs::read_to_string(mine.join(path)).unwrap();

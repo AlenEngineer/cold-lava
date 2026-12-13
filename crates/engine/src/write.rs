@@ -144,19 +144,40 @@ mod sync {
     }
 }
 
-/// Makes the folder `path` in `root`, or `root` itself when `path` is `None`, for `lode import`
-/// to fill: with `source`'s permissions, the folder's in the vault, and its owner's to read,
-/// write and pass, so the import can fill a folder the vault keeps read-only. `keep_folder_as_of`
-/// sets `source`'s own once it is filled. `root` may be there already, empty, as
-/// `mine::makeable` allows; a folder at `path` may not.
+/// A folder `lode import` makes in a mine.
+#[derive(Clone, Copy)]
+pub(crate) enum Folder<'a> {
+    /// The mine's own folder, which may be there already, empty, as `mine::makeable` allows.
+    Root,
+    /// One of the vault's folders.
+    In(&'a RelPath),
+    /// One of lode's own, which no workspace path names: `.lode/` and the history log's.
+    Own(&'a str),
+}
+
+impl Folder<'_> {
+    /// Its path from the mine's folder; `None` for that folder.
+    pub(crate) fn path(&self) -> Option<&str> {
+        match self {
+            Folder::Root => None,
+            Folder::In(path) => Some(path.as_str()),
+            Folder::Own(path) => Some(path),
+        }
+    }
+}
+
+/// Makes `folder` in `root` for `lode import` to fill: with `source`'s permissions, the folder's
+/// in the vault, and its owner's to read, write and pass, so the import can fill a folder the
+/// vault keeps read-only. `keep_folder_as_of` sets `source`'s own once it is filled. Only the
+/// mine's own folder may be there already.
 pub(crate) fn create_folder_as_of(
     root: &Path,
-    path: Option<&RelPath>,
+    folder: Folder,
     source: &fs::Metadata,
 ) -> Result<(), WriteError> {
-    let at = match path {
+    let at = match folder.path() {
         Some(path) => {
-            let at = free(root, path.as_str())?;
+            let at = free(root, path)?;
             fs::create_dir(&at).map_err(|e| match e.kind() {
                 io::ErrorKind::AlreadyExists => WriteError::Changed,
                 _ => WriteError::Io(e),
@@ -179,11 +200,11 @@ pub(crate) fn create_folder_as_of(
 /// Gives the folder `create_folder_as_of` made, once filled, `source`'s permissions.
 pub(crate) fn keep_folder_as_of(
     root: &Path,
-    path: Option<&RelPath>,
+    folder: Folder,
     source: &fs::Metadata,
 ) -> Result<(), WriteError> {
-    let at = match path {
-        Some(path) => unlinked(root, path.as_str())?,
+    let at = match folder.path() {
+        Some(path) => unlinked(root, path)?,
         None => root.to_path_buf(),
     };
     fs::set_permissions(&at, source.permissions()).map_err(WriteError::Io)
