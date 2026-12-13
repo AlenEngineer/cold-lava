@@ -5,7 +5,7 @@ with the `check` job of `.github/workflows/ci.yml` passing. Agents run the whole
 below with the `ship` skill.
 
 1. **Order.** Only work the owner asked for: CLAUDE.md's working agreement says discussing an idea is not a go, and `TODO.md` lists ideas, none of them a go. Say in the PR if the work depends on another PR.
-2. **Check locally what you touched**: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test -p CRATE` for the crates changed. A change to the app's UI (`crates/app/ui`) also runs the harness on the scenarios it touches, `node harness/shots.mjs OUT_DIR SCENARIO,...`, which runs the binary `LODE` names (else `target/debug/lode`) and runs one at a time on a machine. CI runs the full suite.
+2. **Check locally what you touched**: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test -p CRATE` for the crates changed. A change to the app's UI (`crates/app/ui`) also runs the harness on the scenarios it touches, `node harness/shots.mjs OUT_DIR SCENARIO,...`, which runs the binary `LODE` names (else `target/debug/lode`) and runs one at a time on a machine. CI runs fmt, clippy and the tests, not the harness.
 
    Never share one `CARGO_TARGET_DIR` between worktrees: it has handed a check another worktree's
    build, so the check passed or failed on code that wasn't the branch's. If you set
@@ -13,6 +13,15 @@ below with the `ship` skill.
 3. **Open the PR** from the template (`.github/pull_request_template.md`). The title is one
    line a user would understand, because the release notes are written from the titles. A
    user-visible change updates the README in the same PR.
+
+   Verification holds results, not promises, before the reviews start, so the reviews read
+   them. A run still going waits, or Verification lists it as not checked. Each result is in
+   Verification itself, or in a comment it links, as the numbers or log lines that show it
+   and the commit it ran on, not only a path on one machine. A run another thread or agent
+   owns counts only once its result is there: #540's run was another thread's, which
+   deleted its output. A later commit that touches what a result covers runs it again or
+   lists it as not checked. A result added or a promise taken out after a review round is
+   one the reviews haven't read (step 5).
 4. **Two reviews by two different agents, neither the PR's author**, posted on the PR:
    behaviour (the PR's `lode` and app built in a worktree beside `main`'s, since CI uploads no builds yet, run on the same workspace, and the harness for the app, trying to break what the PR claims) and design (the
    `design-reviewer` agent, against `CLAUDE.md` and `LESSONS.md`). Each reviewer reads the
@@ -51,12 +60,16 @@ below with the `ship` skill.
      already holds) and to remove one that moves into the PR. No issue when there is nothing
      else. It stays open after the merge, for the owner to decide what to do with it.
    - When a round has findings about the PR, including one the owner's answer then moved
-     to the issue, both reviews run again on the current head once all of them are dealt
-     with. A pushed branch is never rebased or force-pushed; bring `main` in with a merge
-     commit.
+     to the issue, or Verification (the section, or a comment it links) changed after the
+     round, both reviews run again on the current head once all of them are dealt with.
+     Linking a review under Reviews is not a change to Verification. A pushed branch is
+     never rebased or force-pushed; bring `main` in with a merge commit.
 6. **Merge** with a squash once CI is green, the latest round of both reviews has no finding
-   about the PR, and any of that round's other findings are in the findings issue. No one
-   else has to approve it. The owner can say "hold" on any PR, and then it waits.
+   about the PR and ran after Verification's last change, any of that round's other
+   findings are in the findings issue, and the description promises nothing still to come:
+   read it once more just before merging. #540 said a run's result would go in a comment
+   before merge, merged 12 seconds after its last review, and the comment never came. No
+   one else has to approve it. The owner can say "hold" on any PR, and then it waits.
 
 ## Releases
 
