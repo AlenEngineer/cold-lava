@@ -80,7 +80,7 @@ pub fn create(root: &Path, path: &RelPath, new: &[u8]) -> Result<(), WriteError>
 }
 
 /// `create` for lode's own files, which no workspace path names: those under `.lode/`, and the
-/// `.lode.toml` that `lode init` makes.
+/// `.lode.toml` that `lode init` and `lode import` make.
 pub(crate) fn create_own(root: &Path, path: &str, new: &[u8]) -> Result<(), WriteError> {
     make(root, path, &mut &new[..], None, true)
 }
