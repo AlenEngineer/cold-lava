@@ -113,7 +113,7 @@ impl Translated {
         let mut unknown = BTreeMap::new();
         for path in &walked.files {
             let at = path.to_fs(vault);
-            let (mut file, source) = opened(&at).map_err(|e| unreadable(&at, &e))?;
+            let mut file = fs::File::open(&at).map_err(|e| unreadable(&at, &e))?;
             if path.extension() != Some("md") {
                 translated.attachments.push(path.clone());
                 continue;
@@ -121,6 +121,7 @@ impl Translated {
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes)
                 .map_err(|e| unreadable(&at, &e))?;
+            let source = file.metadata().map_err(|e| unreadable(&at, &e))?;
             let Ok(text) = String::from_utf8(bytes) else {
                 reported.push(Reported::at(
                     path.as_str(),
@@ -143,14 +144,6 @@ impl Translated {
         unknown_symbols(unknown, reported);
         Ok(translated)
     }
-}
-
-/// The file at `at`, opened to read, and its metadata: the bytes read from it and the time and
-/// permissions the mine keeps come from the same file, even when it changes during the import.
-fn opened(at: &Path) -> std::io::Result<(fs::File, fs::Metadata)> {
-    let file = fs::File::open(at)?;
-    let metadata = file.metadata()?;
-    Ok((file, metadata))
 }
 
 /// Writes the mine at `target`: every folder `walked` found, then the notes `translated` holds,
@@ -176,8 +169,9 @@ fn fill(
     };
     let unwritten =
         |path: &str, e: write::WriteError| cut_short(format!("can't write {path}: {e}"));
-    let read =
-        |at: &Path| opened(at).map_err(|e| cut_short(format!("can't read {}: {e}", at.display())));
+    let read = |at: &Path| {
+        fs::File::open(at).map_err(|e| cut_short(format!("can't read {}: {e}", at.display())))
+    };
     write::create_folder_as_of(target, None, &walked.root)
         .map_err(|e| cut_short(format!("can't make {}: {e}", target.display())))?;
     for (path, source) in &walked.folders {
@@ -185,18 +179,18 @@ fn fill(
             .map_err(|e| unwritten(path.as_str(), e))?;
     }
     for (path, text, source) in &translated.notes {
-        write::create_as_of(target, path, &mut text.as_bytes(), source)
+        write::create_as_of(target, path, &mut text.as_bytes(), &|| Ok(source.clone()))
             .map_err(|e| unwritten(path.as_str(), e))?;
     }
     for path in &translated.attachments {
-        let (mut file, source) = read(&path.to_fs(vault))?;
-        write::create_as_of(target, path, &mut file, &source)
+        let file = read(&path.to_fs(vault))?;
+        write::create_as_of(target, path, &mut &file, &|| file.metadata())
             .map_err(|e| unwritten(path.as_str(), e))?;
     }
     for name in history {
         let path = format!("{HISTORY}/{name}");
-        let (mut file, source) = read(&vault.join(HISTORY).join(name))?;
-        write::create_own_as_of(target, &path, &mut file, &source)
+        let file = read(&vault.join(HISTORY).join(name))?;
+        write::create_own_as_of(target, &path, &mut &file, &|| file.metadata())
             .map_err(|e| unwritten(&path, e))?;
     }
     // Deepest first: a folder that doesn't let its owner pass would stop the ones inside it.
@@ -676,7 +670,7 @@ fn history(vault: &Path, reported: &mut Vec<Reported>) -> Result<Vec<String>, St
         let meta = fs::symlink_metadata(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
         let name = entry.file_name().to_string_lossy().to_string();
         if meta.is_file() && entry.file_name().to_str().is_some() {
-            opened(&entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
+            fs::File::open(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
             files.push(name);
         } else {
             reported.push(Reported::at(

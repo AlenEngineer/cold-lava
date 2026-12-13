@@ -86,14 +86,15 @@ pub(crate) fn create_own(root: &Path, path: &str, new: &[u8]) -> Result<(), Writ
 }
 
 /// `create` for a note or an attachment `lode import` copies into a mine, read from `new`, with
-/// `source` the file's metadata where it came from. It keeps when the file last changed, so the
-/// history doesn't see it change on the day of the import, and who may read and write it. It may
-/// not be on disk until `sync_made`.
+/// `source` the file's metadata where it came from, taken once `new` is read, so it is the
+/// metadata of the bytes the mine got. It keeps when the file last changed, so the history doesn't
+/// see it change on the day of the import, and who may read and write it. It may not be on disk
+/// until `sync_made`.
 pub(crate) fn create_as_of(
     root: &Path,
     path: &RelPath,
     new: &mut dyn Read,
-    source: &fs::Metadata,
+    source: &dyn Fn() -> io::Result<fs::Metadata>,
 ) -> Result<(), WriteError> {
     make(root, path.as_str(), new, Some(source), !SYNCFS)
 }
@@ -103,7 +104,7 @@ pub(crate) fn create_own_as_of(
     root: &Path,
     path: &str,
     new: &mut dyn Read,
-    source: &fs::Metadata,
+    source: &dyn Fn() -> io::Result<fs::Metadata>,
 ) -> Result<(), WriteError> {
     make(root, path, new, Some(source), !SYNCFS)
 }
@@ -187,7 +188,7 @@ fn make(
     root: &Path,
     path: &str,
     new: &mut dyn Read,
-    source: Option<&fs::Metadata>,
+    source: Option<&dyn Fn() -> io::Result<fs::Metadata>>,
     synced: bool,
 ) -> Result<(), WriteError> {
     let file = free(root, path)?;
@@ -195,28 +196,29 @@ fn make(
         fs::create_dir_all(folder).map_err(WriteError::Io)?;
     }
     let (staged, mut f) = staged_file(&file).map_err(WriteError::Io)?;
-    let finish = |f: &File| {
-        if let Some(source) = source {
-            f.set_permissions(source.permissions())?;
-            f.set_modified(source.modified()?)?;
+    let finish = |f: &File, kept: Option<&fs::Metadata>| {
+        if let Some(kept) = kept {
+            f.set_permissions(kept.permissions())?;
+            f.set_modified(kept.modified()?)?;
         }
         if synced { f.sync_all() } else { Ok(()) }
     };
     let made = io::copy(new, &mut f)
-        .and_then(|_| finish(&f))
-        .and_then(|()| rename_new(&staged, &file));
-    let made = match made {
-        // No rename that refuses to replace on this file system: the file is made in place from
-        // what was staged, where a reader may see it before it is whole.
-        Err(e) if e.kind() == io::ErrorKind::Unsupported => {
-            File::create_new(&file).and_then(|mut made| {
-                f.seek(SeekFrom::Start(0))?;
-                io::copy(&mut f, &mut made)?;
-                finish(&made)
-            })
-        }
-        made => made,
-    };
+        .and_then(|_| source.map(|source| source()).transpose())
+        .and_then(|kept| {
+            let made = finish(&f, kept.as_ref()).and_then(|()| rename_new(&staged, &file));
+            match made {
+                // No rename that refuses to replace on this file system: the file is made in
+                // place from what was staged, where a reader may see it before it is whole.
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => File::create_new(&file)
+                    .and_then(|mut made| {
+                        f.seek(SeekFrom::Start(0))?;
+                        io::copy(&mut f, &mut made)?;
+                        finish(&made, kept.as_ref())
+                    }),
+                made => made,
+            }
+        });
     discard(&staged);
     made.map_err(|e| match e.kind() {
         io::ErrorKind::AlreadyExists => WriteError::Changed,
