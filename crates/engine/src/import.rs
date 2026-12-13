@@ -325,33 +325,40 @@ struct InVault {
 }
 
 impl InVault {
-    /// The file Obsidian opens for a link to `target` from the note at `from`: an exact path
-    /// from the root (`/` before it changes nothing) or, for `./` and `../`, from the note's
-    /// folder; else the shallowest file whose path ends with it, then the first by path. Case
-    /// doesn't matter, and a note may be named without `.md`.
+    /// The file Obsidian opens for a link to `target` from the note at `from`: a path from the
+    /// note's folder, then from the root (a `/` before it makes it only from the root, a `./` or
+    /// `../` only from the folder); else, unless `./` or `../`, the shallowest file whose path
+    /// ends with it, then the first by path. Case doesn't matter, and a note may be named
+    /// without `.md`.
     fn resolve(&self, from: &RelPath, target: &str) -> Option<&RelPath> {
         let target = target.trim();
         let relative = target.starts_with("./") || target.starts_with("../");
-        let target = if relative {
-            resolve::normalize(from.parent().unwrap_or(""), target)?
-        } else {
-            target.trim_start_matches('/').to_string()
-        }
-        .to_lowercase();
+        let rooted = target.strip_prefix('/');
+        let from_folder = match rooted {
+            Some(_) => None,
+            None => resolve::normalize(from.parent().unwrap_or(""), target),
+        };
+        let from_root = (!relative).then(|| rooted.unwrap_or(target).trim_start_matches('/'));
         let is = |file: &RelPath, path: &str| {
             let name = file.as_str().to_lowercase();
             name == path || name.strip_suffix(".md") == Some(path)
         };
-        let ends = |file: &RelPath| {
+        let exact = [from_folder.as_deref(), from_root]
+            .into_iter()
+            .flatten()
+            .find_map(|path| {
+                let path = path.to_lowercase();
+                self.files.iter().find(|f| is(f, &path))
+            });
+        let ends = |file: &RelPath, path: &str| {
             let name = file.as_str().to_lowercase();
             [name.as_str(), name.strip_suffix(".md").unwrap_or("")]
                 .iter()
-                .any(|name| name.ends_with(&format!("/{target}")))
+                .any(|name| name.ends_with(&format!("/{path}")))
         };
-        (self.files.iter().find(|f| is(f, &target))).or_else(|| {
-            (!relative)
-                .then(|| self.files.iter().find(|f| ends(f)))
-                .flatten()
+        exact.or_else(|| {
+            let path = from_root?.to_lowercase();
+            self.files.iter().find(|f| ends(f, &path))
         })
     }
 }
@@ -1195,6 +1202,29 @@ mod tests {
             ],
             "{:#?}",
             imported.reported
+        );
+    }
+
+    #[test]
+    fn a_hand_made_vault_reads_in_the_mine_as_it_did_in_obsidian() {
+        let top = folder("import-hand-made");
+        let vault = top.join("vault");
+        for (path, text) in [
+            (".obsidian/app.json", "{}"),
+            ("Y.md", ""),
+            ("a/Y.md", ""),
+            ("a/X.md", "[y](Y.md)\n"),
+        ] {
+            fs::create_dir_all(vault.join(path).parent().unwrap()).unwrap();
+            fs::write(vault.join(path), text).unwrap();
+        }
+        let mine = top.join("Mine");
+        import(&vault, &mine).unwrap();
+        let note = |path: &str| fs::read_to_string(mine.join(path)).unwrap();
+        assert_eq!(
+            note("a/X.md"),
+            "[y](a/Y.md)\n",
+            "a Markdown link leads from its note's folder first"
         );
     }
 
