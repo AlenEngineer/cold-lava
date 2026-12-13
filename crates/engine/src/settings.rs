@@ -6,11 +6,14 @@ use serde::{Deserialize, Serialize};
 
 /// `.lode.toml` as written. `format` decides whether the folder is a mine (`mine.rs`), so it is
 /// kept where it was written; every setting is held as any TOML value and checked where it's
-/// read, so a wrong one refuses what it sets and nothing else (docs/mine.md).
-#[derive(Deserialize)]
+/// read, so a wrong one refuses what it sets and nothing else (docs/mine.md). A new mine's is
+/// written from it, leaving out what it doesn't set.
+#[derive(Deserialize, Serialize)]
 pub(crate) struct Lode {
     pub(crate) format: Option<toml::Spanned<toml::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     inbox: Option<toml::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     date: Option<toml::Value>,
 }
 
@@ -76,25 +79,12 @@ pub(crate) fn new_mine(
     date: Option<toml::Value>,
 ) -> Result<String, String> {
     let lode = Lode {
-        format: None,
+        format: Some(toml::Spanned::new(0..0, toml::Value::Integer(1))),
         inbox,
         date,
     };
     self::inbox(&lode)?;
-    #[derive(Serialize)]
-    struct Written {
-        format: u8,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        inbox: Option<toml::Value>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        date: Option<toml::Value>,
-    }
-    let written = Written {
-        format: 1,
-        inbox: lode.inbox,
-        date: lode.date,
-    };
-    toml::to_string(&written).map_err(|e| format!("can't write the settings: {e}"))
+    toml::to_string(&lode).map_err(|e| format!("can't write the settings: {e}"))
 }
 
 /// The inbox `.lode.toml` sets: `inbox = "Inbox.md"` is one note, `inbox = "Journal/{date}.md"`
