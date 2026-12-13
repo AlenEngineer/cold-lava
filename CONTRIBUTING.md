@@ -21,7 +21,8 @@ below with the `ship` skill.
    finding is **about the PR** when it concerns a line the diff adds or changes, the PR's
    title or description, a behaviour the PR claims, or a test of that behaviour, including
    when an older bug is what breaks that behaviour. Anything else is **everything else**. If
-   either review calls a finding about the PR, it is.
+   either review calls a finding about the PR, it is, unless the owner's answer moved it to
+   the findings issue (step 5).
 5. **Findings.** Set by the owner on 2026-12-12: "after every review, yall should only fix
    the stuff pertinent to the PR itself, any other finding goes into a monolithic issue with
    the findings of that PR".
@@ -35,14 +36,14 @@ below with the `ship` skill.
      - for a finding whose claim is wrong (not its sorting), the author showing why in a
        PR comment.
 
-     A finding that needs the owner's call goes to the owner. The author posts the
-     owner's answer as a PR comment, and that answer deals with it, or moves it to the
-     findings issue. The next review checks each one dealt with, and reports it again
-     when its evidence still shows the failure or the naming or showing doesn't hold.
-     Otherwise it doesn't report again a finding that is dealt with, or one already in the
-     findings issue unless it sorts that one as about the PR and the owner's answer didn't
-     put it there. When a review sorts a finding in the issue as about the PR, the author
-     deals with it in the PR and takes it out of the issue.
+     A finding that needs the owner's call goes to the owner. The author posts the owner's
+     answer as a PR comment, and that answer deals with it: by one of these, or by moving it
+     to the findings issue, where the author adds it (making the issue if there is none) and
+     it stays. The next review checks each one dealt with, and reports it again when its
+     evidence still shows the failure or the naming or showing doesn't hold. Otherwise it
+     doesn't report again a finding that is dealt with, or one already in the findings issue
+     unless it sorts that one as about the PR. When a review sorts a finding in the issue as
+     about the PR, the author deals with it in the PR and takes it out of the issue.
    - Everything else goes into one issue for the PR, whose body is the list. The author
      makes it in the first round that has something else, links it from the PR's Reviews
      section, and edits the body to add each round's other findings (leaving out what it
