@@ -55,6 +55,15 @@ impl Reported {
         }
     }
 
+    /// About the folder at `path`, from the vault's root, written with a trailing `/`.
+    fn folder(path: &str, what: impl Into<String>) -> Self {
+        Reported {
+            path: Some(format!("{path}/")),
+            line: None,
+            what: what.into(),
+        }
+    }
+
     fn at(path: &str, line: Option<u32>, what: impl Into<String>) -> Self {
         Reported {
             path: Some(path.to_string()),
@@ -194,9 +203,9 @@ fn fill(
     let folders: Vec<(Folder, &fs::Metadata)> = folders.collect();
     for (folder, source) in &folders {
         write::create_folder_as_of(target, *folder, source).map_err(|e| match folder {
-            // The first write: nothing of the import is in it yet.
+            // The first write: nothing of the import is in it yet, though the folder may be made.
             Folder::Root => format!(
-                "can't make {}: {e}; nothing was written, and nothing in {} changed",
+                "can't make {}: {e}; the import wrote nothing in it, and nothing in {} changed",
                 target.display(),
                 vault.display()
             ),
@@ -226,14 +235,13 @@ fn fill(
     // ones in it. One that fails doesn't stop the others.
     for (folder, source) in folders.iter().rev() {
         if let Err(e) = write::keep_folder_as_of(target, *folder, source) {
-            reported.push(Reported {
-                path: folder.path().map(String::from),
-                line: None,
-                what: format!(
-                    "{} couldn't take its permissions in the vault ({e}), so its owner can \
-                     still read, write and pass it",
-                    named(folder)
-                ),
+            let what = format!(
+                "couldn't take its permissions in the vault ({e}), so its owner can still read, \
+                 write and pass it"
+            );
+            reported.push(match folder.path() {
+                Some(path) => Reported::folder(path, what),
+                None => Reported::vault(format!("{}: {what}", target.display())),
             });
         }
     }
@@ -406,12 +414,11 @@ fn not_copied(dir: &Path, reported: &mut Vec<Reported>) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => {
                 let at = match folder {
-                    "" => format!("{OBSIDIAN}/"),
-                    folder => format!("{OBSIDIAN}/{folder}/"),
+                    "" => OBSIDIAN.to_string(),
+                    folder => format!("{OBSIDIAN}/{folder}"),
                 };
-                reported.push(Reported::at(
+                reported.push(Reported::folder(
                     &at,
-                    None,
                     format!("can't be listed ({e}); none of its settings are copied"),
                 ));
                 continue;
@@ -429,9 +436,8 @@ fn not_copied(dir: &Path, reported: &mut Vec<Reported>) {
     }
     if !others.is_empty() {
         others.sort();
-        reported.push(Reported::at(
-            &format!("{OBSIDIAN}/"),
-            None,
+        reported.push(Reported::folder(
+            OBSIDIAN,
             format!(
                 "these settings aren't copied, as a mine has nothing they set: {}",
                 others.join(", ")
@@ -664,9 +670,8 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
     if let Some(folder) = &obsidian.templates
         && templates > 0
     {
-        reported.push(Reported::at(
-            &format!("{folder}/"),
-            None,
+        reported.push(Reported::folder(
+            folder,
             format!(
                 "the templates folder isn't copied ({templates} files): a template's empty task \
                  would show as an open task"
@@ -697,9 +702,8 @@ fn history(vault: &Path, reported: &mut Vec<Reported>) -> Result<History, String
             history.folders = vec![(LODE, in_lode), (HISTORY, meta)];
         }
         Ok(_) => {
-            reported.push(Reported::at(
-                &format!("{HISTORY}/"),
-                None,
+            reported.push(Reported::folder(
+                HISTORY,
                 "isn't copied: the history log is a folder, and this isn't one",
             ));
             return Ok(history);
@@ -1603,7 +1607,7 @@ mod tests {
             (
                 "vault",
                 "shut/Mine",
-                "Permission denied (os error 13); nothing was written",
+                "Permission denied (os error 13); the import wrote nothing in it",
             ),
         ];
         #[cfg(unix)]
