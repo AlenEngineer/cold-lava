@@ -16,12 +16,12 @@ below with the `ship` skill.
 4. **Two reviews by two different agents, neither the PR's author**, posted on the PR:
    behaviour (the PR's `lode` and app built in a worktree beside `main`'s, since CI uploads no builds yet, run on the same workspace, and the harness for the app, trying to break what the PR claims) and design (the
    `design-reviewer` agent, against `CLAUDE.md` and `LESSONS.md`). Each reviewer reads the
-   PR's description, every comment on it and its findings issue, and sorts its findings
-   into two parts by this definition, the one every brief points to. A finding is
-   **about the PR** when it concerns a line the diff adds or changes, the PR's title or
-   description, a behaviour the PR claims, or a test of that behaviour, including when an
-   older bug is what breaks that behaviour. Anything else is **everything else**. If either
-   review calls a finding about the PR, it is.
+   PR's description, every comment on it and its findings issue, and sorts its findings and
+   the issue's items into two parts by this definition, the one every brief points to. A
+   finding is **about the PR** when it concerns a line the diff adds or changes, the PR's
+   title or description, a behaviour the PR claims, or a test of that behaviour, including
+   when an older bug is what breaks that behaviour. Anything else is **everything else**. If
+   either review calls a finding about the PR, it is.
 5. **Findings.** Set by the owner on 2026-12-12: "after every review, yall should only fix
    the stuff pertinent to the PR itself, any other finding goes into a monolithic issue with
    the findings of that PR".
@@ -35,11 +35,13 @@ below with the `ship` skill.
      - for a finding whose claim is wrong (not its sorting), the author showing why in a
        PR comment.
 
-     The next review checks each one dealt with, and reports it again when its evidence
-     still shows the failure or the naming or showing doesn't hold. Otherwise it doesn't
-     report again a finding that is dealt with, or one already in the findings issue.
-     When a review sorts a finding in the issue as about the PR, the author deals with it
-     in the PR and takes it out of the issue.
+     A finding that needs the owner's call goes to the owner, whose answer says which of
+     these deals with it. The next review checks each one dealt with, and reports it again
+     when its evidence still shows the failure or the naming or showing doesn't hold.
+     Otherwise it doesn't report again a finding that is dealt with, or one already in the
+     findings issue unless it sorts that one as about the PR. When a review sorts a finding
+     in the issue as about the PR, the author deals with it in the PR and takes it out of
+     the issue.
    - Everything else goes into one issue for the PR. The author makes it in the first
      round that has something else, links it from the PR's Reviews section, and adds later
      rounds' other findings to it, leaving out what it already holds. No issue when there
