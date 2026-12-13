@@ -1,7 +1,8 @@
 //! `lode import VAULT MINE`: an Obsidian vault, or a lode workspace from before the mine, copied
 //! into a new mine and translated as docs/mine.md's "What a mine doesn't have" says. Nothing is
-//! written to the vault. Everything is read and translated before the first write, and the mine's
-//! `.lode.toml` is written last, so an import cut short leaves a folder that isn't a mine.
+//! written to the vault. Every note is read and translated, and every other file opened, before
+//! the first write; the other files are copied after the notes, and the mine's `.lode.toml` is
+//! written last, so an import cut short leaves a folder that isn't a mine.
 
 use crate::fields::{self, Kind};
 use crate::mine::{self, LODE_TOML, OBSIDIAN};
@@ -16,6 +17,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -72,75 +74,9 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
     let walked = walk(&vault, &obsidian, &mut reported)?;
     let history = history(&vault, &mut reported)?;
     let lode_toml = settings_for(old, &obsidian, &mut reported)?;
-
-    let copied: Vec<&RelPath> = walked.files.iter().map(|(path, _)| path).collect();
-    let in_vault = Obsidian::resolver(
-        walked
-            .files
-            .iter()
-            .map(|(path, _)| path)
-            .chain(&walked.templates),
-    );
-    let in_mine = Resolver::new(copied.iter().copied());
-    let mut files: Vec<(&RelPath, Vec<u8>, &fs::Metadata)> = Vec::new();
-    let (mut notes, mut attachments) = (0, 0);
-    let mut unknown = BTreeMap::new();
-    for (path, source) in &walked.files {
-        let bytes = fs::read(path.to_fs(&vault)).map_err(|e| unreadable(&path.to_fs(&vault), &e))?;
-        let bytes = match (path.extension(), String::from_utf8(bytes)) {
-            (Some("md"), Ok(text)) => {
-                notes += 1;
-                Translation {
-                    path,
-                    obsidian: &obsidian,
-                    in_vault: &in_vault,
-                    in_mine: &in_mine,
-                    templates: &walked.templates,
-                }
-                .of(&text, &mut reported, &mut unknown)
-                .into_bytes()
-            }
-            (extension, bytes) => {
-                let bytes = bytes.map_or_else(|e| e.into_bytes(), String::into_bytes);
-                attachments += 1;
-                if extension == Some("md") {
-                    reported.push(Reported::at(
-                        path.as_str(),
-                        None,
-                        "isn't UTF-8 text, so it is copied as it is and lode reads it as an \
-                         attachment",
-                    ));
-                }
-                bytes
-            }
-        };
-        files.push((path, bytes, source));
-    }
-    unknown_symbols(unknown, &mut reported);
-    let mut logs = Vec::new();
-    for (name, source) in &history {
-        let path = format!("{HISTORY}/{name}");
-        let bytes = fs::read(vault.join(&path)).map_err(|e| unreadable(&vault.join(&path), &e))?;
-        logs.push((path, bytes, source));
-    }
-
-    let cut_short = |path: &str, e: write::WriteError| {
-        format!(
-            "can't write {path} in {}: {e}. That folder holds part of the import and isn't a \
-             mine; delete it and run lode import again. Nothing in {} changed.",
-            target.display(),
-            vault.display()
-        )
-    };
-    for (path, bytes, source) in files {
-        write::create_as_of(&target, path, &bytes, source)
-            .map_err(|e| cut_short(path.as_str(), e))?;
-    }
-    for (path, bytes, source) in logs {
-        write::create_own_as_of(&target, &path, &bytes, source).map_err(|e| cut_short(&path, e))?;
-    }
-    write::create_own(&target, LODE_TOML, lode_toml.as_bytes())
-        .map_err(|e| cut_short(LODE_TOML, e))?;
+    let translated = Translated::of(&vault, &walked, &obsidian, &mut reported)?;
+    let (notes, attachments) = (translated.notes.len(), translated.attachments.len());
+    fill(&vault, &target, &translated, &history, &lode_toml)?;
     reported.sort();
     Ok(Imported {
         mine: target,
@@ -148,6 +84,112 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
         attachments,
         reported,
     })
+}
+
+/// The vault's notes and attachments as the mine gets them, read before the first write.
+struct Translated {
+    /// Each note, translated, with the metadata of the file its text was read from.
+    notes: Vec<(RelPath, String, fs::Metadata)>,
+    /// Each attachment, copied as it is after the notes. Each is opened once here, so one that
+    /// can't be read refuses the import before anything is written, but none is held, so a
+    /// vault's attachments are never all in memory.
+    attachments: Vec<RelPath>,
+}
+
+impl Translated {
+    /// Each of the walked files read, and each note translated. Refused when one can't be read.
+    fn of(
+        vault: &Path,
+        walked: &Walked,
+        obsidian: &Obsidian,
+        reported: &mut Vec<Reported>,
+    ) -> Result<Translated, String> {
+        let in_vault = Obsidian::resolver(walked.files.iter().chain(&walked.templates));
+        let in_mine = Resolver::new(walked.files.iter());
+        let mut translated = Translated {
+            notes: Vec::new(),
+            attachments: Vec::new(),
+        };
+        let mut unknown = BTreeMap::new();
+        for path in &walked.files {
+            let at = path.to_fs(vault);
+            let (mut file, source) = opened(&at).map_err(|e| unreadable(&at, &e))?;
+            if path.extension() != Some("md") {
+                translated.attachments.push(path.clone());
+                continue;
+            }
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)
+                .map_err(|e| unreadable(&at, &e))?;
+            let Ok(text) = String::from_utf8(bytes) else {
+                reported.push(Reported::at(
+                    path.as_str(),
+                    None,
+                    "isn't UTF-8 text, so it is copied as it is and lode reads it as an attachment",
+                ));
+                translated.attachments.push(path.clone());
+                continue;
+            };
+            let translation = Translation {
+                path,
+                obsidian,
+                in_vault: &in_vault,
+                in_mine: &in_mine,
+                templates: &walked.templates,
+            };
+            let text = translation.of(&text, reported, &mut unknown);
+            translated.notes.push((path.clone(), text, source));
+        }
+        unknown_symbols(unknown, reported);
+        Ok(translated)
+    }
+}
+
+/// The file at `at`, opened to read, and its metadata: the bytes read from it and the time and
+/// permissions the mine keeps come from the same file, even when it changes during the import.
+fn opened(at: &Path) -> std::io::Result<(fs::File, fs::Metadata)> {
+    let file = fs::File::open(at)?;
+    let metadata = file.metadata()?;
+    Ok((file, metadata))
+}
+
+/// Writes the mine at `target`: the notes `translated` holds, then each attachment and history
+/// log copied from `vault`, then `lode_toml` last, so an import cut short leaves a folder that
+/// isn't a mine.
+fn fill(
+    vault: &Path,
+    target: &Path,
+    translated: &Translated,
+    history: &[String],
+    lode_toml: &str,
+) -> Result<(), String> {
+    let cut_short = |what: String| {
+        format!(
+            "{what}. {} holds part of the import and isn't a mine; delete it and run lode import \
+             again. Nothing in {} changed.",
+            target.display(),
+            vault.display()
+        )
+    };
+    let unwritten = |path: &str, e: write::WriteError| cut_short(format!("can't write {path}: {e}"));
+    let copy = |path: &str| {
+        let at = path.split('/').fold(vault.to_path_buf(), |at, part| at.join(part));
+        let (mut file, source) =
+            opened(&at).map_err(|e| cut_short(format!("can't read {}: {e}", at.display())))?;
+        write::create_as_of(target, path, &mut file, &source).map_err(|e| unwritten(path, e))
+    };
+    for (path, text, source) in &translated.notes {
+        write::create_as_of(target, path.as_str(), &mut text.as_bytes(), source)
+            .map_err(|e| unwritten(path.as_str(), e))?;
+    }
+    for path in &translated.attachments {
+        copy(path.as_str())?;
+    }
+    for name in history {
+        copy(&format!("{HISTORY}/{name}"))?;
+    }
+    write::create_own(target, LODE_TOML, lode_toml.as_bytes())
+        .map_err(|e| unwritten(LODE_TOML, e))
 }
 
 /// Where lode keeps the history log, which the import copies as it is.
@@ -451,8 +493,8 @@ impl InVault {
 
 /// The vault's files the import copies, and what it leaves out.
 struct Walked {
-    /// Notes and attachments, each with its metadata.
-    files: Vec<(RelPath, fs::Metadata)>,
+    /// Notes and attachments.
+    files: Vec<RelPath>,
     /// The templates folder's files, which aren't copied but which a link may lead to.
     templates: Vec<RelPath>,
 }
@@ -551,8 +593,7 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
         if !entry.file_type().is_file() {
             continue;
         }
-        let source = entry.metadata().map_err(|e| unreadable(entry.path(), &e))?;
-        walked.files.push((path, source));
+        walked.files.push(path);
     }
     if let Some(folder) = &obsidian.templates
         && templates > 0
@@ -577,13 +618,10 @@ fn unreadable(at: &Path, e: &dyn std::fmt::Display) -> String {
     format!("can't read {}: {e}; nothing was written", at.display())
 }
 
-/// The vault's history log, which the import copies as it is: each file's name and metadata. An
-/// entry that isn't a file, or a log that isn't a folder, is reported, not copied. Refused when
-/// the log can't be read.
-fn history(
-    vault: &Path,
-    reported: &mut Vec<Reported>,
-) -> Result<Vec<(String, fs::Metadata)>, String> {
+/// The vault's history log, which the import copies as it is: each file's name. An entry that
+/// isn't a file, or a log that isn't a folder, is reported, not copied. Refused when the log or
+/// a file in it can't be read.
+fn history(vault: &Path, reported: &mut Vec<Reported>) -> Result<Vec<String>, String> {
     let log = vault.join(HISTORY);
     let mut files = Vec::new();
     match fs::symlink_metadata(&log) {
@@ -604,7 +642,8 @@ fn history(
         let meta = fs::symlink_metadata(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
         let name = entry.file_name().to_string_lossy().to_string();
         if meta.is_file() && entry.file_name().to_str().is_some() {
-            files.push((name, meta));
+            opened(&entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
+            files.push(name);
         } else {
             reported.push(Reported::at(
                 &format!("{HISTORY}/{name}"),
@@ -613,7 +652,7 @@ fn history(
             ));
         }
     }
-    files.sort_by(|(a, _), (b, _)| a.cmp(b));
+    files.sort();
     Ok(files)
 }
 

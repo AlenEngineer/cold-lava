@@ -82,26 +82,17 @@ pub fn create(root: &Path, path: &RelPath, new: &[u8]) -> Result<(), WriteError>
 /// `create` for lode's own files, which no workspace path names: those under `.lode/`, and the
 /// `.lode.toml` that `lode init` makes.
 pub(crate) fn create_own(root: &Path, path: &str, new: &[u8]) -> Result<(), WriteError> {
-    make(root, path, new, None)
+    make(root, path, &mut &new[..], None)
 }
 
-/// `create` for a note or attachment `lode import` copies into a mine from `source`, the file's
-/// metadata where it came from. It keeps when the file last changed, so the history doesn't see
-/// it change on the day of the import, and who may read and write it.
+/// `create_own` for a note, an attachment or a history log `lode import` copies into a mine,
+/// read from `new`, with `source` the file's metadata where it came from. It keeps when the file
+/// last changed, so the history doesn't see it change on the day of the import, and who may read
+/// and write it.
 pub(crate) fn create_as_of(
     root: &Path,
-    path: &RelPath,
-    new: &[u8],
-    source: &fs::Metadata,
-) -> Result<(), WriteError> {
-    make(root, path.as_str(), new, Some(source))
-}
-
-/// `create_as_of` for lode's own files, which no workspace path names: the history log.
-pub(crate) fn create_own_as_of(
-    root: &Path,
     path: &str,
-    new: &[u8],
+    new: &mut dyn Read,
     source: &fs::Metadata,
 ) -> Result<(), WriteError> {
     make(root, path, new, Some(source))
@@ -110,7 +101,7 @@ pub(crate) fn create_own_as_of(
 fn make(
     root: &Path,
     path: &str,
-    new: &[u8],
+    new: &mut dyn Read,
     source: Option<&fs::Metadata>,
 ) -> Result<(), WriteError> {
     let file = free(root, path)?;
@@ -118,34 +109,33 @@ fn make(
         fs::create_dir_all(folder).map_err(WriteError::Io)?;
     }
     let (staged, mut f) = staged_file(&file).map_err(WriteError::Io)?;
-    let kept = |f: &File| match source {
-        Some(source) => f
-            .set_permissions(source.permissions())
-            .and_then(|()| f.set_modified(source.modified()?)),
-        None => Ok(()),
+    let finish = |f: &File| {
+        if let Some(source) = source {
+            f.set_permissions(source.permissions())?;
+            f.set_modified(source.modified()?)?;
+        }
+        f.sync_all()
     };
-    let made = f
-        .write_all(new)
-        .and_then(|()| kept(&f))
-        .and_then(|()| f.sync_all())
+    let made = io::copy(new, &mut f)
+        .and_then(|_| finish(&f))
         .and_then(|()| rename_new(&staged, &file));
+    let made = match made {
+        // No rename that refuses to replace on this file system: the file is made in place from
+        // what was staged, where a reader may see it before it is whole.
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+            File::create_new(&file).and_then(|mut made| {
+                f.seek(SeekFrom::Start(0))?;
+                io::copy(&mut f, &mut made)?;
+                finish(&made)
+            })
+        }
+        made => made,
+    };
     discard(&staged);
-    let taken = |e: io::Error| match e.kind() {
+    made.map_err(|e| match e.kind() {
         io::ErrorKind::AlreadyExists => WriteError::Changed,
         _ => WriteError::Io(e),
-    };
-    match made {
-        // No rename that refuses to replace on this file system: the file is made in place,
-        // where a reader may see it before it is whole.
-        Err(e) if e.kind() == io::ErrorKind::Unsupported => {
-            let mut f = File::create_new(&file).map_err(taken)?;
-            f.write_all(new)
-                .and_then(|()| kept(&f))
-                .and_then(|()| f.sync_all())
-                .map_err(WriteError::Io)
-        }
-        made => made.map_err(taken),
-    }
+    })
 }
 
 /// Removes a file a change made, when it still holds `expected`: the only removal of a file in
@@ -306,14 +296,19 @@ fn stage(file: &Path, new: &[u8]) -> Result<PathBuf, WriteError> {
 }
 
 /// `.Name.lode-PID-N.tmp`: hidden, so the scan and watchers pass it by, and in the file's own
-/// folder, so the swap stays on one file system.
+/// folder, so the swap stays on one file system. Opened to write and to read back.
 fn staged_file(file: &Path) -> io::Result<(PathBuf, File)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     loop {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let at = file.with_file_name(format!(".{name}.lode-{}-{n}.tmp", std::process::id()));
-        match File::create_new(&at) {
+        let staged = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&at);
+        match staged {
             Ok(f) => return Ok((at, f)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
