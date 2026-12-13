@@ -7,7 +7,7 @@
 //!
 //! A new file appears whole, and never over one that is there. The only file removed is one a
 //! change made, while it still holds what the change wrote. lode's own files under `.lode/` are
-//! only ever appended to, and the `.lode.toml` that makes a folder a mine is only ever made.
+//! only ever made or appended to, and the `.lode.toml` that makes a folder a mine is only ever made.
 
 use crate::mine;
 use crate::model::RelPath;
@@ -15,7 +15,6 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
 
 #[derive(Debug)]
 pub enum WriteError {
@@ -86,33 +85,48 @@ pub(crate) fn create_own(root: &Path, path: &str, new: &[u8]) -> Result<(), Writ
     make(root, path, new, None)
 }
 
-/// `create` for a file `lode import` brings into a mine, a note or one of lode's own: it keeps
-/// `modified`, when the file last changed where it came from, so the history doesn't see it
-/// change on the day of the import.
-pub(crate) fn create_as_of(
+/// `create` for a note or attachment `lode import` copies into a mine from `source`, the file's
+/// metadata where it came from. It keeps when the file last changed, so the history doesn't see
+/// it change on the day of the import, and who may read and write it.
+pub fn create_as_of(
+    root: &Path,
+    path: &RelPath,
+    new: &[u8],
+    source: &fs::Metadata,
+) -> Result<(), WriteError> {
+    make(root, path.as_str(), new, Some(source))
+}
+
+/// `create_as_of` for lode's own files, which no workspace path names: the history log.
+pub(crate) fn create_own_as_of(
     root: &Path,
     path: &str,
     new: &[u8],
-    modified: SystemTime,
+    source: &fs::Metadata,
 ) -> Result<(), WriteError> {
-    make(root, path, new, Some(modified))
+    make(root, path, new, Some(source))
 }
 
 fn make(
     root: &Path,
     path: &str,
     new: &[u8],
-    modified: Option<SystemTime>,
+    source: Option<&fs::Metadata>,
 ) -> Result<(), WriteError> {
     let file = free(root, path)?;
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder).map_err(WriteError::Io)?;
     }
     let (staged, mut f) = staged_file(&file).map_err(WriteError::Io)?;
-    let dated = |f: &File| modified.map_or(Ok(()), |at| f.set_modified(at));
+    let kept = |f: &File| match source {
+        Some(source) => f
+            .set_permissions(source.permissions())
+            .and_then(|()| f.set_modified(source.modified()?)),
+        None => Ok(()),
+    };
     let made = f
         .write_all(new)
-        .and_then(|()| dated(&f))
+        .and_then(|()| kept(&f))
         .and_then(|()| f.sync_all())
         .and_then(|()| rename_new(&staged, &file));
     discard(&staged);
@@ -126,7 +140,7 @@ fn make(
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
             let mut f = File::create_new(&file).map_err(taken)?;
             f.write_all(new)
-                .and_then(|()| dated(&f))
+                .and_then(|()| kept(&f))
                 .and_then(|()| f.sync_all())
                 .map_err(WriteError::Io)
         }

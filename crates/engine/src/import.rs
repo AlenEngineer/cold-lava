@@ -19,7 +19,6 @@ use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use std::time::SystemTime;
 use walkdir::WalkDir;
 
 /// What an import made, and what it couldn't translate or didn't copy.
@@ -89,9 +88,9 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
             .chain(&walked.templates),
     );
     let in_mine = Resolver::new(copied.iter().copied());
-    let mut files: Vec<(String, Vec<u8>, SystemTime)> = Vec::new();
+    let mut files: Vec<(&RelPath, Vec<u8>, &fs::Metadata)> = Vec::new();
     let (mut notes, mut attachments) = (0, 0);
-    for (path, modified) in &walked.files {
+    for (path, source) in &walked.files {
         let bytes = fs::read(path.to_fs(&vault))
             .map_err(|e| format!("can't read {}: {e}; nothing was written", path))?;
         let bytes = match (path.extension(), String::from_utf8(bytes)) {
@@ -121,13 +120,14 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
                 bytes
             }
         };
-        files.push((path.as_str().to_string(), bytes, *modified));
+        files.push((path, bytes, source));
     }
-    for (name, modified) in &walked.history {
+    let mut history = Vec::new();
+    for (name, source) in &walked.history {
         let path = format!("{HISTORY}/{name}");
         let bytes = fs::read(vault.join(&path))
             .map_err(|e| format!("can't read {path}: {e}; nothing was written"))?;
-        files.push((path, bytes, *modified));
+        history.push((path, bytes, source));
     }
 
     if fs::symlink_metadata(&target).is_err() {
@@ -141,8 +141,12 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
             vault.display()
         )
     };
-    for (path, bytes, modified) in &files {
-        write::create_as_of(&target, path, bytes, *modified).map_err(|e| cut_short(path, e))?;
+    for (path, bytes, source) in files {
+        write::create_as_of(&target, path, &bytes, source)
+            .map_err(|e| cut_short(path.as_str(), e))?;
+    }
+    for (path, bytes, source) in history {
+        write::create_own_as_of(&target, &path, &bytes, source).map_err(|e| cut_short(&path, e))?;
     }
     write::create_own(&target, LODE_TOML, lode_toml.as_bytes())
         .map_err(|e| cut_short(LODE_TOML, e))?;
@@ -365,12 +369,12 @@ impl InVault {
 
 /// The vault's files the import copies, and what it leaves out.
 struct Walked {
-    /// Notes and attachments, each with when it last changed.
-    files: Vec<(RelPath, SystemTime)>,
+    /// Notes and attachments, each with its metadata.
+    files: Vec<(RelPath, fs::Metadata)>,
     /// The templates folder's files, which aren't copied but which a link may lead to.
     templates: Vec<RelPath>,
-    /// The history log's files, by name, each with when it last changed.
-    history: Vec<(String, SystemTime)>,
+    /// The history log's files, by name, each with its metadata.
+    history: Vec<(String, fs::Metadata)>,
 }
 
 /// The vault's files as a mine reads them, and its history log. What a mine wouldn't read (names
@@ -470,10 +474,8 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
         if !entry.file_type().is_file() {
             continue;
         }
-        let modified = (entry.metadata().map_err(|e| unreadable(entry.path(), &e)))?
-            .modified()
-            .map_err(|e| unreadable(entry.path(), &e))?;
-        walked.files.push((path, modified));
+        let source = entry.metadata().map_err(|e| unreadable(entry.path(), &e))?;
+        walked.files.push((path, source));
     }
     if let Some(folder) = &obsidian.templates
         && templates > 0
@@ -532,8 +534,7 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
                 fs::symlink_metadata(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
             let name = entry.file_name().to_string_lossy().to_string();
             if meta.is_file() && entry.file_name().to_str().is_some() {
-                let modified = meta.modified().map_err(|e| unreadable(&entry.path(), &e))?;
-                walked.history.push((name, modified));
+                walked.history.push((name, meta));
             } else {
                 reported.push(Reported::at(
                     &format!("{HISTORY}/{name}"),
@@ -542,7 +543,7 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
                 ));
             }
         }
-        walked.history.sort();
+        walked.history.sort_by(|(a, _), (b, _)| a.cmp(b));
     }
     Ok(walked)
 }
@@ -1105,7 +1106,7 @@ fn dataview(written: &str, mask: &str, range: Range<usize>) -> Vec<(Range<usize>
 mod tests {
     use super::*;
     use crate::write::tests::folder;
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
 
     /// Every file under `root` but lode's own data, by path from `root`, with its bytes.
     fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
@@ -1218,8 +1219,18 @@ mod tests {
             fs::create_dir_all(vault.join(path).parent().unwrap()).unwrap();
             fs::write(vault.join(path), text).unwrap();
         }
+        #[cfg(unix)]
+        use std::os::unix::fs::PermissionsExt;
+        #[cfg(unix)]
+        fs::set_permissions(vault.join("a/X.md"), fs::Permissions::from_mode(0o600)).unwrap();
         let mine = top.join("Mine");
         import(&vault, &mine).unwrap();
+        #[cfg(unix)]
+        assert_eq!(
+            fs::metadata(mine.join("a/X.md")).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "a note only its owner could read still is"
+        );
         let note = |path: &str| fs::read_to_string(mine.join(path)).unwrap();
         assert_eq!(
             note("a/X.md"),
