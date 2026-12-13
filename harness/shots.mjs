@@ -4,6 +4,7 @@ import { chromium } from "/home/alen/.cache/mayordomo-shots/node_modules/playwri
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { held } from "./memory.mjs";
 
 // One run at a time on this machine: each holds a headless Chromium of its own, and several at once
 // have run the laptop out of memory.
@@ -2071,23 +2072,8 @@ if (unknown.length) {
   server.kill();
   process.exit(1);
 }
-/** Memory the harness and everything it started hold now (the server, the browser and its pages), in MB. */
-const held = () => {
-  const rows = execFileSync("ps", ["-e", "-o", "pid=,ppid=,rss="], { encoding: "utf8" })
-    .trim()
-    .split("\n")
-    .map((line) => line.trim().split(/\s+/).map(Number));
-  const tree = new Set([process.pid]);
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const [pid, ppid] of rows)
-      if (tree.has(ppid) && !tree.has(pid)) {
-        tree.add(pid);
-        grew = true;
-      }
-  }
-  return { mb: Math.round(rows.filter(([pid]) => tree.has(pid)).reduce((kb, [, , rss]) => kb + rss, 0) / 1024), processes: tree.size };
-};
+// A full run peaked at 793 MB RSS on 2026-12-13. The page leak #540 fixed reached about 17 GB.
+const PEAK_MB = 2000;
 let peak = { mb: 0 };
 let failed = false;
 for (const [name, run] of Object.entries(SCENARIOS)) {
@@ -2100,14 +2086,21 @@ for (const [name, run] of Object.entries(SCENARIOS)) {
       failed = true;
       console.log(`FAIL ${name} ${theme}: ${error.stack}`);
     } finally {
-      const now = held();
-      if (now.mb > peak.mb) peak = { ...now, at: `${name} ${theme}` };
-      await Promise.all(browser.contexts().map((context) => context.close()));
+      try {
+        const now = held();
+        if (now.mb > peak.mb) peak = { ...now, at: `${name} ${theme}` };
+      } finally {
+        await Promise.all(browser.contexts().map((context) => context.close()));
+      }
     }
   }
 }
 fixtures();
-console.log(`peak memory ${peak.mb} MB in ${peak.processes} processes, at the end of ${peak.at}`);
+const atPeak = `${peak.mb} MB RSS in ${peak.processes} processes, at the end of ${peak.at}`;
+if (peak.mb > PEAK_MB) {
+  failed = true;
+  console.log(`FAIL peak memory ${atPeak}, over ${PEAK_MB} MB`);
+} else console.log(`peak memory ${atPeak}`);
 if (problems.length) {
   failed = true;
   console.log(problems.join("\n"));
