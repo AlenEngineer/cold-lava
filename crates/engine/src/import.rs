@@ -591,15 +591,26 @@ fn unreadable(at: &Path, e: &dyn std::fmt::Display) -> String {
 }
 
 /// The vault's history log, which the import copies as it is: each file's name and metadata. An
-/// entry that isn't a file is reported, not copied. Refused when the log can't be read.
+/// entry that isn't a file, or a log that isn't a folder, is reported, not copied. Refused when
+/// the log can't be read.
 fn history(
     vault: &Path,
     reported: &mut Vec<Reported>,
 ) -> Result<Vec<(String, fs::Metadata)>, String> {
     let log = vault.join(HISTORY);
     let mut files = Vec::new();
-    if !log.is_dir() {
-        return Ok(files);
+    match fs::symlink_metadata(&log) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
+            reported.push(Reported::at(
+                &format!("{HISTORY}/"),
+                None,
+                "isn't copied: the history log is a folder, and this isn't one",
+            ));
+            return Ok(files);
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(files),
+        Err(e) => return Err(unreadable(&log, &e)),
     }
     for entry in fs::read_dir(&log).map_err(|e| unreadable(&log, &e))? {
         let entry = entry.map_err(|e| unreadable(&log, &e))?;
@@ -1382,6 +1393,7 @@ mod tests {
             ("vault/Trip.md", "- [ ] Pack 📅 2026-12-12\n"),
             ("mine/.lode.toml", "format = 1\n"),
             ("full/Note.md", ""),
+            ("locked/.lode/history/m.jsonl", ""),
         ] {
             fs::create_dir_all(top.join(path).parent().unwrap()).unwrap();
             fs::write(top.join(path), text).unwrap();
@@ -1399,9 +1411,26 @@ mod tests {
             ("mine", "New", "is a mine already"),
             ("vault/.obsidian", "New", "import"),
             ("nowhere", "New", "No such file"),
+            ("locked", "New", ".lode/history: Permission denied"),
         ];
-        for (vault, mine, said) in rows {
-            let why = import(&top.join(vault), &top.join(mine)).unwrap_err();
+        #[cfg(unix)]
+        let locked = |mode| {
+            use std::os::unix::fs::PermissionsExt;
+            let lode = top.join("locked/.lode");
+            fs::set_permissions(lode, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        #[cfg(unix)]
+        locked(0o000);
+        let whys: Vec<_> = (rows.iter())
+            .map(|(vault, mine, _)| import(&top.join(vault), &top.join(mine)))
+            .collect();
+        #[cfg(unix)]
+        locked(0o755);
+        for ((vault, mine, said), why) in rows.iter().zip(whys) {
+            if cfg!(not(unix)) && *vault == "locked" {
+                continue;
+            }
+            let why = why.unwrap_err();
             assert!(why.contains(said), "{vault} into {mine}: {why}");
         }
         assert_eq!(files(&top), before, "nothing was written");
