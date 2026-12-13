@@ -146,11 +146,12 @@ impl Translated {
     }
 }
 
-/// Writes the mine at `target`: every folder `walked` found, then the notes `translated` holds,
-/// then each attachment and history log copied from `vault`, then, once all of them are on disk
-/// (and on Linux the folders too), `lode_toml` last, so an import cut short leaves a folder that
-/// isn't a mine. Each folder, lode's own under `.lode/` too, gets its permissions in the vault
-/// once it is filled, the mine's own last, as it may not let `lode_toml` in.
+/// Writes the mine at `target`: every folder `walked` found, and lode's own under `.lode/`, then
+/// the notes `translated` holds, then each attachment and history log copied from `vault`, then,
+/// once all of them are on disk (and on Linux the folders too), `lode_toml`, so an import cut
+/// short leaves a folder that isn't a mine. Until then each folder has its permissions in the
+/// vault and its owner's to read, write and pass, so the person can delete what is left. Each
+/// takes its own last, once `target` is a mine.
 fn fill(
     vault: &Path,
     target: &Path,
@@ -172,15 +173,18 @@ fn fill(
     let read = |at: &Path| {
         fs::File::open(at).map_err(|e| cut_short(format!("can't read {}: {e}", at.display())))
     };
-    let folders = (walked.folders.iter())
-        .map(|(path, source)| (Folder::In(path), source))
+    let named = |folder: &Folder| {
+        folder
+            .path()
+            .map_or(target.display().to_string(), String::from)
+    };
+    let folders = std::iter::once((Folder::Root, &walked.root))
+        .chain((walked.folders.iter()).map(|(path, source)| (Folder::In(path), source)))
         .chain((history.folders.iter()).map(|(path, source)| (Folder::Own(path), source)));
     let folders: Vec<(Folder, &fs::Metadata)> = folders.collect();
-    write::create_folder_as_of(target, Folder::Root, &walked.root)
-        .map_err(|e| cut_short(format!("can't make {}: {e}", target.display())))?;
     for (folder, source) in &folders {
         write::create_folder_as_of(target, *folder, source)
-            .map_err(|e| unwritten(folder.path().unwrap_or_default(), e))?;
+            .map_err(|e| cut_short(format!("can't make {}: {e}", named(folder))))?;
     }
     for (path, text, source) in &translated.notes {
         write::create_as_of(target, path, &mut text.as_bytes(), &|| Ok(source.clone()))
@@ -197,22 +201,28 @@ fn fill(
         write::create_own_as_of(target, &path, &mut &file, &|| file.metadata())
             .map_err(|e| unwritten(&path, e))?;
     }
-    // Deepest first: a folder that doesn't let its owner pass would stop the ones inside it.
-    for (folder, source) in folders.iter().rev() {
-        write::keep_folder_as_of(target, *folder, source)
-            .map_err(|e| unwritten(folder.path().unwrap_or_default(), e))?;
-    }
     write::sync_made(target)
         .map_err(|e| cut_short(format!("can't sync the files written: {e}")))?;
     write::create_own(target, LODE_TOML, lode_toml.as_bytes())
         .map_err(|e| unwritten(LODE_TOML, e))?;
-    write::keep_folder_as_of(target, Folder::Root, &walked.root).map_err(|e| {
-        format!(
-            "{} is a mine, but its folder couldn't take the permissions of {}: {e}",
-            target.display(),
-            vault.display()
-        )
-    })
+    // Deepest first, the mine's own last: a folder that doesn't let its owner pass would stop the
+    // ones in it. One that fails doesn't stop the others.
+    let unkept: Vec<String> = (folders.iter().rev())
+        .filter_map(|(folder, source)| {
+            let e = write::keep_folder_as_of(target, *folder, source).err()?;
+            Some(format!("{} ({e})", named(folder)))
+        })
+        .collect();
+    if unkept.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} is a mine, but these folders couldn't take their permissions in {}, so their owner \
+         can still read, write and pass them: {}",
+        target.display(),
+        vault.display(),
+        unkept.join(", ")
+    ))
 }
 
 /// The folder of lode's own data, in a vault from before the mine and in a mine.
