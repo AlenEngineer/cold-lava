@@ -16,9 +16,8 @@ below with the `ship` skill.
 4. **Two reviews by two different agents, neither the PR's author**, posted on the PR:
    behaviour (the PR's `lode` and app built in a worktree beside `main`'s, since CI uploads no builds yet, run on the same workspace, and the harness for the app, trying to break what the PR claims) and design (the
    `design-reviewer` agent, against `CLAUDE.md` and `LESSONS.md`). Each reviewer reads the
-   PR's description, the review comments already on it and its findings issue, and sorts
-   its findings into two
-   parts by this definition, the one every brief points to. A finding is **about the PR**
+   PR's description, every comment on it and its findings issue, and sorts its findings
+   into two parts by this definition, the one every brief points to. A finding is **about the PR**
    when it concerns a line the diff adds or changes, a behaviour the PR claims, or a test of
    that behaviour, including when an older bug is what breaks that behaviour. Anything else
    is **everything else**. If either review calls a finding about the PR, it is.
@@ -29,21 +28,22 @@ below with the `ship` skill.
      else is fixed there. Dealt with means one of:
      - a fix, as a new commit;
      - dropping the change the finding is about;
-     - for a case CLAUDE.md's "Starting out" says nobody reaches, the PR naming it and
-       saying why; never a failure a person can hit;
-     - for a finding whose claim is wrong (not its sorting), the author showing why on the
-       PR.
+     - for a case CLAUDE.md's "Starting out" says nobody reaches, the PR's description
+       naming it and saying why; never a failure a person can hit;
+     - for a finding whose claim is wrong (not its sorting), the author showing why in a
+       PR comment.
 
-     The next review judges a naming or a showing, and reports the finding again if it
-     doesn't hold. Otherwise a review doesn't report again a finding already dealt with on
-     the PR, or one already in the findings issue unless it sorts that one as about the PR.
+     The next review checks each one dealt with, and reports it again when its evidence
+     still shows the failure or the naming or showing doesn't hold. It doesn't report again
+     a finding that is dealt with, or one already in the findings issue unless it sorts that
+     one as about the PR. The author then takes that one out of the issue.
    - Everything else goes into one issue for the PR. The author makes it at the first
      review that has something else, links it from the PR's Reviews section, and adds later
      reviews' other findings to it, leaving out what it already holds. No issue when there
      is nothing else.
    - After any finding about the PR is dealt with, by a commit or on the PR, both reviews
-     run again. A pushed branch is never rebased or
-     force-pushed; bring `main` in with a merge commit.
+     run again. A pushed branch is never rebased or force-pushed; bring `main` in with a
+     merge commit.
 6. **Merge** with a squash once CI is green and neither review has a finding about the PR
    left. No one else has to approve it. The owner can say "hold" on any PR, and then it
    waits.
