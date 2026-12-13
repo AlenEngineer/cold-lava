@@ -20,8 +20,8 @@ below with the `ship` skill.
    into two parts by this definition, the one every brief points to. A finding is
    **about the PR** when it concerns a line the diff adds or changes, the PR's title or
    description, a behaviour the PR claims, or a test of that behaviour, including when an
-   older bug is what breaks that behaviour. Anything else
-   is **everything else**. If either review calls a finding about the PR, it is.
+   older bug is what breaks that behaviour. Anything else is **everything else**. If either
+   review calls a finding about the PR, it is.
 5. **Findings.** Set by the owner on 2026-12-12: "after every review, yall should only fix
    the stuff pertinent to the PR itself, any other finding goes into a monolithic issue with
    the findings of that PR".
