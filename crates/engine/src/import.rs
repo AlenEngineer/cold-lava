@@ -138,9 +138,6 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
         logs.push((path, bytes, source));
     }
 
-    if fs::symlink_metadata(&target).is_err() {
-        fs::create_dir(&target).map_err(|e| format!("can't make {}: {e}", target.display()))?;
-    }
     let cut_short = |path: &str, e: write::WriteError| {
         format!(
             "can't write {path} in {}: {e}. That folder holds part of the import and isn't a \

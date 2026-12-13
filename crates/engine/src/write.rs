@@ -88,7 +88,7 @@ pub(crate) fn create_own(root: &Path, path: &str, new: &[u8]) -> Result<(), Writ
 /// `create` for a note or attachment `lode import` copies into a mine from `source`, the file's
 /// metadata where it came from. It keeps when the file last changed, so the history doesn't see
 /// it change on the day of the import, and who may read and write it.
-pub fn create_as_of(
+pub(crate) fn create_as_of(
     root: &Path,
     path: &RelPath,
     new: &[u8],
