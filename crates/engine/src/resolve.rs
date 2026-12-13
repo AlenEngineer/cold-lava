@@ -73,7 +73,7 @@ impl Resolver {
 }
 
 /// `rel` followed from the folder `dir`: `None` when it leaves the workspace.
-fn normalize(dir: &str, rel: &str) -> Option<String> {
+pub(crate) fn normalize(dir: &str, rel: &str) -> Option<String> {
     let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
     for part in rel.split('/') {
         match part {

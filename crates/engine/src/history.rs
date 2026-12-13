@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 
-const FOLDER: &str = ".lode/history";
+pub(crate) const FOLDER: &str = ".lode/history";
 
 /// Shapes are this many slots; two files whose shapes share `NEAR` of them are near-identical.
 const SLOTS: usize = 8;

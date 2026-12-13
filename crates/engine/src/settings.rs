@@ -2,15 +2,18 @@
 //! and how a daily inbox note's name writes the day.
 
 use crate::model::{Day, InboxNote, RelPath};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// `.lode.toml` as written. `format` decides whether the folder is a mine (`mine.rs`), so it is
 /// kept where it was written; every setting is held as any TOML value and checked where it's
-/// read, so a wrong one refuses what it sets and nothing else (docs/mine.md).
-#[derive(Deserialize)]
+/// read, so a wrong one refuses what it sets and nothing else (docs/mine.md). A new mine's is
+/// written from it, leaving out what it doesn't set.
+#[derive(Deserialize, Serialize)]
 pub(crate) struct Lode {
     pub(crate) format: Option<toml::Spanned<toml::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     inbox: Option<toml::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     date: Option<toml::Value>,
 }
 
@@ -67,6 +70,21 @@ pub(crate) fn load(lode: &Lode) -> Settings {
     Settings {
         inbox: inbox(lode).map_err(|why| refusal(&why)),
     }
+}
+
+/// The text of a new mine's `.lode.toml`, which `lode init` and `lode import` write: `format = 1`,
+/// and `inbox` and `date` when set. Else why lode couldn't follow them.
+pub(crate) fn new_mine(
+    inbox: Option<toml::Value>,
+    date: Option<toml::Value>,
+) -> Result<String, String> {
+    let lode = Lode {
+        format: Some(toml::Spanned::new(0..0, toml::Value::Integer(1))),
+        inbox,
+        date,
+    };
+    self::inbox(&lode)?;
+    toml::to_string(&lode).map_err(|e| format!("can't write the settings: {e}"))
 }
 
 /// The inbox `.lode.toml` sets: `inbox = "Inbox.md"` is one note, `inbox = "Journal/{date}.md"`

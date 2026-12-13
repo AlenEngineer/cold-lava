@@ -44,10 +44,12 @@ it still reads as Obsidian does, until the mine's own rules for it land.
   not after a word character (`a#b`). Unicode letters count.
 - Wikilinks: `[[target#sub|display]]`, `![[...]]` embeds. `|` inside a table cell is
   written `\|`. Markdown links are percent-encoded and may be relative (`./`, `../`).
-- Link resolution, for wikilinks and Markdown links alike: an exact path (with or without
-  `.md`) wins; otherwise the shallowest file whose path ends with the target, so a name or a
-  partial path (`[[Sub/Note]]`), then alphabetical. `./` and `../` resolve from the linking
-  note's folder, `/` from the root. Case-insensitive.
+- Link resolution, for wikilinks and Markdown links alike: a path from the linking note's
+  folder, then from the root (with or without `.md`), wins; otherwise the shallowest file
+  whose path ends with the target, so a name or a partial path (`[[Sub/Note]]`), then
+  alphabetical. `./` and `../` resolve only from the linking note's folder, `/` only from the
+  root. Case-insensitive. That a wikilink, like a Markdown link, tries the note's folder before
+  the root is inferred, not checked against Obsidian.
 - A checkbox list item is a task only when the Tasks plugin's global filter (if set) is in
   its text. Statuses and what toggling does come from the Tasks plugin's `data.json`. The
   engine reads neither: every checkbox item is a task, with one of the mine's four statuses.

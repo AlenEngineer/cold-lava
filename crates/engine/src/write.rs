@@ -7,7 +7,7 @@
 //!
 //! A new file appears whole, and never over one that is there. The only file removed is one a
 //! change made, while it still holds what the change wrote. lode's own files under `.lode/` are
-//! only ever appended to, and the `.lode.toml` that makes a folder a mine is only ever made.
+//! only ever made or appended to, and the `.lode.toml` that makes a folder a mine is only ever made.
 
 use crate::mine;
 use crate::model::RelPath;
@@ -80,33 +80,189 @@ pub fn create(root: &Path, path: &RelPath, new: &[u8]) -> Result<(), WriteError>
 }
 
 /// `create` for lode's own files, which no workspace path names: those under `.lode/`, and the
-/// `.lode.toml` that `lode init` makes.
+/// `.lode.toml` that `lode init` and `lode import` make.
 pub(crate) fn create_own(root: &Path, path: &str, new: &[u8]) -> Result<(), WriteError> {
+    make(root, path, &mut &new[..], None, true)
+}
+
+/// `create` for a note or an attachment `lode import` copies into a mine, read from `new`, with
+/// `source` the file's metadata where it came from, taken once `new` is read, so it is the
+/// metadata of the bytes the mine got. It keeps when the file last changed, so the history doesn't
+/// see it change on the day of the import, and who may read and write it. It may not be on disk
+/// until `sync_made`.
+pub(crate) fn create_as_of(
+    root: &Path,
+    path: &RelPath,
+    new: &mut dyn Read,
+    source: &dyn Fn() -> io::Result<fs::Metadata>,
+) -> Result<(), WriteError> {
+    make(root, path.as_str(), new, Some(source), sync::EACH)
+}
+
+/// `create_as_of` for lode's own files, which no workspace path names: the history log.
+pub(crate) fn create_own_as_of(
+    root: &Path,
+    path: &str,
+    new: &mut dyn Read,
+    source: &dyn Fn() -> io::Result<fs::Metadata>,
+) -> Result<(), WriteError> {
+    make(root, path, new, Some(source), sync::EACH)
+}
+
+pub(crate) use sync::made as sync_made;
+
+/// On Linux, every file `create_as_of` makes under a folder goes on disk at once, as a sync per
+/// file costs a journal commit each: 1000 notes took 5 to 10 s on btrfs.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod sync {
+    use super::{File, Path, WriteError};
+
+    /// Whether each file is synced as it is made.
+    pub(super) const EACH: bool = false;
+
+    /// Puts every file `create_as_of` made under `root`, and the folders they are in, on disk:
+    /// one `syncfs` of `root`'s file system.
+    pub(crate) fn made(root: &Path) -> Result<(), WriteError> {
+        let folder = File::open(root).map_err(WriteError::Io)?;
+        rustix::fs::syncfs(&folder).map_err(|e| WriteError::Io(e.into()))
+    }
+}
+
+/// Elsewhere each file `create_as_of` makes is synced as it is made, and the folders that hold
+/// them aren't.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+mod sync {
+    use super::{Path, WriteError};
+
+    /// Whether each file is synced as it is made.
+    pub(super) const EACH: bool = true;
+
+    /// Nothing: each file `create_as_of` made is on disk already, but not the folders it is in,
+    /// so after the system crashes a folder may have lost a file.
+    pub(crate) fn made(_: &Path) -> Result<(), WriteError> {
+        Ok(())
+    }
+}
+
+/// A folder `lode import` makes in a mine.
+#[derive(Clone, Copy)]
+pub(crate) enum Folder<'a> {
+    /// The mine's own folder, which may be there already, empty, as `mine::makeable` allows.
+    Root,
+    /// One of the vault's folders.
+    In(&'a RelPath),
+    /// One of lode's own, which no workspace path names: `.lode/` and the history log's.
+    Own(&'a str),
+}
+
+impl Folder<'_> {
+    /// Its path from the mine's folder; `None` for that folder.
+    pub(crate) fn path(&self) -> Option<&str> {
+        match self {
+            Folder::Root => None,
+            Folder::In(path) => Some(path.as_str()),
+            Folder::Own(path) => Some(path),
+        }
+    }
+}
+
+/// Makes `folder` in `root` for `lode import` to fill: with `source`'s permissions, the folder's
+/// in the vault, and its owner's to read, write and pass, so the import can fill a folder the
+/// vault keeps read-only. `keep_folder_as_of` sets `source`'s own once it is filled. Only the
+/// mine's own folder may be there already.
+pub(crate) fn create_folder_as_of(
+    root: &Path,
+    folder: Folder,
+    source: &fs::Metadata,
+) -> Result<(), WriteError> {
+    let at = match folder.path() {
+        Some(path) => {
+            let at = free(root, path)?;
+            fs::create_dir(&at).map_err(|e| match e.kind() {
+                io::ErrorKind::AlreadyExists => WriteError::Changed,
+                _ => WriteError::Io(e),
+            })?;
+            at
+        }
+        None => {
+            match fs::create_dir(root) {
+                Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
+                    return Err(WriteError::Io(e));
+                }
+                _ => {}
+            }
+            root.to_path_buf()
+        }
+    };
+    fs::set_permissions(&at, filling(source.permissions())).map_err(WriteError::Io)
+}
+
+/// Gives the folder `create_folder_as_of` made, once filled, `source`'s permissions.
+pub(crate) fn keep_folder_as_of(
+    root: &Path,
+    folder: Folder,
+    source: &fs::Metadata,
+) -> Result<(), WriteError> {
+    let at = match folder.path() {
+        Some(path) => unlinked(root, path)?,
+        None => root.to_path_buf(),
+    };
+    fs::set_permissions(&at, source.permissions()).map_err(WriteError::Io)
+}
+
+/// `permissions` with the owner's to read, write and pass added: no one else gets more.
+#[cfg(unix)]
+fn filling(permissions: fs::Permissions) -> fs::Permissions {
+    use std::os::unix::fs::PermissionsExt;
+    fs::Permissions::from_mode(permissions.mode() | 0o700)
+}
+
+#[cfg(not(unix))]
+fn filling(mut permissions: fs::Permissions) -> fs::Permissions {
+    permissions.set_readonly(false);
+    permissions
+}
+
+fn make(
+    root: &Path,
+    path: &str,
+    new: &mut dyn Read,
+    source: Option<&dyn Fn() -> io::Result<fs::Metadata>>,
+    synced: bool,
+) -> Result<(), WriteError> {
     let file = free(root, path)?;
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder).map_err(WriteError::Io)?;
     }
     let (staged, mut f) = staged_file(&file).map_err(WriteError::Io)?;
-    let made = f
-        .write_all(new)
-        .and_then(|()| f.sync_all())
-        .and_then(|()| rename_new(&staged, &file));
+    let finish = |f: &File, kept: Option<&fs::Metadata>| {
+        if let Some(kept) = kept {
+            f.set_permissions(kept.permissions())?;
+            f.set_modified(kept.modified()?)?;
+        }
+        if synced { f.sync_all() } else { Ok(()) }
+    };
+    let made = io::copy(new, &mut f)
+        .and_then(|_| source.map(|source| source()).transpose())
+        .and_then(|kept| {
+            let made = finish(&f, kept.as_ref()).and_then(|()| rename_new(&staged, &file));
+            match made {
+                // No rename that refuses to replace on this file system: the file is made in
+                // place from what was staged, where a reader may see it before it is whole.
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => File::create_new(&file)
+                    .and_then(|mut made| {
+                        f.seek(SeekFrom::Start(0))?;
+                        io::copy(&mut f, &mut made)?;
+                        finish(&made, kept.as_ref())
+                    }),
+                made => made,
+            }
+        });
     discard(&staged);
-    let taken = |e: io::Error| match e.kind() {
+    made.map_err(|e| match e.kind() {
         io::ErrorKind::AlreadyExists => WriteError::Changed,
         _ => WriteError::Io(e),
-    };
-    match made {
-        // No rename that refuses to replace on this file system: the file is made in place,
-        // where a reader may see it before it is whole.
-        Err(e) if e.kind() == io::ErrorKind::Unsupported => {
-            let mut f = File::create_new(&file).map_err(taken)?;
-            f.write_all(new)
-                .and_then(|()| f.sync_all())
-                .map_err(WriteError::Io)
-        }
-        made => made.map_err(taken),
-    }
+    })
 }
 
 /// Removes a file a change made, when it still holds `expected`: the only removal of a file in
@@ -267,14 +423,19 @@ fn stage(file: &Path, new: &[u8]) -> Result<PathBuf, WriteError> {
 }
 
 /// `.Name.lode-PID-N.tmp`: hidden, so the scan and watchers pass it by, and in the file's own
-/// folder, so the swap stays on one file system.
+/// folder, so the swap stays on one file system. Opened to write and to read back.
 fn staged_file(file: &Path) -> io::Result<(PathBuf, File)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     loop {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let at = file.with_file_name(format!(".{name}.lode-{}-{n}.tmp", std::process::id()));
-        match File::create_new(&at) {
+        let staged = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&at);
+        match staged {
             Ok(f) => return Ok((at, f)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),

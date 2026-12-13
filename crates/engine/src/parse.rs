@@ -29,6 +29,8 @@ pub(crate) struct Layout {
     /// The words as written, a space for each line break between them: the first line as the
     /// note holds it from `words.start`.
     pub written: String,
+    /// `written` with each byte of a link, code, math or HTML `HIDDEN`, where no rule reads.
+    pub mask: String,
     /// Where the words after the checkbox start in `written`; 0 when there is none.
     pub after_checkbox: usize,
     /// A task's field words, in the order written.
@@ -687,6 +689,7 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>) -> (Vec<Item>, Vec<La
         layout.push(Layout {
             words,
             written: parts.written,
+            mask: parts.mask,
             after_checkbox: parts.after_checkbox,
             fields: parts.words,
             block_id: parts.block_at,
@@ -759,6 +762,7 @@ struct Parts {
     /// keys the item, so that fixing a field doesn't change its id.
     text: String,
     written: String,
+    mask: String,
     after_checkbox: usize,
     words: Vec<fields::Word>,
     block_at: Option<Range<usize>>,
@@ -806,6 +810,7 @@ impl Parts {
             text,
             line_end: mask[..first].trim_end().len().max(from.min(first)),
             written,
+            mask,
             after_checkbox: from,
             words: found,
             block_at,

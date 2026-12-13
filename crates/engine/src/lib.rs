@@ -8,6 +8,7 @@ pub mod backfill;
 pub mod edit;
 pub mod fields;
 pub mod history;
+pub mod import;
 pub mod mine;
 pub mod model;
 pub mod parse;

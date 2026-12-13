@@ -1,5 +1,5 @@
 {
-  "folder": "Journal",
-  "format": "YYYY-MM-DD",
+  "folder": "/Journal/",
+  "format": "YYYY-MM-DD dddd",
   "template": "Templates/Daily"
 }

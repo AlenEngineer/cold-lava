@@ -6,8 +6,8 @@ rules.
 
 lode moved to the mine in step 2 of "The mine" in `TODO.md`. It opens only a mine, found by the
 table below, reads a task's statuses and fields, links and `%%` as this file says, and takes its
-settings only from `.lode.toml`. `lode init` makes a mine; `lode import` and the app's offers come
-in later steps. Where this file and LESSONS.md disagree, this file is the mine and LESSONS.md is
+settings only from `.lode.toml`. `lode init` makes a mine, and `lode import` makes one from a vault
+(step 3); the app's offers come in a later step. Where this file and LESSONS.md disagree, this file is the mine and LESSONS.md is
 what the importer translates.
 
 ## A folder whose `.lode.toml` says `format = 1` is a mine
@@ -31,10 +31,11 @@ what the importer translates.
   The app offers the same.
 - Two commands make a mine, and both write `format = 1`: `lode init FOLDER` and `lode import
   VAULT MINE`. The app asks before either. Both refuse a `FOLDER` or `MINE` for which the table
-  finds anything, with that row's message (for a mine: the folder of the mine it is in), and
-  `lode import` also refuses a `MINE` inside `VAULT`. So neither writes into a
-  vault, and no mine is made inside another. The table looks only upward, so a vault or a mine
-  inside `FOLDER` doesn't stop `lode init`, and the new mine leaves that folder out.
+  finds anything, with that row's message (for a mine: the folder of the mine it is in). For a
+  `MINE` in a vault or a workspace from before the mine, `lode import` names that folder rather
+  than say to import it. `lode import` also refuses a `MINE` inside `VAULT`. So neither writes
+  into a vault, and no mine is made inside another. The table looks only upward, so a vault or a
+  mine inside `FOLDER` doesn't stop `lode init`, and the new mine leaves that folder out.
 - `VAULT` is a folder for which the table finds a `.lode.toml` without `format`, `.obsidian/`, or
   nothing.
 - lode leaves out of a mine any subfolder with its own `.lode.toml` or `.obsidian/`, and lists
@@ -167,24 +168,37 @@ The same task in a vault and in a mine:
 ## What a mine doesn't have
 
 Each of these is a vault feature, or lode's own data from before the mine. The importer
-translates it or reports it. It also copies the vault's `.lode/history`, whose note paths are the
-same in the mine, and keeps every file's modified time, so the history doesn't see every note as
-changed on the day of the import. A note the importer doesn't copy, such as a template, shows in
-the history as removed that day.
+translates it or reports it, by file and line. It reads and translates every note, and opens every
+other file it copies, before it writes, so a file it can't read refuses the import with nothing
+written. It copies the other files after the notes, one at a time, and writes the mine's
+`.lode.toml` last, once every other file is on disk, so an import cut short leaves a folder that
+isn't a mine, and the person deletes it and imports again. On Linux the folders are on disk by
+then too. Elsewhere only the files are, so if the system crashes during the import, a folder may
+have lost a file. It also copies the vault's `.lode/history`, whose note paths are the same in
+the mine, and keeps every file's modified time, so the history doesn't see every note as changed
+on the day of the import, and every file's and folder's permissions, the mine's own folder's
+taken from the vault's, so a note or a folder only its owner could read still is. A folder takes
+its permissions once `.lode.toml` is written; until then its owner may also write to it, so a
+read-only folder doesn't stop the person deleting an import cut short. A folder that can't take
+its permissions keeps its owner's and is reported, with the rest of the report. A file changed
+during the import keeps the time of the text it was copied with. A note the importer doesn't copy,
+such as a template, shows in the history as removed that day.
 
 | Vault | In a mine |
 | --- | --- |
 | A daily notes folder with a leading or trailing `/` | Written without it. |
 | A subfolder with its own `.lode.toml` | Its notes are copied with the rest. Its settings and its `.lode/history` are reported, not copied. |
-| `.lode.toml` from before the mine | Its `inbox` carries over, and wins over the daily notes settings. An `inbox` lode refuses (`/Journal/{date}`) is reported, and the importer writes `inbox = "Inbox.md"`. Its `{date}` is `YYYY-MM-DD`, so the importer writes no `date` with it. |
-| Daily notes settings, when no `.lode.toml` sets `inbox` | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`) is reported, and the importer writes `inbox = "Inbox.md"`, so the person sees where tasks go. |
+| `.lode.toml` from before the mine | Its `inbox` and `date` carry over, and win over the daily notes settings. An `inbox` or `date` lode refuses (`/Journal/{date}`) is reported, and the importer writes `inbox = "Inbox.md"`. Without a `date`, its `{date}` is `YYYY-MM-DD`, as in a mine, so the importer writes none. Any other key is reported. |
+| Daily notes settings, when no `.lode.toml` sets `inbox` | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`), or settings the importer can't read, are reported, and the importer writes `inbox = "Inbox.md"`, so the person sees where tasks go. |
 | The templates folder | Not copied, and reported. A template's empty task would show as an open task. |
 | Other `.obsidian/` settings (graph, plugins) | Not copied, and reported. |
 | The Tasks plugin's emoji fields | `name:value` fields. A value the mine can't read (`📅 friday`) is copied as `due:friday` and reported, and lode lists the task until it is fixed. |
 | `🆔`, `⛔` and `🏁` (task ids, dependencies, on completion) | No field. Left as text and reported. |
-| The Tasks plugin's custom statuses | Each becomes the status of its type: todo `[ ]`, in progress `[/]`, done `[x]`, cancelled `[-]`. A line with a non-task status becomes a plain list item without its box, and is reported. |
+| The Tasks plugin's custom statuses | Each becomes the status of its type: todo `[ ]`, in progress `[/]`, done `[x]`, cancelled `[-]`. A line with a non-task status becomes a plain list item without its box, and is reported. A symbol no status maps (`[?]`, `[>]`), with or without the plugin's settings, stays, and is reported once for the vault: lode reads it as todo and won't tick it. |
 | The Tasks plugin's global filter | None. Every checkbox item is a task. |
-| Dataview fields, `[key:: value]` and `(key:: value)` | One whose name is a mine field becomes that field. The Tasks plugin's Dataview names `completion` and `repeat` become `done` and `every`. Its value is translated as the emoji's are: spaces after a comma go, and a repeat rule loses its leading `every`, is lowercased and takes `-` for spaces. A value still unreadable after that is copied as a field word with `-` for spaces and reported, and lode lists the task until it is fixed. Others stay as text and are reported. |
-| Links by a shared name, a partial path (`[[Sub/Note]]`), a `/`-rooted path, or a Markdown link by name | Rewritten to the path of the note Obsidian resolved them to. |
+| Dataview fields, `[key:: value]` and `(key:: value)` | One whose name is a mine field becomes that field. The Tasks plugin's Dataview names `completion` and `repeat` become `done` and `every`. Its value is translated as the emoji's are: spaces after a comma go, and a repeat rule loses its leading `every`, is lowercased and takes `-` for spaces. A value still unreadable after that is copied as a field word with `-` for spaces and reported, and lode lists the task until it is fixed. Others stay as text and are reported, and so does one whose value holds a link or code (`[due:: [[2026-12-22]]]`, `📅 [[2026-12-22]]`), as a field's value is one word. |
+| Links by a shared name, a partial path (`[[Sub/Note]]`), a `/`-rooted path, a path from the linking note's folder (`[y](Y.md)` in `a/X.md` for `a/Y.md`), or a Markdown link by name | Rewritten to the path of the note Obsidian resolved them to. Obsidian tries a path from the note's folder first, then from the root, then by name. A wikilink with no shown text gets its old target as its shown text, so the note reads as it did: `[[Samples]]` becomes `[[Projects/Samples\|Samples]]`. |
 | `aliases` in frontmatter | A property. lode doesn't resolve a link by an alias, in a vault or a mine. |
 | `%%comments%%`, and plugin data kept in them (Kanban settings) | Copied as text, and reported. |
+| Names starting with `.`, `node_modules`, symlinks | Not copied, as a mine skips them. Each folder and symlink is reported. |
+| An empty folder | Copied, as every folder is, so the mine's folders are the vault's. |

@@ -32,7 +32,8 @@ notice.
 - `crates/engine` (`lode-engine`): `model.rs` is the contract every client sees as JSON;
   `parse` (text → `Note`), `fields` (a mine's task fields, docs/mine.md, which `parse` and
   `edit` both go by), `resolve` (a mine's link rules, docs/mine.md), `mine` (the mine a folder is
-  in, or why none opens, and `lode init`), `workspace` (scan, backlinks, reload, summary,
+  in, or why none opens, and `lode init`), `import` (`lode import`: a vault copied into a new
+  mine, translated as docs/mine.md says), `workspace` (scan, backlinks, reload, summary,
   full-text search), `watch`, `settings` (`.lode.toml`), `write` (the only write),
   `edit` (one change to one item, read back), `query`. No UI dependencies.
 - `crates/cli` (`lode`): JSON in and out, for scripts and extensions.
@@ -46,6 +47,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo run -p lode -- query example-mine --tasks --open --text-output
 cargo run -p lode -- init FOLDER   # makes FOLDER a mine
+cargo run -p lode -- import VAULT MINE   # copies a vault into a new mine, translated
 ```
 
 ## Working agreement

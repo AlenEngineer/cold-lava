@@ -15,13 +15,13 @@ CLAUDE.md).
 
 Direction set by the operator on 2026-12-10 (see "Direction" in CLAUDE.md): lode becomes its own
 app, its home will be a mine, and a vault comes in through a one-way importer. Step 1 was
-approved on 2026-12-10 ("do step 1 then") and step 2 with "go on on step 2"; each later step
-waits for its own go.
+approved on 2026-12-10 ("do step 1 then"), step 2 with "go on on step 2" and step 3 on
+2026-12-12 with "go on step 3"; each later step waits for its own go.
 
 1. **The mine format** is `docs/mine.md`, with `example-mine/` (#518).
 2. **The engine reads and writes a mine** (#520, #523, #526, #529, #531, #537): it opens only a
    mine, found from any folder in it, and reads it as `docs/mine.md` says; `lode init` makes one.
-3. **`lode import VAULT MINE`.** Copies notes and attachments, translates task lines and settings,
+3. **`lode import VAULT MINE`** (approved 2026-12-12, "go on step 3"). Copies notes and attachments, translates task lines and settings,
    reports what it couldn't translate, refuses a folder that isn't empty or that `docs/mine.md`
    says no mine may be made in. Never writes to the vault. Copies `.lode/history` and keeps
    modified times. A test imports `example-workspace` and diffs the result against `example-mine`,
