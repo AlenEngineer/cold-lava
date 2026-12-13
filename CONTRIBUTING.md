@@ -35,23 +35,25 @@ below with the `ship` skill.
      - for a finding whose claim is wrong (not its sorting), the author showing why in a
        PR comment.
 
-     A finding that needs the owner's call goes to the owner, whose answer says which of
-     these deals with it. The next review checks each one dealt with, and reports it again
+     A finding that needs the owner's call goes to the owner. The author posts the
+     owner's answer as a PR comment, and that answer deals with it, or moves it to the
+     findings issue. The next review checks each one dealt with, and reports it again
      when its evidence still shows the failure or the naming or showing doesn't hold.
      Otherwise it doesn't report again a finding that is dealt with, or one already in the
      findings issue unless it sorts that one as about the PR. When a review sorts a finding
      in the issue as about the PR, the author deals with it in the PR and takes it out of
      the issue.
-   - Everything else goes into one issue for the PR. The author makes it in the first
-     round that has something else, links it from the PR's Reviews section, and adds later
-     rounds' other findings to it, leaving out what it already holds. No issue when there
+   - Everything else goes into one issue for the PR, whose body is the list. The author
+     makes it in the first round that has something else, links it from the PR's Reviews
+     section, and edits the body to add each round's other findings (leaving out what it
+     already holds) and to remove one that moves into the PR. No issue when there
      is nothing else. It stays open after the merge, for the owner to decide what to do
      with it.
    - When a round has findings about the PR, both reviews run again on the current head
      once all of them are dealt with. A pushed branch is never rebased or force-pushed;
      bring `main` in with a merge commit.
-6. **Merge** with a squash once CI is green and the latest round of both reviews has no
-   finding about the PR. No one else has to approve it. The owner can say "hold" on any PR,
+6. **Merge** with a squash once CI is green, the latest round of both reviews has no
+   finding about the PR, and the findings issue holds that round's other findings. No one else has to approve it. The owner can say "hold" on any PR,
    and then it waits.
 
 ## Releases
