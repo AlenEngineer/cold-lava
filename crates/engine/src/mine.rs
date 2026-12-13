@@ -36,6 +36,9 @@ pub enum Unopened {
     Unformatted { folder: PathBuf },
     /// No folder at `folder` or above it holds a `.lode.toml` or `.obsidian/`.
     Nothing { folder: PathBuf },
+    /// `lode import` was given `folder`, a folder in `vault`, which holds `.obsidian/` or a
+    /// `.lode.toml` without `format`: the vault to import.
+    InVault { folder: PathBuf, vault: PathBuf },
     /// lode can't look: the folder is gone or a file, or a check on the way up failed.
     Unreadable { at: PathBuf, why: io::Error },
 }
@@ -47,7 +50,7 @@ impl fmt::Display for Unopened {
                 f,
                 "lode opens only a mine; run lode import {} MINE to bring {what} into a new \
                  mine, the folder MINE.",
-                folder.display()
+                shell(folder)
             )
         };
         let put_back = |f: &mut fmt::Formatter<'_>, folder: &Path| {
@@ -110,6 +113,14 @@ impl fmt::Display for Unopened {
                 "{} isn't in a mine: neither it nor a folder above it has a .lode.toml. \
                  Run lode init on it to make it a mine.",
                 folder.display()
+            ),
+            Unopened::InVault { folder, vault } => write!(
+                f,
+                "{} is in {}, which holds .obsidian/ or a .lode.toml from before the mine: run \
+                 lode import {} MINE instead.",
+                folder.display(),
+                vault.display(),
+                shell(vault)
             ),
             Unopened::Unreadable { at, why } => write!(f, "can't read {}: {why}", at.display()),
         }
@@ -177,13 +188,11 @@ pub(crate) fn importable(vault: &Path) -> Result<(PathBuf, Option<toml::Table>),
             root: dir,
         }
         .to_string()),
-        Some(Nearest { dir, .. }) if dir != vault => Err(format!(
-            "{} is in {}, which holds .obsidian/ or a .lode.toml from before the mine: import {} \
-             instead.",
-            vault.display(),
-            dir.display(),
-            dir.display()
-        )),
+        Some(Nearest { dir, .. }) if dir != vault => Err(Unopened::InVault {
+            folder: vault,
+            vault: dir,
+        }
+        .to_string()),
         Some(Nearest {
             lode: Some(Format::Missing(old)),
             ..
@@ -192,22 +201,12 @@ pub(crate) fn importable(vault: &Path) -> Result<(PathBuf, Option<toml::Table>),
     }
 }
 
-/// Where `lode import` may make a mine: `mine`, an empty folder or none yet in a folder that is,
-/// for which the table finds nothing. Else why not. Makes nothing.
-pub(crate) fn makeable(mine: &Path) -> Result<PathBuf, String> {
-    let (at, made) = match fs::symlink_metadata(mine) {
-        Ok(_) => {
-            let at = real(mine).map_err(|e| e.to_string())?;
-            let mut entries =
-                fs::read_dir(&at).map_err(|e| format!("can't read {}: {e}", at.display()))?;
-            if entries.next().is_some() {
-                return Err(format!(
-                    "{} isn't empty: lode import makes a mine only in an empty folder or a new one.",
-                    at.display()
-                ));
-            }
-            (at.clone(), at)
-        }
+/// Where `lode import` may make a mine from `vault`: `mine`, an empty folder or none yet in a
+/// folder that is, outside `vault`, for which the table finds nothing. Else why not. Makes
+/// nothing.
+pub(crate) fn makeable(mine: &Path, vault: &Path) -> Result<PathBuf, String> {
+    let made = match fs::symlink_metadata(mine) {
+        Ok(_) => real(mine).map_err(|e| e.to_string())?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let (Some(parent), Some(name)) = (mine.parent(), mine.file_name()) else {
                 return Err(format!("can't make a mine at {}", mine.display()));
@@ -217,15 +216,44 @@ pub(crate) fn makeable(mine: &Path) -> Result<PathBuf, String> {
             } else {
                 parent
             };
-            let parent = real(parent).map_err(|e| e.to_string())?;
-            (parent.clone(), parent.join(name))
+            real(parent).map_err(|e| e.to_string())?.join(name)
         }
         Err(e) => return Err(format!("can't read {}: {e}", mine.display())),
     };
-    match lookup(&at) {
+    if made.starts_with(vault) {
+        return Err(format!(
+            "{} is in {}: lode import never writes into the vault it reads.",
+            made.display(),
+            vault.display()
+        ));
+    }
+    let at = match fs::read_dir(&made).map(|mut entries| entries.next().is_some()) {
+        Ok(true) => {
+            return Err(format!(
+                "{} isn't empty: lode import makes a mine only in an empty folder or a new one.",
+                made.display()
+            ));
+        }
+        Ok(false) => made.as_path(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => made.parent().unwrap_or(&made),
+        Err(e) => return Err(format!("can't read {}: {e}", made.display())),
+    };
+    match lookup(at) {
         Err(Unopened::Nothing { .. }) => Ok(made),
         Ok((root, _)) => Err(Unopened::InMine { folder: made, root }.to_string()),
         Err(e) => Err(e.to_string()),
+    }
+}
+
+/// `path` as one word a shell reads as it is written: in single quotes when it holds anything
+/// but letters, digits and `/._-+,:@%=`, so a command lode prints pastes.
+fn shell(path: &Path) -> String {
+    let path = path.display().to_string();
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+,:@%=".contains(c);
+    if !path.is_empty() && path.chars().all(plain) {
+        path
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
     }
 }
 
@@ -395,6 +423,7 @@ mod tests {
             ("vault/sub/", ""),
             ("old/.lode.toml", "inbox = \"Inbox.md\"\n"),
             ("plain/sub/", ""),
+            ("My Vault/.obsidian/", ""),
         ];
         for (path, text) in files {
             match path.strip_suffix('/') {
@@ -437,6 +466,7 @@ mod tests {
             ),
             ("old", "unformatted old", "put back format = 1"),
             ("plain/sub", "nothing plain/sub", "Run lode init on it"),
+            ("My Vault", "vault My Vault", "/My Vault' MINE"),
         ];
         for (from, found, said) in rows {
             let answer = find(&top.join(from));

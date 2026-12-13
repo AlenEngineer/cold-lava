@@ -66,14 +66,7 @@ impl Reported {
 /// `mine` is in `vault`, or when the vault can't be read.
 pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
     let (vault, old) = mine::importable(vault)?;
-    let target = mine::makeable(mine)?;
-    if target.starts_with(&vault) {
-        return Err(format!(
-            "{} is in {}: lode import never writes into the vault it reads.",
-            target.display(),
-            vault.display()
-        ));
-    }
+    let target = mine::makeable(mine, &vault)?;
     let mut reported = Vec::new();
     let obsidian = Obsidian::read(&vault, &mut reported);
     let walked = walk(&vault, &obsidian, &mut reported)?;
@@ -1391,7 +1384,11 @@ mod tests {
         let before = files(&top);
         let rows = [
             ("vault", "full", "isn't empty"),
-            ("vault", "vault/Mine", "is an Obsidian vault"),
+            (
+                "vault",
+                "vault/Mine",
+                "never writes into the vault it reads",
+            ),
             ("vault", "mine/Inner", "is in the mine at"),
             ("vault", "mine", "isn't empty"),
             ("mine", "New", "is a mine already"),
