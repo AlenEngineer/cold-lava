@@ -20,9 +20,8 @@ below with the `ship` skill.
    and the commit it ran on, not only a path on one machine. A run another thread or agent
    owns counts only once its result is there: #540's run was another thread's, which
    deleted its output. A later commit that touches what a result covers runs it again or
-   lists it as not checked. Any change to Verification after a review round, a result added
-   or a promise taken out, is one the reviews haven't read, so both run again, as in
-   step 5.
+   lists it as not checked. A result added or a promise taken out after a review round is
+   one the reviews haven't read (step 5).
 4. **Two reviews by two different agents, neither the PR's author**, posted on the PR:
    behaviour (the PR's `lode` and app built in a worktree beside `main`'s, since CI uploads no builds yet, run on the same workspace, and the harness for the app, trying to break what the PR claims) and design (the
    `design-reviewer` agent, against `CLAUDE.md` and `LESSONS.md`). Each reviewer reads the
@@ -61,9 +60,10 @@ below with the `ship` skill.
      already holds) and to remove one that moves into the PR. No issue when there is nothing
      else. It stays open after the merge, for the owner to decide what to do with it.
    - When a round has findings about the PR, including one the owner's answer then moved
-     to the issue, both reviews run again on the current head once all of them are dealt
-     with. A pushed branch is never rebased or force-pushed; bring `main` in with a merge
-     commit.
+     to the issue, or Verification (the section, or a comment it links) changed after the
+     round, both reviews run again on the current head once all of them are dealt with.
+     Linking a review under Reviews is not a change to Verification. A pushed branch is
+     never rebased or force-pushed; bring `main` in with a merge commit.
 6. **Merge** with a squash once CI is green, the latest round of both reviews has no finding
    about the PR and ran after Verification's last change, any of that round's other
    findings are in the findings issue, and the description promises nothing still to come:
