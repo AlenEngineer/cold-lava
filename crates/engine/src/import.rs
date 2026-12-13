@@ -619,7 +619,7 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
                 LODE_TOML => left_out(&path, dir, "a mine's settings are its root's .lode.toml"),
                 LODE => left_out(&path, dir, "lode's data from a workspace inside the vault"),
                 OBSIDIAN => left_out(&path, dir, "the settings of a vault inside the vault"),
-                "node_modules" => left_out(&path, dir, "a mine skips node_modules folders"),
+                "node_modules" if dir => left_out(&path, dir, "a mine skips node_modules folders"),
                 _ if dir => left_out(&path, dir, "a mine skips names starting with ."),
                 _ => {}
             }
@@ -686,42 +686,55 @@ fn unreadable(at: &Path, e: &dyn std::fmt::Display) -> String {
 /// log that isn't a folder, is reported, not copied. Refused when the log or a file in it can't be
 /// read.
 fn history(vault: &Path, reported: &mut Vec<Reported>) -> Result<History, String> {
-    let log = vault.join(HISTORY);
     let mut history = History::default();
-    match fs::symlink_metadata(&log) {
-        Ok(meta) if meta.is_dir() => {
-            let lode = vault.join(LODE);
-            let in_lode = fs::metadata(&lode).map_err(|e| unreadable(&lode, &e))?;
-            history.folders = vec![(LODE, in_lode), (HISTORY, meta)];
+    let mut folders = Vec::new();
+    for (folder, holds) in [
+        (LODE, "lode's data is a folder"),
+        (HISTORY, "the history log is a folder"),
+    ] {
+        let at = vault.join(folder);
+        match fs::symlink_metadata(&at) {
+            Ok(meta) if meta.is_dir() => folders.push((folder, meta)),
+            Ok(meta) => {
+                reported.push(not_history(folder, &meta, holds));
+                return Ok(history);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(history),
+            Err(e) => return Err(unreadable(&at, &e)),
         }
-        Ok(_) => {
-            reported.push(Reported::entry(
-                HISTORY,
-                false,
-                "isn't copied: the history log is a folder, and this isn't one",
-            ));
-            return Ok(history);
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(history),
-        Err(e) => return Err(unreadable(&log, &e)),
     }
+    history.folders = folders;
+    let log = vault.join(HISTORY);
     for entry in fs::read_dir(&log).map_err(|e| unreadable(&log, &e))? {
         let entry = entry.map_err(|e| unreadable(&log, &e))?;
         let meta = fs::symlink_metadata(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
-        let name = entry.file_name().to_string_lossy().to_string();
-        if meta.is_file() && entry.file_name().to_str().is_some() {
-            fs::File::open(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
-            history.files.push(name);
-        } else {
-            reported.push(Reported::entry(
-                &format!("{HISTORY}/{name}"),
+        let path = format!("{HISTORY}/{}", entry.file_name().to_string_lossy());
+        match entry.file_name().to_str() {
+            Some(name) if meta.is_file() => {
+                fs::File::open(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
+                history.files.push(name.to_string());
+            }
+            Some(_) => reported.push(not_history(&path, &meta, "the history log is files")),
+            None => reported.push(Reported::entry(
+                &path,
                 meta.is_dir(),
-                "isn't copied: the history log is files, and this isn't one",
-            ));
+                "isn't copied: its name isn't a path a mine can hold",
+            )),
         }
     }
     history.files.sort();
     Ok(history)
+}
+
+/// The report for `path` in lode's data that isn't what `holds` says it should be: a symlink is
+/// skipped as the walk skips one.
+fn not_history(path: &str, meta: &fs::Metadata, holds: &str) -> Reported {
+    let why = if meta.is_symlink() {
+        "it is a symlink, which a mine skips".to_string()
+    } else {
+        format!("{holds}, and this isn't one")
+    };
+    Reported::entry(path, meta.is_dir(), format!("isn't copied: {why}"))
 }
 
 /// The mine's `.lode.toml`: `format = 1`, and the `inbox` and `date` that `old`, a `.lode.toml`
