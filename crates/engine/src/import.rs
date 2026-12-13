@@ -86,8 +86,7 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
     let (mut notes, mut attachments) = (0, 0);
     let mut unknown = BTreeMap::new();
     for (path, source) in &walked.files {
-        let bytes = fs::read(path.to_fs(&vault))
-            .map_err(|e| format!("can't read {}: {e}; nothing was written", path))?;
+        let bytes = fs::read(path.to_fs(&vault)).map_err(|e| unreadable(&path.to_fs(&vault), &e))?;
         let bytes = match (path.extension(), String::from_utf8(bytes)) {
             (Some("md"), Ok(text)) => {
                 notes += 1;
@@ -365,6 +364,19 @@ enum Setting<T> {
     /// There is one, but lode can't read it as those settings: reported, and none are
     /// translated from it.
     Unreadable,
+}
+
+impl StatusType {
+    /// The mine's status a task of this type gets; `None` for a type that has none.
+    fn status(self) -> Option<Status> {
+        match self {
+            StatusType::Todo => Some(Status::Todo),
+            StatusType::InProgress => Some(Status::Doing),
+            StatusType::Done => Some(Status::Done),
+            StatusType::Cancelled => Some(Status::Cancelled),
+            StatusType::NonTask | StatusType::Other => None,
+        }
+    }
 }
 
 impl<T> Setting<T> {
@@ -710,18 +722,9 @@ impl Translation<'_> {
                     )));
                     continue;
                 }
-                Some(&kind) => {
-                    let to = match kind {
-                        StatusType::Todo => Some(' '),
-                        StatusType::InProgress => Some('/'),
-                        StatusType::Done => Some('x'),
-                        StatusType::Cancelled => Some('-'),
-                        StatusType::NonTask | StatusType::Other => None,
-                    };
-                    if let Some(to) =
-                        to.filter(|to| *to != symbol && !(*to == 'x' && symbol == 'X'))
-                    {
-                        edits.push((box_at, to.to_string()));
+                Some(kind) => {
+                    if let Some(to) = kind.status().filter(|to| Status::of(symbol) != Some(*to)) {
+                        edits.push((box_at, to.symbol().to_string()));
                     }
                 }
                 None if Status::of(symbol).is_none() => {
@@ -754,7 +757,7 @@ impl Translation<'_> {
             if at.start < done {
                 reported.push(Reported::at(
                     self.path.as_str(),
-                    Some(text[..at.start].matches('\n').count() as u32),
+                    Some(line_of(text, at.start)),
                     format!(
                         "{} stays as it is: it is inside another field the import translates",
                         text[at].trim()
@@ -785,7 +788,7 @@ impl Translation<'_> {
         if let Some(at) = out.find("%%") {
             reported.push(Reported::at(
                 self.path.as_str(),
-                Some(out[..at].matches('\n').count() as u32),
+                Some(line_of(&out, at)),
                 "holds %%, which hides a comment in Obsidian and is text in a mine, so what's \
                  between shows",
             ));
@@ -833,7 +836,7 @@ impl Translation<'_> {
             if mine == Some(Resolution::Resolved(file.clone())) {
                 continue;
             }
-            let line = text[..at.start].matches('\n').count() as u32;
+            let line = line_of(text, at.start);
             if self.templates.contains(file) {
                 reported.push(Reported::at(
                     self.path.as_str(),
@@ -862,6 +865,11 @@ impl Translation<'_> {
         }
         edits
     }
+}
+
+/// The line, counted from 0, that byte `at` of `text` is on.
+fn line_of(text: &str, at: usize) -> u32 {
+    text[..at].matches('\n').count() as u32
 }
 
 /// The edit that makes the link written at `at` lead to `file` by its path. A wikilink without
