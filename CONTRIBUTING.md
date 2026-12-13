@@ -17,9 +17,14 @@ below with the `ship` skill.
    behaviour (the PR's `lode` and app built in a worktree beside `main`'s, since CI uploads no builds yet, run on the same workspace, and the harness for the app, trying to break what the PR claims) and design (the
    `design-reviewer` agent, against `CLAUDE.md` and `LESSONS.md`). A must-fix from either blocks the
    merge. Fixes are new commits on the same PR, and both reviews run again. A pushed branch
-   is never rebased or force-pushed; bring `main` in with a merge commit. Should-fix items
-   become issues.
-5. **Merge** with a squash once CI is green and both reviews have no must-fix. No one else
+   is never rebased or force-pushed; bring `main` in with a merge commit. Each review sorts
+   its findings into two parts: those about the PR's own change, and everything else. Every
+   finding about the PR's own change, must-fix or should-fix, is fixed in the PR before it
+   merges. Everything else goes into one issue per PR that holds all of that PR's other
+   findings (set by the owner on 2026-12-12: "after every review, yall should only fix the
+   stuff pertinent to the PR itself, any other finding goes into a monolithic issue with the
+   findings of that PR").
+5. **Merge** with a squash once CI is green and both reviews have nothing left about the PR's own change. No one else
    has to approve it. The owner can say "hold" on any PR, and then it waits.
 
 ## Releases
