@@ -42,8 +42,8 @@ below with the `ship` skill.
      review that has something else, links it from the PR's Reviews section, and adds later
      reviews' other findings to it, leaving out what it already holds. No issue when there
      is nothing else.
-   - Once a round's findings about the PR are all dealt with, both reviews run again on
-     the current head. A pushed branch is never rebased or force-pushed; bring `main` in
+   - When a round has findings about the PR, both reviews run again on the current head
+     once all of them are dealt with. A pushed branch is never rebased or force-pushed; bring `main` in
      with a merge commit.
 6. **Merge** with a squash once CI is green and neither review has a finding about the PR
    left. No one else has to approve it. The owner can say "hold" on any PR, and then it
