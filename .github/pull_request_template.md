@@ -18,7 +18,10 @@ not check. A UI change shows the screen before and after. -->
 
 ## Reviews
 
-<!-- Filled in by the reviewers' PR comments: link each one. -->
+<!-- Link each review's PR comment under its kind. The author links the PR's findings
+issue once there is one (CONTRIBUTING.md step 5), or writes "none" when the reviews found
+nothing outside the PR. -->
 
 - Behaviour:
 - Design:
+- Findings outside the PR:

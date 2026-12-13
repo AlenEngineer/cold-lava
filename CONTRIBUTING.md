@@ -15,12 +15,48 @@ below with the `ship` skill.
    user-visible change updates the README in the same PR.
 4. **Two reviews by two different agents, neither the PR's author**, posted on the PR:
    behaviour (the PR's `lode` and app built in a worktree beside `main`'s, since CI uploads no builds yet, run on the same workspace, and the harness for the app, trying to break what the PR claims) and design (the
-   `design-reviewer` agent, against `CLAUDE.md` and `LESSONS.md`). A must-fix from either blocks the
-   merge. Fixes are new commits on the same PR, and both reviews run again. A pushed branch
-   is never rebased or force-pushed; bring `main` in with a merge commit. Should-fix items
-   become issues.
-5. **Merge** with a squash once CI is green and both reviews have no must-fix. No one else
-   has to approve it. The owner can say "hold" on any PR, and then it waits.
+   `design-reviewer` agent, against `CLAUDE.md` and `LESSONS.md`). Each reviewer reads the
+   PR's description, every comment on it and its findings issue, and sorts its findings and
+   the issue's items into two parts by this definition, the one every brief points to. A
+   finding is **about the PR** when it concerns a line the diff adds or changes, the PR's
+   title or description, a behaviour the PR claims, or a test of that behaviour, including
+   when an older bug is what breaks that behaviour. Anything else is **everything else**. If
+   either review calls a finding about the PR, it is, unless the owner's answer moved it to
+   the findings issue (step 5).
+5. **Findings.** Set by the owner on 2026-12-12: "after every review, yall should only fix
+   the stuff pertinent to the PR itself, any other finding goes into a monolithic issue with
+   the findings of that PR".
+   - Every finding about the PR, must-fix or should-fix, is dealt with in the PR, and nothing
+     else is fixed there. Dealt with means one of:
+     - a fix, as a new commit, or as an edit when the finding is about the title or
+       description;
+     - dropping the change the finding is about;
+     - for a case CLAUDE.md's "Starting out" says nobody reaches, the PR's description
+       naming it and saying why; never a case that section excludes;
+     - for a finding whose claim is wrong (not its sorting), the author showing why in a
+       PR comment.
+
+     A finding that needs the owner's call goes to the owner. The author posts the owner's
+     answer as a PR comment, and that answer deals with it: by one of these, or by moving it
+     to the findings issue, where the author adds it (making the issue if there is none) and
+     it stays. The next review checks each fix, naming and showing, and reports the finding
+     again when its evidence still shows the failure or the naming or showing doesn't hold.
+     Otherwise it doesn't report again a finding that is dealt with, or one already in the
+     findings issue unless it sorts that one as about the PR, which an item the owner's
+     answer moved there never is. When a review sorts a finding in the issue as about the
+     PR, the author deals with it in the PR and takes it out of the issue.
+   - Everything else goes into one issue for the PR, whose body is the list. The author
+     makes it in the first round that has something else, links it from the PR's Reviews
+     section, and edits the body to add each round's other findings (leaving out what it
+     already holds) and to remove one that moves into the PR. No issue when there is nothing
+     else. It stays open after the merge, for the owner to decide what to do with it.
+   - When a round has findings about the PR, including one the owner's answer then moved
+     to the issue, both reviews run again on the current head once all of them are dealt
+     with. A pushed branch is never rebased or force-pushed; bring `main` in with a merge
+     commit.
+6. **Merge** with a squash once CI is green, the latest round of both reviews has no finding
+   about the PR, and any of that round's other findings are in the findings issue. No one
+   else has to approve it. The owner can say "hold" on any PR, and then it waits.
 
 ## Releases
 
