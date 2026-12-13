@@ -2,7 +2,7 @@
 //! and how a daily inbox note's name writes the day.
 
 use crate::model::{Day, InboxNote, RelPath};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// `.lode.toml` as written. `format` decides whether the folder is a mine (`mine.rs`), so it is
 /// kept where it was written; every setting is held as any TOML value and checked where it's
@@ -69,15 +69,32 @@ pub(crate) fn load(lode: &Lode) -> Settings {
     }
 }
 
-/// Why lode couldn't follow `inbox` and `date` (`None` for the default) were `.lode.toml` to
-/// set them: what `lode import` asks before it writes settings it translated.
-pub(crate) fn unfollowable(inbox: &str, date: Option<&str>) -> Option<String> {
+/// The text of a new mine's `.lode.toml`, which `lode init` and `lode import` write: `format = 1`,
+/// and `inbox` and `date` when set. Else why lode couldn't follow them.
+pub(crate) fn new_mine(
+    inbox: Option<toml::Value>,
+    date: Option<toml::Value>,
+) -> Result<String, String> {
     let lode = Lode {
         format: None,
-        inbox: Some(toml::Value::String(inbox.into())),
-        date: date.map(|date| toml::Value::String(date.into())),
+        inbox,
+        date,
     };
-    self::inbox(&lode).err()
+    self::inbox(&lode)?;
+    #[derive(Serialize)]
+    struct Written {
+        format: u8,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        inbox: Option<toml::Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        date: Option<toml::Value>,
+    }
+    let written = Written {
+        format: 1,
+        inbox: lode.inbox,
+        date: lode.date,
+    };
+    toml::to_string(&written).map_err(|e| format!("can't write the settings: {e}"))
 }
 
 /// The inbox `.lode.toml` sets: `inbox = "Inbox.md"` is one note, `inbox = "Journal/{date}.md"`

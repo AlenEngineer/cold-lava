@@ -14,5 +14,5 @@ rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
-toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+toml = { version = "1", default-features = false, features = ["std", "parse", "display", "serde"] }
 walkdir.workspace = true

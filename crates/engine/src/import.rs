@@ -65,7 +65,7 @@ impl Reported {
 /// Refused, with nothing written, when docs/mine.md says no mine may be made at `mine`, when
 /// `mine` is in `vault`, or when the vault can't be read.
 pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
-    let vault = mine::importable(vault)?;
+    let (vault, old) = mine::importable(vault)?;
     let target = mine::makeable(mine)?;
     if target.starts_with(&vault) {
         return Err(format!(
@@ -78,7 +78,7 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
     let obsidian = Obsidian::read(&vault, &mut reported);
     let walked = walk(&vault, &obsidian, &mut reported)?;
     let history = history(&vault, &mut reported)?;
-    let lode_toml = settings_for(&vault, &obsidian, &mut reported);
+    let lode_toml = settings_for(old, &obsidian, &mut reported)?;
 
     let copied: Vec<&RelPath> = walked.files.iter().map(|(path, _)| path).collect();
     let in_vault = Obsidian::resolver(
@@ -180,8 +180,8 @@ const PLUGINS: &str = "plugins";
 struct Obsidian {
     /// The type of each status the Tasks plugin has, by its symbol.
     statuses: HashMap<char, StatusType>,
-    /// The daily notes folder and format, when the plugin is set up and on.
-    daily: Option<DailyNotes>,
+    /// The daily notes folder and format, when the plugin is on.
+    daily: Setting<DailyNotes>,
     /// The templates folder, without a leading or trailing `/`.
     templates: Option<String>,
 }
@@ -241,26 +241,10 @@ impl Obsidian {
     /// settings aren't translated.
     fn read(vault: &Path, reported: &mut Vec<Reported>) -> Obsidian {
         let dir = vault.join(OBSIDIAN);
-        let mut read = |name: &str| -> Option<Vec<u8>> {
-            match fs::read(dir.join(name)) {
-                Ok(bytes) => Some(bytes),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                Err(e) => {
-                    reported.push(Reported::vault(format!(
-                        "can't read {OBSIDIAN}/{name}: {e}; its settings aren't translated"
-                    )));
-                    None
-                }
-            }
-        };
-        let tasks = read(TASKS);
-        let daily = read(DAILY_NOTES);
-        let templates = read(TEMPLATES);
-        let core = read(CORE_PLUGINS);
-        let tasks: TasksData = parsed(TASKS, tasks, reported).unwrap_or_default();
-        let daily: Option<DailyNotes> = parsed(DAILY_NOTES, daily, reported);
-        let templates: Option<Templates> = parsed(TEMPLATES, templates, reported);
-        let core: Option<serde_json::Value> = parsed(CORE_PLUGINS, core, reported);
+        let tasks: TasksData = setting(&dir, TASKS, reported).found().unwrap_or_default();
+        let daily: Setting<DailyNotes> = setting(&dir, DAILY_NOTES, reported);
+        let templates: Option<Templates> = setting(&dir, TEMPLATES, reported).found();
+        let core: Option<serde_json::Value> = setting(&dir, CORE_PLUGINS, reported).found();
         let mut obsidian = Obsidian::default();
 
         if !tasks.global_filter.trim().is_empty() {
@@ -292,7 +276,9 @@ impl Obsidian {
             Some(serde_json::Value::Array(on)) => on.contains(&"daily-notes".into()),
             _ => true,
         };
-        obsidian.daily = daily.filter(|_| daily_on);
+        if daily_on {
+            obsidian.daily = daily;
+        }
         obsidian.templates = templates
             .map(|t| t.folder.trim().trim_matches('/').to_string())
             .filter(|folder| !folder.is_empty());
@@ -364,21 +350,53 @@ fn not_copied(dir: &Path, reported: &mut Vec<Reported>) {
     }
 }
 
-/// The settings file `.obsidian/{name}` holds, when there is one; one lode can't read as those
-/// settings is reported, and none are translated from it.
-fn parsed<T: serde::de::DeserializeOwned>(
+/// One of the vault's settings files.
+#[derive(Default)]
+enum Setting<T> {
+    /// There is none.
+    #[default]
+    Absent,
+    Read(T),
+    /// There is one, but lode can't read it as those settings: reported, and none are
+    /// translated from it.
+    Unreadable,
+}
+
+impl<T> Setting<T> {
+    /// The settings, when lode read them.
+    fn found(self) -> Option<T> {
+        match self {
+            Setting::Read(settings) => Some(settings),
+            Setting::Absent | Setting::Unreadable => None,
+        }
+    }
+}
+
+/// The settings file `{dir}/{name}`, `dir` being `.obsidian/`. One lode can't read as those
+/// settings is reported.
+fn setting<T: serde::de::DeserializeOwned>(
+    dir: &Path,
     name: &str,
-    bytes: Option<Vec<u8>>,
     reported: &mut Vec<Reported>,
-) -> Option<T> {
-    match serde_json::from_slice(&bytes?) {
-        Ok(settings) => Some(settings),
+) -> Setting<T> {
+    let bytes = match fs::read(dir.join(name)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Setting::Absent,
+        Err(e) => {
+            reported.push(Reported::vault(format!(
+                "can't read {OBSIDIAN}/{name}: {e}; its settings aren't translated"
+            )));
+            return Setting::Unreadable;
+        }
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(settings) => Setting::Read(settings),
         Err(e) => {
             reported.push(Reported::vault(format!(
                 "{OBSIDIAN}/{name} isn't settings lode can read ({e}), so none are translated \
                  from it"
             )));
-            None
+            Setting::Unreadable
         }
     }
 }
@@ -584,83 +602,61 @@ fn history(
     Ok(files)
 }
 
-/// The mine's `.lode.toml`: `format = 1`, and the inbox a `.lode.toml` from before the mine sets,
-/// else the one the daily notes settings name. A setting lode couldn't follow is reported, and
-/// the inbox is `Inbox.md`, written so the person sees where tasks go.
-fn settings_for(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> String {
-    let mut lode_toml = String::from("format = 1\n");
-    let fallback = "inbox = \"Inbox.md\"\n";
-    let old = fs::read_to_string(vault.join(LODE_TOML)).ok();
-    // `mine::importable` read it: a `.lode.toml` it found is TOML without `format`.
-    let old: Option<toml::Table> = old.and_then(|text| toml::from_str(&text).ok());
-    if let Some(old) = &old {
-        for key in old.keys().filter(|key| *key != "inbox") {
+/// The mine's `.lode.toml`: `format = 1`, and the inbox `old`, a `.lode.toml` from before the
+/// mine, sets, else the one the daily notes settings name. A setting lode couldn't follow is
+/// reported, and the inbox is `Inbox.md`, written so the person sees where tasks go.
+fn settings_for(
+    old: Option<toml::Table>,
+    obsidian: &Obsidian,
+    reported: &mut Vec<Reported>,
+) -> Result<String, String> {
+    let inbox_md = || settings::new_mine(Some("Inbox.md".into()), None);
+    if let Some(mut old) = old {
+        let inbox = old.remove("inbox");
+        for key in old.keys() {
             reported.push(Reported::at(
                 LODE_TOML,
                 None,
                 format!("{key} isn't carried over: a mine has no such setting"),
             ));
         }
-    }
-    match old.as_ref().and_then(|old| old.get("inbox")) {
-        Some(toml::Value::String(inbox)) => match settings::unfollowable(inbox, None) {
-            None => lode_toml.push_str(&format!("inbox = {}\n", quoted(inbox))),
-            Some(why) => {
+        if let Some(inbox) = inbox {
+            return settings::new_mine(Some(inbox.clone()), None).or_else(|why| {
                 reported.push(Reported::at(
                     LODE_TOML,
                     None,
-                    format!("inbox {inbox:?} isn't carried over, as lode can't follow it ({why}); the inbox is Inbox.md"),
+                    format!(
+                        "inbox = {inbox} isn't carried over, as lode can't follow it ({why}); \
+                         the inbox is Inbox.md"
+                    ),
                 ));
-                lode_toml.push_str(fallback);
-            }
-        },
-        Some(_) => {
-            reported.push(Reported::at(
-                LODE_TOML,
-                None,
-                "inbox isn't carried over: it isn't a path in quotes; the inbox is Inbox.md",
-            ));
-            lode_toml.push_str(fallback);
-        }
-        None => {
-            if let Some(daily) = &obsidian.daily {
-                let folder = daily.folder.trim().trim_matches('/');
-                let inbox = match folder {
-                    "" => "{date}.md".to_string(),
-                    folder => format!("{folder}/{{date}}.md"),
-                };
-                let date = match daily.format.trim() {
-                    "" | "YYYY-MM-DD" => None,
-                    format => Some(format),
-                };
-                match settings::unfollowable(&inbox, date) {
-                    None => {
-                        lode_toml.push_str(&format!("inbox = {}\n", quoted(&inbox)));
-                        if let Some(date) = date {
-                            lode_toml.push_str(&format!("date = {}\n", quoted(date)));
-                        }
-                    }
-                    Some(why) => {
-                        reported.push(Reported::at(
-                            &format!("{OBSIDIAN}/{DAILY_NOTES}"),
-                            None,
-                            format!(
-                                "the daily notes aren't the inbox, as lode can't follow them \
-                                 ({why}); the inbox is Inbox.md"
-                            ),
-                        ));
-                        lode_toml.push_str(fallback);
-                    }
-                }
-            }
+                inbox_md()
+            });
         }
     }
-    lode_toml
-}
-
-/// `s` as a TOML string. A path lode follows holds no control character.
-fn quoted(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    let unfollowable = |why: &str, reported: &mut Vec<Reported>| {
+        reported.push(Reported::at(
+            &format!("{OBSIDIAN}/{DAILY_NOTES}"),
+            None,
+            format!("the daily notes aren't the inbox, as lode can't follow them ({why}); the inbox is Inbox.md"),
+        ));
+        inbox_md()
+    };
+    match &obsidian.daily {
+        Setting::Absent => settings::new_mine(None, None),
+        Setting::Unreadable => unfollowable("their settings can't be read", reported),
+        Setting::Read(daily) => {
+            let inbox = match daily.folder.trim().trim_matches('/') {
+                "" => "{date}.md".to_string(),
+                folder => format!("{folder}/{{date}}.md"),
+            };
+            let date = match daily.format.trim() {
+                "" | "YYYY-MM-DD" => None,
+                format => Some(format.into()),
+            };
+            settings::new_mine(Some(inbox.into()), date).or_else(|why| unfollowable(&why, reported))
+        }
+    }
 }
 
 /// One note's text translated into a mine's.
@@ -1251,6 +1247,7 @@ mod tests {
         for (path, text) in [
             (".obsidian/app.json", "{}"),
             (".obsidian/plugins/calendar/data.json", "{}"),
+            (".obsidian/daily-notes.json", "{\"folder\": "),
             ("Y.md", ""),
             ("a/Y.md", ""),
             ("a/X.md", "[y](Y.md)\n"),
@@ -1274,6 +1271,11 @@ mod tests {
             "[y](a/Y.md)\n",
             "a Markdown link leads from its note's folder first"
         );
+        assert_eq!(
+            note(".lode.toml"),
+            "format = 1\ninbox = \"Inbox.md\"\n",
+            "daily notes lode can't read leave the inbox where the person sees it"
+        );
         let mode = fs::metadata(mine.join("a/X.md"))
             .unwrap()
             .permissions()
@@ -1287,12 +1289,14 @@ mod tests {
             .map(|r| (r.path.as_deref(), r.line, r.what.as_str()))
             .collect();
         let said = [
+            ("", None, "daily-notes.json isn't settings lode can read"),
             (
                 "",
                 None,
                 "can't read .obsidian/plugins/obsidian-tasks-plugin/data.json",
             ),
             (".obsidian/", None, "app.json"),
+            (".obsidian/daily-notes.json", None, "the inbox is Inbox.md"),
             (".obsidian/plugins/", None, "can't be listed"),
         ];
         assert_eq!(reported.len(), said.len(), "{reported:#?}");

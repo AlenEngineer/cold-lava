@@ -1,7 +1,7 @@
 //! A mine: the folder lode keeps a person's notes in, found from any folder in it the way git
 //! finds a repository, and made by `lode init` (docs/mine.md).
 
-use crate::settings::Lode;
+use crate::settings::{self, Lode};
 use crate::write;
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
@@ -144,7 +144,8 @@ pub fn init(folder: &Path) -> Result<PathBuf, String> {
     match lookup(&folder) {
         Ok((root, _)) => Err(Unopened::InMine { folder, root }.to_string()),
         Err(Unopened::Nothing { .. }) => {
-            match write::create_own(&folder, LODE_TOML, b"format = 1\n") {
+            let lode_toml = settings::new_mine(None, None)?;
+            match write::create_own(&folder, LODE_TOML, lode_toml.as_bytes()) {
                 Ok(()) => Ok(folder),
                 Err(write::WriteError::Changed) => Err(format!(
                     "another program made {} first; nothing was written",
@@ -161,31 +162,33 @@ pub fn init(folder: &Path) -> Result<PathBuf, String> {
 }
 
 /// The folder `lode import` reads, when docs/mine.md's table finds, for `vault`, a vault or a
-/// workspace from before the mine at `vault` itself, or nothing; else why not, in the table's
-/// words. A folder in a vault is told to import the vault.
-pub(crate) fn importable(vault: &Path) -> Result<PathBuf, String> {
+/// workspace from before the mine at `vault` itself, or nothing, with what its `.lode.toml` from
+/// before the mine says, when it has one; else why not, in the table's words. A folder in a vault
+/// is told to import the vault.
+pub(crate) fn importable(vault: &Path) -> Result<(PathBuf, Option<toml::Table>), String> {
     let vault = real(vault).map_err(|e| e.to_string())?;
-    match lookup(&vault) {
-        Ok((root, _)) => Err(Unopened::InMine {
+    match nearest(&vault).map_err(|e| e.to_string())? {
+        Some(Nearest {
+            dir,
+            lode: Some(Format::One(_)),
+            ..
+        }) => Err(Unopened::InMine {
             folder: vault,
-            root,
+            root: dir,
         }
         .to_string()),
-        Err(Unopened::Vault { folder, .. } | Unopened::Unformatted { folder })
-            if folder != vault =>
-        {
-            Err(format!(
-                "{} is in {}, which holds .obsidian/ or a .lode.toml from before the mine: import {} \
-                 instead.",
-                vault.display(),
-                folder.display(),
-                folder.display()
-            ))
-        }
-        Err(Unopened::Vault { .. } | Unopened::Unformatted { .. } | Unopened::Nothing { .. }) => {
-            Ok(vault)
-        }
-        Err(e) => Err(e.to_string()),
+        Some(Nearest { dir, .. }) if dir != vault => Err(format!(
+            "{} is in {}, which holds .obsidian/ or a .lode.toml from before the mine: import {} \
+             instead.",
+            vault.display(),
+            dir.display(),
+            dir.display()
+        )),
+        Some(Nearest {
+            lode: Some(Format::Missing(old)),
+            ..
+        }) => Ok((vault, Some(old))),
+        Some(_) | None => Ok((vault, None)),
     }
 }
 
@@ -255,34 +258,59 @@ fn real(folder: &Path) -> Result<PathBuf, Unopened> {
 /// A mine leaves out each subfolder that holds either (`leaves_out`), so a folder in one gets
 /// that subfolder's answer, never the mine's around it.
 fn lookup(folder: &Path) -> Result<(PathBuf, Lode), Unopened> {
+    match nearest(folder)? {
+        Some(Nearest {
+            dir,
+            lode: Some(Format::One(lode)),
+            ..
+        }) => Ok((dir, lode)),
+        Some(Nearest {
+            dir,
+            lode,
+            obsidian: true,
+        }) => Err(Unopened::Vault {
+            folder: dir,
+            unformatted: lode.is_some(),
+        }),
+        Some(Nearest { dir, .. }) => Err(Unopened::Unformatted { folder: dir }),
+        None => Err(Unopened::Nothing {
+            folder: folder.to_path_buf(),
+        }),
+    }
+}
+
+/// The nearest folder at a folder or above it that holds a `.lode.toml` or `.obsidian/`.
+struct Nearest {
+    dir: PathBuf,
+    /// What its `.lode.toml` says; `None` when it has none.
+    lode: Option<Format>,
+    /// Whether it holds `.obsidian/`.
+    obsidian: bool,
+}
+
+/// The nearest folder at `folder` or above it that holds a `.lode.toml` or `.obsidian/`; `None`
+/// when none does.
+fn nearest(folder: &Path) -> Result<Option<Nearest>, Unopened> {
     for dir in folder.ancestors() {
-        let unformatted = match read(dir)? {
-            Some(Format::One(lode)) => return Ok((dir.to_path_buf(), lode)),
-            Some(Format::Missing) => true,
-            None => false,
-        };
-        let folder = dir.to_path_buf();
-        match (holds_obsidian(dir)?, unformatted) {
-            (true, unformatted) => {
-                return Err(Unopened::Vault {
-                    folder,
-                    unformatted,
-                });
-            }
-            (false, true) => return Err(Unopened::Unformatted { folder }),
-            (false, false) => {}
+        let lode = read(dir)?;
+        // A mine's `.lode.toml` decides; an `.obsidian/` beside it changes nothing.
+        let obsidian = !matches!(lode, Some(Format::One(_))) && holds_obsidian(dir)?;
+        if lode.is_some() || obsidian {
+            return Ok(Some(Nearest {
+                dir: dir.to_path_buf(),
+                lode,
+                obsidian,
+            }));
         }
     }
-    Err(Unopened::Nothing {
-        folder: folder.to_path_buf(),
-    })
+    Ok(None)
 }
 
 /// A `.lode.toml` lode can read, by its `format`: `1`, a mine's, or none, one from before the
-/// mine.
+/// mine, with what it says.
 enum Format {
     One(Lode),
-    Missing,
+    Missing(toml::Table),
 }
 
 /// What `dir`'s `.lode.toml` says; `None` when there is none. One lode can't read, or whose
@@ -303,14 +331,16 @@ fn read(dir: &Path) -> Result<Option<Format>, Unopened> {
         let at = e.utf8_error().valid_up_to();
         broken(Some(line(e.as_bytes(), at)), "isn't UTF-8 text".into())
     })?;
-    let lode = toml::from_str::<Lode>(&text).map_err(|e| {
+    let invalid = |e: toml::de::Error| {
         broken(
             e.span().map(|span| line(text.as_bytes(), span.start)),
             format!("isn't valid TOML: {}", e.message()),
         )
-    })?;
+    };
+    let lode = toml::from_str::<Lode>(&text).map_err(invalid)?;
     let Some(format) = &lode.format else {
-        return Ok(Some(Format::Missing));
+        let old = toml::from_str::<toml::Table>(&text).map_err(invalid)?;
+        return Ok(Some(Format::Missing(old)));
     };
     if *format.get_ref() == toml::Value::Integer(1) {
         return Ok(Some(Format::One(lode)));

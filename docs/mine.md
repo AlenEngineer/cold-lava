@@ -180,7 +180,7 @@ the history as removed that day.
 | A daily notes folder with a leading or trailing `/` | Written without it. |
 | A subfolder with its own `.lode.toml` | Its notes are copied with the rest. Its settings and its `.lode/history` are reported, not copied. |
 | `.lode.toml` from before the mine | Its `inbox` carries over, and wins over the daily notes settings. An `inbox` lode refuses (`/Journal/{date}`) is reported, and the importer writes `inbox = "Inbox.md"`. Its `{date}` is `YYYY-MM-DD`, so the importer writes no `date` with it. |
-| Daily notes settings, when no `.lode.toml` sets `inbox` | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`) is reported, and the importer writes `inbox = "Inbox.md"`, so the person sees where tasks go. |
+| Daily notes settings, when no `.lode.toml` sets `inbox` | `inbox` and `date`. A format with a token `date` doesn't have (`Do`, `dd`), or settings the importer can't read, are reported, and the importer writes `inbox = "Inbox.md"`, so the person sees where tasks go. |
 | The templates folder | Not copied, and reported. A template's empty task would show as an open task. |
 | Other `.obsidian/` settings (graph, plugins) | Not copied, and reported. |
 | The Tasks plugin's emoji fields | `name:value` fields. A value the mine can't read (`📅 friday`) is copied as `due:friday` and reported, and lode lists the task until it is fixed. |
