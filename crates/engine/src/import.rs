@@ -70,10 +70,10 @@ impl Reported {
         }
     }
 
-    fn at(path: &str, line: Option<u32>, what: impl Into<String>) -> Self {
+    fn at(path: &str, line: u32, what: impl Into<String>) -> Self {
         Reported {
             path: Some(path.to_string()),
-            line: line.map(|line| line + 1),
+            line: Some(line + 1),
             what: what.into(),
         }
     }
@@ -147,9 +147,9 @@ impl Translated {
                 .map_err(|e| unreadable(&at, &e))?;
             let source = file.metadata().map_err(|e| unreadable(&at, &e))?;
             let Ok(text) = String::from_utf8(bytes) else {
-                reported.push(Reported::at(
+                reported.push(Reported::entry(
                     path.as_str(),
-                    None,
+                    false,
                     "isn't UTF-8 text, so it is copied as it is and lode reads it as an attachment",
                 ));
                 translated.attachments.push(path.clone());
@@ -737,9 +737,9 @@ fn settings_for(
     if let Some(mut old) = old {
         let (inbox, date) = (old.remove("inbox"), old.remove("date"));
         for key in old.keys() {
-            reported.push(Reported::at(
+            reported.push(Reported::entry(
                 LODE_TOML,
-                None,
+                false,
                 format!("{key} isn't carried over: a mine has no such setting"),
             ));
         }
@@ -749,9 +749,9 @@ fn settings_for(
                 let set: Vec<String> = set
                     .filter_map(|(key, value)| Some(format!("{key} = {}", value?)))
                     .collect();
-                reported.push(Reported::at(
+                reported.push(Reported::entry(
                     LODE_TOML,
-                    None,
+                    false,
                     format!(
                         "{} isn't carried over, as lode can't follow it ({why}); the inbox is \
                          Inbox.md",
@@ -763,9 +763,9 @@ fn settings_for(
         }
     }
     let unfollowable = |why: &str, reported: &mut Vec<Reported>| {
-        reported.push(Reported::at(
+        reported.push(Reported::entry(
             &format!("{OBSIDIAN}/{DAILY_NOTES}"),
-            None,
+            false,
             format!("the daily notes aren't the inbox, as lode can't follow them ({why}); the inbox is Inbox.md"),
         ));
         inbox_md()
@@ -805,7 +805,7 @@ fn unknown_symbols(unknown: BTreeMap<char, Unknown>, reported: &mut Vec<Reported
         };
         reported.push(Reported::at(
             &first.path,
-            Some(first.line),
+            first.line,
             format!(
                 "[{symbol}] isn't a status a mine has: lode reads {tasks} as todo and won't tick \
                  {them}, here and in every note"
@@ -853,7 +853,7 @@ impl Translation<'_> {
             if item.kind != ItemKind::Task {
                 continue;
             }
-            let report = |what: String| Reported::at(self.path.as_str(), Some(item.line), what);
+            let report = |what: String| Reported::at(self.path.as_str(), item.line, what);
             let symbol = item.status.unwrap_or(' ');
             let box_at = layout.in_note(&(1..1 + symbol.len_utf8()));
             match self.obsidian.statuses.get(&symbol) {
@@ -909,7 +909,7 @@ impl Translation<'_> {
             if at.start < done {
                 reported.push(Reported::at(
                     self.path.as_str(),
-                    Some(line_of(text, at.start)),
+                    line_of(text, at.start),
                     format!(
                         "{} stays as it is: it is inside another field the import translates",
                         text[at].trim()
@@ -932,7 +932,7 @@ impl Translation<'_> {
             for problem in &item.problems {
                 reported.push(Reported::at(
                     self.path.as_str(),
-                    Some(item.line),
+                    item.line,
                     format!(
                         "{}: {}; lode lists the task and won't change its status or fields until \
                          that's fixed",
@@ -944,7 +944,7 @@ impl Translation<'_> {
         if let Some(at) = out.find("%%") {
             reported.push(Reported::at(
                 self.path.as_str(),
-                Some(line_of(out, at)),
+                line_of(out, at),
                 "holds %%, which hides a comment in Obsidian and is text in a mine, so what's \
                  between shows",
             ));
@@ -995,7 +995,7 @@ impl Translation<'_> {
             if self.templates.contains(file) {
                 reported.push(Reported::at(
                     self.path.as_str(),
-                    Some(line),
+                    line,
                     format!("the link to {} leads nowhere in the mine: the templates folder isn't copied", link.target),
                 ));
                 continue;
@@ -1004,7 +1004,7 @@ impl Translation<'_> {
                 Some(edit) => edits.push(edit),
                 None => reported.push(Reported::at(
                     self.path.as_str(),
-                    Some(line),
+                    line,
                     format!(
                         "the link to {} couldn't be rewritten to {file}, so in the mine it leads \
                          {}",
