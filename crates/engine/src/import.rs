@@ -77,6 +77,7 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
     let mut reported = Vec::new();
     let obsidian = Obsidian::read(&vault, &mut reported);
     let walked = walk(&vault, &obsidian, &mut reported)?;
+    let history = history(&vault, &mut reported)?;
     let lode_toml = settings_for(&vault, &obsidian, &mut reported);
 
     let copied: Vec<&RelPath> = walked.files.iter().map(|(path, _)| path).collect();
@@ -122,12 +123,11 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
         };
         files.push((path, bytes, source));
     }
-    let mut history = Vec::new();
-    for (name, source) in &walked.history {
+    let mut logs = Vec::new();
+    for (name, source) in &history {
         let path = format!("{HISTORY}/{name}");
-        let bytes = fs::read(vault.join(&path))
-            .map_err(|e| format!("can't read {path}: {e}; nothing was written"))?;
-        history.push((path, bytes, source));
+        let bytes = fs::read(vault.join(&path)).map_err(|e| unreadable(&vault.join(&path), &e))?;
+        logs.push((path, bytes, source));
     }
 
     if fs::symlink_metadata(&target).is_err() {
@@ -145,7 +145,7 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
         write::create_as_of(&target, path, &bytes, source)
             .map_err(|e| cut_short(path.as_str(), e))?;
     }
-    for (path, bytes, source) in history {
+    for (path, bytes, source) in logs {
         write::create_own_as_of(&target, &path, &bytes, source).map_err(|e| cut_short(&path, e))?;
     }
     write::create_own(&target, LODE_TOML, lode_toml.as_bytes())
@@ -170,6 +170,10 @@ const DAILY_NOTES: &str = "daily-notes.json";
 const TEMPLATES: &str = "templates.json";
 /// Which core plugins are on.
 const CORE_PLUGINS: &str = "core-plugins.json";
+/// The `.obsidian/` files the importer reads. Every other setting is reported as not copied.
+const READ: [&str; 4] = [TASKS, DAILY_NOTES, TEMPLATES, CORE_PLUGINS];
+/// The folder in `.obsidian/` with a folder for each community plugin.
+const PLUGINS: &str = "plugins";
 
 /// What the importer reads of a vault's `.obsidian/` settings.
 #[derive(Default)]
@@ -292,6 +296,7 @@ impl Obsidian {
         obsidian.templates = templates
             .map(|t| t.folder.trim().trim_matches('/').to_string())
             .filter(|folder| !folder.is_empty());
+        not_copied(&dir, reported);
         obsidian
     }
 
@@ -301,6 +306,61 @@ impl Obsidian {
         // Shallowest first, then by path: the file Obsidian picks among those a link could mean.
         files.sort_by_key(|f| (f.as_str().matches('/').count(), f.as_str().to_lowercase()));
         InVault { files }
+    }
+}
+
+/// Reports the settings in `.obsidian/` (the folder `dir`) that aren't copied, as a mine has
+/// nothing they set: each file and folder there, and each plugin's folder in `plugins/`, that
+/// isn't and doesn't hold one of `READ`. A folder that can't be listed is reported, and the
+/// import goes on: nothing in it is copied either way.
+fn not_copied(dir: &Path, reported: &mut Vec<Reported>) {
+    let reads = |path: &str| {
+        (READ.iter()).any(|read| *read == path || read.starts_with(&format!("{path}/")))
+    };
+    let mut others: Vec<String> = Vec::new();
+    for folder in ["", PLUGINS] {
+        let at = dir.join(folder);
+        let entries = fs::read_dir(&at).and_then(|entries| {
+            entries
+                .map(|entry| entry.map(|e| e.file_name().to_string_lossy().to_string()))
+                .collect::<std::io::Result<Vec<String>>>()
+        });
+        let names = match entries {
+            Ok(names) => names,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                let at = match folder {
+                    "" => format!("{OBSIDIAN}/"),
+                    folder => format!("{OBSIDIAN}/{folder}/"),
+                };
+                reported.push(Reported::at(
+                    &at,
+                    None,
+                    format!("can't be listed ({e}); none of its settings are copied"),
+                ));
+                continue;
+            }
+        };
+        for name in names {
+            let path = match folder {
+                "" => name,
+                folder => format!("{folder}/{name}"),
+            };
+            if path != PLUGINS && !reads(&path) {
+                others.push(path);
+            }
+        }
+    }
+    if !others.is_empty() {
+        others.sort();
+        reported.push(Reported::at(
+            &format!("{OBSIDIAN}/"),
+            None,
+            format!(
+                "these settings aren't copied, as a mine has nothing they set: {}",
+                others.join(", ")
+            ),
+        ));
     }
 }
 
@@ -373,21 +433,16 @@ struct Walked {
     files: Vec<(RelPath, fs::Metadata)>,
     /// The templates folder's files, which aren't copied but which a link may lead to.
     templates: Vec<RelPath>,
-    /// The history log's files, by name, each with its metadata.
-    history: Vec<(String, fs::Metadata)>,
 }
 
-/// The vault's files as a mine reads them, and its history log. What a mine wouldn't read (names
-/// starting with `.`, `node_modules`, symlinks) and the templates folder are reported, not copied.
-/// Refused when a folder or a file can't be read, before anything is written.
+/// The vault's files as a mine reads them. What a mine wouldn't read (names starting with `.`,
+/// `node_modules`, symlinks) and the templates folder are reported, not copied. Refused when a
+/// folder or a file can't be read, before anything is written. `.obsidian/` and `.lode/` are
+/// skipped here: `Obsidian::read` reads the one and `history` the other.
 fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Result<Walked, String> {
     let mut walked = Walked {
         files: Vec::new(),
         templates: Vec::new(),
-        history: Vec::new(),
-    };
-    let unreadable = |at: &Path, e: &dyn std::fmt::Display| {
-        format!("can't read {}: {e}; nothing was written", at.display())
     };
     let mut entries = WalkDir::new(vault)
         .follow_links(false)
@@ -492,60 +547,41 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
     for (path, why) in left_out {
         reported.push(Reported::at(&path, None, format!("isn't copied: {why}")));
     }
-    let settings = vault.join(OBSIDIAN);
-    if settings.is_dir() {
-        let mut others: Vec<String> = Vec::new();
-        for entry in fs::read_dir(&settings).map_err(|e| unreadable(&settings, &e))? {
-            let entry = entry.map_err(|e| unreadable(&settings, &e))?;
-            let name = entry.file_name().to_string_lossy().to_string();
-            match name.as_str() {
-                DAILY_NOTES | TEMPLATES | CORE_PLUGINS => {}
-                "plugins" => {
-                    let plugins =
-                        fs::read_dir(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
-                    for plugin in plugins {
-                        let plugin = plugin.map_err(|e| unreadable(&entry.path(), &e))?;
-                        let plugin = plugin.file_name().to_string_lossy().to_string();
-                        if plugin != "obsidian-tasks-plugin" {
-                            others.push(format!("plugins/{plugin}"));
-                        }
-                    }
-                }
-                _ => others.push(name),
-            }
-        }
-        if !others.is_empty() {
-            others.sort();
+    Ok(walked)
+}
+
+/// Why the import is refused when `at` can't be read: before anything is written.
+fn unreadable(at: &Path, e: &dyn std::fmt::Display) -> String {
+    format!("can't read {}: {e}; nothing was written", at.display())
+}
+
+/// The vault's history log, which the import copies as it is: each file's name and metadata. An
+/// entry that isn't a file is reported, not copied. Refused when the log can't be read.
+fn history(
+    vault: &Path,
+    reported: &mut Vec<Reported>,
+) -> Result<Vec<(String, fs::Metadata)>, String> {
+    let log = vault.join(HISTORY);
+    let mut files = Vec::new();
+    if !log.is_dir() {
+        return Ok(files);
+    }
+    for entry in fs::read_dir(&log).map_err(|e| unreadable(&log, &e))? {
+        let entry = entry.map_err(|e| unreadable(&log, &e))?;
+        let meta = fs::symlink_metadata(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if meta.is_file() && entry.file_name().to_str().is_some() {
+            files.push((name, meta));
+        } else {
             reported.push(Reported::at(
-                &format!("{OBSIDIAN}/"),
+                &format!("{HISTORY}/{name}"),
                 None,
-                format!(
-                    "these settings aren't copied, as a mine has nothing they set: {}",
-                    others.join(", ")
-                ),
+                "isn't copied: the history log is files, and this isn't one",
             ));
         }
     }
-    let history = vault.join(HISTORY);
-    if history.is_dir() {
-        for entry in fs::read_dir(&history).map_err(|e| unreadable(&history, &e))? {
-            let entry = entry.map_err(|e| unreadable(&history, &e))?;
-            let meta =
-                fs::symlink_metadata(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
-            let name = entry.file_name().to_string_lossy().to_string();
-            if meta.is_file() && entry.file_name().to_str().is_some() {
-                walked.history.push((name, meta));
-            } else {
-                reported.push(Reported::at(
-                    &format!("{HISTORY}/{name}"),
-                    None,
-                    "isn't copied: the history log is files, and this isn't one",
-                ));
-            }
-        }
-        walked.history.sort_by(|(a, _), (b, _)| a.cmp(b));
-    }
-    Ok(walked)
+    files.sort_by(|(a, _), (b, _)| a.cmp(b));
+    Ok(files)
 }
 
 /// The mine's `.lode.toml`: `format = 1`, and the inbox a `.lode.toml` from before the mine sets,
@@ -1206,12 +1242,15 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_hand_made_vault_reads_in_the_mine_as_it_did_in_obsidian() {
+        use std::os::unix::fs::PermissionsExt;
         let top = folder("import-hand-made");
         let vault = top.join("vault");
         for (path, text) in [
             (".obsidian/app.json", "{}"),
+            (".obsidian/plugins/calendar/data.json", "{}"),
             ("Y.md", ""),
             ("a/Y.md", ""),
             ("a/X.md", "[y](Y.md)\n"),
@@ -1219,24 +1258,49 @@ mod tests {
             fs::create_dir_all(vault.join(path).parent().unwrap()).unwrap();
             fs::write(vault.join(path), text).unwrap();
         }
-        #[cfg(unix)]
-        use std::os::unix::fs::PermissionsExt;
-        #[cfg(unix)]
-        fs::set_permissions(vault.join("a/X.md"), fs::Permissions::from_mode(0o600)).unwrap();
+        let mode = |path: &str, mode| {
+            fs::set_permissions(vault.join(path), fs::Permissions::from_mode(mode)).unwrap()
+        };
+        mode("a/X.md", 0o600);
+        mode(".obsidian/plugins", 0o000);
         let mine = top.join("Mine");
-        import(&vault, &mine).unwrap();
-        #[cfg(unix)]
-        assert_eq!(
-            fs::metadata(mine.join("a/X.md")).unwrap().permissions().mode() & 0o777,
-            0o600,
-            "a note only its owner could read still is"
-        );
+        let imported = import(&vault, &mine);
+        mode(".obsidian/plugins", 0o755);
+        let imported = imported.unwrap();
+
         let note = |path: &str| fs::read_to_string(mine.join(path)).unwrap();
         assert_eq!(
             note("a/X.md"),
             "[y](a/Y.md)\n",
             "a Markdown link leads from its note's folder first"
         );
+        let mode = fs::metadata(mine.join("a/X.md"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o777,
+            0o600,
+            "a note only its owner could read still is"
+        );
+        let reported: Vec<(Option<&str>, Option<u32>, &str)> = (imported.reported.iter())
+            .map(|r| (r.path.as_deref(), r.line, r.what.as_str()))
+            .collect();
+        let said = [
+            (
+                "",
+                None,
+                "can't read .obsidian/plugins/obsidian-tasks-plugin/data.json",
+            ),
+            (".obsidian/", None, "app.json"),
+            (".obsidian/plugins/", None, "can't be listed"),
+        ];
+        assert_eq!(reported.len(), said.len(), "{reported:#?}");
+        for ((path, line, what), (want_path, want_line, word)) in reported.iter().zip(said) {
+            let want_path = Some(want_path).filter(|path| !path.is_empty());
+            assert_eq!((*path, *line), (want_path, want_line), "{what}");
+            assert!(what.contains(word), "{path:?}: {what}");
+        }
     }
 
     #[test]
