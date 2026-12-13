@@ -129,9 +129,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
             print(&json!({ "mine": made }))
         }
         "import" => {
-            if let Some(flag) = words.iter().find(|w| w.starts_with("--")) {
-                bail!("unknown flag {flag}; see `lode help`");
-            }
+            no_flags(words)?;
             let [vault, mine] = words else {
                 bail!("lode import takes VAULT and MINE; see `lode help`");
             };
@@ -217,12 +215,18 @@ fn usage() -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Refused when `words`, a command that takes no flags, holds one.
+fn no_flags(words: &[String]) -> Result<()> {
+    match words.iter().find(|w| w.starts_with("--")) {
+        Some(flag) => bail!("unknown flag {flag}; see `lode help`"),
+        None => Ok(()),
+    }
+}
+
 /// The workspace root and the command's own words: the root is the first word when there is
 /// one more word than the command takes, else `.`.
 fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
-    if let Some(flag) = words.iter().find(|w| w.starts_with("--")) {
-        bail!("unknown flag {flag}; see `lode help`");
-    }
+    no_flags(words)?;
     let (root, rest) = match words.split_first() {
         Some((root, rest)) if words.len() == takes + 1 => (root.as_str(), rest),
         _ if words.len() == takes => (".", words),
