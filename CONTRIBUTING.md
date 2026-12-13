@@ -17,16 +17,18 @@ below with the `ship` skill.
    behaviour (the PR's `lode` and app built in a worktree beside `main`'s, since CI uploads no builds yet, run on the same workspace, and the harness for the app, trying to break what the PR claims) and design (the
    `design-reviewer` agent, against `CLAUDE.md` and `LESSONS.md`). Each reviewer reads the
    PR's description, every comment on it and its findings issue, and sorts its findings
-   into two parts by this definition, the one every brief points to. A finding is **about the PR**
-   when it concerns a line the diff adds or changes, a behaviour the PR claims, or a test of
-   that behaviour, including when an older bug is what breaks that behaviour. Anything else
+   into two parts by this definition, the one every brief points to. A finding is
+   **about the PR** when it concerns a line the diff adds or changes, the PR's title or
+   description, a behaviour the PR claims, or a test of that behaviour, including when an
+   older bug is what breaks that behaviour. Anything else
    is **everything else**. If either review calls a finding about the PR, it is.
 5. **Findings.** Set by the owner on 2026-12-12: "after every review, yall should only fix
    the stuff pertinent to the PR itself, any other finding goes into a monolithic issue with
    the findings of that PR".
    - Every finding about the PR, must-fix or should-fix, is dealt with in the PR, and nothing
      else is fixed there. Dealt with means one of:
-     - a fix, as a new commit;
+     - a fix, as a new commit, or as an edit when the finding is about the title or
+       description;
      - dropping the change the finding is about;
      - for a case CLAUDE.md's "Starting out" says nobody reaches, the PR's description
        naming it and saying why; never a case that section excludes;
