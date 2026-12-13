@@ -76,7 +76,7 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
     let lode_toml = settings_for(old, &obsidian, &mut reported)?;
     let translated = Translated::of(&vault, &walked, &obsidian, &mut reported)?;
     let (notes, attachments) = (translated.notes.len(), translated.attachments.len());
-    fill(&vault, &target, &translated, &history, &lode_toml)?;
+    fill(&vault, &target, &walked, &translated, &history, &lode_toml)?;
     reported.sort();
     Ok(Imported {
         mine: target,
@@ -153,12 +153,14 @@ fn opened(at: &Path) -> std::io::Result<(fs::File, fs::Metadata)> {
     Ok((file, metadata))
 }
 
-/// Writes the mine at `target`: the notes `translated` holds, then each attachment and history
-/// log copied from `vault`, then `lode_toml` last, so an import cut short leaves a folder that
-/// isn't a mine.
+/// Writes the mine at `target`: every folder `walked` found, then the notes `translated` holds,
+/// then each attachment and history log copied from `vault`, then `lode_toml` last, so an import
+/// cut short leaves a folder that isn't a mine. Each folder gets its permissions in the vault
+/// once it is filled, the mine's own last, as it may not let `lode_toml` in.
 fn fill(
     vault: &Path,
     target: &Path,
+    walked: &Walked,
     translated: &Translated,
     history: &[String],
     lode_toml: &str,
@@ -171,13 +173,22 @@ fn fill(
             vault.display()
         )
     };
-    let unwritten = |path: &str, e: write::WriteError| cut_short(format!("can't write {path}: {e}"));
+    let unwritten =
+        |path: &str, e: write::WriteError| cut_short(format!("can't write {path}: {e}"));
     let copy = |path: &str| {
-        let at = path.split('/').fold(vault.to_path_buf(), |at, part| at.join(part));
+        let at = path
+            .split('/')
+            .fold(vault.to_path_buf(), |at, part| at.join(part));
         let (mut file, source) =
             opened(&at).map_err(|e| cut_short(format!("can't read {}: {e}", at.display())))?;
         write::create_as_of(target, path, &mut file, &source).map_err(|e| unwritten(path, e))
     };
+    write::create_folder_as_of(target, None, &walked.root)
+        .map_err(|e| cut_short(format!("can't make {}: {e}", target.display())))?;
+    for (path, source) in &walked.folders {
+        write::create_folder_as_of(target, Some(path), source)
+            .map_err(|e| unwritten(path.as_str(), e))?;
+    }
     for (path, text, source) in &translated.notes {
         write::create_as_of(target, path.as_str(), &mut text.as_bytes(), source)
             .map_err(|e| unwritten(path.as_str(), e))?;
@@ -188,8 +199,20 @@ fn fill(
     for name in history {
         copy(&format!("{HISTORY}/{name}"))?;
     }
+    // Deepest first: a folder that doesn't let its owner pass would stop the ones inside it.
+    for (path, source) in walked.folders.iter().rev() {
+        write::keep_folder_as_of(target, Some(path), source)
+            .map_err(|e| unwritten(path.as_str(), e))?;
+    }
     write::create_own(target, LODE_TOML, lode_toml.as_bytes())
-        .map_err(|e| unwritten(LODE_TOML, e))
+        .map_err(|e| unwritten(LODE_TOML, e))?;
+    write::keep_folder_as_of(target, None, &walked.root).map_err(|e| {
+        format!(
+            "{} is a mine, but its folder couldn't take the permissions of {}: {e}",
+            target.display(),
+            vault.display()
+        )
+    })
 }
 
 /// Where lode keeps the history log, which the import copies as it is.
@@ -491,8 +514,12 @@ impl InVault {
     }
 }
 
-/// The vault's files the import copies, and what it leaves out.
+/// The vault's files and folders the import copies, and what it leaves out.
 struct Walked {
+    /// The vault's own folder's metadata.
+    root: fs::Metadata,
+    /// Every folder, each after the one it is in, with its metadata.
+    folders: Vec<(RelPath, fs::Metadata)>,
     /// Notes and attachments.
     files: Vec<RelPath>,
     /// The templates folder's files, which aren't copied but which a link may lead to.
@@ -505,6 +532,8 @@ struct Walked {
 /// skipped here: `Obsidian::read` reads the one and `history` the other.
 fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Result<Walked, String> {
     let mut walked = Walked {
+        root: fs::metadata(vault).map_err(|e| unreadable(vault, &e))?,
+        folders: Vec::new(),
         files: Vec::new(),
         templates: Vec::new(),
     };
@@ -587,6 +616,9 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
                     }
                 }
                 entries.skip_current_dir();
+            } else {
+                let source = entry.metadata().map_err(|e| unreadable(entry.path(), &e))?;
+                walked.folders.push((path, source));
             }
             continue;
         }
@@ -1360,7 +1392,12 @@ mod tests {
             "format = 1\ninbox = \"Journal/{date}\"\ndate = \"DD.MM.YYYY\"\n",
             "a .lode.toml from before the mine keeps its inbox and date"
         );
-        assert_eq!(old.reported.len(), imported.reported.len(), "{:#?}", old.reported);
+        assert_eq!(
+            old.reported.len(),
+            imported.reported.len(),
+            "{:#?}",
+            old.reported
+        );
         let reported: Vec<(Option<&str>, Option<u32>)> = (imported.reported.iter())
             .map(|r| (r.path.as_deref(), r.line))
             .collect();
@@ -1395,6 +1432,7 @@ mod tests {
             ("Y.md", ""),
             ("a/Y.md", ""),
             ("a/X.md", "[y](Y.md)\n"),
+            ("ro/N.md", ""),
             (
                 "Tasks.md",
                 "- [ ] Pay [due:: [[2026-12-22]]]\n- [ ] Ship 📅 [[2026-12-22]]\n\
@@ -1407,12 +1445,29 @@ mod tests {
         let mode = |path: &str, mode| {
             fs::set_permissions(vault.join(path), fs::Permissions::from_mode(mode)).unwrap()
         };
+        fs::create_dir(vault.join("empty")).unwrap();
+        for (path, set) in [("", 0o700), ("a", 0o700), ("empty", 0o750), ("ro", 0o555)] {
+            mode(path, set);
+        }
         mode("a/X.md", 0o600);
         mode(".obsidian/plugins", 0o000);
         let mine = top.join("Mine");
         let imported = import(&vault, &mine);
         mode(".obsidian/plugins", 0o755);
+        let modes: Vec<u32> = ["", "a", "empty", "ro", "a/X.md"]
+            .iter()
+            .map(|path| fs::metadata(mine.join(path)).map_or(0, |m| m.permissions().mode() & 0o777))
+            .collect();
+        mode("ro", 0o755);
+        if mine.join("ro").exists() {
+            fs::set_permissions(mine.join("ro"), fs::Permissions::from_mode(0o755)).unwrap();
+        }
         let imported = imported.unwrap();
+        assert_eq!(
+            modes,
+            [0o700, 0o700, 0o750, 0o555, 0o600],
+            "a folder or a note only its owner could read still is, and empty folders are copied"
+        );
 
         let note = |path: &str| fs::read_to_string(mine.join(path)).unwrap();
         assert_eq!(
@@ -1429,15 +1484,6 @@ mod tests {
             note("Tasks.md"),
             fs::read_to_string(vault.join("Tasks.md")).unwrap(),
             "a field whose value is a link stays text"
-        );
-        let mode = fs::metadata(mine.join("a/X.md"))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(
-            mode & 0o777,
-            0o600,
-            "a note only its owner could read still is"
         );
         let reported: Vec<(Option<&str>, Option<u32>, &str)> = (imported.reported.iter())
             .map(|r| (r.path.as_deref(), r.line, r.what.as_str()))
@@ -1497,7 +1543,11 @@ mod tests {
             ),
             ("vault", "mine/Inner", "is in the mine at"),
             ("vault", "mine", "isn't empty"),
-            ("vault", "other/Mine", "an Obsidian vault: lode import makes no mine inside one"),
+            (
+                "vault",
+                "other/Mine",
+                "an Obsidian vault: lode import makes no mine inside one",
+            ),
             ("mine", "New", "is a mine already"),
             ("vault/.obsidian", "New", "import"),
             ("nowhere", "New", "No such file"),

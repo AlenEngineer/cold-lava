@@ -174,9 +174,10 @@ written. It copies the other files after the notes, one at a time, and writes th
 `.lode.toml` last, so an import cut short leaves a folder that isn't a mine, and the person deletes
 it and imports again. It also copies the vault's `.lode/history`, whose note paths are the same in
 the mine, and keeps every file's modified time, so the history doesn't see every note as changed
-on the day of the import, and its permissions, so a note only its owner could read still is. A
-file changed during the import keeps the time of the text it was copied with. A note the importer
-doesn't copy, such as a template, shows in the history as removed that day.
+on the day of the import, and every file's and folder's permissions, the mine's own folder's
+taken from the vault's, so a note or a folder only its owner could read still is. A file changed
+during the import keeps the time of the text it was copied with. A note the importer doesn't copy,
+such as a template, shows in the history as removed that day.
 
 | Vault | In a mine |
 | --- | --- |
@@ -195,3 +196,4 @@ doesn't copy, such as a template, shows in the history as removed that day.
 | `aliases` in frontmatter | A property. lode doesn't resolve a link by an alias, in a vault or a mine. |
 | `%%comments%%`, and plugin data kept in them (Kanban settings) | Copied as text, and reported. |
 | Names starting with `.`, `node_modules`, symlinks | Not copied, as a mine skips them. Each folder and symlink is reported. |
+| An empty folder | Copied, as every folder is, so the mine's folders are the vault's. |

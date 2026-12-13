@@ -98,6 +98,64 @@ pub(crate) fn create_as_of(
     make(root, path, new, Some(source))
 }
 
+/// Makes the folder `path` in `root`, or `root` itself when `path` is `None`, for `lode import`
+/// to fill: with `source`'s permissions, the folder's in the vault, and its owner's to read,
+/// write and pass, so the import can fill a folder the vault keeps read-only. `keep_folder_as_of`
+/// sets `source`'s own once it is filled. `root` may be there already, empty, as
+/// `mine::makeable` allows; a folder at `path` may not.
+pub(crate) fn create_folder_as_of(
+    root: &Path,
+    path: Option<&RelPath>,
+    source: &fs::Metadata,
+) -> Result<(), WriteError> {
+    let at = match path {
+        Some(path) => {
+            let at = free(root, path.as_str())?;
+            fs::create_dir(&at).map_err(|e| match e.kind() {
+                io::ErrorKind::AlreadyExists => WriteError::Changed,
+                _ => WriteError::Io(e),
+            })?;
+            at
+        }
+        None => {
+            match fs::create_dir(root) {
+                Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
+                    return Err(WriteError::Io(e));
+                }
+                _ => {}
+            }
+            root.to_path_buf()
+        }
+    };
+    fs::set_permissions(&at, filling(source.permissions())).map_err(WriteError::Io)
+}
+
+/// Gives the folder `create_folder_as_of` made, once filled, `source`'s permissions.
+pub(crate) fn keep_folder_as_of(
+    root: &Path,
+    path: Option<&RelPath>,
+    source: &fs::Metadata,
+) -> Result<(), WriteError> {
+    let at = match path {
+        Some(path) => unlinked(root, path.as_str())?,
+        None => root.to_path_buf(),
+    };
+    fs::set_permissions(&at, source.permissions()).map_err(WriteError::Io)
+}
+
+/// `permissions` with the owner's to read, write and pass added: no one else gets more.
+#[cfg(unix)]
+fn filling(permissions: fs::Permissions) -> fs::Permissions {
+    use std::os::unix::fs::PermissionsExt;
+    fs::Permissions::from_mode(permissions.mode() | 0o700)
+}
+
+#[cfg(not(unix))]
+fn filling(mut permissions: fs::Permissions) -> fs::Permissions {
+    permissions.set_readonly(false);
+    permissions
+}
+
 fn make(
     root: &Path,
     path: &str,
