@@ -630,9 +630,10 @@ fn history(
     Ok(files)
 }
 
-/// The mine's `.lode.toml`: `format = 1`, and the inbox `old`, a `.lode.toml` from before the
-/// mine, sets, else the one the daily notes settings name. A setting lode couldn't follow is
-/// reported, and the inbox is `Inbox.md`, written so the person sees where tasks go.
+/// The mine's `.lode.toml`: `format = 1`, and the `inbox` and `date` that `old`, a `.lode.toml`
+/// from before the mine, sets, else the ones the daily notes settings name. A setting lode
+/// couldn't follow is reported, and the inbox is `Inbox.md`, written so the person sees where
+/// tasks go.
 fn settings_for(
     old: Option<toml::Table>,
     obsidian: &Obsidian,
@@ -640,7 +641,7 @@ fn settings_for(
 ) -> Result<String, String> {
     let inbox_md = || settings::new_mine(Some("Inbox.md".into()), None);
     if let Some(mut old) = old {
-        let inbox = old.remove("inbox");
+        let (inbox, date) = (old.remove("inbox"), old.remove("date"));
         for key in old.keys() {
             reported.push(Reported::at(
                 LODE_TOML,
@@ -648,14 +649,19 @@ fn settings_for(
                 format!("{key} isn't carried over: a mine has no such setting"),
             ));
         }
-        if let Some(inbox) = inbox {
-            return settings::new_mine(Some(inbox.clone()), None).or_else(|why| {
+        if inbox.is_some() || date.is_some() {
+            return settings::new_mine(inbox.clone(), date.clone()).or_else(|why| {
+                let set = [("inbox", inbox), ("date", date)].into_iter();
+                let set: Vec<String> = set
+                    .filter_map(|(key, value)| Some(format!("{key} = {}", value?)))
+                    .collect();
                 reported.push(Reported::at(
                     LODE_TOML,
                     None,
                     format!(
-                        "inbox = {inbox} isn't carried over, as lode can't follow it ({why}); \
-                         the inbox is Inbox.md"
+                        "{} isn't carried over, as lode can't follow it ({why}); the inbox is \
+                         Inbox.md",
+                        set.join(" and ")
                     ),
                 ));
                 inbox_md()
@@ -1273,6 +1279,18 @@ mod tests {
             );
         }
         assert_eq!((imported.notes, imported.attachments), (41, 2));
+        fs::write(
+            vault.join(".lode.toml"),
+            "inbox = \"Journal/{date}\"\ndate = \"DD.MM.YYYY\"\n",
+        )
+        .unwrap();
+        let old = import(&vault, &top.join("Old")).unwrap();
+        assert_eq!(
+            fs::read_to_string(top.join("Old/.lode.toml")).unwrap(),
+            "format = 1\ninbox = \"Journal/{date}\"\ndate = \"DD.MM.YYYY\"\n",
+            "a .lode.toml from before the mine keeps its inbox and date"
+        );
+        assert_eq!(old.reported.len(), imported.reported.len(), "{:#?}", old.reported);
         let reported: Vec<(Option<&str>, Option<u32>)> = (imported.reported.iter())
             .map(|r| (r.path.as_deref(), r.line))
             .collect();
