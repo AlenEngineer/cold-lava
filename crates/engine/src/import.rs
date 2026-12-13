@@ -907,14 +907,15 @@ fn spaced(text: &str, at: &Range<usize>, word: String) -> String {
     )
 }
 
-/// The Tasks plugin's emoji for each date field, the first the one it writes.
+/// The Tasks plugin's emoji for each date field, the first the one it writes, in the order the
+/// plugin tries them.
 const DATES: [(&str, &[&str]); 6] = [
+    (fields::DONE, &["✅"]),
+    (fields::CANCELLED, &["❌"]),
     (fields::DUE, &["📅", "📆", "🗓"]),
     (fields::SCHEDULED, &["⏳", "⌛"]),
     (fields::START, &["🛫"]),
     (fields::CREATED, &["➕"]),
-    (fields::DONE, &["✅"]),
-    (fields::CANCELLED, &["❌"]),
 ];
 
 /// The Tasks plugin's priority emoji, highest first, as `fields::PRIORITIES` names them.
@@ -952,19 +953,7 @@ static TRAILING: LazyLock<Vec<(Emoji, Regex)>> = LazyLock::new(|| {
             format!(r"{}\x{{FE0F}}?$", regex::escape(emoji)),
         ));
     }
-    for name in [
-        fields::DONE,
-        fields::CANCELLED,
-        fields::DUE,
-        fields::SCHEDULED,
-        fields::START,
-        fields::CREATED,
-    ] {
-        let (_, emoji) = DATES
-            .iter()
-            .find(|(n, _)| *n == name)
-            .copied()
-            .unwrap_or((name, &[]));
+    for (name, emoji) in DATES {
         patterns.push((
             Emoji::Date(name),
             format!(r"(?:{})\x{{FE0F}}?\s*(\S+)$", any(emoji)),
