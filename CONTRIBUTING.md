@@ -16,7 +16,8 @@ below with the `ship` skill.
 4. **Two reviews by two different agents, neither the PR's author**, posted on the PR:
    behaviour (the PR's `lode` and app built in a worktree beside `main`'s, since CI uploads no builds yet, run on the same workspace, and the harness for the app, trying to break what the PR claims) and design (the
    `design-reviewer` agent, against `CLAUDE.md` and `LESSONS.md`). Each reviewer reads the
-   PR's description and the review comments already on it, and sorts its findings into two
+   PR's description, the review comments already on it and its findings issue, and sorts
+   its findings into two
    parts by this definition, the one every brief points to. A finding is **about the PR**
    when it concerns a line the diff adds or changes, a behaviour the PR claims, or a test of
    that behaviour, including when an older bug is what breaks that behaviour. Anything else
@@ -29,16 +30,18 @@ below with the `ship` skill.
      - a fix, as a new commit;
      - dropping the change the finding is about;
      - for a case CLAUDE.md's "Starting out" says nobody reaches, the PR naming it and
-       saying why;
+       saying why; never a failure a person can hit;
      - for a finding whose claim is wrong (not its sorting), the author showing why on the
-       PR. The next review judges whether that holds, and reports the finding again if not.
+       PR.
 
-     A review doesn't report again a finding already dealt with on the PR.
-   - Everything else goes into one issue for the PR, made at the first review that has
-     something else and linked from the PR's Reviews section. The author adds later
+     The next review judges a naming or a showing, and reports the finding again if it
+     doesn't hold. Otherwise a review doesn't report again a finding already dealt with on
+     the PR, or one already in the findings issue.
+   - Everything else goes into one issue for the PR. The author makes it at the first
+     review that has something else, links it from the PR's Reviews section, and adds later
      reviews' other findings to it, leaving out what it already holds. No issue when there
      is nothing else.
-   - After fix commits, both reviews run again. A pushed branch is never rebased or
+   - After any finding is dealt with, by a commit or on the PR, both reviews run again. A pushed branch is never rebased or
      force-pushed; bring `main` in with a merge commit.
 6. **Merge** with a squash once CI is green and neither review has a finding about the PR
    left. No one else has to approve it. The owner can say "hold" on any PR, and then it
