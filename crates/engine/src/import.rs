@@ -154,9 +154,10 @@ fn opened(at: &Path) -> std::io::Result<(fs::File, fs::Metadata)> {
 }
 
 /// Writes the mine at `target`: every folder `walked` found, then the notes `translated` holds,
-/// then each attachment and history log copied from `vault`, then `lode_toml` last, so an import
-/// cut short leaves a folder that isn't a mine. Each folder gets its permissions in the vault
-/// once it is filled, the mine's own last, as it may not let `lode_toml` in.
+/// then each attachment and history log copied from `vault`, then, once all of them are on disk,
+/// `lode_toml` last, so an import cut short leaves a folder that isn't a mine. Each folder gets
+/// its permissions in the vault once it is filled, the mine's own last, as it may not let
+/// `lode_toml` in.
 fn fill(
     vault: &Path,
     target: &Path,
@@ -204,6 +205,8 @@ fn fill(
         write::keep_folder_as_of(target, Some(path), source)
             .map_err(|e| unwritten(path.as_str(), e))?;
     }
+    write::sync_made(target)
+        .map_err(|e| cut_short(format!("can't sync the files written: {e}")))?;
     write::create_own(target, LODE_TOML, lode_toml.as_bytes())
         .map_err(|e| unwritten(LODE_TOML, e))?;
     write::keep_folder_as_of(target, None, &walked.root).map_err(|e| {

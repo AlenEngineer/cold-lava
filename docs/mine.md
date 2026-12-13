@@ -171,8 +171,8 @@ Each of these is a vault feature, or lode's own data from before the mine. The i
 translates it or reports it, by file and line. It reads and translates every note, and opens every
 other file it copies, before it writes, so a file it can't read refuses the import with nothing
 written. It copies the other files after the notes, one at a time, and writes the mine's
-`.lode.toml` last, so an import cut short leaves a folder that isn't a mine, and the person deletes
-it and imports again. It also copies the vault's `.lode/history`, whose note paths are the same in
+`.lode.toml` last, once every other file is on disk, so an import cut short leaves a folder that
+isn't a mine, and the person deletes it and imports again. It also copies the vault's `.lode/history`, whose note paths are the same in
 the mine, and keeps every file's modified time, so the history doesn't see every note as changed
 on the day of the import, and every file's and folder's permissions, the mine's own folder's
 taken from the vault's, so a note or a folder only its owner could read still is. A file changed

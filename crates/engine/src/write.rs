@@ -82,20 +82,37 @@ pub fn create(root: &Path, path: &RelPath, new: &[u8]) -> Result<(), WriteError>
 /// `create` for lode's own files, which no workspace path names: those under `.lode/`, and the
 /// `.lode.toml` that `lode init` makes.
 pub(crate) fn create_own(root: &Path, path: &str, new: &[u8]) -> Result<(), WriteError> {
-    make(root, path, &mut &new[..], None)
+    make(root, path, &mut &new[..], None, true)
 }
 
 /// `create_own` for a note, an attachment or a history log `lode import` copies into a mine,
 /// read from `new`, with `source` the file's metadata where it came from. It keeps when the file
 /// last changed, so the history doesn't see it change on the day of the import, and who may read
-/// and write it.
+/// and write it. It may not be on disk until `sync_made`.
 pub(crate) fn create_as_of(
     root: &Path,
     path: &str,
     new: &mut dyn Read,
     source: &fs::Metadata,
 ) -> Result<(), WriteError> {
-    make(root, path, new, Some(source))
+    make(root, path, new, Some(source), !SYNCFS)
+}
+
+/// Whether `sync_made` puts every file made under a folder on disk at once, with `syncfs`.
+const SYNCFS: bool = cfg!(any(target_os = "linux", target_os = "android"));
+
+/// Puts every file `create_as_of` made under `root`, and the folders they are in, on disk. On
+/// Linux that is one `syncfs` of `root`'s file system, as a sync per file costs a journal commit
+/// each: 1000 notes took 5 to 10 s on btrfs. Elsewhere each file was synced as it was made.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn sync_made(root: &Path) -> Result<(), WriteError> {
+    let folder = File::open(root).map_err(WriteError::Io)?;
+    rustix::fs::syncfs(&folder).map_err(|e| WriteError::Io(e.into()))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub(crate) fn sync_made(_: &Path) -> Result<(), WriteError> {
+    Ok(())
 }
 
 /// Makes the folder `path` in `root`, or `root` itself when `path` is `None`, for `lode import`
@@ -161,6 +178,7 @@ fn make(
     path: &str,
     new: &mut dyn Read,
     source: Option<&fs::Metadata>,
+    synced: bool,
 ) -> Result<(), WriteError> {
     let file = free(root, path)?;
     if let Some(folder) = file.parent() {
@@ -172,7 +190,7 @@ fn make(
             f.set_permissions(source.permissions())?;
             f.set_modified(source.modified()?)?;
         }
-        f.sync_all()
+        if synced { f.sync_all() } else { Ok(()) }
     };
     let made = io::copy(new, &mut f)
         .and_then(|_| finish(&f))
