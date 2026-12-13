@@ -179,7 +179,8 @@ the mine, and keeps every file's modified time, so the history doesn't see every
 on the day of the import, and every file's and folder's permissions, the mine's own folder's
 taken from the vault's, so a note or a folder only its owner could read still is. A folder takes
 its permissions once `.lode.toml` is written; until then its owner may also write to it, so a
-read-only folder doesn't stop the person deleting an import cut short. A file changed
+read-only folder doesn't stop the person deleting an import cut short. A folder that can't take
+its permissions keeps its owner's and is reported, with the rest of the report. A file changed
 during the import keeps the time of the text it was copied with. A note the importer doesn't copy,
 such as a template, shows in the history as removed that day.
 

@@ -77,7 +77,15 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
     let lode_toml = settings_for(old, &obsidian, &mut reported)?;
     let translated = Translated::of(&vault, &walked, &obsidian, &mut reported)?;
     let (notes, attachments) = (translated.notes.len(), translated.attachments.len());
-    fill(&vault, &target, &walked, &translated, &history, &lode_toml)?;
+    fill(
+        &vault,
+        &target,
+        &walked,
+        &translated,
+        &history,
+        &lode_toml,
+        &mut reported,
+    )?;
     reported.sort();
     Ok(Imported {
         mine: target,
@@ -152,7 +160,7 @@ impl Translated {
 /// once all of them are on disk (and on Linux the folders too), `lode_toml`, so an import cut
 /// short leaves a folder that isn't a mine. Until then each folder has its permissions in the
 /// vault and its owner's to read, write and pass, so the person can delete what is left. Each
-/// takes its own last, once `target` is a mine.
+/// takes its own last, once `target` is a mine; one that can't is reported.
 fn fill(
     vault: &Path,
     target: &Path,
@@ -160,6 +168,7 @@ fn fill(
     translated: &Translated,
     history: &History,
     lode_toml: &str,
+    reported: &mut Vec<Reported>,
 ) -> Result<(), String> {
     let cut_short = |what: String| {
         format!(
@@ -184,8 +193,15 @@ fn fill(
         .chain((history.folders.iter()).map(|(path, source)| (Folder::Own(path), source)));
     let folders: Vec<(Folder, &fs::Metadata)> = folders.collect();
     for (folder, source) in &folders {
-        write::create_folder_as_of(target, *folder, source)
-            .map_err(|e| cut_short(format!("can't make {}: {e}", named(folder))))?;
+        write::create_folder_as_of(target, *folder, source).map_err(|e| match folder {
+            // The first write: nothing of the import is in it yet.
+            Folder::Root => format!(
+                "can't make {}: {e}; nothing was written, and nothing in {} changed",
+                target.display(),
+                vault.display()
+            ),
+            _ => cut_short(format!("can't make {}: {e}", named(folder))),
+        })?;
     }
     for (path, text, source) in &translated.notes {
         write::create_as_of(target, path, &mut text.as_bytes(), &|| Ok(source.clone()))
@@ -208,22 +224,20 @@ fn fill(
         .map_err(|e| unwritten(LODE_TOML, e))?;
     // Deepest first, the mine's own last: a folder that doesn't let its owner pass would stop the
     // ones in it. One that fails doesn't stop the others.
-    let unkept: Vec<String> = (folders.iter().rev())
-        .filter_map(|(folder, source)| {
-            let e = write::keep_folder_as_of(target, *folder, source).err()?;
-            Some(format!("{} ({e})", named(folder)))
-        })
-        .collect();
-    if unkept.is_empty() {
-        return Ok(());
+    for (folder, source) in folders.iter().rev() {
+        if let Err(e) = write::keep_folder_as_of(target, *folder, source) {
+            reported.push(Reported {
+                path: folder.path().map(String::from),
+                line: None,
+                what: format!(
+                    "{} couldn't take its permissions in the vault ({e}), so its owner can \
+                     still read, write and pass it",
+                    named(folder)
+                ),
+            });
+        }
     }
-    Err(format!(
-        "{} is a mine, but these folders couldn't take their permissions in {}, so their owner \
-         can still read, write and pass them: {}",
-        target.display(),
-        vault.display(),
-        unkept.join(", ")
-    ))
+    Ok(())
 }
 
 /// The folder of lode's own data, in a vault from before the mine and in a mine.
@@ -1562,6 +1576,7 @@ mod tests {
             ("full/Note.md", ""),
             ("locked/.lode/history/m.jsonl", ""),
             ("other/.obsidian/app.json", "{}"),
+            ("shut/Kept.md", ""),
         ] {
             fs::create_dir_all(top.join(path).parent().unwrap()).unwrap();
             fs::write(top.join(path), text).unwrap();
@@ -1585,22 +1600,28 @@ mod tests {
             ("vault/.obsidian", "New", "import"),
             ("nowhere", "New", "No such file"),
             ("locked", "New", ".lode/history: Permission denied"),
+            (
+                "vault",
+                "shut/Mine",
+                "Permission denied (os error 13); nothing was written",
+            ),
         ];
         #[cfg(unix)]
-        let locked = |mode| {
+        let locked = |mode, shut| {
             use std::os::unix::fs::PermissionsExt;
             let lode = top.join("locked/.lode");
             fs::set_permissions(lode, fs::Permissions::from_mode(mode)).unwrap();
+            fs::set_permissions(top.join("shut"), fs::Permissions::from_mode(shut)).unwrap();
         };
         #[cfg(unix)]
-        locked(0o000);
+        locked(0o000, 0o555);
         let whys: Vec<_> = (rows.iter())
             .map(|(vault, mine, _)| import(&top.join(vault), &top.join(mine)))
             .collect();
         #[cfg(unix)]
-        locked(0o755);
+        locked(0o755, 0o755);
         for ((vault, mine, said), why) in rows.iter().zip(whys) {
-            if cfg!(not(unix)) && *vault == "locked" {
+            if cfg!(not(unix)) && (*vault == "locked" || mine.starts_with("shut")) {
                 continue;
             }
             let why = why.unwrap_err();
