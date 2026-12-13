@@ -1044,9 +1044,13 @@ const SCENARIOS = {
 
     await keys(page, "g", "q");
     await page.click(".presets button:text-is('Fields to fix')");
-    await page.waitForFunction(() => document.querySelectorAll(".results tbody tr").length === 2);
+    await page.waitForFunction(() => document.querySelectorAll(".results tbody tr").length === 3);
     const found = await page.evaluate(() => [...document.querySelectorAll(".results tbody .t-text")].map((t) => t.textContent));
-    assert.deepEqual(found.sort(), [`Pack the gas masks #tripevery:fortnightly${why}`, "Test the camp stovepriority:urgentpriority is highest, high, medium, low or lowest"]);
+    assert.deepEqual(found.sort(), [
+      'Find the tide tables [source:: almanac]due:fridaydue is a day, YYYY-MM-DD, and "friday" isn\'t one',
+      `Pack the gas masks #tripevery:fortnightly${why}`,
+      "Test the camp stovepriority:urgentpriority is highest, high, medium, low or lowest",
+    ]);
     await shot(page, "refused-field-query", theme);
     await keys(page, "g", "d");
     await page.waitForSelector(".dayview .block");
