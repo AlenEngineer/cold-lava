@@ -19,7 +19,8 @@ not check. A UI change shows the screen before and after. -->
 ## Reviews
 
 <!-- Link each review's PR comment under its kind. The author links the PR's findings
-issue once there is one (CONTRIBUTING.md step 5). -->
+issue once there is one (CONTRIBUTING.md step 5), or writes "none" when the reviews found
+nothing outside the PR. -->
 
 - Behaviour:
 - Design:
