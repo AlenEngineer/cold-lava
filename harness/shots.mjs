@@ -63,13 +63,10 @@ if ((await fetch(`${ORIGIN}/harness/pid`).then((r) => r.json()).catch(() => null
 const browser = await chromium.launch({ executablePath: SHELL });
 const problems = [];
 const calls = async () => (await fetch(`${ORIGIN}/harness/calls`)).json();
-/** The contexts the running scenario opened: closed when it ends, or every page of the run stays open to the end. */
-const opened = [];
 
 /** `clock: false` leaves the page its own time and animation frames, to measure them; `init` runs in the page before the app. */
 async function open(theme, { startup = EX, width = 1280, height = 800, clock = true, init = null } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, deviceScaleFactor: 1 });
-  opened.push(context);
   const page = await context.newPage();
   page.on("console", (m) => {
     if (m.type() === "error" || m.type() === "warning") problems.push(`${theme}: console ${m.type()}: ${m.text()}`);
@@ -2074,6 +2071,24 @@ if (unknown.length) {
   server.kill();
   process.exit(1);
 }
+/** Memory the harness and everything it started hold now (the server, the browser and its pages), in MB. */
+const held = () => {
+  const rows = execFileSync("ps", ["-e", "-o", "pid=,ppid=,rss="], { encoding: "utf8" })
+    .trim()
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/).map(Number));
+  const tree = new Set([process.pid]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [pid, ppid] of rows)
+      if (tree.has(ppid) && !tree.has(pid)) {
+        tree.add(pid);
+        grew = true;
+      }
+  }
+  return { mb: Math.round(rows.filter(([pid]) => tree.has(pid)).reduce((kb, [, , rss]) => kb + rss, 0) / 1024), processes: tree.size };
+};
+let peak = { mb: 0 };
 let failed = false;
 for (const [name, run] of Object.entries(SCENARIOS)) {
   if (ONLY && !ONLY.split(",").includes(name)) continue;
@@ -2085,11 +2100,14 @@ for (const [name, run] of Object.entries(SCENARIOS)) {
       failed = true;
       console.log(`FAIL ${name} ${theme}: ${error.stack}`);
     } finally {
-      await Promise.all(opened.splice(0).map((context) => context.close()));
+      const now = held();
+      if (now.mb > peak.mb) peak = { ...now, at: `${name} ${theme}` };
+      await Promise.all(browser.contexts().map((context) => context.close()));
     }
   }
 }
 fixtures();
+console.log(`peak memory ${peak.mb} MB in ${peak.processes} processes, at the end of ${peak.at}`);
 if (problems.length) {
   failed = true;
   console.log(problems.join("\n"));
