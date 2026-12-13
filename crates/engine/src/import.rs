@@ -56,10 +56,15 @@ impl Reported {
         }
     }
 
-    /// About the folder at `path`, from the vault's root, written with a trailing `/`.
-    fn folder(path: &str, what: impl Into<String>) -> Self {
+    /// About the file or folder at `path`, from the vault's root: a folder is written with a
+    /// trailing `/`.
+    fn entry(path: &str, folder: bool, what: impl Into<String>) -> Self {
         Reported {
-            path: Some(format!("{path}/")),
+            path: Some(if folder {
+                format!("{path}/")
+            } else {
+                path.to_string()
+            }),
             line: None,
             what: what.into(),
         }
@@ -241,7 +246,7 @@ fn fill(
                  write and pass it"
             );
             reported.push(match folder.path() {
-                Some(path) => Reported::folder(path, what),
+                Some(path) => Reported::entry(path, true, what),
                 None => Reported::vault(format!("{}: {what}", target.display())),
             });
         }
@@ -418,8 +423,9 @@ fn not_copied(dir: &Path, reported: &mut Vec<Reported>) {
                     "" => OBSIDIAN.to_string(),
                     folder => format!("{OBSIDIAN}/{folder}"),
                 };
-                reported.push(Reported::folder(
+                reported.push(Reported::entry(
                     &at,
+                    true,
                     format!("can't be listed ({e}); none of its settings are copied"),
                 ));
                 continue;
@@ -437,8 +443,9 @@ fn not_copied(dir: &Path, reported: &mut Vec<Reported>) {
     }
     if !others.is_empty() {
         others.sort();
-        reported.push(Reported::folder(
+        reported.push(Reported::entry(
             OBSIDIAN,
+            true,
             format!(
                 "these settings aren't copied, as a mine has nothing they set: {}",
                 others.join(", ")
@@ -585,10 +592,7 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
         .into_iter();
     let mut left_out = |path: &str, folder: bool, why: &str| {
         let what = format!("isn't copied: {why}");
-        reported.push(match folder {
-            true => Reported::folder(path, what),
-            false => Reported::at(path, None, what),
-        });
+        reported.push(Reported::entry(path, folder, what));
     };
     let mut templates = 0;
     while let Some(entry) = entries.next() {
@@ -661,8 +665,9 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
     if let Some(folder) = &obsidian.templates
         && templates > 0
     {
-        reported.push(Reported::folder(
+        reported.push(Reported::entry(
             folder,
+            true,
             format!(
                 "the templates folder isn't copied ({templates} files): a template's empty task \
                  would show as an open task"
@@ -690,8 +695,9 @@ fn history(vault: &Path, reported: &mut Vec<Reported>) -> Result<History, String
             history.folders = vec![(LODE, in_lode), (HISTORY, meta)];
         }
         Ok(_) => {
-            reported.push(Reported::folder(
+            reported.push(Reported::entry(
                 HISTORY,
+                false,
                 "isn't copied: the history log is a folder, and this isn't one",
             ));
             return Ok(history);
@@ -707,9 +713,9 @@ fn history(vault: &Path, reported: &mut Vec<Reported>) -> Result<History, String
             fs::File::open(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
             history.files.push(name);
         } else {
-            reported.push(Reported::at(
+            reported.push(Reported::entry(
                 &format!("{HISTORY}/{name}"),
-                None,
+                meta.is_dir(),
                 "isn't copied: the history log is files, and this isn't one",
             ));
         }
