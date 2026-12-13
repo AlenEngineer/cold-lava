@@ -5,7 +5,7 @@ use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
     Link, Note, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit,
-    fields, history, mine, query, recur, render, shown, when,
+    fields, history, import, mine, query, recur, render, shown, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -23,6 +23,12 @@ mine's root, wherever ROOT is.
   lode init [FOLDER]              make FOLDER a mine: write its .lode.toml, with format = 1;
                                   refused, with what lode found, when FOLDER or a folder above
                                   it holds a .lode.toml or .obsidian/
+  lode import VAULT MINE          copy the Obsidian vault, or lode workspace from before the
+                                  mine, at VAULT into a new mine at MINE, an empty folder or a
+                                  new one, translating task lines, links and settings as
+                                  docs/mine.md says; never writes to VAULT. Prints the mine, how
+                                  many notes and attachments it copied, and `reported`: each
+                                  thing it couldn't translate or didn't copy, by file and line
   lode notes [ROOT]               every note, without its items and links
   lode links [ROOT]               each note's links, as the files they lead to, by note
       --ambiguous                  instead, each link that leads to no file because two or more
@@ -121,6 +127,17 @@ fn run(args: &[String]) -> Result<ExitCode> {
         "init" => {
             let made = mine::init(&split(words, 0)?.0).map_err(|why| anyhow!(why))?;
             print(&json!({ "mine": made }))
+        }
+        "import" => {
+            if let Some(flag) = words.iter().find(|w| w.starts_with("--")) {
+                bail!("unknown flag {flag}; see `lode help`");
+            }
+            let [vault, mine] = words else {
+                bail!("lode import takes VAULT and MINE; see `lode help`");
+            };
+            let imported =
+                import::import(Path::new(vault), Path::new(mine)).map_err(|why| anyhow!(why))?;
+            print(&json!(imported))
         }
         "notes" => notes(&split(words, 0)?.0),
         "links" => links(words),

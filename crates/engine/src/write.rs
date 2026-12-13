@@ -15,6 +15,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
 
 #[derive(Debug)]
 pub enum WriteError {
@@ -82,13 +83,36 @@ pub fn create(root: &Path, path: &RelPath, new: &[u8]) -> Result<(), WriteError>
 /// `create` for lode's own files, which no workspace path names: those under `.lode/`, and the
 /// `.lode.toml` that `lode init` makes.
 pub(crate) fn create_own(root: &Path, path: &str, new: &[u8]) -> Result<(), WriteError> {
+    make(root, path, new, None)
+}
+
+/// `create` for a file `lode import` brings into a mine, a note or one of lode's own: it keeps
+/// `modified`, when the file last changed where it came from, so the history doesn't see it
+/// change on the day of the import.
+pub(crate) fn create_as_of(
+    root: &Path,
+    path: &str,
+    new: &[u8],
+    modified: SystemTime,
+) -> Result<(), WriteError> {
+    make(root, path, new, Some(modified))
+}
+
+fn make(
+    root: &Path,
+    path: &str,
+    new: &[u8],
+    modified: Option<SystemTime>,
+) -> Result<(), WriteError> {
     let file = free(root, path)?;
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder).map_err(WriteError::Io)?;
     }
     let (staged, mut f) = staged_file(&file).map_err(WriteError::Io)?;
+    let dated = |f: &File| modified.map_or(Ok(()), |at| f.set_modified(at));
     let made = f
         .write_all(new)
+        .and_then(|()| dated(&f))
         .and_then(|()| f.sync_all())
         .and_then(|()| rename_new(&staged, &file));
     discard(&staged);
@@ -102,6 +126,7 @@ pub(crate) fn create_own(root: &Path, path: &str, new: &[u8]) -> Result<(), Writ
         Err(e) if e.kind() == io::ErrorKind::Unsupported => {
             let mut f = File::create_new(&file).map_err(taken)?;
             f.write_all(new)
+                .and_then(|()| dated(&f))
                 .and_then(|()| f.sync_all())
                 .map_err(WriteError::Io)
         }

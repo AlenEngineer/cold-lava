@@ -69,6 +69,17 @@ pub(crate) fn load(lode: &Lode) -> Settings {
     }
 }
 
+/// Why lode couldn't follow `inbox` and `date` (`None` for the default) were `.lode.toml` to
+/// set them: what `lode import` asks before it writes settings it translated.
+pub(crate) fn unfollowable(inbox: &str, date: Option<&str>) -> Option<String> {
+    let lode = Lode {
+        format: None,
+        inbox: Some(toml::Value::String(inbox.into())),
+        date: date.map(|date| toml::Value::String(date.into())),
+    };
+    self::inbox(&lode).err()
+}
+
 /// The inbox `.lode.toml` sets: `inbox = "Inbox.md"` is one note, `inbox = "Journal/{date}.md"`
 /// one a day, its `{date}` written as `date` says. Else why lode can't follow `inbox` or `date`:
 /// a wrong type, a token `date` doesn't have, or a path a mine can't hold. The path is checked

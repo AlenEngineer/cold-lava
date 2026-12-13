@@ -45,8 +45,8 @@ impl fmt::Display for Unopened {
         let import = |f: &mut fmt::Formatter<'_>, folder: &Path, what: &str| {
             write!(
                 f,
-                "lode opens only a mine; once lode import is built, run it on {} to bring {what} \
-                 into one.",
+                "lode opens only a mine; run lode import {} MINE to bring {what} into a new \
+                 mine, the folder MINE.",
                 folder.display()
             )
         };
@@ -157,6 +157,72 @@ pub fn init(folder: &Path) -> Result<PathBuf, String> {
             }
         }
         Err(found) => Err(found.to_string()),
+    }
+}
+
+/// The folder `lode import` reads, when docs/mine.md's table finds, for `vault`, a vault or a
+/// workspace from before the mine at `vault` itself, or nothing; else why not, in the table's
+/// words. A folder in a vault is told to import the vault.
+pub(crate) fn importable(vault: &Path) -> Result<PathBuf, String> {
+    let vault = real(vault).map_err(|e| e.to_string())?;
+    match lookup(&vault) {
+        Ok((root, _)) => Err(Unopened::InMine {
+            folder: vault,
+            root,
+        }
+        .to_string()),
+        Err(Unopened::Vault { folder, .. } | Unopened::Unformatted { folder })
+            if folder != vault =>
+        {
+            Err(format!(
+                "{} is in {}, which holds .obsidian/ or a .lode.toml from before the mine: import {} \
+                 instead.",
+                vault.display(),
+                folder.display(),
+                folder.display()
+            ))
+        }
+        Err(Unopened::Vault { .. } | Unopened::Unformatted { .. } | Unopened::Nothing { .. }) => {
+            Ok(vault)
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Where `lode import` may make a mine: `mine`, an empty folder or none yet in a folder that is,
+/// for which the table finds nothing. Else why not. Makes nothing.
+pub(crate) fn makeable(mine: &Path) -> Result<PathBuf, String> {
+    let (at, made) = match fs::symlink_metadata(mine) {
+        Ok(_) => {
+            let at = real(mine).map_err(|e| e.to_string())?;
+            let mut entries =
+                fs::read_dir(&at).map_err(|e| format!("can't read {}: {e}", at.display()))?;
+            if entries.next().is_some() {
+                return Err(format!(
+                    "{} isn't empty: lode import makes a mine only in an empty folder or a new one.",
+                    at.display()
+                ));
+            }
+            (at.clone(), at)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let (Some(parent), Some(name)) = (mine.parent(), mine.file_name()) else {
+                return Err(format!("can't make a mine at {}", mine.display()));
+            };
+            let parent = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
+            let parent = real(parent).map_err(|e| e.to_string())?;
+            (parent.clone(), parent.join(name))
+        }
+        Err(e) => return Err(format!("can't read {}: {e}", mine.display())),
+    };
+    match lookup(&at) {
+        Err(Unopened::Nothing { .. }) => Ok(made),
+        Ok((root, _)) => Err(Unopened::InMine { folder: made, root }.to_string()),
+        Err(e) => Err(e.to_string()),
     }
 }
 

@@ -1,0 +1,1245 @@
+//! `lode import VAULT MINE`: an Obsidian vault, or a lode workspace from before the mine, copied
+//! into a new mine and translated as docs/mine.md's "What a mine doesn't have" says. Nothing is
+//! written to the vault. Everything is read and translated before the first write, and the mine's
+//! `.lode.toml` is written last, so an import cut short leaves a folder that isn't a mine.
+
+use crate::fields::{self, Kind};
+use crate::mine::{self, LODE_TOML, OBSIDIAN};
+use crate::model::{ItemKind, Link, LinkForm, RelPath, Resolution};
+use crate::parse::{self, Layout};
+use crate::resolve::Resolver;
+use crate::settings;
+use crate::workspace::skipped;
+use crate::write;
+use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::time::SystemTime;
+use walkdir::WalkDir;
+
+/// What an import made, and what it couldn't translate or didn't copy.
+#[derive(Debug, Serialize)]
+pub struct Imported {
+    pub mine: PathBuf,
+    pub notes: usize,
+    pub attachments: usize,
+    /// In the order of the vault's paths, then lines; what concerns no note first.
+    pub reported: Vec<Reported>,
+}
+
+/// One thing the importer couldn't translate or didn't copy.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Reported {
+    /// The file, from the vault's root; none for what concerns the vault as a whole.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Counted from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    pub what: String,
+}
+
+impl Reported {
+    fn vault(what: impl Into<String>) -> Self {
+        Reported {
+            path: None,
+            line: None,
+            what: what.into(),
+        }
+    }
+
+    fn at(path: &str, line: Option<u32>, what: impl Into<String>) -> Self {
+        Reported {
+            path: Some(path.to_string()),
+            line: line.map(|line| line + 1),
+            what: what.into(),
+        }
+    }
+}
+
+/// Copies the vault at `vault` into a new mine at `mine`, translating its notes and settings.
+/// Refused, with nothing written, when docs/mine.md says no mine may be made at `mine`, when
+/// `mine` is in `vault`, or when the vault can't be read.
+pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
+    let vault = mine::importable(vault)?;
+    let target = mine::makeable(mine)?;
+    if target.starts_with(&vault) {
+        return Err(format!(
+            "{} is in {}: lode import never writes into the vault it reads.",
+            target.display(),
+            vault.display()
+        ));
+    }
+    let mut reported = Vec::new();
+    let obsidian = Obsidian::read(&vault, &mut reported);
+    let walked = walk(&vault, &obsidian, &mut reported)?;
+    let lode_toml = settings_for(&vault, &obsidian, &mut reported);
+
+    let copied: Vec<&RelPath> = walked.files.iter().map(|(path, _)| path).collect();
+    let in_vault = Obsidian::resolver(
+        walked
+            .files
+            .iter()
+            .map(|(path, _)| path)
+            .chain(&walked.templates),
+    );
+    let in_mine = Resolver::new(copied.iter().copied());
+    let mut files: Vec<(String, Vec<u8>, SystemTime)> = Vec::new();
+    let (mut notes, mut attachments) = (0, 0);
+    for (path, modified) in &walked.files {
+        let bytes = fs::read(path.to_fs(&vault))
+            .map_err(|e| format!("can't read {}: {e}; nothing was written", path))?;
+        let bytes = match (path.extension(), String::from_utf8(bytes)) {
+            (Some("md"), Ok(text)) => {
+                notes += 1;
+                Translation {
+                    path,
+                    obsidian: &obsidian,
+                    in_vault: &in_vault,
+                    in_mine: &in_mine,
+                    templates: &walked.templates,
+                }
+                .of(&text, &mut reported)
+                .into_bytes()
+            }
+            (extension, bytes) => {
+                let bytes = bytes.map_or_else(|e| e.into_bytes(), String::into_bytes);
+                attachments += 1;
+                if extension == Some("md") {
+                    reported.push(Reported::at(
+                        path.as_str(),
+                        None,
+                        "isn't UTF-8 text, so it is copied as it is and lode reads it as an \
+                         attachment",
+                    ));
+                }
+                bytes
+            }
+        };
+        files.push((path.as_str().to_string(), bytes, *modified));
+    }
+    for (name, modified) in &walked.history {
+        let path = format!("{HISTORY}/{name}");
+        let bytes = fs::read(vault.join(&path))
+            .map_err(|e| format!("can't read {path}: {e}; nothing was written"))?;
+        files.push((path, bytes, *modified));
+    }
+
+    if fs::symlink_metadata(&target).is_err() {
+        fs::create_dir(&target).map_err(|e| format!("can't make {}: {e}", target.display()))?;
+    }
+    let cut_short = |path: &str, e: write::WriteError| {
+        format!(
+            "can't write {path} in {}: {e}. That folder holds part of the import and isn't a \
+             mine; delete it and run lode import again. Nothing in {} changed.",
+            target.display(),
+            vault.display()
+        )
+    };
+    for (path, bytes, modified) in &files {
+        write::create_as_of(&target, path, bytes, *modified).map_err(|e| cut_short(path, e))?;
+    }
+    write::create_own(&target, LODE_TOML, lode_toml.as_bytes())
+        .map_err(|e| cut_short(LODE_TOML, e))?;
+    reported.sort();
+    Ok(Imported {
+        mine: target,
+        notes,
+        attachments,
+        reported,
+    })
+}
+
+/// Where lode keeps the history log, which the import copies as it is.
+const HISTORY: &str = ".lode/history";
+
+/// The Tasks plugin's settings.
+const TASKS: &str = "plugins/obsidian-tasks-plugin/data.json";
+/// The daily notes plugin's settings.
+const DAILY_NOTES: &str = "daily-notes.json";
+/// The templates plugin's settings.
+const TEMPLATES: &str = "templates.json";
+/// Which core plugins are on.
+const CORE_PLUGINS: &str = "core-plugins.json";
+
+/// What the importer reads of a vault's `.obsidian/` settings.
+#[derive(Default)]
+struct Obsidian {
+    /// The type of each status the Tasks plugin has, by its symbol.
+    statuses: HashMap<char, StatusType>,
+    /// The daily notes folder and format, when the plugin is set up and on.
+    daily: Option<DailyNotes>,
+    /// The templates folder, without a leading or trailing `/`.
+    templates: Option<String>,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum StatusType {
+    Todo,
+    InProgress,
+    Done,
+    Cancelled,
+    NonTask,
+    /// Any type a later Tasks plugin adds: left as it is.
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Default, Deserialize)]
+struct TasksData {
+    #[serde(default, rename = "globalFilter")]
+    global_filter: String,
+    #[serde(default, rename = "statusSettings")]
+    status_settings: StatusSettings,
+}
+
+#[derive(Default, Deserialize)]
+struct StatusSettings {
+    #[serde(default, rename = "coreStatuses")]
+    core: Vec<TasksStatus>,
+    #[serde(default, rename = "customStatuses")]
+    custom: Vec<TasksStatus>,
+}
+
+#[derive(Deserialize)]
+struct TasksStatus {
+    symbol: String,
+    name: String,
+    r#type: StatusType,
+}
+
+#[derive(Default, Deserialize)]
+struct DailyNotes {
+    #[serde(default)]
+    folder: String,
+    #[serde(default)]
+    format: String,
+}
+
+#[derive(Deserialize)]
+struct Templates {
+    #[serde(default)]
+    folder: String,
+}
+
+impl Obsidian {
+    /// The vault's settings the importer translates. A file it can't read is reported, and its
+    /// settings aren't translated.
+    fn read(vault: &Path, reported: &mut Vec<Reported>) -> Obsidian {
+        let dir = vault.join(OBSIDIAN);
+        let mut read = |name: &str| -> Option<Vec<u8>> {
+            match fs::read(dir.join(name)) {
+                Ok(bytes) => Some(bytes),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => {
+                    reported.push(Reported::vault(format!(
+                        "can't read {OBSIDIAN}/{name}: {e}; its settings aren't translated"
+                    )));
+                    None
+                }
+            }
+        };
+        let tasks = read(TASKS);
+        let daily = read(DAILY_NOTES);
+        let templates = read(TEMPLATES);
+        let core = read(CORE_PLUGINS);
+        let tasks: TasksData = parsed(TASKS, tasks, reported).unwrap_or_default();
+        let daily: Option<DailyNotes> = parsed(DAILY_NOTES, daily, reported);
+        let templates: Option<Templates> = parsed(TEMPLATES, templates, reported);
+        let core: Option<serde_json::Value> = parsed(CORE_PLUGINS, core, reported);
+        let mut obsidian = Obsidian::default();
+
+        if !tasks.global_filter.trim().is_empty() {
+            reported.push(Reported::vault(format!(
+                "the Tasks plugin's global filter {:?} isn't kept: in a mine every checkbox item \
+                 is a task",
+                tasks.global_filter
+            )));
+        }
+        let all = tasks.status_settings.core.into_iter();
+        for status in all.chain(tasks.status_settings.custom) {
+            let mut symbol = status.symbol.chars();
+            if let (Some(c), None) = (symbol.next(), symbol.next()) {
+                // The first status with a symbol is the one the Tasks plugin uses.
+                obsidian.statuses.entry(c).or_insert(status.r#type);
+                if status.r#type == StatusType::Other {
+                    reported.push(Reported::vault(format!(
+                        "the Tasks plugin's status {:?} ([{c}]) has a type lode doesn't know, so \
+                         its tasks keep [{c}], which lode reads as todo and won't tick",
+                        status.name
+                    )));
+                }
+            }
+        }
+        // `core-plugins.json` maps each core plugin to whether it is on, or, written by an older
+        // Obsidian, lists those that are.
+        let daily_on = match &core {
+            Some(serde_json::Value::Object(on)) => on.get("daily-notes") != Some(&false.into()),
+            Some(serde_json::Value::Array(on)) => on.contains(&"daily-notes".into()),
+            _ => true,
+        };
+        obsidian.daily = daily.filter(|_| daily_on);
+        obsidian.templates = templates
+            .map(|t| t.folder.trim().trim_matches('/').to_string())
+            .filter(|folder| !folder.is_empty());
+        obsidian
+    }
+
+    /// Obsidian's link rule over `files`, which `InVault::resolve` follows.
+    fn resolver<'a>(files: impl IntoIterator<Item = &'a RelPath>) -> InVault {
+        let mut files: Vec<RelPath> = files.into_iter().cloned().collect();
+        // Shallowest first, then by path: the file Obsidian picks among those a link could mean.
+        files.sort_by_key(|f| (f.as_str().matches('/').count(), f.as_str().to_lowercase()));
+        InVault { files }
+    }
+}
+
+/// The settings file `.obsidian/{name}` holds, when there is one; one lode can't read as those
+/// settings is reported, and none are translated from it.
+fn parsed<T: serde::de::DeserializeOwned>(
+    name: &str,
+    bytes: Option<Vec<u8>>,
+    reported: &mut Vec<Reported>,
+) -> Option<T> {
+    match serde_json::from_slice(&bytes?) {
+        Ok(settings) => Some(settings),
+        Err(e) => {
+            reported.push(Reported::vault(format!(
+                "{OBSIDIAN}/{name} isn't settings lode can read ({e}), so none are translated \
+                 from it"
+            )));
+            None
+        }
+    }
+}
+
+/// Every file of the vault, in the order Obsidian prefers them.
+struct InVault {
+    files: Vec<RelPath>,
+}
+
+impl InVault {
+    /// The file Obsidian opens for a link to `target` from the note at `from`: an exact path
+    /// from the root (`/` before it changes nothing) or, for `./` and `../`, from the note's
+    /// folder; else the shallowest file whose path ends with it, then the first by path. Case
+    /// doesn't matter, and a note may be named without `.md`.
+    fn resolve(&self, from: &RelPath, target: &str) -> Option<&RelPath> {
+        let target = target.trim();
+        let relative = target.starts_with("./") || target.starts_with("../");
+        let target = if relative {
+            follow(from.parent().unwrap_or(""), target)?
+        } else {
+            target.trim_start_matches('/').to_string()
+        }
+        .to_lowercase();
+        let is = |file: &RelPath, path: &str| {
+            let name = file.as_str().to_lowercase();
+            name == path || name.strip_suffix(".md") == Some(path)
+        };
+        let ends = |file: &RelPath| {
+            let name = file.as_str().to_lowercase();
+            [name.as_str(), name.strip_suffix(".md").unwrap_or("")]
+                .iter()
+                .any(|name| name.ends_with(&format!("/{target}")))
+        };
+        (self.files.iter().find(|f| is(f, &target))).or_else(|| {
+            (!relative)
+                .then(|| self.files.iter().find(|f| ends(f)))
+                .flatten()
+        })
+    }
+}
+
+/// `rel` followed from the folder `dir`: `None` when it leaves the vault.
+fn follow(dir: &str, rel: &str) -> Option<String> {
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for part in rel.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// The vault's files the import copies, and what it leaves out.
+struct Walked {
+    /// Notes and attachments, each with when it last changed.
+    files: Vec<(RelPath, SystemTime)>,
+    /// The templates folder's files, which aren't copied but which a link may lead to.
+    templates: Vec<RelPath>,
+    /// The history log's files, by name, each with when it last changed.
+    history: Vec<(String, SystemTime)>,
+}
+
+/// The vault's files as a mine reads them, and its history log. What a mine wouldn't read (names
+/// starting with `.`, `node_modules`, symlinks) and the templates folder are reported, not copied.
+/// Refused when a folder or a file can't be read, before anything is written.
+fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Result<Walked, String> {
+    let mut walked = Walked {
+        files: Vec::new(),
+        templates: Vec::new(),
+        history: Vec::new(),
+    };
+    let unreadable = |at: &Path, e: &dyn std::fmt::Display| {
+        format!("can't read {}: {e}; nothing was written", at.display())
+    };
+    let mut entries = WalkDir::new(vault)
+        .follow_links(false)
+        .follow_root_links(false)
+        .sort_by_file_name()
+        .into_iter();
+    let mut left_out: BTreeMap<String, &str> = BTreeMap::new();
+    let mut templates = 0;
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|e| {
+            let at = e.path().unwrap_or(vault).to_path_buf();
+            unreadable(&at, &e)
+        })?;
+        if entry.depth() == 0 {
+            continue;
+        }
+        let dir = entry.file_type().is_dir();
+        let name = entry.file_name().to_string_lossy().to_string();
+        let rel = entry.path().strip_prefix(vault).unwrap_or(entry.path());
+        let path = (rel.components())
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        let top = entry.depth() == 1;
+        if skipped(&name) {
+            match name.as_str() {
+                OBSIDIAN if top => {}
+                ".lode" if top => {}
+                LODE_TOML if top => {}
+                LODE_TOML => {
+                    left_out.insert(path, "a mine's settings are its root's .lode.toml");
+                }
+                ".lode" => {
+                    left_out.insert(
+                        format!("{path}/"),
+                        "lode's data from a workspace inside the vault",
+                    );
+                }
+                OBSIDIAN => {
+                    left_out.insert(
+                        format!("{path}/"),
+                        "the settings of a vault inside the vault",
+                    );
+                }
+                "node_modules" => {
+                    left_out.insert(format!("{path}/"), "a mine skips node_modules folders");
+                }
+                _ if dir => {
+                    left_out.insert(format!("{path}/"), "a mine skips names starting with .");
+                }
+                _ => {}
+            }
+            if dir {
+                entries.skip_current_dir();
+            }
+            continue;
+        }
+        if entry.path_is_symlink() {
+            left_out.insert(path, "it is a symlink, which a mine skips");
+            continue;
+        }
+        let Some(path) = RelPath::from_fs(vault, entry.path()) else {
+            left_out.insert(path, "its name isn't a path a mine can hold");
+            if dir {
+                entries.skip_current_dir();
+            }
+            continue;
+        };
+        if dir {
+            if obsidian.templates.as_deref() == Some(path.as_str()) {
+                for file in WalkDir::new(entry.path()).follow_links(false) {
+                    let file = file.map_err(|e| unreadable(entry.path(), &e))?;
+                    if file.file_type().is_file() {
+                        walked
+                            .templates
+                            .extend(RelPath::from_fs(vault, file.path()));
+                        templates += 1;
+                    }
+                }
+                entries.skip_current_dir();
+            }
+            continue;
+        }
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let modified = (entry.metadata().map_err(|e| unreadable(entry.path(), &e)))?
+            .modified()
+            .map_err(|e| unreadable(entry.path(), &e))?;
+        walked.files.push((path, modified));
+    }
+    if let Some(folder) = &obsidian.templates
+        && templates > 0
+    {
+        reported.push(Reported::at(
+            &format!("{folder}/"),
+            None,
+            format!(
+                "the templates folder isn't copied ({templates} files): a template's empty task \
+                 would show as an open task"
+            ),
+        ));
+    }
+    for (path, why) in left_out {
+        reported.push(Reported::at(&path, None, format!("isn't copied: {why}")));
+    }
+    let settings = vault.join(OBSIDIAN);
+    if settings.is_dir() {
+        let mut others: Vec<String> = Vec::new();
+        for entry in fs::read_dir(&settings).map_err(|e| unreadable(&settings, &e))? {
+            let entry = entry.map_err(|e| unreadable(&settings, &e))?;
+            let name = entry.file_name().to_string_lossy().to_string();
+            match name.as_str() {
+                DAILY_NOTES | TEMPLATES | CORE_PLUGINS => {}
+                "plugins" => {
+                    let plugins =
+                        fs::read_dir(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
+                    for plugin in plugins {
+                        let plugin = plugin.map_err(|e| unreadable(&entry.path(), &e))?;
+                        let plugin = plugin.file_name().to_string_lossy().to_string();
+                        if plugin != "obsidian-tasks-plugin" {
+                            others.push(format!("plugins/{plugin}"));
+                        }
+                    }
+                }
+                _ => others.push(name),
+            }
+        }
+        if !others.is_empty() {
+            others.sort();
+            reported.push(Reported::at(
+                &format!("{OBSIDIAN}/"),
+                None,
+                format!(
+                    "these settings aren't copied, as a mine has nothing they set: {}",
+                    others.join(", ")
+                ),
+            ));
+        }
+    }
+    let history = vault.join(HISTORY);
+    if history.is_dir() {
+        for entry in fs::read_dir(&history).map_err(|e| unreadable(&history, &e))? {
+            let entry = entry.map_err(|e| unreadable(&history, &e))?;
+            let meta =
+                fs::symlink_metadata(entry.path()).map_err(|e| unreadable(&entry.path(), &e))?;
+            let name = entry.file_name().to_string_lossy().to_string();
+            if meta.is_file() && entry.file_name().to_str().is_some() {
+                let modified = meta.modified().map_err(|e| unreadable(&entry.path(), &e))?;
+                walked.history.push((name, modified));
+            } else {
+                reported.push(Reported::at(
+                    &format!("{HISTORY}/{name}"),
+                    None,
+                    "isn't copied: the history log is files, and this isn't one",
+                ));
+            }
+        }
+        walked.history.sort();
+    }
+    Ok(walked)
+}
+
+/// The mine's `.lode.toml`: `format = 1`, and the inbox a `.lode.toml` from before the mine sets,
+/// else the one the daily notes settings name. A setting lode couldn't follow is reported, and
+/// the inbox is `Inbox.md`, written so the person sees where tasks go.
+fn settings_for(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> String {
+    let mut lode_toml = String::from("format = 1\n");
+    let fallback = "inbox = \"Inbox.md\"\n";
+    let old = fs::read_to_string(vault.join(LODE_TOML)).ok();
+    // `mine::importable` read it: a `.lode.toml` it found is TOML without `format`.
+    let old: Option<toml::Table> = old.and_then(|text| toml::from_str(&text).ok());
+    if let Some(old) = &old {
+        for key in old.keys().filter(|key| *key != "inbox") {
+            reported.push(Reported::at(
+                LODE_TOML,
+                None,
+                format!("{key} isn't carried over: a mine has no such setting"),
+            ));
+        }
+    }
+    match old.as_ref().and_then(|old| old.get("inbox")) {
+        Some(toml::Value::String(inbox)) => match settings::unfollowable(inbox, None) {
+            None => lode_toml.push_str(&format!("inbox = {}\n", quoted(inbox))),
+            Some(why) => {
+                reported.push(Reported::at(
+                    LODE_TOML,
+                    None,
+                    format!("inbox {inbox:?} isn't carried over, as lode can't follow it ({why}); the inbox is Inbox.md"),
+                ));
+                lode_toml.push_str(fallback);
+            }
+        },
+        Some(_) => {
+            reported.push(Reported::at(
+                LODE_TOML,
+                None,
+                "inbox isn't carried over: it isn't a path in quotes; the inbox is Inbox.md",
+            ));
+            lode_toml.push_str(fallback);
+        }
+        None => {
+            if let Some(daily) = &obsidian.daily {
+                let folder = daily.folder.trim().trim_matches('/');
+                let inbox = match folder {
+                    "" => "{date}.md".to_string(),
+                    folder => format!("{folder}/{{date}}.md"),
+                };
+                let date = match daily.format.trim() {
+                    "" | "YYYY-MM-DD" => None,
+                    format => Some(format),
+                };
+                match settings::unfollowable(&inbox, date) {
+                    None => {
+                        lode_toml.push_str(&format!("inbox = {}\n", quoted(&inbox)));
+                        if let Some(date) = date {
+                            lode_toml.push_str(&format!("date = {}\n", quoted(date)));
+                        }
+                    }
+                    Some(why) => {
+                        reported.push(Reported::at(
+                            &format!("{OBSIDIAN}/{DAILY_NOTES}"),
+                            None,
+                            format!(
+                                "the daily notes aren't the inbox, as lode can't follow them \
+                                 ({why}); the inbox is Inbox.md"
+                            ),
+                        ));
+                        lode_toml.push_str(fallback);
+                    }
+                }
+            }
+        }
+    }
+    lode_toml
+}
+
+/// `s` as a TOML string. A path lode follows holds no control character.
+fn quoted(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// One note's text translated into a mine's.
+struct Translation<'a> {
+    path: &'a RelPath,
+    obsidian: &'a Obsidian,
+    in_vault: &'a InVault,
+    in_mine: &'a Resolver,
+    templates: &'a [RelPath],
+}
+
+impl Translation<'_> {
+    /// The note's text with each task's status and fields and each link translated. What can't
+    /// be is reported.
+    fn of(&self, text: &str, reported: &mut Vec<Reported>) -> String {
+        let (note, layouts) = parse::read(self.path, text);
+        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+        for (item, layout) in note.items.iter().zip(&layouts) {
+            if item.kind != ItemKind::Task {
+                continue;
+            }
+            let report = |what: String| Reported::at(self.path.as_str(), Some(item.line), what);
+            let symbol = item.status.unwrap_or(' ');
+            let box_at = layout.in_note(&(1..1 + symbol.len_utf8()));
+            match self.obsidian.statuses.get(&symbol) {
+                Some(StatusType::NonTask) => {
+                    edits.push((layout.in_note(&(0..layout.after_checkbox)), String::new()));
+                    reported.push(report(format!(
+                        "[{symbol}] is the Tasks plugin's non-task status, so the line is a list \
+                         item without its box"
+                    )));
+                    continue;
+                }
+                Some(&kind) => {
+                    let to = match kind {
+                        StatusType::Todo => Some(' '),
+                        StatusType::InProgress => Some('/'),
+                        StatusType::Done => Some('x'),
+                        StatusType::Cancelled => Some('-'),
+                        StatusType::NonTask | StatusType::Other => None,
+                    };
+                    if let Some(to) =
+                        to.filter(|to| *to != symbol && !(*to == 'x' && symbol == 'X'))
+                    {
+                        edits.push((box_at, to.to_string()));
+                    }
+                }
+                None => {}
+            }
+            for (at, word, why) in task_fields(layout) {
+                let at = layout.in_note(&at);
+                if let Some(word) = word {
+                    edits.push((at.clone(), spaced(text, &at, word)));
+                }
+                if let Some(why) = why {
+                    reported.push(report(why));
+                }
+            }
+        }
+        edits.extend(self.links(text, reported));
+        edits.sort_by_key(|(at, _)| at.start);
+        let mut out = String::with_capacity(text.len());
+        let mut done = 0;
+        for (at, new) in edits {
+            // Field words are outside links and links never nest, so no two edits overlap.
+            if at.start < done {
+                continue;
+            }
+            out.push_str(&text[done..at.start]);
+            out.push_str(&new);
+            done = at.end;
+        }
+        out.push_str(&text[done..]);
+
+        let translated = parse::note(self.path, &out);
+        for item in &translated.items {
+            for problem in &item.problems {
+                reported.push(Reported::at(
+                    self.path.as_str(),
+                    Some(item.line),
+                    format!(
+                        "{}: {}; lode lists the task and won't change its status or fields until \
+                         that's fixed",
+                        problem.word, problem.why
+                    ),
+                ));
+            }
+        }
+        if let Some(at) = out.find("%%") {
+            reported.push(Reported::at(
+                self.path.as_str(),
+                Some(out[..at].matches('\n').count() as u32),
+                "holds %%, which hides a comment in Obsidian and is text in a mine, so what's \
+                 between shows",
+            ));
+        }
+        out
+    }
+
+    /// Each link Obsidian resolves to a file that the mine's rules don't lead it to, rewritten
+    /// to that file's path.
+    fn links(&self, text: &str, reported: &mut Vec<Reported>) -> Vec<(Range<usize>, String)> {
+        let mut edits = Vec::new();
+        let mut tables = 0;
+        for (event, at) in parse::events(text) {
+            let (link_type, dest, embed) = match &event {
+                Event::Start(Tag::Table(_)) => {
+                    tables += 1;
+                    continue;
+                }
+                Event::End(TagEnd::Table) => {
+                    tables -= 1;
+                    continue;
+                }
+                Event::Start(Tag::Link {
+                    link_type,
+                    dest_url,
+                    ..
+                }) => (*link_type, dest_url, false),
+                Event::Start(Tag::Image {
+                    link_type,
+                    dest_url,
+                    ..
+                }) => (*link_type, dest_url, true),
+                _ => continue,
+            };
+            let Some((link, _)) = parse::as_link(link_type, dest, embed) else {
+                continue;
+            };
+            if link.target.trim().is_empty() {
+                continue;
+            }
+            let Some(file) = self.in_vault.resolve(self.path, &link.target) else {
+                continue;
+            };
+            let mine = self.in_mine.resolve(self.path, &link);
+            if mine == Some(Resolution::Resolved(file.clone())) {
+                continue;
+            }
+            let line = text[..at.start].matches('\n').count() as u32;
+            if self.templates.contains(file) {
+                reported.push(Reported::at(
+                    self.path.as_str(),
+                    Some(line),
+                    format!("the link to {} leads nowhere in the mine: the templates folder isn't copied", link.target),
+                ));
+                continue;
+            }
+            match rewritten(text, at.clone(), link_type, dest, &link, file, tables > 0) {
+                Some(edit) => edits.push(edit),
+                None => reported.push(Reported::at(
+                    self.path.as_str(),
+                    Some(line),
+                    format!(
+                        "the link to {} couldn't be rewritten to {file}, so in the mine it leads \
+                         {}",
+                        link.target,
+                        match mine {
+                            Some(Resolution::Resolved(other)) => format!("to {other}"),
+                            Some(Resolution::Ambiguous(_)) => "to no one note".to_string(),
+                            None => "nowhere".to_string(),
+                        }
+                    ),
+                )),
+            }
+        }
+        edits
+    }
+}
+
+/// The edit that makes the link written at `at` lead to `file` by its path. A wikilink without
+/// shown text gets its old target as its shown text, so the note reads as it did. `None` when the
+/// target isn't written where the importer looks for it.
+fn rewritten(
+    text: &str,
+    at: Range<usize>,
+    link_type: LinkType,
+    dest: &str,
+    link: &Link,
+    file: &RelPath,
+    in_table: bool,
+) -> Option<(Range<usize>, String)> {
+    let written = &text[at.clone()];
+    match link.form {
+        LinkForm::Wiki => {
+            let start = at.start + written.find("[[")? + 2;
+            let dest = dest.strip_suffix('\\').unwrap_or(dest);
+            let target = dest.split('#').next().unwrap_or(dest);
+            if !text[start..].starts_with(target) {
+                return None;
+            }
+            let path = match file.extension() {
+                Some("md") => file.as_str().strip_suffix(".md").unwrap_or(file.as_str()),
+                _ => file.as_str(),
+            };
+            let shown = matches!(link_type, LinkType::WikiLink { has_pothole: true });
+            let mut new = format!("{path}{}", &dest[target.len()..]);
+            if !shown && !link.embed {
+                new.push_str(if in_table { "\\|" } else { "|" });
+                new.push_str(dest);
+            }
+            Some((start..start + dest.len(), new))
+        }
+        LinkForm::Markdown => {
+            let open = written.rfind("](")? + 2;
+            let open = open + usize::from(written[open..].starts_with('<'));
+            let start = at.start + open;
+            let target = dest.split('#').next().unwrap_or(dest);
+            if !text[start..].starts_with(target) {
+                return None;
+            }
+            Some((start..start + target.len(), encoded(file.as_str())))
+        }
+    }
+}
+
+/// A path as a Markdown link writes it.
+fn encoded(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for c in path.chars() {
+        match c {
+            ' ' => out.push_str("%20"),
+            '%' => out.push_str("%25"),
+            '(' => out.push_str("%28"),
+            ')' => out.push_str("%29"),
+            '<' => out.push_str("%3C"),
+            '>' => out.push_str("%3E"),
+            '#' => out.push_str("%23"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// `word` to put at `at` in `text`, with a space before or after it where the text beside it
+/// would join it into a longer word.
+fn spaced(text: &str, at: &Range<usize>, word: String) -> String {
+    if word.is_empty() {
+        return word;
+    }
+    let before = text[..at.start].chars().next_back();
+    let after = text[at.end..].chars().next();
+    let joins = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace());
+    format!(
+        "{}{word}{}",
+        if joins(before) { " " } else { "" },
+        if joins(after) { " " } else { "" }
+    )
+}
+
+/// The Tasks plugin's emoji for each date field, the first the one it writes.
+const DATES: [(&str, &[&str]); 6] = [
+    (fields::DUE, &["📅", "📆", "🗓"]),
+    (fields::SCHEDULED, &["⏳", "⌛"]),
+    (fields::START, &["🛫"]),
+    (fields::CREATED, &["➕"]),
+    (fields::DONE, &["✅"]),
+    (fields::CANCELLED, &["❌"]),
+];
+
+/// The Tasks plugin's priority emoji, highest first, as `fields::PRIORITIES` names them.
+const PRIORITY_EMOJI: [&str; 5] = ["🔺", "⏫", "🔼", "🔽", "⏬"];
+
+/// The Tasks plugin's emoji with no field in a mine: a task's id, the ids it waits for, and what
+/// becomes of it when done.
+const NO_FIELD: [(&str, &str); 3] = [
+    ("🆔", "a task's id"),
+    ("⛔", "the tasks a task waits for"),
+    ("🏁", "what becomes of a task when it's done"),
+];
+
+/// What one of the Tasks plugin's emoji fields is.
+enum Emoji {
+    Date(&'static str),
+    Priority(&'static str),
+    Every,
+    NoField(&'static str),
+    /// A tag, which the Tasks plugin steps over.
+    Tag,
+}
+
+/// The Tasks plugin's emoji fields, each with its pattern, which matches only at the end of the
+/// text, tried in the order the plugin tries them.
+static TRAILING: LazyLock<Vec<(Emoji, Regex)>> = LazyLock::new(|| {
+    let any = |emoji: &[&str]| {
+        let escaped: Vec<String> = emoji.iter().map(|e| regex::escape(e)).collect();
+        escaped.join("|")
+    };
+    let mut patterns = Vec::new();
+    for (emoji, name) in PRIORITY_EMOJI.iter().zip(fields::PRIORITIES) {
+        patterns.push((
+            Emoji::Priority(name),
+            format!(r"{}\x{{FE0F}}?$", regex::escape(emoji)),
+        ));
+    }
+    for name in [
+        fields::DONE,
+        fields::CANCELLED,
+        fields::DUE,
+        fields::SCHEDULED,
+        fields::START,
+        fields::CREATED,
+    ] {
+        let (_, emoji) = DATES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .copied()
+            .unwrap_or((name, &[]));
+        patterns.push((
+            Emoji::Date(name),
+            format!(r"(?:{})\x{{FE0F}}?\s*(\S+)$", any(emoji)),
+        ));
+    }
+    patterns.push((
+        Emoji::Every,
+        r"🔁\x{FE0F}?\s*([a-zA-Z0-9, !]+)$".to_string(),
+    ));
+    patterns.push((
+        Emoji::NoField(NO_FIELD[2].1),
+        r"🏁\x{FE0F}?\s*([A-Za-z]+)$".to_string(),
+    ));
+    patterns.push((
+        Emoji::Tag,
+        r#"(?:^|\s)#[^ !@#$%^&*(),.?":{}|<>]+$"#.to_string(),
+    ));
+    patterns.push((
+        Emoji::NoField(NO_FIELD[0].1),
+        r"🆔\x{FE0F}?\s*([A-Za-z0-9_-]+)$".to_string(),
+    ));
+    patterns.push((
+        Emoji::NoField(NO_FIELD[1].1),
+        r"⛔\x{FE0F}?\s*([A-Za-z0-9_-]+(?: *, *[A-Za-z0-9_-]+ *)*)$".to_string(),
+    ));
+    // Each pattern is a literal above; one that doesn't compile is a bug caught by any import.
+    patterns
+        .into_iter()
+        .map(|(emoji, pattern)| {
+            (
+                emoji,
+                Regex::new(&pattern).expect("an emoji field's pattern"),
+            )
+        })
+        .collect()
+});
+
+/// Each Tasks emoji field and Dataview field on a task's first line, where it is in the layout's
+/// words, the field word that takes its place (`None` to leave it as it is) and what to report.
+fn task_fields(layout: &Layout) -> Vec<(Range<usize>, Option<String>, Option<String>)> {
+    let (mask, written) = (&layout.mask, &layout.written);
+    let span = layout.after_checkbox.min(layout.line_end)..layout.line_end;
+    let mut found = Vec::new();
+    for (at, name, value) in dataview(written, mask, span.clone()) {
+        found.push(dataview_field(at, &name, &value));
+    }
+    // The Tasks plugin reads its emoji from the end of the line, stepping over tags, until
+    // nothing more matches. It gives up after 21 passes.
+    let mut end = span.end;
+    for _ in 0..21 {
+        let head = mask[span.start..end].trim_end();
+        let Some((emoji, c)) = TRAILING
+            .iter()
+            .find_map(|(emoji, pattern)| pattern.captures(head).map(|c| (emoji, c)))
+        else {
+            break;
+        };
+        let whole = c.get(0).map_or(0..0, |m| m.range());
+        let at = span.start + whole.start..span.start + whole.end;
+        end = at.start;
+        let value = c.get(1).map_or("", |v| v.as_str().trim());
+        let shown = written[at.clone()].trim();
+        found.push(match emoji {
+            Emoji::Tag => continue,
+            Emoji::Date(name) => (at, Some(format!("{name}:{value}")), None),
+            Emoji::Priority(name) => (at, Some(format!("{}:{name}", fields::PRIORITY)), None),
+            Emoji::Every => (at, Some(rule_word(value)), None),
+            Emoji::NoField(what) => (
+                at,
+                None,
+                Some(format!(
+                    "{shown} stays text: a mine has no field for {what}"
+                )),
+            ),
+        });
+    }
+    found
+}
+
+/// A Dataview field on a task translated: one whose name is a mine field's, or the Tasks
+/// plugin's `completion` or `repeat`, becomes that field; others stay text and are reported.
+fn dataview_field(
+    at: Range<usize>,
+    name: &str,
+    value: &str,
+) -> (Range<usize>, Option<String>, Option<String>) {
+    let lower = name.to_lowercase();
+    let mine = match lower.as_str() {
+        "completion" => Some(fields::DONE),
+        "repeat" => Some(fields::EVERY),
+        other => fields::field(other).map(|(name, _)| name),
+    };
+    let Some(field) = mine else {
+        return (
+            at,
+            None,
+            Some(format!(
+                "[{name}:: {value}] stays text: a mine has no field {name:?}"
+            )),
+        );
+    };
+    let word = match fields::field(field) {
+        Some((_, Kind::Rule)) => rule_word(value),
+        _ => format!(
+            "{field}:{}",
+            value.trim().replace(", ", ",").replace(' ', "-")
+        ),
+    };
+    (at, Some(word), None)
+}
+
+/// A repeat rule as an `every` word: the rule as lode writes it when lode follows it; else
+/// without its leading `every`, lowercased, `-` for spaces and nothing after a comma, for the
+/// mine to list until it's fixed.
+fn rule_word(rule: &str) -> String {
+    match fields::write(fields::EVERY, rule) {
+        Ok(value) => value.word,
+        Err(_) => {
+            let rule = rule.trim().to_lowercase().replace(", ", ",");
+            let rule = rule.strip_prefix("every ").unwrap_or(&rule);
+            let words: Vec<&str> = rule.split_whitespace().collect();
+            format!("{}:{}", fields::EVERY, words.join("-"))
+        }
+    }
+}
+
+/// `[name:: value]` and `(name:: value)` in `range`, found in the mask so that brackets in code
+/// don't count, and read from the words as written.
+fn dataview(written: &str, mask: &str, range: Range<usize>) -> Vec<(Range<usize>, String, String)> {
+    let bytes = mask.as_bytes();
+    let mut fields = Vec::new();
+    let mut i = range.start;
+    while i < range.end {
+        let (open, close) = match bytes[i] {
+            b'[' => (b'[', b']'),
+            b'(' => (b'(', b')'),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        let mut depth = 0usize;
+        let end = (i..range.end).find(|&j| {
+            if bytes[j] == open {
+                depth += 1;
+            } else if bytes[j] == close {
+                depth -= 1;
+            }
+            depth == 0
+        });
+        let field = end.and_then(|end| {
+            let inside = &mask[i + 1..end];
+            let colons = inside.find("::")?;
+            let name = written.get(i + 1..i + 1 + colons)?.trim();
+            let value = written.get(i + 1 + colons + 2..end)?.trim();
+            let named = !name.is_empty() && !name.contains(['[', ']', '(', ')', ':']);
+            named.then(|| (i..end + 1, name.to_string(), value.to_string()))
+        });
+        match field {
+            Some(field) => {
+                i = field.0.end;
+                fields.push(field);
+            }
+            None => i += 1,
+        }
+    }
+    fields
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::write::tests::folder;
+    use std::time::Duration;
+
+    /// Every file under `root` but lode's own data, by path from `root`, with its bytes.
+    fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
+        let walk = WalkDir::new(root).sort_by_file_name().into_iter();
+        let walk = walk.filter_entry(|e| e.file_name() != ".lode");
+        let files = walk.map(Result::unwrap).filter(|e| e.file_type().is_file());
+        files
+            .map(|e| {
+                let path = e
+                    .path()
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string();
+                (path, fs::read(e.path()).unwrap())
+            })
+            .collect()
+    }
+
+    fn modified(path: &Path) -> SystemTime {
+        fs::metadata(path).unwrap().modified().unwrap()
+    }
+
+    #[test]
+    fn the_example_vault_imports_as_the_example_mine_and_is_left_as_it_was() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let top = folder("import-example");
+        let vault = top.join("vault");
+        for (path, bytes) in files(&repo.join("example-workspace")) {
+            fs::create_dir_all(vault.join(&path).parent().unwrap()).unwrap();
+            fs::write(vault.join(&path), bytes).unwrap();
+        }
+        let log = vault.join(".lode/history/arco-laptop.jsonl");
+        fs::create_dir_all(log.parent().unwrap()).unwrap();
+        fs::write(
+            &log,
+            "{\"what\":\"created\",\"path\":\"Projects/Samples.md\"}\n",
+        )
+        .unwrap();
+        let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000);
+        for file in [&log, &vault.join("Projects/Field Kit.md")] {
+            fs::File::options()
+                .write(true)
+                .open(file)
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
+        }
+        let before = files(&vault);
+
+        let imported = import(&vault, &top.join("Mine")).unwrap();
+        let mine = top.join("Mine");
+        assert_eq!(files(&vault), before, "the vault is left as it was");
+        let made = files(&mine);
+        let want = files(&repo.join("example-mine"));
+        assert_eq!(
+            made.keys().collect::<Vec<_>>(),
+            want.keys().collect::<Vec<_>>()
+        );
+        for (path, bytes) in &want {
+            assert_eq!(
+                String::from_utf8_lossy(&made[path]),
+                String::from_utf8_lossy(bytes),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            fs::read(mine.join(".lode/history/arco-laptop.jsonl")).unwrap(),
+            fs::read(&log).unwrap()
+        );
+        for path in [".lode/history/arco-laptop.jsonl", "Projects/Field Kit.md"] {
+            assert_eq!(
+                modified(&mine.join(path)),
+                long_ago,
+                "{path} keeps its modified time"
+            );
+        }
+        assert_eq!((imported.notes, imported.attachments), (41, 2));
+        let reported: Vec<(Option<&str>, Option<u32>)> = (imported.reported.iter())
+            .map(|r| (r.path.as_deref(), r.line))
+            .collect();
+        let kit = Some("Projects/Field Kit.md");
+        assert_eq!(
+            reported,
+            [
+                (Some(".obsidian/"), None),
+                (Some("Inbox/Field Season.md"), Some(20)),
+                (kit, Some(15)),
+                (kit, Some(16)),
+                (kit, Some(16)),
+                (kit, Some(17)),
+                (kit, Some(17)),
+                (Some("Templates/"), None),
+            ],
+            "{:#?}",
+            imported.reported
+        );
+    }
+
+    #[test]
+    fn no_mine_is_made_where_docs_mine_md_says_none_may_be_and_nothing_is_written() {
+        let top = folder("import-refused");
+        for (path, text) in [
+            ("vault/.obsidian/app.json", "{}"),
+            ("vault/Trip.md", "- [ ] Pack 📅 2026-12-12\n"),
+            ("mine/.lode.toml", "format = 1\n"),
+            ("full/Note.md", ""),
+        ] {
+            fs::create_dir_all(top.join(path).parent().unwrap()).unwrap();
+            fs::write(top.join(path), text).unwrap();
+        }
+        let before = files(&top);
+        let rows = [
+            ("vault", "full", "isn't empty"),
+            ("vault", "vault/Mine", "is an Obsidian vault"),
+            ("vault", "mine/Inner", "is in the mine at"),
+            ("vault", "mine", "isn't empty"),
+            ("mine", "New", "is a mine already"),
+            ("vault/.obsidian", "New", "import"),
+            ("nowhere", "New", "No such file"),
+        ];
+        for (vault, mine, said) in rows {
+            let why = import(&top.join(vault), &top.join(mine)).unwrap_err();
+            assert!(why.contains(said), "{vault} into {mine}: {why}");
+        }
+        assert_eq!(files(&top), before, "nothing was written");
+        assert!(!top.join("New").exists() && !top.join("vault/Mine").exists());
+    }
+}

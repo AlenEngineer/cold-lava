@@ -7,10 +7,18 @@ writing the notes in your editor. `lode init FOLDER` makes a folder a mine: it w
 `.lode.toml` that says `format = 1`. lode opens the mine a folder is in, found the way git finds
 a repository. It opens no Obsidian vault, a folder that holds `.obsidian/` without being a mine.
 A mine leaves out every subfolder that holds its own `.obsidian/` or `.lode.toml`, so lode reads
-and writes nothing in a vault inside a mine. `lode import` will bring a vault into a mine once
-it's built.
+and writes nothing in a vault inside a mine.
+
+`lode import VAULT MINE` brings an Obsidian vault into a new mine, the folder `MINE`. It copies
+the notes and attachments, keeping when each last changed, and rewrites what a mine reads
+differently: the Tasks plugin's emoji and Dataview fields become `due:2026-12-12` words, custom
+statuses become todo, doing, done or cancelled, and links by a shared name or a partial path go
+by the note's path. The daily notes settings become the inbox. It never writes to the vault, and
+it prints what it couldn't translate or didn't copy, by file and line: the templates folder,
+Obsidian's other settings, a date it can't read (`📅 friday`), a task id.
 
 ```bash
+lode import ~/Vault ~/Notes
 lode query example-mine '{"kind":"task","done":false}'
 ```
 

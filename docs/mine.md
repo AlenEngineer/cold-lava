@@ -6,8 +6,8 @@ rules.
 
 lode moved to the mine in step 2 of "The mine" in `TODO.md`. It opens only a mine, found by the
 table below, reads a task's statuses and fields, links and `%%` as this file says, and takes its
-settings only from `.lode.toml`. `lode init` makes a mine; `lode import` and the app's offers come
-in later steps. Where this file and LESSONS.md disagree, this file is the mine and LESSONS.md is
+settings only from `.lode.toml`. `lode init` makes a mine, and `lode import` makes one from a vault
+(step 3); the app's offers come in a later step. Where this file and LESSONS.md disagree, this file is the mine and LESSONS.md is
 what the importer translates.
 
 ## A folder whose `.lode.toml` says `format = 1` is a mine
@@ -167,7 +167,9 @@ The same task in a vault and in a mine:
 ## What a mine doesn't have
 
 Each of these is a vault feature, or lode's own data from before the mine. The importer
-translates it or reports it. It also copies the vault's `.lode/history`, whose note paths are the
+translates it or reports it, by file and line. It reads and translates everything before it
+writes, and writes the mine's `.lode.toml` last, so an import cut short leaves a folder that isn't
+a mine, and the person deletes it and imports again. It also copies the vault's `.lode/history`, whose note paths are the
 same in the mine, and keeps every file's modified time, so the history doesn't see every note as
 changed on the day of the import. A note the importer doesn't copy, such as a template, shows in
 the history as removed that day.
@@ -185,6 +187,7 @@ the history as removed that day.
 | The Tasks plugin's custom statuses | Each becomes the status of its type: todo `[ ]`, in progress `[/]`, done `[x]`, cancelled `[-]`. A line with a non-task status becomes a plain list item without its box, and is reported. |
 | The Tasks plugin's global filter | None. Every checkbox item is a task. |
 | Dataview fields, `[key:: value]` and `(key:: value)` | One whose name is a mine field becomes that field. The Tasks plugin's Dataview names `completion` and `repeat` become `done` and `every`. Its value is translated as the emoji's are: spaces after a comma go, and a repeat rule loses its leading `every`, is lowercased and takes `-` for spaces. A value still unreadable after that is copied as a field word with `-` for spaces and reported, and lode lists the task until it is fixed. Others stay as text and are reported. |
-| Links by a shared name, a partial path (`[[Sub/Note]]`), a `/`-rooted path, or a Markdown link by name | Rewritten to the path of the note Obsidian resolved them to. |
+| Links by a shared name, a partial path (`[[Sub/Note]]`), a `/`-rooted path, or a Markdown link by name | Rewritten to the path of the note Obsidian resolved them to. A wikilink with no shown text gets its old target as its shown text, so the note reads as it did: `[[Samples]]` becomes `[[Projects/Samples\|Samples]]`. |
 | `aliases` in frontmatter | A property. lode doesn't resolve a link by an alias, in a vault or a mine. |
 | `%%comments%%`, and plugin data kept in them (Kanban settings) | Copied as text, and reported. |
+| Names starting with `.`, `node_modules`, symlinks | Not copied, as a mine skips them. Each folder and symlink is reported. |
