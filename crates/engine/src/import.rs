@@ -6,7 +6,7 @@
 use crate::fields::{self, Kind};
 use crate::mine::{self, LODE_TOML, OBSIDIAN};
 use crate::model::{ItemKind, Link, LinkForm, RelPath, Resolution};
-use crate::parse::{self, Layout};
+use crate::parse::{self, HIDDEN, Layout};
 use crate::resolve::{self, Resolver};
 use crate::settings;
 use crate::workspace::skipped;
@@ -721,8 +721,17 @@ impl Translation<'_> {
         let mut out = String::with_capacity(text.len());
         let mut done = 0;
         for (at, new) in edits {
-            // Field words are outside links and links never nest, so no two edits overlap.
+            // Field words are outside links and code, and links never nest, so only a field
+            // inside another (`[note:: 📅 2026-12-01]`) overlaps: it is left as it is.
             if at.start < done {
+                reported.push(Reported::at(
+                    self.path.as_str(),
+                    Some(text[..at.start].matches('\n').count() as u32),
+                    format!(
+                        "{} stays as it is: it is inside another field the import translates",
+                        text[at].trim()
+                    ),
+                ));
                 continue;
             }
             out.push_str(&text[done..at.start]);
@@ -997,8 +1006,18 @@ fn task_fields(layout: &Layout) -> Vec<(Range<usize>, Option<String>, Option<Str
     let (mask, written) = (&layout.mask, &layout.written);
     let span = layout.after_checkbox.min(layout.line_end)..layout.line_end;
     let mut found = Vec::new();
+    let holds_link = |at: &Range<usize>| mask[at.clone()].contains(HIDDEN);
+    let stays = |at: &Range<usize>| {
+        format!(
+            "{} stays text: its value holds a link or code, and a field's value is one word",
+            written[at.clone()].trim()
+        )
+    };
     for (at, name, value) in dataview(written, mask, span.clone()) {
-        found.push(dataview_field(at, &name, &value));
+        found.push(match holds_link(&at) {
+            true => (at.clone(), None, Some(stays(&at))),
+            false => dataview_field(at, &name, &value),
+        });
     }
     // The Tasks plugin reads its emoji from the end of the line, stepping over tags, until
     // nothing more matches. It gives up after 21 passes.
@@ -1018,6 +1037,7 @@ fn task_fields(layout: &Layout) -> Vec<(Range<usize>, Option<String>, Option<Str
         let shown = written[at.clone()].trim();
         found.push(match emoji {
             Emoji::Tag => continue,
+            _ if holds_link(&at) => (at.clone(), None, Some(stays(&at))),
             Emoji::Date(name) => (at, Some(format!("{name}:{value}")), None),
             Emoji::Priority(name) => (at, Some(format!("{}:{name}", fields::PRIORITY)), None),
             Emoji::Every => (at, Some(rule_word(value)), None),
@@ -1240,6 +1260,10 @@ mod tests {
             ("Y.md", ""),
             ("a/Y.md", ""),
             ("a/X.md", "[y](Y.md)\n"),
+            (
+                "Tasks.md",
+                "- [ ] Pay [due:: [[2026-12-22]]]\n- [ ] Ship 📅 [[2026-12-22]]\n",
+            ),
         ] {
             fs::create_dir_all(vault.join(path).parent().unwrap()).unwrap();
             fs::write(vault.join(path), text).unwrap();
@@ -1265,6 +1289,11 @@ mod tests {
             "format = 1\ninbox = \"Inbox.md\"\n",
             "daily notes lode can't read leave the inbox where the person sees it"
         );
+        assert_eq!(
+            note("Tasks.md"),
+            fs::read_to_string(vault.join("Tasks.md")).unwrap(),
+            "a field whose value is a link stays text"
+        );
         let mode = fs::metadata(mine.join("a/X.md"))
             .unwrap()
             .permissions()
@@ -1287,6 +1316,8 @@ mod tests {
             (".obsidian/", None, "app.json"),
             (".obsidian/daily-notes.json", None, "the inbox is Inbox.md"),
             (".obsidian/plugins/", None, "can't be listed"),
+            ("Tasks.md", Some(1), "[due:: [[2026-12-22]]] stays text"),
+            ("Tasks.md", Some(2), "📅 [[2026-12-22]] stays text"),
         ];
         assert_eq!(reported.len(), said.len(), "{reported:#?}");
         for ((path, line, what), (want_path, want_line, word)) in reported.iter().zip(said) {
