@@ -202,8 +202,8 @@ pub(crate) fn importable(vault: &Path) -> Result<(PathBuf, Option<toml::Table>),
 }
 
 /// Where `lode import` may make a mine from `vault`: `mine`, an empty folder or none yet in a
-/// folder that is, outside `vault`, for which the table finds nothing. Else why not. Makes
-/// nothing.
+/// folder that is, outside `vault`, for which the table finds nothing. Else why not: a `mine` in
+/// another vault is told it is in one, not to import that vault. Makes nothing.
 pub(crate) fn makeable(mine: &Path, vault: &Path) -> Result<PathBuf, String> {
     let made = match fs::symlink_metadata(mine) {
         Ok(_) => real(mine).map_err(|e| e.to_string())?,
@@ -238,9 +238,20 @@ pub(crate) fn makeable(mine: &Path, vault: &Path) -> Result<PathBuf, String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => made.parent().unwrap_or(&made),
         Err(e) => return Err(format!("can't read {}: {e}", made.display())),
     };
+    let inside = |folder: &Path, what: &str| {
+        format!(
+            "{} is in {}, {what}: lode import makes no mine inside one. Choose a MINE outside it.",
+            made.display(),
+            folder.display()
+        )
+    };
     match lookup(at) {
         Err(Unopened::Nothing { .. }) => Ok(made),
         Ok((root, _)) => Err(Unopened::InMine { folder: made, root }.to_string()),
+        Err(Unopened::Vault { folder, .. }) => Err(inside(&folder, "an Obsidian vault")),
+        Err(Unopened::Unformatted { folder }) => {
+            Err(inside(&folder, "a lode workspace from before the mine"))
+        }
         Err(e) => Err(e.to_string()),
     }
 }

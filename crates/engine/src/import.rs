@@ -1412,6 +1412,7 @@ mod tests {
             ("mine/.lode.toml", "format = 1\n"),
             ("full/Note.md", ""),
             ("locked/.lode/history/m.jsonl", ""),
+            ("other/.obsidian/app.json", "{}"),
         ] {
             fs::create_dir_all(top.join(path).parent().unwrap()).unwrap();
             fs::write(top.join(path), text).unwrap();
@@ -1426,6 +1427,7 @@ mod tests {
             ),
             ("vault", "mine/Inner", "is in the mine at"),
             ("vault", "mine", "isn't empty"),
+            ("vault", "other/Mine", "an Obsidian vault: lode import makes no mine inside one"),
             ("mine", "New", "is a mine already"),
             ("vault/.obsidian", "New", "import"),
             ("nowhere", "New", "No such file"),
