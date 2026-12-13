@@ -37,7 +37,8 @@ pub struct Imported {
 /// One thing the importer couldn't translate or didn't copy.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Reported {
-    /// The file, from the vault's root; none for what concerns the vault as a whole.
+    /// The file, or the folder ending in `/`, from the vault's root; none for what concerns the
+    /// vault as a whole.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// Counted from 1.
@@ -582,7 +583,13 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
         .follow_root_links(false)
         .sort_by_file_name()
         .into_iter();
-    let mut left_out: BTreeMap<String, &str> = BTreeMap::new();
+    let mut left_out = |path: &str, folder: bool, why: &str| {
+        let what = format!("isn't copied: {why}");
+        reported.push(match folder {
+            true => Reported::folder(path, what),
+            false => Reported::at(path, None, what),
+        });
+    };
     let mut templates = 0;
     while let Some(entry) = entries.next() {
         let entry = entry.map_err(|e| {
@@ -605,27 +612,11 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
                 OBSIDIAN if top => {}
                 LODE if top => {}
                 LODE_TOML if top => {}
-                LODE_TOML => {
-                    left_out.insert(path, "a mine's settings are its root's .lode.toml");
-                }
-                LODE => {
-                    left_out.insert(
-                        format!("{path}/"),
-                        "lode's data from a workspace inside the vault",
-                    );
-                }
-                OBSIDIAN => {
-                    left_out.insert(
-                        format!("{path}/"),
-                        "the settings of a vault inside the vault",
-                    );
-                }
-                "node_modules" => {
-                    left_out.insert(format!("{path}/"), "a mine skips node_modules folders");
-                }
-                _ if dir => {
-                    left_out.insert(format!("{path}/"), "a mine skips names starting with .");
-                }
+                LODE_TOML => left_out(&path, dir, "a mine's settings are its root's .lode.toml"),
+                LODE => left_out(&path, dir, "lode's data from a workspace inside the vault"),
+                OBSIDIAN => left_out(&path, dir, "the settings of a vault inside the vault"),
+                "node_modules" => left_out(&path, dir, "a mine skips node_modules folders"),
+                _ if dir => left_out(&path, dir, "a mine skips names starting with ."),
                 _ => {}
             }
             if dir {
@@ -634,11 +625,11 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
             continue;
         }
         if entry.path_is_symlink() {
-            left_out.insert(path, "it is a symlink, which a mine skips");
+            left_out(&path, false, "it is a symlink, which a mine skips");
             continue;
         }
         let Some(path) = RelPath::from_fs(vault, entry.path()) else {
-            left_out.insert(path, "its name isn't a path a mine can hold");
+            left_out(&path, dir, "its name isn't a path a mine can hold");
             if dir {
                 entries.skip_current_dir();
             }
@@ -677,9 +668,6 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
                  would show as an open task"
             ),
         ));
-    }
-    for (path, why) in left_out {
-        reported.push(Reported::at(&path, None, format!("isn't copied: {why}")));
     }
     Ok(walked)
 }
