@@ -5,6 +5,7 @@
 //! written last, so an import cut short leaves a folder that isn't a mine.
 
 use crate::fields::{self, Kind};
+use crate::history::FOLDER as HISTORY;
 use crate::mine::{self, LODE_TOML, OBSIDIAN};
 use crate::model::{ItemKind, Link, LinkForm, RelPath, Resolution, Status};
 use crate::parse::{self, HIDDEN, Layout};
@@ -227,8 +228,6 @@ fn fill(
 
 /// The folder of lode's own data, in a vault from before the mine and in a mine.
 const LODE: &str = ".lode";
-/// Where lode keeps the history log, which the import copies as it is.
-const HISTORY: &str = ".lode/history";
 
 /// The vault's history log.
 #[derive(Default)]
@@ -584,12 +583,12 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
         if skipped(&name) {
             match name.as_str() {
                 OBSIDIAN if top => {}
-                ".lode" if top => {}
+                LODE if top => {}
                 LODE_TOML if top => {}
                 LODE_TOML => {
                     left_out.insert(path, "a mine's settings are its root's .lode.toml");
                 }
-                ".lode" => {
+                LODE => {
                     left_out.insert(
                         format!("{path}/"),
                         "lode's data from a workspace inside the vault",
