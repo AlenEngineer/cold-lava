@@ -13,7 +13,8 @@ CONTRIBUTING.md has the steps to merge.
 
 ## Verification
 
-<!-- What you ran and what you saw. "Tests pass" alone is not evidence. Say what you could
+<!-- What you ran and what you saw. "Tests pass" alone is not evidence. A run still going
+is not evidence either: wait for its result, or list it as not checked. Say what you could
 not check. A UI change shows the screen before and after. -->
 
 ## Reviews

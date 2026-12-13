@@ -5,7 +5,7 @@ with the `check` job of `.github/workflows/ci.yml` passing. Agents run the whole
 below with the `ship` skill.
 
 1. **Order.** Only work the owner asked for: CLAUDE.md's working agreement says discussing an idea is not a go, and `TODO.md` lists ideas, none of them a go. Say in the PR if the work depends on another PR.
-2. **Check locally what you touched**: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test -p CRATE` for the crates changed. A change to the app's UI (`crates/app/ui`) also runs the harness on the scenarios it touches, `node harness/shots.mjs OUT_DIR SCENARIO,...`, which runs the binary `LODE` names (else `target/debug/lode`) and runs one at a time on a machine. CI runs the full suite.
+2. **Check locally what you touched**: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test -p CRATE` for the crates changed. A change to the app's UI (`crates/app/ui`) also runs the harness on the scenarios it touches, `node harness/shots.mjs OUT_DIR SCENARIO,...`, which runs the binary `LODE` names (else `target/debug/lode`) and runs one at a time on a machine. CI runs fmt, clippy and the tests, not the harness.
 
    Never share one `CARGO_TARGET_DIR` between worktrees: it has handed a check another worktree's
    build, so the check passed or failed on code that wasn't the branch's. If you set
@@ -55,7 +55,12 @@ below with the `ship` skill.
      with. A pushed branch is never rebased or force-pushed; bring `main` in with a merge
      commit.
 6. **Merge** with a squash once CI is green, the latest round of both reviews has no finding
-   about the PR, and any of that round's other findings are in the findings issue. No one
+   about the PR, any of that round's other findings are in the findings issue, and the
+   description promises nothing still to come. Read it again just before merging: a result
+   it says will be posted, or a run it says is underway, is there and linked, or the merge
+   waits for it. #540 said a run's result would go in a comment before merge, merged 12
+   seconds after its last review, and the comment never came. Evidence the description
+   points to (a log, an output folder) stays where it points until the merge. No one
    else has to approve it. The owner can say "hold" on any PR, and then it waits.
 
 ## Releases
