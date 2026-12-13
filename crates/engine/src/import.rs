@@ -116,20 +116,7 @@ pub fn import(vault: &Path, mine: &Path) -> Result<Imported, String> {
         };
         files.push((path, bytes, source));
     }
-    for (symbol, first) in unknown {
-        let (tasks, them) = match first.tasks {
-            1 => ("its task".to_string(), "it"),
-            n => (format!("its {n} tasks"), "them"),
-        };
-        reported.push(Reported::at(
-            &first.path,
-            Some(first.line),
-            format!(
-                "[{symbol}] isn't a status a mine has: lode reads {tasks} as todo and won't tick \
-                 {them}, here and in every note"
-            ),
-        ));
-    }
+    unknown_symbols(unknown, &mut reported);
     let mut logs = Vec::new();
     for (name, source) in &history {
         let path = format!("{HISTORY}/{name}");
@@ -702,6 +689,24 @@ struct Unknown {
     tasks: usize,
 }
 
+/// Reports each checkbox symbol in `unknown` once for the vault, where it is first seen.
+fn unknown_symbols(unknown: BTreeMap<char, Unknown>, reported: &mut Vec<Reported>) {
+    for (symbol, first) in unknown {
+        let (tasks, them) = match first.tasks {
+            1 => ("its task".to_string(), "it"),
+            n => (format!("its {n} tasks"), "them"),
+        };
+        reported.push(Reported::at(
+            &first.path,
+            Some(first.line),
+            format!(
+                "[{symbol}] isn't a status a mine has: lode reads {tasks} as todo and won't tick \
+                 {them}, here and in every note"
+            ),
+        ));
+    }
+}
+
 /// One note's text translated into a mine's.
 struct Translation<'a> {
     path: &'a RelPath,
@@ -714,15 +719,29 @@ struct Translation<'a> {
 impl Translation<'_> {
     /// The note's text with each task's status and fields and each link translated. What can't
     /// be is reported, but a checkbox symbol a mine has no status for is counted in `unknown`,
-    /// to be reported once for the vault.
+    /// to be reported once for the vault (`unknown_symbols`).
     fn of(
         &self,
         text: &str,
         reported: &mut Vec<Reported>,
         unknown: &mut BTreeMap<char, Unknown>,
     ) -> String {
+        let mut edits = self.tasks(text, reported, unknown);
+        edits.extend(self.links(text, reported));
+        let out = self.applied(text, edits, reported);
+        self.untrusted(&out, reported);
+        out
+    }
+
+    /// Each task's status and fields translated.
+    fn tasks(
+        &self,
+        text: &str,
+        reported: &mut Vec<Reported>,
+        unknown: &mut BTreeMap<char, Unknown>,
+    ) -> Vec<(Range<usize>, String)> {
         let (note, layouts) = parse::read(self.path, text);
-        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+        let mut edits = Vec::new();
         for (item, layout) in note.items.iter().zip(&layouts) {
             if item.kind != ItemKind::Task {
                 continue;
@@ -764,7 +783,16 @@ impl Translation<'_> {
                 }
             }
         }
-        edits.extend(self.links(text, reported));
+        edits
+    }
+
+    /// `text` with `edits` made, in the order they come in it.
+    fn applied(
+        &self,
+        text: &str,
+        mut edits: Vec<(Range<usize>, String)>,
+        reported: &mut Vec<Reported>,
+    ) -> String {
         edits.sort_by_key(|(at, _)| at.start);
         let mut out = String::with_capacity(text.len());
         let mut done = 0;
@@ -787,9 +815,13 @@ impl Translation<'_> {
             done = at.end;
         }
         out.push_str(&text[done..]);
+        out
+    }
 
-        let translated = parse::note(self.path, &out);
-        for item in &translated.items {
+    /// Reports what the mine reads in the translated note `out` that lode won't trust: a task
+    /// field it can't read, and `%%`.
+    fn untrusted(&self, out: &str, reported: &mut Vec<Reported>) {
+        for item in &parse::note(self.path, out).items {
             for problem in &item.problems {
                 reported.push(Reported::at(
                     self.path.as_str(),
@@ -805,12 +837,11 @@ impl Translation<'_> {
         if let Some(at) = out.find("%%") {
             reported.push(Reported::at(
                 self.path.as_str(),
-                Some(line_of(&out, at)),
+                Some(line_of(out, at)),
                 "holds %%, which hides a comment in Obsidian and is text in a mine, so what's \
                  between shows",
             ));
         }
-        out
     }
 
     /// Each link Obsidian resolves to a file that the mine's rules don't lead it to, rewritten
