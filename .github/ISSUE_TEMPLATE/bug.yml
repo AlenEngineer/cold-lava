@@ -1,0 +1,44 @@
+name: Bug
+description: It does something wrong, or not what the docs say it does.
+labels: ["type:bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: The docs' words, if they say.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release, or for a build from source the commit (`git rev-parse --short HEAD`).
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: The operating system, and anything else it runs on that matters here.
+  - type: textarea
+    id: log
+    attributes:
+      label: What it printed
+      description: Any error or log output around the problem.
+      render: text

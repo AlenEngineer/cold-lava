@@ -1,0 +1,58 @@
+name: Areas
+
+# Labels each PR with the area: labels of the paths it touches: the one list
+# is scripts/labels.sh, and scripts/areas.sh matches the paths against it
+# (CONTRIBUTING.md, "Areas and scopes"). It only adds: a label someone added
+# by hand, or one whose paths a later push no longer touches, stays. Nothing
+# here fails on a wrong area or scope.
+#
+# It starts when CI starts on a PR (opened, pushed to, reopened), so that a PR
+# from a fork gets its labels too: workflow_run runs the default branch's
+# workflow and scripts with a token that can write labels. Not
+# pull_request_target: GitHub blocks that event in public repositories unless
+# an Actions policy allows it (gh.io/securely-using-pull_request_target).
+# So it never checks out or runs the PR's code. The checkout is the default
+# branch, the PR is found by its head commit among the open PRs, and its
+# changed paths come from the API, as text that areas.sh only compares.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [requested]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: areas-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    name: area labels
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: label the PR with its areas
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # workflow_run lists no PR for a fork's run, so find it by its head.
+          prs=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open" --paginate \
+            --jq '.[] | select(.head.sha == env.HEAD_SHA) | .number')
+          [[ -n $prs ]] || echo "no open PR has head $HEAD_SHA"
+          for pr in $prs; do
+            # A renamed file counts at its old path too.
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$pr/files" --paginate \
+              --jq '.[] | .filename, (.previous_filename // empty)' >"$RUNNER_TEMP/paths"
+            scripts/areas.sh <"$RUNNER_TEMP/paths" >"$RUNNER_TEMP/areas"
+            echo "#$pr areas: $(paste -sd' ' "$RUNNER_TEMP/areas")"
+            if [[ -s $RUNNER_TEMP/areas ]]; then
+              jq -Rn '{labels: [inputs]}' "$RUNNER_TEMP/areas" |
+                gh api "repos/$GITHUB_REPOSITORY/issues/$pr/labels" --input - --silent
+            fi
+          done

@@ -20,10 +20,12 @@ path on your machine. Say what you could not check. A UI change shows the screen
 
 ## Reviews
 
-<!-- Link each review's PR comment under its kind. The author links the PR's findings
-issue once there is one (CONTRIBUTING.md step 5), or writes "none" when the reviews found
-nothing outside the PR. -->
+<!-- Link each review comment, round by round. Just before the merge, the last three lines
+are filled in (CONTRIBUTING.md, "Merge"). -->
 
 - Behaviour:
 - Design:
-- Findings outside the PR:
+- Rounds:
+- Opened → merged:
+- Findings: <!-- the issues filed or commented on from the reviews, one per finding, or "none";
+  and the findings not filed (CONTRIBUTING.md, "Findings and root causes", step 1). -->

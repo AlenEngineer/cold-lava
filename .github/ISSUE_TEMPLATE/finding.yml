@@ -1,0 +1,81 @@
+name: Finding
+description: Something a review or an agent noticed that isn't a must-fix. One finding per issue.
+labels: ["type:finding", "needs-5whys"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        One finding per issue, for the next five-whys pass (CONTRIBUTING.md, "Findings and root
+        causes"). Search the open issues first: a duplicate gets a comment there instead.
+  - type: input
+    id: source
+    attributes:
+      label: Where it came from
+      description: The PR and review round, or the run, it was noticed in.
+      placeholder: "#123, behaviour review, round 2"
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where it is
+      description: A file and line on main, with the commit, or the screen and what was on it.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what should
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How to see it
+      description: A command, the steps, or a test that shows it.
+    validations:
+      required: true
+  - type: textarea
+    id: scenario
+    attributes:
+      label: Scenario
+      description: >-
+        Who is hurt, and how it is reached in use: what whoever the severity names (a user, or a
+        developer) is doing when it happens. The severity and the reach below say the same in
+        one word each.
+    validations:
+      required: true
+  # A dropdown needs its options written out: GitHub can't read scripts/labels.sh. These copy
+  # its sev:, reach: (but reach:contrived: CONTRIBUTING.md, "Findings and root causes", step 1)
+  # and area: lines; change them together (scripts/check-labels.sh fails when they differ).
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: What each level means is in scripts/labels.sh. Its label is added when the issue is triaged.
+      options:
+        - "sev:data: can lose, corrupt, or silently miswrite notes/tasks, or break a promised engine/CLI contract"
+        - "sev:ux: misleads the user, blocks an action, or shows wrong data without losing notes"
+        - "sev:dev: code shape, docs, tests, or harness only"
+    validations:
+      required: true
+  - type: dropdown
+    id: reach
+    attributes:
+      label: Reach
+      description: >-
+        What each level means is in scripts/labels.sh. Its label is added when the issue is
+        triaged.
+      options:
+        - "reach:normal: whoever the severity names (a user, or a developer) hits it doing their job"
+        - "reach:unusual: real but uncommon: odd task line or link, file edited underneath, slow disk, or mistyped key"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Its label is added when the issue is triaged.
+      options: [engine, cli, app, harness, docs, release]
+    validations:
+      required: true
