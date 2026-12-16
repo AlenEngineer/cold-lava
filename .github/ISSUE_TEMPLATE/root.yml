@@ -20,7 +20,7 @@ body:
     id: fix
     attributes:
       label: The fix at the root
-      description: What makes the whole class of findings impossible, not one of them.
+      description: What removes the class, sized to the root's score (or the proportional intermediate fix when the deepest one isn't worth it).
     validations:
       required: true
   - type: textarea
