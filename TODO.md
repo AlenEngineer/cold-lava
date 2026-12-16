@@ -9,7 +9,25 @@ live in the engine so every client agrees.
 Ranked for fixing, the first is next, as CONTRIBUTING.md's "Findings and root causes" orders
 them. Each is a `type:root` issue, labelled `scheduled` once it is listed here.
 
-<!-- Empty until the first five-whys pass ranks root causes here. -->
+1. #551 — `engine-rule-restated-locally` (`cause:rule-duplicated`, score 17: 9 dev)
+2. #552 — `review-rules-leave-cases-open` (`cause:unstated-assumption`, score 15: 9 dev)
+3. #553 — `process-rule-copies` (`cause:rule-duplicated`, score 15: 8 dev)
+4. #554 — `person-text-no-single-path` (`cause:rule-duplicated`, score 12: 5 ux, 1 dev)
+5. #555 — `notes-row-shape-implicit` (`cause:unstated-assumption`, score 10: 2 ux, 2 dev)
+6. #556 — `contract-omits-engine-fact` (`cause:rule-duplicated`, score 9: 1 ux, 4 dev)
+7. #557 — `way-out-not-in-contract` (`cause:no-owner`, score 8: 3 ux)
+8. #558 — `ui-must-see-unstated` (`cause:unstated-assumption`, score 8: 3 ux)
+9. #559 — `history-change-not-settled` (`cause:no-owner`, score 7: 1 data, 2 ux)
+10. #560 — `write-retargets-links-unchecked` (`cause:unstated-assumption`, score 7: 1 data, 1 ux)
+11. #561 — `render-rewalks-parse` (`cause:rule-duplicated`, score 6: 2 ux)
+12. #562 — `line-width-unchecked` (`cause:harness-blind`, score 6: 3 dev)
+13. #563 — `docs-unchecked` (`cause:harness-blind`, score 6: 3 dev)
+14. #564 — `test-setup-not-shared` (`cause:rule-duplicated`, score 6: 3 dev)
+15. #565 — `mine-format-defers-to-parser` (`cause:unstated-assumption`, score 5: 1 data, 1 ux)
+16. #566 — `dialogs-outside-render-loop` (`cause:no-owner`, score 4: 2 ux)
+17. #567 — `mine-reach-no-owner` (`cause:no-owner`, score 3: 1 ux, 1 dev)
+18. #568 — `engine-reshape-stops-at-client` (`cause:process`, unscored: 4 PRs)
+19. #569 — `rule-change-merged-unreviewed` (`cause:process`, unscored: #550)
 
 ## First: use what's built
 
