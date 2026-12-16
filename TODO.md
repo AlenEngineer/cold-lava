@@ -4,6 +4,13 @@ Ideas worth doing, not now. Nothing here is a go: the operator picks what gets b
 working agreement in CLAUDE.md). Taste goes in `.lode.toml` with a sensible default; judgments
 live in the engine so every client agrees.
 
+## Root causes
+
+Ranked for fixing, the first is next, as CONTRIBUTING.md's "Findings and root causes" orders
+them. Each is a `type:root` issue, labelled `scheduled` once it is listed here.
+
+<!-- Empty until the first five-whys pass ranks root causes here. -->
+
 ## First: use what's built
 
 Rounds 3 and 4 are on `main` and barely used. Use them for a while, then pick the next thing

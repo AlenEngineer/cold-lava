@@ -1,0 +1,39 @@
+name: Feature
+description: Something new it should do.
+labels: ["type:feature"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Before filing, find out whether it is planned, decided or turned down already: AGENTS.md's
+        "Where to look" lists where, in order. An agent does it with the propose-idea skill.
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Checked first
+      options:
+        - label: The roadmap (TODO.md) doesn't plan it already.
+          required: true
+        - label: I searched the issues, closed ones too (an idea turned down is closed with `wontfix` and its reason).
+          required: true
+        - label: It fits the goals and non-goals in docs/mine.md and CLAUDE.md, or I say below why they should change.
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: Who runs into it, and when.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What they could do then that they can't now.
+    validations:
+      required: true
+  - type: textarea
+    id: found
+    attributes:
+      label: What you found
+      description: Links to the roadmap items, issues, PRs or docs that touch it.

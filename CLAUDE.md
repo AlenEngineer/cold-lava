@@ -104,3 +104,5 @@ Set by the operator on 2026-12-10, in substance: green has to mean it works.
   a change made, on undo). Never `std::fs::write` a workspace file.
 - Keep tests few and behavioural. A test that pins internals gets deleted.
 - Don't leave TODOs in code: open an issue.
+
+@AGENTS.md

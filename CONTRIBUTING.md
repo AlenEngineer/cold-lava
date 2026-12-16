@@ -1,15 +1,70 @@
-# How a change gets merged
+# Contributing
+
+This file is the one place the rules for changes, issues and releases are written; the other
+docs and the agents' skills point here. Whether an idea is already planned, decided or turned
+down: [AGENTS.md](AGENTS.md#where-to-look) lists where each answer is, in the order to look.
+
+## Issues and labels
+
+Every issue has one type: `type:bug` (it doesn't do what the docs or the code say),
+`type:feature` (something new), `type:finding` (noticed by a review or an agent, and not a
+must-fix) or `type:root` (a root cause found by five whys). The issue forms set it. Findings
+and root causes also get an area, and findings a severity and a reach. `scripts/labels.sh` is
+the one list of labels and what each means, severities and reaches worst first: read them
+there, change them there, then run it.
+
+An idea or feature decided against is closed as not planned with a one-line reason and the
+`wontfix` label, never silently, so whoever has it next finds the answer.
+
+| To see | Run |
+|---|---|
+| Issues with no type yet | `gh issue list --search '-label:"type:bug" -label:"type:feature" -label:"type:finding" -label:"type:root"'` |
+| Bugs, features | `gh issue list --label type:bug`, `gh issue list --label type:feature` |
+| Findings waiting for five whys | `gh issue list --label needs-5whys` |
+| Root causes not ranked yet | `gh issue list --label type:root --search '-label:scheduled'` |
+| Root causes ranked (in the order of the [roadmap](TODO.md#root-causes)) | `gh issue list --label type:root --label scheduled` |
+| Findings closed into a root cause (each root's own are on its checklist) | `gh issue list --state closed --label rooted` |
+| Ideas decided against | `gh issue list --state closed --label wontfix` |
+| Findings closed as not reachable in use | `gh issue list --state closed --label reach:contrived` |
+
+### Areas and scopes
+
+The areas are also the scopes. Each `area:` line in `scripts/labels.sh` gives what the area
+covers and the paths it lives in, so the one list says both. An area is a concern, not always
+a directory: two areas' paths can overlap, and a change can fall in two.
+
+- A commit's [Conventional Commits](https://www.conventionalcommits.org/) scope and a branch's
+  topic start with an area's name: `fix(<area>): …`, `fix/<area>-<topic>`. A change in two
+  areas takes the one it is about. `git diff --name-only origin/main... | scripts/areas.sh`
+  names the areas its paths fall in.
+- Each PR gets the `area:` labels of the paths it touches, from the same list, by
+  `.github/workflows/areas.yml`. It only adds; a wrong one is taken off by hand. No check
+  fails on an area or a scope.
+- A new file or directory, or a moved one, goes into an area's paths in the same PR, or onto
+  the unmapped list in `scripts/labels.sh` with the reason it is in no area:
+  `scripts/check-labels.sh` fails on a tracked file that is in neither, and on a path that
+  matches no file.
+
+## How a change gets merged
 
 One request is one PR, squash-merged. `main` takes no direct pushes: a ruleset requires a PR
 with the `check` job of `.github/workflows/ci.yml` passing. Agents run the whole sequence
 below with the `ship` skill.
 
-1. **Order.** Only work the owner asked for: CLAUDE.md's working agreement says discussing an idea is not a go, and `TODO.md` lists ideas, none of them a go. Say in the PR if the work depends on another PR.
-2. **Check locally what you touched**: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test -p CRATE` for the crates changed. A change to the app's UI (`crates/app/ui`) also runs the harness on the scenarios it touches, `node harness/shots.mjs OUT_DIR SCENARIO,...`, which runs the binary `LODE` names (else `target/debug/lode`) and runs one at a time on a machine. CI runs fmt, clippy and the tests, not the harness.
+1. **Order.** Only work the owner asked for: CLAUDE.md's working agreement says discussing an
+   idea is not a go, and `TODO.md` lists ideas, none of them a go. Say in the PR if the work
+   depends on another PR.
+2. **Check locally what you touched**: `cargo fmt --all --check`,
+   `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test -p CRATE` for the
+   crates changed. A change to the app's UI (`crates/app/ui`) also runs the harness on the
+   scenarios it touches, `node harness/shots.mjs OUT_DIR SCENARIO,...`, which runs the binary
+   `LODE` names (else `target/debug/lode`) and runs one at a time on a machine. CI runs fmt,
+   clippy, the tests, `scripts/check-labels.sh`, and `shellcheck scripts/*.sh` — not the
+   harness.
 
-   Never share one `CARGO_TARGET_DIR` between worktrees: it has handed a check another worktree's
-   build, so the check passed or failed on code that wasn't the branch's. If you set
-   `CARGO_TARGET_DIR`, set `LODE=$CARGO_TARGET_DIR/debug/lode` for the harness too.
+   Never share one `CARGO_TARGET_DIR` between worktrees: it has handed a check another
+   worktree's build, so the check passed or failed on code that wasn't the branch's. If you
+   set `CARGO_TARGET_DIR`, set `LODE=$CARGO_TARGET_DIR/debug/lode` for the harness too.
 3. **Open the PR** from the template (`.github/pull_request_template.md`). The title is one
    line a user would understand, because the release notes are written from the titles. A
    user-visible change updates the README in the same PR.
@@ -18,61 +73,87 @@ below with the `ship` skill.
    them. A run still going waits, or Verification lists it as not checked. Each result is in
    Verification itself, or in a comment it links, as the numbers or log lines that show it
    and the commit it ran on, not only a path on one machine. A run another thread or agent
-   owns counts only once its result is there: #540's run was another thread's, which
-   deleted its output. A later commit that touches what a result covers runs it again or
-   lists it as not checked. A result added or a promise taken out after a review round is
-   one the reviews haven't read (step 5).
+   owns counts only once its result is there: #540's run was another thread's, which deleted
+   its output. A later commit that touches what a result covers runs it again or lists it as
+   not checked.
 4. **Two reviews by two different agents, neither the PR's author**, posted on the PR:
-   behaviour (the PR's `lode` and app built in a worktree beside `main`'s, since CI uploads no builds yet, run on the same workspace, and the harness for the app, trying to break what the PR claims) and design (the
-   `design-reviewer` agent, against `CLAUDE.md` and `LESSONS.md`). Each reviewer reads the
-   PR's description, every comment on it and its findings issue, and sorts its findings and
-   the issue's items into two parts by this definition, the one every brief points to. A
-   finding is **about the PR** when it concerns a line the diff adds or changes, the PR's
-   title or description, a behaviour the PR claims, or a test of that behaviour, including
-   when an older bug is what breaks that behaviour. Anything else is **everything else**. If
-   either review calls a finding about the PR, it is, unless the owner's answer moved it to
-   the findings issue (step 5).
-5. **Findings.** Set by the owner on 2026-12-12: "after every review, yall should only fix
-   the stuff pertinent to the PR itself, any other finding goes into a monolithic issue with
-   the findings of that PR".
-   - Every finding about the PR, must-fix or should-fix, is dealt with in the PR, and nothing
-     else is fixed there. Dealt with means one of:
-     - a fix, as a new commit, or as an edit when the finding is about the title or
-       description;
-     - dropping the change the finding is about;
-     - for a case CLAUDE.md's "Starting out" says nobody reaches, the PR's description
-       naming it and saying why; never a case that section excludes;
-     - for a finding whose claim is wrong (not its sorting), the author showing why in a
-       PR comment.
+   behaviour (the PR's `lode` and app built in a worktree beside `main`'s, since CI uploads no
+   builds yet, run on the same workspace, and the harness for the app, trying to break what
+   the PR claims) and design (the `design-reviewer` agent, against `CLAUDE.md`, `LESSONS.md`
+   and `docs/mine.md`). Each reviewer reads the PR's description and every comment on it. It
+   writes each finding's scenario: who is hurt, as a severity, and how it is reached in use,
+   as a reach (both in `scripts/labels.sh`), with what someone is doing when it happens. And
+   it sorts its findings so:
+   - **About the PR**: a line it adds or changes, its title or description, or a behaviour it
+     claims or changes, even when an older bug is what breaks it.
+   - **Must-fix**: a finding about the PR where the PR breaks or doesn't deliver what it
+     claims, makes anything worse than on `main` (a regression it introduces, however small),
+     or can lose a user's data or work. It is fixed on the PR as new commits, at its cause:
+     the rule it breaks, on every path that reaches it, not only the case the review saw. Or
+     it is shown wrong in a PR comment. One that needs the owner's call goes to the owner,
+     and their answer is posted on the PR.
+   - **Every other finding**, about the PR or not, is never fixed on the PR. It is filed as
+     [Findings and root causes](#findings-and-root-causes) says, and listed in the PR's
+     Findings line.
+   - **Rounds.** Round 1 reviews the whole PR. When a round has must-fixes, both reviews run
+     again once they are dealt with. From round 2 a review checks that each earlier finding
+     was dealt with, reviews the lines changed since the last round, and raises any must-fix
+     it sees in the PR; nothing else.
 
-     A finding that needs the owner's call goes to the owner. The author posts the owner's
-     answer as a PR comment, and that answer deals with it: by one of these, or by moving it
-     to the findings issue, where the author adds it (making the issue if there is none) and
-     it stays. The next review checks each fix, naming and showing, and reports the finding
-     again when its evidence still shows the failure or the naming or showing doesn't hold.
-     Otherwise it doesn't report again a finding that is dealt with, or one already in the
-     findings issue unless it sorts that one as about the PR, which an item the owner's
-     answer moved there never is. When a review sorts a finding in the issue as about the
-     PR, the author deals with it in the PR and takes it out of the issue.
-   - Everything else goes into one issue for the PR, whose body is the list. The author
-     makes it in the first round that has something else, links it from the PR's Reviews
-     section, and edits the body to add each round's other findings (leaving out what it
-     already holds) and to remove one that moves into the PR. No issue when there is nothing
-     else. It stays open after the merge, for the owner to decide what to do with it.
-   - When a round has findings about the PR, including one the owner's answer then moved
-     to the issue, or Verification (the section, or a comment it links) changed after the
-     round, both reviews run again on the current head once all of them are dealt with.
-     Linking a review under Reviews is not a change to Verification. A pushed branch is
-     never rebased or force-pushed; bring `main` in with a merge commit.
-6. **Merge** with a squash once CI is green, the latest round of both reviews has no finding
-   about the PR and ran after Verification's last change, any of that round's other
-   findings are in the findings issue, and the description promises nothing still to come:
-   read it once more just before merging. #540 said a run's result would go in a comment
-   before merge, merged 12 seconds after its last review, and the comment never came. No
-   one else has to approve it. The owner can say "hold" on any PR, and then it waits.
+   A pushed branch is never rebased or force-pushed; bring `main` in with a merge commit.
+5. **Merge** with a squash once CI is green and a round of both reviews has no must-fix. No
+   one else has to approve it. The owner can say "hold" on any PR, and then it waits. Just
+   before the merge, read the description once more: it promises nothing still to come (#540
+   said a run's result would go in a comment before merge, merged 12 seconds after its last
+   review, and the comment never came). Then whoever merges (for agents, the `ship` flow)
+   fills in the end of its Reviews section: how many rounds the reviews took, the time from
+   opened to merged, and the finding issues filed. It becomes the merged commit's message, so a
+   later five-whys pass can measure whether rounds converge.
+
+## Findings and root causes
+
+A finding fixed where it was seen tends to come back somewhere else. So the findings that
+aren't must-fixes are collected, and fixed at the cause several of them share.
+
+1. **One issue per finding.** Search the open issues first: a duplicate gets a comment there.
+   Otherwise file it with the finding form: `type:finding`, `needs-5whys`, an area, a severity
+   and a reach, and a body that names the PR it came from, where it was seen, how to see it
+   and its scenario. A `reach:contrived` finding, one only constructed inputs reach, is not
+   filed: the PR's Findings line lists it as "contrived, not filed". Agents use the
+   `file-finding` skill.
+2. **Five whys** run over every open `needs-5whys` issue when ten or more are open, and
+   before each release (agents: the `root-causes` skill). First a triage gives each of them
+   a reach label, if it has none. A `reach:contrived` one is closed as not planned with
+   "Not reachable in use: <why>.", keeping its reach label and not `wontfix` (that is for
+   ideas decided against), and goes no further. Each root cause becomes a `type:root` issue,
+   or a checkbox on an open one with the same cause, with an area and one `cause:` label
+   (`scripts/labels.sh` says what each means). Its body holds the chain, the fix at the root,
+   a small first step, and a checklist of the findings it explains. Each finding is then
+   closed as a duplicate of its root, with the `rooted` label, or closed with the reason it
+   doesn't hold on `main`.
+3. **Ranking.** Root causes are ranked in the [roadmap](TODO.md#root-causes), and labelled
+   `scheduled` once there; the first is next. A finding scores its severity's points times its
+   reach's weight. The worst severity scores as many points as there are levels, the least 1
+   (3, 2 and 1 for three). The weights are 2 for `reach:normal`, 1 for `reach:unusual` and 0
+   for `reach:contrived`. A root's score is the sum over its findings, and the higher score
+   ranks first. A tie goes to the root with the most severe finding, then to the one with more
+   findings, then to the older issue. Roots with no scored finding (usually `cause:process`,
+   found from how the work went) rank after every scored root, the one seen in more PRs
+   first, then the older issue.
+4. **A root's fix** is an ordinary PR. Before its issue is closed, the fixer checks each
+   finding on its checklist against `main`.
+5. **Working a finding on its own.** Nobody fixes a finding issue directly unless it has the
+   worst severity, `sev:data`, and `reach:normal`. Every other finding waits for its root.
 
 ## Releases
 
-Draft a release's notes with `scripts/changelog-draft.sh`, which lists the PRs merged since
-the last tag, and rewrite the list for users: a short paragraph on what matters, then Added,
-Changed, Fixed, and anything breaking in bold. There is no release process yet: `./install.sh` builds and installs from a checkout.
+Each release fixes at least one root cause: a `type:root` issue closed as completed since the
+last tag. A release that can't wait for one gives its reason, written where the root causes
+would have been. Nothing checks it yet: whoever releases looks with
+`gh issue list --state closed --label type:root`.
+
+Before a release, run the [five whys](#findings-and-root-causes) over the open findings. Draft
+its notes with `scripts/changelog-draft.sh`, which lists the PRs merged since the last tag, and
+rewrite the list for users: a short paragraph on what matters, then Added, Changed, Fixed, and
+anything breaking in bold. There is no release process yet: `./install.sh` builds and installs
+from a checkout.

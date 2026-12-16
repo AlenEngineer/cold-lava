@@ -1,0 +1,65 @@
+name: Root cause
+description: A cause behind several findings, from a five-whys pass. Its fix removes the whole class.
+labels: ["type:root"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Filed by a five-whys pass (CONTRIBUTING.md, "Findings and root causes"). A cause already
+        filed gets the new findings on its checklist instead of a new issue.
+  - type: textarea
+    id: chain
+    attributes:
+      label: The chain
+      description: >-
+        From what a user or developer sees, each why, with its evidence (a file and line, a
+        commit, a PR) and how sure it is.
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: The fix at the root
+      description: What makes the whole class of findings impossible, not one of them.
+    validations:
+      required: true
+  - type: textarea
+    id: first-step
+    attributes:
+      label: A first step
+      description: A small PR that starts the fix.
+    validations:
+      required: true
+  - type: textarea
+    id: findings
+    attributes:
+      label: The findings it explains
+      description: One checkbox per finding issue. Before this issue is closed, its fixer checks each against main.
+      value: "- [ ] #"
+    validations:
+      required: true
+  # A dropdown needs its options written out: GitHub can't read scripts/labels.sh. These copy
+  # its cause: and area: lines; change them together.
+  - type: dropdown
+    id: cause
+    attributes:
+      label: Kind of cause
+      description: What each kind means is in scripts/labels.sh. Its label is added when the issue is triaged.
+      options:
+        - cause:no-owner
+        - cause:rule-duplicated
+        - cause:unstated-assumption
+        - cause:unbounded-dependency
+        - cause:harness-blind
+        - cause:process
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Its labels are added when the issue is triaged.
+      multiple: true
+      options: [engine, cli, app, harness, docs, release]
+    validations:
+      required: true

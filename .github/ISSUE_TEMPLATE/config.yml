@@ -1,0 +1,7 @@
+# Every issue has a type, and the forms set it: so no blank issues.
+# `gh issue create` and the API are not affected.
+blank_issues_enabled: false
+contact_links:
+  - name: Is it planned, decided or turned down already?
+    url: https://github.com/AlenEngineer/cold-lava/blob/main/AGENTS.md#where-to-look
+    about: Where each answer is, in the order to look, starting with the roadmap.
