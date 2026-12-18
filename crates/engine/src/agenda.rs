@@ -85,7 +85,11 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
     let mut waiting = Vec::new();
     for item in query::run(ws, &q) {
         let group = group(&item, today);
-        if query::started(&item, today) {
+        let is_started = ws.note(&item.path).map_or_else(
+            || query::started(&item, today),
+            |note| query::started_in(note, &item, today),
+        );
+        if is_started {
             tally.open += 1;
             *match group {
                 Group::Overdue => &mut tally.overdue,
@@ -230,5 +234,34 @@ mod tests {
         );
         assert!(first.waiting.is_empty(), "only those shown wait");
         assert_eq!(first.tally, agenda.tally, "the tally counts them all");
+    }
+
+    #[test]
+    fn subtasks_inherit_an_ancestors_future_start_date() {
+        let dir = crate::write::tests::mine("agenda-inherit-start");
+        std::fs::write(
+            dir.join("n.md"),
+            "- [ ] Parent start:2026-12-21\n  - [ ] Child\n    - [ ] Grandchild\n- [ ] Active\n",
+        )
+        .unwrap();
+        let ws = Workspace::open(&dir).unwrap();
+        let before = Day::parse("2026-12-16").unwrap();
+        let ag = super::agenda(&ws, &Query::default(), before);
+        assert_eq!(ag.tally.open, 1);
+        assert_eq!(ag.tally.waiting, 3);
+        let started = crate::query::run(
+            &ws,
+            &Query {
+                started: Some(before),
+                ..Query::default()
+            },
+        );
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0].text, "Active");
+
+        let on = Day::parse("2026-12-21").unwrap();
+        let ag_on = super::agenda(&ws, &Query::default(), on);
+        assert_eq!(ag_on.tally.open, 4);
+        assert_eq!(ag_on.tally.waiting, 0);
     }
 }

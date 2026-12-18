@@ -69,6 +69,21 @@ impl Workspace {
         &self.settings
     }
 
+    /// Validates and saves `.lode.toml` through `write::replace_own`, updating the in-memory
+    /// settings immediately. Refuses invalid values before touching disk, and refuses if another
+    /// program changed `.lode.toml` underneath.
+    pub fn save_settings(&mut self, next: settings::MineSettings) -> Result<(), String> {
+        let lode = settings::from_mine_settings(&next);
+        let text = settings::format_lode(&lode)?;
+        let file = self.root.join(mine::LODE_TOML);
+        let expected =
+            fs::read(&file).map_err(|e| format!("can't read {}: {e}", file.display()))?;
+        crate::write::replace_own(&self.root, mine::LODE_TOML, &expected, text.as_bytes())
+            .map_err(|e| format!("can't write {}: {e}", file.display()))?;
+        self.settings = settings::load(&lode);
+        Ok(())
+    }
+
     /// Sorted by path.
     pub fn notes(&self) -> Box<dyn Iterator<Item = &Note> + '_> {
         Box::new(self.notes.values())

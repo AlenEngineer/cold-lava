@@ -16,14 +16,18 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-UI = REPO / "crates/app/ui"
+UI = REPO / "crates/app/dist"
 LODE = Path(os.environ.get("LODE", REPO / "target/debug/lode"))
 TODAY = "2026-12-09"
 CSP = json.loads((REPO / "crates/app/tauri.conf.json").read_text())["app"]["security"]["csp"]
 IMAGES = {"avif": "image/avif", "bmp": "image/bmp", "gif": "image/gif", "jpeg": "image/jpeg", "jpg": "image/jpeg",
           "png": "image/png", "svg": "image/svg+xml", "webp": "image/webp"}
 
-state = {"root": None, "calls": []}
+state = {
+    "root": None,
+    "calls": [],
+    "prefs": {"theme": "system", "start_view": "agenda", "show_unstarted": False, "mines_dir": None, "recent": []},
+}
 
 
 class Refused(Exception):
@@ -133,6 +137,39 @@ def preview_repeat(rule, times, count, **args):
         raise Refused(e.error["why"] if isinstance(e.error, dict) else e.error) from None
 
 
+def create_mine(path):
+    typed = path.strip()
+    p = Path(os.path.expanduser(typed))
+    out = lode("init", str(p))
+    made = Path(out["mine"])
+    state["root"] = str(made)
+    return {"root": str(made), "name": made.name, "unwatched": None}
+
+
+def app_settings():
+    return {
+        "settings": state["prefs"],
+        "xdg_mines_dir": "~/Documents",
+        "config_path": "~/.config/org.lode.desktop/settings.json",
+    }
+
+
+def save_app_settings(settings):
+    state["prefs"] = settings
+    return app_settings()
+
+
+def mine_settings():
+    s = lode("summary", root())
+    return {
+        "inbox": None,
+        "date": None,
+        "resolved_inbox": s.get("inbox"),
+        "refusing": s["refusing"][0] if s.get("refusing") else None,
+        "file_path": f"{root()}/.lode.toml",
+    }
+
+
 def open_url(url):
     scheme = url.split(":", 1)[0].lower() if ":" in url else ""
     if scheme not in ("http", "https", "mailto"):
@@ -142,6 +179,14 @@ def open_url(url):
 COMMANDS = {
     "startup": lambda: None,
     "open_workspace": open_workspace,
+    "create_mine": create_mine,
+    "pick_folder": lambda title=None, start=None: None,
+    "app_settings": app_settings,
+    "save_app_settings": save_app_settings,
+    "mine_settings": mine_settings,
+    "preview_mine_settings": lambda inbox=None, date=None, today=TODAY: {"path": inbox or "Inbox.md", "daily": "{date}" in (inbox or "")},
+    "save_mine_settings": lambda settings: mine_settings(),
+    "open_mine_config": lambda: None,
     "summary": lambda: lode("summary", root()),
     "notes": notes,
     "links": lambda: lode("links", root()),

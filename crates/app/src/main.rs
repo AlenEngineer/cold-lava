@@ -3,32 +3,45 @@
 
 mod editor;
 mod live;
+mod prefs;
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use live::{Live, Opened, folder_name, title};
 use lode_engine::agenda::Agenda;
+use lode_engine::settings::MineSettings;
 use lode_engine::when::{When, Writes};
 use lode_engine::{
-    Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, Item, ItemId, Link,
-    Note, Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, mine,
+    Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, InboxNote, Item, ItemId,
+    Link, Note, Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, mine,
     search_key,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use prefs::{AppSettings, AppSettingsView};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 fn main() {
     let started = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(Live::default())
         .invoke_handler(tauri::generate_handler![
             startup,
             open_workspace,
+            create_mine,
+            pick_folder,
+            app_settings,
+            save_app_settings,
+            mine_settings,
+            preview_mine_settings,
+            save_mine_settings,
+            open_mine_config,
             summary,
             notes,
             links,
@@ -75,10 +88,131 @@ async fn open_workspace(
     path: String,
 ) -> Result<Opened, String> {
     let root = mine::find(&folder(&app, &path)?).map_err(|e| e.to_string())?;
-    let mut opened = live.open(&app, &root)?;
-    opened.unremembered = remember(&app, &root).err();
-    title(&app, Some(&opened.name));
+    open_root(&app, &live, &root)
+}
+
+/// Creates a new mine at `path` (creating any missing folders, or initializing an existing plain
+/// folder) and opens it. Refuses if `path` is inside an existing mine or Obsidian vault.
+#[tauri::command]
+async fn create_mine(
+    app: AppHandle,
+    live: State<'_, Live>,
+    path: String,
+) -> Result<Opened, String> {
+    let target = prefs::expand_tilde(&app, &path)?;
+    let root = mine::init(&target)?;
+    open_root(&app, &live, &root)
+}
+
+fn open_root(app: &AppHandle, live: &State<'_, Live>, root: &Path) -> Result<Opened, String> {
+    let mut opened = live.open(app, root)?;
+    opened.unremembered = remember(app, root).err();
+    // Recent mines list is convenience only; failure doesn't block opening.
+    let _ = prefs::record_recent(app, root);
+    title(app, Some(&opened.name));
     Ok(opened)
+}
+
+/// Opens the native folder picker (XDG Desktop Portal on Linux), starting in `start` when it
+/// exists, else the user's XDG Documents directory. Returns `None` if cancelled.
+#[tauri::command]
+async fn pick_folder(
+    app: AppHandle,
+    title: Option<String>,
+    start: Option<String>,
+) -> Result<Option<String>, String> {
+    let initial = start
+        .as_deref()
+        .and_then(|s| prefs::expand_tilde(&app, s).ok())
+        .filter(|p| p.is_dir())
+        .or_else(|| app.path().document_dir().ok())
+        .or_else(|| app.path().home_dir().ok());
+    let app_for_dialog = app.clone();
+    let chosen = tauri::async_runtime::spawn_blocking(move || {
+        let mut builder = app_for_dialog.dialog().file();
+        if let Some(t) = title {
+            builder = builder.set_title(t);
+        }
+        if let Some(dir) = initial {
+            builder = builder.set_directory(dir);
+        }
+        builder.blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| format!("Folder picker failed: {e}"))?;
+    Ok(chosen
+        .and_then(|fp| fp.into_path().ok())
+        .map(|p| prefs::tilde(&app, &p)))
+}
+
+#[tauri::command]
+async fn app_settings(app: AppHandle) -> Result<AppSettingsView, String> {
+    prefs::load(&app)
+}
+
+#[tauri::command]
+async fn save_app_settings(
+    app: AppHandle,
+    settings: AppSettings,
+) -> Result<AppSettingsView, String> {
+    prefs::save(&app, settings)
+}
+
+/// The open mine's `.lode.toml` settings, together with what today's inbox resolves to (or why
+/// lode refuses it) and the file's path on disk.
+#[derive(Serialize)]
+struct MineSettingsView {
+    inbox: Option<String>,
+    date: Option<String>,
+    resolved_inbox: Option<InboxNote>,
+    refusing: Option<String>,
+    file_path: String,
+}
+
+fn read_mine_settings(app: &AppHandle, ws: &Workspace) -> Result<MineSettingsView, String> {
+    let today = Day::today()?;
+    let raw = ws.settings().raw();
+    let resolved_inbox = ws.settings().inbox_on(today).ok();
+    Ok(MineSettingsView {
+        inbox: raw.inbox.clone(),
+        date: raw.date.clone(),
+        resolved_inbox,
+        refusing: ws.settings().refusing().map(str::to_owned),
+        file_path: prefs::tilde(app, &ws.root().join(mine::LODE_TOML)),
+    })
+}
+
+#[tauri::command]
+async fn mine_settings(app: AppHandle, live: State<'_, Live>) -> Result<MineSettingsView, String> {
+    live.with(|ws| read_mine_settings(&app, ws))?
+}
+
+#[tauri::command]
+async fn preview_mine_settings(
+    inbox: Option<String>,
+    date: Option<String>,
+    today: Day,
+) -> Result<InboxNote, String> {
+    lode_engine::settings::preview(inbox.as_deref(), date.as_deref(), today)
+}
+
+#[tauri::command]
+async fn save_mine_settings(
+    app: AppHandle,
+    live: State<'_, Live>,
+    settings: MineSettings,
+) -> Result<MineSettingsView, String> {
+    live.with(|ws| {
+        ws.save_settings(settings)?;
+        read_mine_settings(&app, ws)
+    })?
+}
+
+/// Opens the open mine's `.lode.toml` in the system's editor.
+#[tauri::command]
+async fn open_mine_config(app: AppHandle, live: State<'_, Live>) -> Result<(), String> {
+    let file = live.with(|ws| ws.root().join(mine::LODE_TOML))?;
+    open_file_in_editor(&app, &file)
 }
 
 #[tauri::command]
@@ -302,7 +436,11 @@ async fn open_in_editor(
     path: RelPath,
 ) -> Result<(), String> {
     let file = live.with(|ws| path.to_fs(ws.root()))?;
-    if let Some(mut command) = editor::terminal_command(&file)? {
+    open_file_in_editor(&app, &file)
+}
+
+fn open_file_in_editor(app: &AppHandle, file: &Path) -> Result<(), String> {
+    if let Some(mut command) = editor::terminal_command(file)? {
         let mut child = command.spawn().map_err(|e| e.to_string())?;
         std::thread::spawn(move || child.wait());
         return Ok(());
@@ -357,13 +495,7 @@ fn obsidian_url(vault: &str, file: &RelPath) -> String {
 /// app started.
 fn folder(app: &AppHandle, typed: &str) -> Result<PathBuf, String> {
     let typed = typed.trim();
-    let path = match typed.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            let home = app.path().home_dir().map_err(|e| e.to_string())?;
-            home.join(rest.trim_start_matches('/'))
-        }
-        _ => PathBuf::from(typed),
-    };
+    let path = prefs::expand_tilde(app, typed)?;
     let path = std::fs::canonicalize(path).map_err(|e| match e.kind() {
         ErrorKind::NotFound => format!("There's no folder at {typed}."),
         _ => format!("Can't open {typed}: {e}."),

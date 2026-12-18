@@ -1,0 +1,200 @@
+<!--
+  How a task repeats as a pill that opens a small picker. `rule` (format.js's When rule, null when
+  it doesn't), `whenDone` and `until` are bindable; `anchorDay` is the day it repeats from, whose
+  weekday a weekly rule falls on when it names none; `times` go into the preview. While a rule is
+  set, the engine words it (`api.whenWrites`) and gives the next days (`api.previewRepeat`).
+-->
+<script>
+  import * as api from "../lib/api.js";
+  import { NONE, WEEKDAYS, dayFrom, shortDate, today, weekdayOf, writtenRule } from "../lib/format.js";
+  import Pill from "./Pill.svelte";
+
+  let { rule = $bindable(null), whenDone = $bindable(false), until = $bindable(null), anchorDay = null, times = [] } = $props();
+
+  let open = $state(false);
+  let untilTyped = $state("");
+  let next = $state(null);
+  let cannot = $state(null);
+
+  const UNITS = [
+    ["day", "Daily", "day"],
+    ["weekday", "Weekdays", null],
+    ["week", "Weekly", "week"],
+    ["month", "Monthly", "month"],
+    ["year", "Yearly", "year"],
+  ];
+  const from = $derived(anchorDay ?? today());
+  const own = $derived(weekdayOf(from));
+  const unit = $derived(rule?.unit ?? null);
+  const unitWord = $derived(UNITS.find(([u]) => u === unit)?.[2]);
+  const shownDays = $derived(unit === "week" ? (rule.days.length ? rule.days : [own]) : []);
+  const untilRead = $derived(untilTyped.trim() ? dayFrom(untilTyped, today()) : "");
+
+  /** The rule in a few words, for the pill. */
+  const summary = $derived.by(() => {
+    if (!rule) return null;
+    if (writtenRule(rule)) return rule.text;
+    const [, name, word] = UNITS.find(([u]) => u === rule.unit);
+    const every = rule.every > 1 && word ? `Every ${rule.every} ${word}s` : name;
+    const days = rule.unit === "week" && rule.days.length ? ` · ${rule.days.map((d) => WEEKDAYS[d].slice(0, 3)).join(" ")}` : "";
+    return `${every}${days}${whenDone ? " · after done" : ""}`;
+  });
+
+  $effect(() => {
+    if (open) untilTyped = until ?? "";
+  });
+
+  function setUnit(u) {
+    rule = { unit: u, every: u !== "weekday" && rule?.every > 1 ? rule.every : 1, days: [], on: null };
+  }
+
+  function setEvery(n) {
+    if (rule?.unit && Number.isInteger(n) && n >= 1) rule = { ...rule, every: Math.min(n, 999) };
+  }
+
+  function toggleDay(d) {
+    const on = shownDays.includes(d) ? shownDays.filter((x) => x !== d) : [...shownDays, d].sort();
+    if (!on.length) return;
+    rule = { ...rule, days: on.length === 1 && on[0] === own ? [] : on };
+  }
+
+  function settleUntil() {
+    if (untilRead !== null) until = untilRead || null;
+  }
+
+  function clear() {
+    rule = null;
+    whenDone = false;
+    until = null;
+  }
+
+  // The engine words the rule, then says the next days from the anchor. Only the latest ask is drawn.
+  let asked = 0;
+  $effect(() => {
+    const ask = rule && JSON.stringify([rule, times, from]);
+    const mine = ++asked;
+    next = null;
+    cannot = null;
+    if (!ask || !open) return;
+    const sent = { ...NONE, scheduled: from, times: [...times], rule: $state.snapshot(rule) };
+    const timer = setTimeout(async () => {
+      try {
+        const { when } = await api.whenWrites(null, sent);
+        const days = when.rule?.text ? await api.previewRepeat(when.rule.text, sent.times, from, 4) : [];
+        if (mine === asked) next = days;
+      } catch (error) {
+        if (mine === asked) cannot = api.problem(error);
+      }
+    }, 120);
+    return () => clearTimeout(timer);
+  });
+
+  const kept = $derived((next ?? []).filter((d) => !until || d.slice(0, 10) <= until).slice(0, 3));
+</script>
+
+<Pill bind:open icon="repeat" label="Repeat" shown={summary} onclear={clear}>
+  <div class="repeat-pop">
+    {#if writtenRule(rule)}<p class="written">“{rule.text}”</p>{/if}
+    <div class="units">
+      {#each UNITS as [u, name] (u)}
+        <button type="button" class={["chip-btn", unit === u && "on"]} aria-pressed={unit === u} onclick={() => setUnit(u)}>{name}</button>
+      {/each}
+    </div>
+
+    {#if unitWord}
+      <label class="row">
+        <span>Every</span>
+        <input
+          class="input every"
+          type="number"
+          min="1"
+          max="999"
+          value={rule.every}
+          oninput={(e) => setEvery(e.currentTarget.valueAsNumber)}
+          aria-label="Every how many {unitWord}s"
+        />
+        <span class="muted">{unitWord}{rule.every > 1 ? "s" : ""}</span>
+      </label>
+    {/if}
+
+    {#if unit === "week"}
+      <div class="days">
+        {#each WEEKDAYS as name, d (name)}
+          <button type="button" class={["day", shownDays.includes(d) && "on"]} aria-pressed={shownDays.includes(d)} aria-label={name} onclick={() => toggleDay(d)}
+            >{name.slice(0, 2)}</button
+          >
+        {/each}
+      </div>
+    {/if}
+
+    {#if rule}
+      <label class="row toggle">
+        <input type="checkbox" bind:checked={whenDone} />
+        <span>After completion</span>
+      </label>
+      <label class="row">
+        <span>Until</span>
+        <input
+          class="input"
+          bind:value={untilTyped}
+          onblur={settleUntil}
+          onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), settleUntil())}
+          aria-invalid={untilRead === null}
+          placeholder="+3m, 2027-06-30"
+          spellcheck="false"
+          autocomplete="off"
+        />
+        {#if untilRead}<span class="read">{shortDate(untilRead)}</span>{/if}
+      </label>
+      <div class="next" aria-live="polite">
+        {#if cannot}
+          <span class="bad">{cannot}</span>
+        {:else if next}
+          <span class="muted">Next</span>
+          {#each kept as d (d)}<span class="mono">{shortDate(d.slice(0, 10))}{d.slice(10)}</span>{/each}
+        {/if}
+      </div>
+    {/if}
+  </div>
+</Pill>
+
+<style>
+  .repeat-pop { display: grid; gap: 8px; }
+  .written { margin: 0; font-size: 12px; color: var(--text-2); }
+  .units { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip-btn {
+    height: 26px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text-2);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .chip-btn:hover { border-color: var(--border-strong); color: var(--text); }
+  .chip-btn.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); }
+  .row .input { height: 28px; font-size: 12.5px; }
+  .row .input[aria-invalid="true"] { border-color: var(--danger); }
+  .row .every { width: 64px; }
+  .row .read { flex: none; font-size: 12px; color: var(--accent); }
+  .toggle { cursor: pointer; }
+  .toggle input { accent-color: var(--accent); margin: 0; }
+  .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+  .day {
+    height: 26px;
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .day.on { border-color: var(--accent); background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  .next { display: flex; flex-wrap: wrap; gap: 4px 10px; min-height: 18px; font-size: 12px; }
+  .next .mono { font-size: 12px; color: var(--text-2); }
+  .bad { color: var(--danger); }
+</style>

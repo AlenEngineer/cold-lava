@@ -1,0 +1,1343 @@
+// The window's state and everything that changes it: what the views draw (read again from the
+// engine whenever it may have changed), the view on screen and the row picked in each list, the
+// way back and forward, the dialogs open, the notices at the foot, and what a person can do to a
+// task (the Changes it sends, model.rs; saying what it wrote, offering to undo it, and saying why
+// the engine refused it). Ported from the old app.js, actions.js, dialogs.js and settings.js.
+//
+// Rows the keys move through carry `data-zone` (one of ZONES), `data-key` (unique in the zone),
+// and for a task's row `data-item` (its id) and `data-path`. A zone's picked row is the one whose
+// key is `app.sel[zone].key`; it gets the `selected` class and tabindex 0. Lists of items are keyed
+// by id (`{#each list as item (item.id)}`), so a row's own animations (flash, shake, leave) stay on
+// its element.
+
+import { tick } from "svelte";
+import { SvelteSet } from "svelte/reactivity";
+import { lastTouch } from "./activity.js";
+import * as api from "./api.js";
+import {
+  NONE,
+  addDays,
+  dateOf,
+  plain,
+  placesOf,
+  plural,
+  sentence,
+  shortDate,
+  tasksOf,
+  titleOf,
+  today,
+  whenOf,
+  whenSummary,
+  wireQuery,
+  could,
+} from "./format.js";
+
+/** Every open task: what the agenda and the sidebar show, and where the Query view starts. */
+export const FIRST_QUERY = Object.freeze({ kind: "task", done: false });
+
+/** Every cancelled task: each stays in its note, out of the open lists, and is found here. */
+export const CANCELLED = Object.freeze({ kind: "task", state: "cancelled" });
+
+export const VIEW_NAMES = { agenda: "Agenda", day: "Day", notes: "Notes", query: "Query", history: "History", map: "Map" };
+
+/** The parts of the window the keys move through, each a list of rows (see the head of this file). */
+export const ZONES = ["agenda", "day", "notes", "task", "query", "history"];
+
+/** As long as the flash animation in style.css. */
+export const FLASH_MS = 1200;
+
+/** Rows a long list shows until asked for all: thousands take seconds to draw. */
+export const SOME_ROWS = 200;
+
+/** Notes the map draws at most: those last changed or opened most recently. */
+export const MAX_NOTES = 2000;
+
+const DEFAULT_PREFS = {
+  settings: { theme: "system", start_view: "agenda", show_unstarted: false, mines_dir: null, recent: [] },
+  xdg_mines_dir: "~/Documents",
+  config_path: "~/.config/org.lode.desktop/settings.json",
+};
+
+/** A copy of `value` with no proxies in it, to hand to the engine or keep as a place. */
+const snap = (value) => $state.snapshot(value);
+
+/** What a freshly opened mine starts from, by the app's settings. */
+function start(prefs) {
+  const settings = prefs?.settings;
+  return {
+    view: VIEW_NAMES[settings?.start_view] ? settings.start_view : "agenda",
+    back: null,
+    /** Each heading's words by its id: what a row says of the section its task is in. */
+    sections: new Map(),
+    /** The open tasks in the agenda's groups (agenda.rs), and `open`, all of them in its order. */
+    agenda: null,
+    open: [],
+    showUnstarted: Boolean(settings?.show_unstarted),
+    /** The Day view's day (null: today) and what it read: `{ date, items, late }`. */
+    date: null,
+    day: null,
+    /** Notes: the words searched, every note, the notes and lines found, and the note picked as a page. */
+    search: "",
+    list: [],
+    matches: [],
+    hits: [],
+    /** Each link that leads to no file because two or more have its name (`Workspace::ambiguous`), as [note, link]. */
+    ambiguous: [],
+    page: null,
+    inNote: false,
+    /** Query: the builder's values, the items found, and the open ones among them as an agenda. */
+    q: { ...FIRST_QUERY },
+    found: [],
+    foundAgenda: null,
+    sort: { key: "due", dir: 1 },
+    /** The long lists shown whole, by `someOf` key. */
+    allRows: new SvelteSet(),
+    /** Each zone's picked row: `{ key, at }`. */
+    sel: {},
+    undos: [],
+    past: [],
+    future: [],
+    /** The task whose words are being edited in its row: `{ id, text, was, done }`. */
+    rewrite: null,
+    flash: null,
+    history: null,
+    histDay: null,
+    quietAll: false,
+    backfilled: false,
+    graph: null,
+  };
+}
+
+/**
+ * What the views draw: the open workspace (`Opened`, live.rs), its `Summary`, its open tasks, and
+ * the rest, each view's own; the app's settings; and the dialogs open, each null while closed.
+ */
+export const app = $state({
+  ws: null,
+  summary: null,
+  prefs: DEFAULT_PREFS,
+  /** The folder being opened at startup, while it opens. */
+  opening: null,
+  /** Files are being dragged over the window. */
+  dropping: false,
+  /** The list of keys is open. */
+  keysOpen: false,
+  /** The first-run screen: `{ path, why, tab, canInit }`. */
+  firstRun: null,
+  /** The settings panel: `{ tab }`, "mine" or "app" or null for the default. */
+  settings: null,
+  /** The new-task dialog: `{ parent, parentStart, inbox, daily, refusing, fresh, near }`. */
+  newTask: null,
+  /** The place picker: `{ title, places, resolve }`. */
+  placePicker: null,
+  /** The dates picker: `{ was, item, words, resolve }`. */
+  whenPicker: null,
+  /** The row menu: `{ x, y, item }`. */
+  contextMenu: null,
+  ...start(DEFAULT_PREFS),
+});
+
+/** The notices at the foot of the window: `{ id, kind, glyph, title, detail, actions, out }`. */
+export const toasts = $state([]);
+
+/** Whether a dialog or menu holds the keys. */
+export const dialogOpen = () => Boolean(app.newTask || app.settings || app.placePicker || app.whenPicker || app.contextMenu);
+
+// ---------- notices ----------
+
+let toastIds = 0;
+
+/**
+ * A notice at the foot of the window, with actions `{ label, run, key, glyph }`. `detail`: words,
+ * or a list of parts, each words or `{ mono }` (a path) or `{ b }` (bold). A new `ok` one replaces
+ * the last; a `warn` one stays until it is dismissed, unless given a `timeout`. Returns its id.
+ */
+export function toast({ kind = "ok", glyph = "check", title, detail = null, actions = [], timeout = kind === "warn" ? 0 : 6000 }) {
+  if (kind === "ok") remove((t) => t.kind === "ok");
+  const id = ++toastIds;
+  toasts.push({ id, kind, glyph, title, detail, actions, out: false });
+  if (timeout) setTimeout(dismissToast, timeout, id);
+  return id;
+}
+
+function remove(which) {
+  for (let i = toasts.length - 1; i >= 0; i--) if (which(toasts[i])) toasts.splice(i, 1);
+}
+
+/** Takes a notice away, after it fades out. */
+export function dismissToast(id) {
+  const t = toasts.find((t) => t.id === id);
+  if (!t || t.out) return;
+  t.out = true;
+  setTimeout(() => remove((t) => t.id === id), 200);
+}
+
+export const dismissWarnings = () => remove((t) => t.kind === "warn");
+
+/**
+ * Takes the notices of what was done off the screen: they speak of the view they were done in.
+ * The last change can still be undone by its key; a warning stays until it is dismissed.
+ */
+export function dismissNotices() {
+  for (const t of toasts) if (t.kind === "ok") dismissToast(t.id);
+}
+
+export const failed = (error) => toast({ kind: "warn", glyph: "alert", title: api.problem(error), timeout: 8000 });
+
+/** What lode refuses while it can't follow a setting, as the summary last said it, and the warnings saying so. */
+let refusing = { said: "", warnings: [] };
+
+/** Warns when lode starts refusing something because it can't follow a setting, and takes the warning back once it stops. */
+function warn(now) {
+  const said = now.join("\n");
+  if (said === refusing.said) return;
+  for (const id of refusing.warnings) dismissToast(id);
+  const warnings = now.map((why) => toast({ kind: "warn", glyph: "alert", title: "Can't follow a setting", detail: sentence(why) }));
+  refusing = { said, warnings };
+}
+
+// ---------- app settings ----------
+
+/** Puts the app's settings (`AppSettingsView`, prefs.rs) in place, and their theme on `<html>`. */
+export function applyPrefs(view) {
+  app.prefs = view ?? DEFAULT_PREFS;
+  const theme = app.prefs.settings?.theme;
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  else delete document.documentElement.dataset.theme;
+}
+
+/** Reads the app's settings from disk. One that can't be read leaves the defaults, as a first start has. */
+export async function loadPrefs() {
+  try {
+    applyPrefs(await api.appSettings());
+  } catch {
+    // An unreadable settings file must not keep the window from opening: the defaults stand in,
+    // and saving from the panel writes a good file over it.
+    applyPrefs(DEFAULT_PREFS);
+  }
+  return app.prefs;
+}
+
+/** Saves the app's `settings` (prefs.rs). Resolves the view saved, or null when it couldn't, which is said. */
+export async function savePrefs(settings, { said = false } = {}) {
+  try {
+    const view = await api.saveAppSettings(snap(settings));
+    applyPrefs(view);
+    if (said) toast({ glyph: "check", title: "App settings saved", timeout: 2400 });
+    return view;
+  } catch (error) {
+    failed(error);
+    return null;
+  }
+}
+
+// ---------- reading the engine ----------
+
+let reading = null;
+let again = false;
+let heldUntil = 0;
+let drawnView = null;
+
+/** Keeps the view from being drawn again for `ms`, while a row animates out. */
+export function hold(ms) {
+  heldUntil = Math.max(heldUntil, Date.now() + ms);
+}
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** Reads what the view shows from the engine and puts it in `app`. Calls meanwhile make one more pass. */
+export function refresh() {
+  if (!app.ws) return Promise.resolve();
+  again = true;
+  reading ??= (async () => {
+    try {
+      while (again) {
+        again = false;
+        const next = await load();
+        if (again || !next) continue;
+        await sleep(Math.max(0, heldUntil - Date.now()));
+        if (again || !app.ws) continue;
+        put(next);
+        await settle();
+      }
+    } catch (error) {
+      // A read cut short by the mine closing says nothing: the first-run screen says why.
+      if (app.ws) failed(error);
+    } finally {
+      reading = null;
+    }
+  })();
+  return reading;
+}
+
+async function load() {
+  const view = app.view;
+  const [summary, agenda, own] = await Promise.all([api.summary(), api.agenda(FIRST_QUERY, today()), LOADERS[view]()]);
+  return app.ws ? { view, summary, agenda, own } : null;
+}
+
+function put({ view, summary, agenda, own }) {
+  warn(summary.refusing ?? []);
+  if (drawnView && drawnView !== view) dismissNotices();
+  drawnView = view;
+  app.summary = summary;
+  app.agenda = agenda;
+  app.open = tasksOf(agenda);
+  // A view's picks are put in one by one: the other zones' may have moved while it read.
+  const { sel, ...rest } = own;
+  Object.assign(app, rest);
+  if (sel) Object.assign(app.sel, sel);
+}
+
+/** Once the view shows what was read: the picks kept on their rows, and an edit whose row went ended. */
+async function settle() {
+  await tick();
+  syncSelection();
+  if (app.rewrite && !document.getElementById("rewrite")) settleRewrite();
+}
+
+const readSections = async () => ({ sections: new Map((await api.query({ kind: "heading" })).map((h) => [h.id, h.text])) });
+
+/** What each view reads, as the part of `app` it replaces. */
+const LOADERS = {
+  agenda: readSections,
+  async day() {
+    const date = app.date ?? today();
+    const dates = { day: { after: date, before: date } };
+    const overdue = { ...FIRST_QUERY, started: date, dates: { day: { before: addDays(date, -1) } } };
+    const [sections, open, done, late] = await Promise.all([
+      readSections(),
+      api.query({ kind: "task", done: false, dates }),
+      api.query({ kind: "task", state: "done", dates }),
+      date === today() ? api.query(overdue) : [],
+    ]);
+    return { ...sections, day: { date, items: [...open, ...done], late } };
+  },
+  async notes() {
+    const was = notesRows().find((row) => row.key === app.sel.notes?.key);
+    const words = app.search.trim();
+    const [list, matches, hits, ambiguous] = await Promise.all([
+      api.notes(),
+      words ? api.notes(words) : [],
+      words ? api.search(words) : [],
+      words ? [] : api.ambiguous(),
+    ]);
+    const now = notesRows({ search: app.search, list, matches, hits, ambiguous });
+    // A picked row that goes while its note stays, as a link once it is fixed, hands the pick to
+    // that note's first row: the page stays on the note instead of the row now in its place.
+    const sel = { ...app.sel.notes };
+    if (was && sel.key === was.key && !now.some((row) => row.key === was.key)) sel.key = now.find((row) => row.path === was.path)?.key ?? sel.key;
+    const notesSel = kept(sel, now.map((row) => row.key));
+    const page = await readPage(now.find((row) => row.key === notesSel.key)?.path);
+    return { list, matches, hits, ambiguous, sel: { notes: notesSel }, ...(page ?? {}) };
+  },
+  async query() {
+    const q = wireQuery(snap(app.q));
+    const [found, foundAgenda] = await Promise.all([api.query(q), api.agenda(q, today())]);
+    return { found, foundAgenda };
+  },
+  history: async () => ({ history: await api.history() }),
+  async map() {
+    const [list, history, links] = await Promise.all([api.notes(), api.history(), api.links()]);
+    return { history, graph: { list: latest(list, history), notes: list.length, links } };
+  },
+};
+
+/** The MAX_NOTES notes of `list` touched last, in the list's order. */
+function latest(list, history) {
+  if (list.length <= MAX_NOTES) return list;
+  const at = new Map(history.notes.map((note) => [note.path, new Date(lastTouch(note).at).getTime()]));
+  const when = (row) => at.get(row.path) ?? -Infinity;
+  const kept = new Set([...list].sort((a, b) => when(b) - when(a)).slice(0, MAX_NOTES).map((row) => row.path));
+  return list.filter((row) => kept.has(row.path));
+}
+
+/**
+ * The Notes list's rows in order, `{ key, path, note | link | hit }`: the links to fix, then every
+ * note; or when searching, the notes found by name, then the lines found by their words.
+ */
+export function notesRows({ search, list, matches, hits, ambiguous } = app) {
+  const note = (n) => ({ key: n.path, path: n.path, note: n });
+  if (!search.trim()) {
+    // A link written twice on one line is one row: two rows with one key would hold j still.
+    const fix = new Map(ambiguous.map(([path, link]) => [`${path}:${link.line}:${link.target}`, { path, link }]));
+    return [...[...fix].map(([key, row]) => ({ key, ...row })), ...list.map(note)];
+  }
+  return [...matches.map(note), ...hits.map((hit) => ({ key: `${hit.path}:${hit.line}`, path: hit.path, hit }))];
+}
+
+let pageAsked = 0;
+
+/** Reads the note at `path` and its page as `{ page }`; null when a later read started meanwhile. */
+async function readPage(path) {
+  const mine = ++pageAsked;
+  const [page, rendered] = path ? await Promise.all([api.note(path), api.render(path)]) : [];
+  if (mine !== pageAsked) return null;
+  if (page && path !== app.page?.note.path) opening(path);
+  return { page: page ? { ...page, rendered } : null };
+}
+
+/** The picked note follows the Notes list's pick. False when a later read started meanwhile. */
+export async function showPage() {
+  const row = notesRows().find((row) => row.key === app.sel.notes?.key);
+  const read = await readPage(row?.path);
+  if (!read) return false;
+  app.page = read.page;
+  return true;
+}
+
+/** How long a note stays on screen before it counts as opened: passing it on the way down the list doesn't. */
+const OPENED_AFTER = 1000;
+let dwell = 0;
+
+/** Tells the history the note was opened, once it has stayed on screen a moment. */
+function opening(path) {
+  clearTimeout(dwell);
+  dwell = setTimeout(() => {
+    // The history is a side record: failing to write it must not get in the way of reading.
+    if (app.view === "notes" && app.page?.note.path === path) api.opened(path).catch(() => {});
+  }, OPENED_AFTER);
+}
+
+/** The rows of `list` to draw: its first SOME_ROWS, or all once asked for. `key` names the list among those on screen. */
+export const someOf = (key, list) => (app.allRows.has(key) ? list : list.slice(0, SOME_ROWS));
+
+/** Whether the list under `key` is cut short by `someOf`. */
+export const cutShort = (key, list) => list.length > SOME_ROWS && !app.allRows.has(key);
+
+/** Shows the whole list under `key`. */
+export const showAllRows = (key) => app.allRows.add(key);
+
+// ---------- the rows picked ----------
+
+/** Marks the row of `key` for a moment. */
+export function flash(key) {
+  app.flash = { key, at: performance.now() };
+}
+
+/** How far into its flash the row of `key` is, as a negative animation-delay in ms; null when it isn't flashing. */
+export function flashOf(key) {
+  const since = performance.now() - (app.flash?.at ?? -Infinity);
+  return app.flash?.key === key && since < FLASH_MS ? -since : null;
+}
+
+/** The zone the keys move in. */
+export const zone = () => (app.view !== "notes" ? app.view : app.inNote ? "task" : "notes");
+
+const rowsIn = (name) => [...document.querySelectorAll(`[data-zone="${name}"][data-key]`)];
+
+/** The keys of a zone's rows on screen, in order. */
+export const rowKeys = (name) => rowsIn(name).map((row) => row.dataset.key);
+
+/** The picked row of the zone the keys move in, as an element. */
+export function pickedRow() {
+  const name = zone();
+  const key = app.sel[name]?.key;
+  return key == null ? null : document.querySelector(`[data-zone="${name}"][data-key="${CSS.escape(key)}"]`);
+}
+
+/** The row of the task `id`: the picked one when it is that task's, else the first. */
+export function rowOf(id) {
+  const mine = pickedRow();
+  return mine?.dataset.item === id ? mine : document.querySelector(`[data-zone][data-key][data-item="${CSS.escape(id)}"]`);
+}
+
+/** A pick kept on its row among `keys`, or when that row is gone, on the row now in its place. */
+function kept(was, keys) {
+  const found = keys.indexOf(was?.key);
+  const at = found >= 0 ? found : Math.max(0, Math.min(was?.at ?? 0, keys.length - 1));
+  return { key: keys[at], at };
+}
+
+/** Keeps a zone's pick on its row among `keys`, or when that row is gone, on the row now in its place. */
+export function keep(name, keys) {
+  app.sel[name] = kept(app.sel[name], keys);
+}
+
+/** Moves each zone's pick from `from` to `to`, when a change gave its item a new id. */
+export function renamed(from, to) {
+  for (const sel of Object.values(app.sel)) if (sel?.key === from) sel.key = to;
+}
+
+/**
+ * Keeps each zone's pick on a row on screen. The picked row of the zone the keys move in holds the
+ * focus, so assistive tech reads the row a key acts on. A field, a dialog or another control keeps
+ * the focus it has.
+ */
+export function syncSelection() {
+  for (const name of ZONES) {
+    const keys = rowKeys(name);
+    if (keys.length) keep(name, keys);
+  }
+  tick().then(() => {
+    const mine = pickedRow();
+    const at = document.activeElement;
+    const loose = !at || at === document.body || at.matches("[data-zone][data-key]");
+    if (mine && loose && at !== mine && !dialogOpen() && !app.keysOpen && !app.firstRun) mine.focus({ preventScroll: true });
+  });
+}
+
+/** Where the list and the note can't stand side by side, picking a note shows it instead. */
+const narrow = typeof matchMedia === "function" ? matchMedia("(max-width: 720px)") : { matches: false };
+
+async function pick(name, key) {
+  const moved = app.sel[name]?.key !== key;
+  app.sel[name] = { key };
+  await tick();
+  syncSelection();
+  if (name === "notes" && moved) await showPage();
+}
+
+/** Picks the row `key` of `zone`. Where only the list or the note fits, showing a note is a step in the history. */
+export function select(name, key) {
+  if (!ZONES.includes(name)) return;
+  if (name === "notes" && narrow.matches)
+    return navigate(() => {
+      app.inNote = true;
+      pick(name, key);
+    });
+  if (name === "task") app.inNote = true;
+  if (name === "notes") app.inNote = false;
+  return pick(name, key);
+}
+
+/** Picks a row element, by its `data-zone` and `data-key`. */
+export const selectRow = (row) => select(row.dataset.zone, row.dataset.key);
+
+/** Moves the pick `by` rows in the zone the keys move in. */
+export async function move(by) {
+  const name = zone();
+  const keys = rowKeys(name);
+  if (!keys.length) return;
+  const at = keys.indexOf(app.sel[name]?.key);
+  const key = keys[Math.max(0, Math.min(keys.length - 1, at + by))];
+  await pick(name, key);
+  pickedRow()?.scrollIntoView({ block: "nearest" });
+}
+
+// ---------- where the window is ----------
+
+/** The history keeps this many places to go back to. */
+const HISTORY = 100;
+
+/** Where the window is: the view and what it shows, which a step through the history shows again. */
+const here = () => ({
+  view: app.view,
+  back: app.back,
+  search: app.search,
+  inNote: app.inNote,
+  sel: snap(app.sel),
+  q: snap(app.q),
+  date: app.date,
+});
+
+/**
+ * What makes two places look different. Moving the pick through a list doesn't, and neither does
+ * stepping into a note's tasks while the note is already in sight.
+ */
+function sight({ view, search, inNote, sel, q, date }) {
+  if (view === "notes") return JSON.stringify([view, search, sel.notes?.key ?? null, narrow.matches && inNote]);
+  return JSON.stringify([view, view === "query" ? q : null, view === "day" ? date : null]);
+}
+
+/** Makes `change` to what the window shows; when it shows another place, the one left goes on the history. */
+export function navigate(change) {
+  const from = here();
+  change();
+  if (sight(from) === sight(here())) return;
+  app.past.push(from);
+  app.past.splice(0, app.past.length - HISTORY);
+  app.future = [];
+}
+
+/** Where in the past (-1) or future (1) the nearest place that looks different from this one is; -1 for none. */
+function placeIndex(by) {
+  const now = sight(here());
+  return snap(by < 0 ? app.past : app.future).findLastIndex((place) => sight(place) !== now);
+}
+
+/** The place a step back (-1) or forward (1) shows: the nearest that looks different from this one. */
+export function placeAt(by) {
+  const at = placeIndex(by);
+  return at < 0 ? null : snap((by < 0 ? app.past : app.future)[at]);
+}
+
+/** Steps back (-1) or forward (1) through the places shown, each with the search and the pick it had. */
+export function travel(by) {
+  const at = placeIndex(by);
+  if (at < 0) return Promise.resolve();
+  const [from, to] = by < 0 ? [app.past, app.future] : [app.future, app.past];
+  const place = snap(from[at]);
+  to.push(here());
+  from.splice(at);
+  Object.assign(app, { view: place.view, back: place.back, search: place.search, inNote: place.inNote, date: place.date });
+  app.sel = place.sel;
+  app.q = place.q;
+  return refresh().then(() => pickedRow()?.scrollIntoView({ block: "nearest" }));
+}
+
+/** A place as the way back to it names it. */
+export function placeName(place) {
+  if (place.view !== "notes") return VIEW_NAMES[place.view];
+  const words = place.search.trim();
+  if (words) return `the search “${words}”`;
+  const path = place.sel.notes?.key;
+  return path && (!narrow.matches || place.inNote) ? `“${titleOf(path)}”` : "Notes";
+}
+
+export function go(view) {
+  navigate(() => {
+    app.view = view;
+    app.back = null;
+    app.inNote = false;
+  });
+  return refresh();
+}
+
+export const back = () => go(app.back);
+
+/**
+ * Shows the note in Notes, with a way back to the view it was opened from. With `item`, that task
+ * is picked among the note's.
+ */
+export function openNote(path, item = null) {
+  navigate(() => {
+    if (app.view !== "notes") app.back = app.view;
+    app.view = "notes";
+    app.inNote = Boolean(item);
+    if (!notesRows().some((row) => row.key === path)) app.search = "";
+    app.sel.notes = { key: path };
+    if (item) app.sel.task = { key: item };
+  });
+  return refresh().then(async () => {
+    if (item && !rowKeys("task").includes(item)) {
+      app.inNote = narrow.matches;
+      await tick();
+      syncSelection();
+    }
+    pickedRow()?.scrollIntoView({ block: "nearest" });
+  });
+}
+
+/** Opens a file a link leads to: a note in Notes, anything else with the system's app for it. */
+export async function openPath(path) {
+  const page = await api.note(path).catch(failed);
+  if (page === undefined) return;
+  if (page) return openNote(path);
+  api.openInEditor(path).catch(failed);
+}
+
+/** The items the query `q` finds, in Query. */
+export function showQuery(q) {
+  navigate(() => {
+    app.q = { ...q };
+    app.allRows.delete("query");
+    app.sel.query = undefined;
+    app.view = "query";
+    app.back = null;
+    app.inNote = false;
+  });
+  return refresh();
+}
+
+/** Every task with the tag, in Query. */
+export const queryTag = (tag) => showQuery({ kind: "task", tag });
+
+/** Says why a link that two or more files have the name of leads to none of them. */
+export const couldBe = (name, files) =>
+  toast({ kind: "warn", glyph: "alert", title: could(name, files), detail: "Write the path of the one you mean.", timeout: 8000 });
+
+/** Goes where a link written in the item leads, as its note's links say. */
+export async function followLink(item, target) {
+  const page = await api.note(item.path).catch(failed);
+  if (page === undefined) return;
+  const link = page?.note.links?.find((l) => l.target === target && l.line >= item.line && l.line < item.end_line);
+  if (link?.resolved) return openPath(link.resolved);
+  if (link?.ambiguous) return couldBe(target, link.ambiguous);
+  const title = link ? `There's no note called “${target}” yet` : "That link isn't in the note any more";
+  toast({ kind: "warn", glyph: "alert", title, timeout: 5000 });
+}
+
+const OUTSIDE = { obsidian: [api.openInObsidian, "Obsidian"], editor: [api.openInEditor, "your editor"] };
+
+/** The note the person is looking at: the one open in Notes, else the picked row's. */
+export const hereNote = () => (app.view === "notes" ? app.page?.note.path : pickedRow()?.dataset.path);
+
+/** Opens the note on screen, or the picked row's, in Obsidian (`where` "obsidian") or the editor ("editor"). */
+export function external(where) {
+  const path = hereNote();
+  if (!path) return;
+  const [open, name] = OUTSIDE[where];
+  const opening = () => toast({ glyph: "out", title: `Opening “${titleOf(path)}” in ${name}`, detail: [{ mono: path }], timeout: 3500 });
+  open(path).then(opening, failed);
+}
+
+// ---------- opening a mine ----------
+
+/** Where a new mine goes when the person names no folder. */
+export const defaultMinesDir = () => app.prefs.settings?.mines_dir || app.prefs.xdg_mines_dir || "~/Documents";
+
+/** `name` inside `dir`, as a path. */
+export function joinFolder(dir, name) {
+  const base = dir.trim().replace(/\/+$/, "");
+  const leaf = name.trim().replace(/^\/+/, "");
+  if (!base) return leaf;
+  if (!leaf) return base;
+  return `${base}/${leaf}`;
+}
+
+/** The mines opened before, newest first, but the one open. */
+export const recentMines = () => (app.prefs.settings?.recent ?? []).filter((p) => p && p !== app.ws?.root);
+
+/** Shows the first-run screen: open a mine (`tab` "open") or make one ("new"), saying `why` when the last try failed. */
+export function openFirstRun({ path = "", why = "", tab = "open" } = {}) {
+  app.firstRun = { path, why, tab, canInit: Boolean(why.includes("Run lode init on it") && path.trim()) };
+}
+
+export const closeFirstRun = () => (app.firstRun = null);
+
+function reset(ws) {
+  refusing = { said: "", warnings: [] };
+  drawnView = null;
+  Object.assign(app, start(app.prefs), { ws, summary: null, contextMenu: null });
+}
+
+/** The open mine stopped opening, as when its .lode.toml lost `format = 1`: the first-run screen says why. */
+function closed(why) {
+  const root = app.ws?.root ?? "";
+  reset(null);
+  dismissWarnings();
+  openFirstRun({ path: root, why });
+}
+
+async function finishOpen(ws) {
+  await loadPrefs();
+  reset(ws);
+  app.opening = null;
+  closeFirstRun();
+  dismissWarnings();
+  if (ws.unremembered) toast({ kind: "warn", glyph: "alert", title: "Won't reopen this folder next time", detail: ws.unremembered });
+  await refresh();
+}
+
+/** Opens the mine at `path`; when it can't, the first-run screen says why. */
+export async function openFolder(path) {
+  try {
+    await finishOpen(await api.openWorkspace(path));
+  } catch (error) {
+    app.opening = null;
+    openFirstRun({ path, why: api.problem(error), tab: "open" });
+  }
+}
+
+/**
+ * Makes `path` a mine and opens it. Resolves null, or `{ error }` in words when it couldn't, which
+ * the first-run screen's open tab also says unless the person is on its new-mine tab.
+ */
+export async function createMine(path) {
+  try {
+    const ws = await api.createMine(path);
+    await finishOpen(ws);
+    toast({ glyph: "check", title: `Created mine “${ws.name}”`, detail: [{ mono: ws.root }], timeout: 3500 });
+    return null;
+  } catch (error) {
+    const why = api.problem(error);
+    if (app.firstRun?.tab !== "new") openFirstRun({ path, why, tab: "open" });
+    return { error: why };
+  }
+}
+
+// ---------- dialogs ----------
+
+/** Opens the settings panel at `tab` ("mine" or "app"; null for the mine's when one is open). */
+export function openSettings(tab = null) {
+  if (dialogOpen()) return;
+  app.settings = { tab };
+}
+
+export const closeSettings = () => (app.settings = null);
+
+/** From the settings panel: the mine's settings were saved, so the summary and the inbox are read again. */
+export const mineSaved = () => refresh();
+
+/** From the settings panel: open or make another mine. */
+export function switchMine() {
+  closeSettings();
+  openFirstRun({ path: app.ws?.root ?? "" });
+}
+
+/**
+ * Asks where a task goes. Resolves `{ to, label }`, `to` a `Place` (model.rs), or null for today's
+ * inbox when `inbox` (its path) is offered; or null when the person closes it.
+ */
+export async function openPlacePicker({ title, near = null, inbox = null }) {
+  const [notes, headings] = await Promise.all([api.notes(), api.query({ kind: "heading" })]);
+  const places = placesOf(notes, headings, near, inbox);
+  return new Promise((resolve) => {
+    app.placePicker = { title, places, resolve };
+  });
+}
+
+/** Closes the place picker with the place picked (one of its `places`), or null. */
+export function closePlacePicker(place = null) {
+  const open = app.placePicker;
+  if (!open) return;
+  app.placePicker = null;
+  open.resolve(place ? { to: snap(place.to), label: place.label } : null);
+}
+
+/**
+ * Asks when a task happens, starting from `was` (a When). `item`: the task being changed, so the
+ * picker lists what saving writes to it; without one it is for a new task of the `words`.
+ * Resolves the When, or null when the person closes it.
+ */
+export function openWhenPicker(was, { item = null, words = "" } = {}) {
+  return new Promise((resolve) => {
+    app.whenPicker = { was: snap(was), item: item && snap(item), words, resolve };
+  });
+}
+
+/** Closes the dates picker with the When the engine last answered for, or null. */
+export function closeWhenPicker(when = null) {
+  const open = app.whenPicker;
+  if (!open) return;
+  app.whenPicker = null;
+  open.resolve(when && snap(when));
+}
+
+/** The task's `start:` day, or the latest of its ancestors' in its note: what a subtask inherits. */
+async function inheritedStartOf(item) {
+  let latest = item.fields?.start ?? null;
+  // Without the note the dialog still opens: the subtask then says no inherited start.
+  const page = await api.note(item.path).catch(() => null);
+  const items = page?.note.items ?? [];
+  let cur = item;
+  let hops = 0;
+  while (cur?.parent && hops <= items.length) {
+    hops += 1;
+    cur = items.find((i) => i.id === cur.parent);
+    const s = cur?.fields?.start;
+    if (s && (!latest || s > latest)) latest = s;
+  }
+  return latest;
+}
+
+/**
+ * Opens the new-task dialog; with `parent` (a task), in Subtasks mode under it. The dialog gets
+ * `inbox` (today's inbox's path, null while lode refuses new tasks there and `refusing` says why),
+ * `daily` (the inbox is a daily note), `fresh` (it doesn't exist yet), `parentStart` and `near`
+ * (the note in sight, where the place picker starts).
+ */
+export async function openNewTask({ parent = null } = {}) {
+  if (dialogOpen() || !app.summary) return;
+  const { inbox: todays, refusing: refused = [] } = app.summary;
+  const inbox = todays?.path ?? null;
+  // Only the engine saying there's no note there makes it new: a failed read is said, not guessed.
+  const fresh = !parent && inbox !== null && (await api.note(inbox).catch(failed)) === null;
+  const parentStart = parent ? await inheritedStartOf(parent) : null;
+  if (dialogOpen()) return;
+  app.newTask = { parent: parent && snap(parent), parentStart, inbox, daily: Boolean(todays?.daily), refusing: [...refused], fresh, near: hereNote() ?? null };
+}
+
+export const closeNewTask = () => (app.newTask = null);
+
+/** The row menu for `item`, at the pointer of the event `e` (a contextmenu). */
+export function openContextMenu(e, item) {
+  if (item.kind !== "task") return;
+  e.preventDefault();
+  if (dialogOpen()) return;
+  const row = rowOf(item.id);
+  if (row) selectRow(row);
+  app.contextMenu = { x: e.clientX, y: e.clientY, item: snap(item) };
+}
+
+export const closeContextMenu = () => (app.contextMenu = null);
+
+// ---------- what a person can do to a task ----------
+
+const quoted = (item) => `“${plain(item)}”`;
+const mono = (text) => ({ mono: text });
+
+/** The SetField Changes (model.rs) that write the fields `when::writes` gives. */
+export const setting = (writes) => writes.map(({ name, value }) => ({ op: "set-field", name, value }));
+
+/** Moving a task a step among its siblings, up (-1) or down (1). */
+const step = (by, word, side) => ({
+  keys: [by < 0 ? "Alt+ArrowUp" : "Alt+ArrowDown"],
+  label: `Move ${word} in its note`,
+  verb: "moved",
+  ask: (item) => neighbour(item, by),
+  change: ({ to }) => ({ op: "move", to }),
+  said: (before, { item }, { next }) => ({
+    title: `Moved ${word}`,
+    detail: [quoted(item), ` is now ${side} `, quoted(next), " in ", mono(item.path)],
+    undid: "moving",
+  }),
+});
+
+/**
+ * Every action, in the order the keymap and the row menu list them. One with `run` stands alone;
+ * the others act on a task: `ask` (when there is one) gets what the change needs, or null to drop
+ * it; `change` makes the `Change`, or several written as one; `said` is the toast and what
+ * Undo calls the change. `keys` name keys as `keysOf` (format.js) reads them.
+ */
+export const ACTIONS = {
+  new: { keys: ["n"], label: "New task", run: () => openNewTask() },
+  subtask: { keys: ["a"], label: "Add subtask", onTask: (item) => openNewTask({ parent: item }) },
+  tick: {
+    keys: ["x", " "],
+    label: "Tick or untick",
+    menu: (item) => (item.done ? "Untick" : "Tick"),
+    verb: "ticked",
+    change: () => ({ op: "toggle" }),
+    said: (before, { item, created }) => ({
+      title: created ? `Ticked · next one ${whenNext(created)}` : item.done ? "Ticked" : "Unticked",
+      detail: [quoted(item), ...written(before, item), created ? " · the next one is a new line above it" : "", " in ", mono(item.path)],
+      undid: item.done ? "ticking" : "unticking",
+      flash: created?.id,
+    }),
+  },
+  rewrite: {
+    keys: ["r"],
+    label: "Edit the words",
+    verb: "edited",
+    ask: rewrite,
+    change: (text) => ({ op: "set-text", text }),
+    said: (before, { item }) => ({
+      title: "Edited",
+      detail: [quoted(item), ", was ", quoted(before), " in ", mono(item.path)],
+      undid: "editing",
+    }),
+  },
+  dates: {
+    keys: ["d"],
+    label: "Dates and repeat",
+    verb: "changed",
+    async ask(item) {
+      const now = await openWhenPicker(whenOf(item), { item, words: plain(item) });
+      const writes = now ? (await api.whenWrites(item.id, now)).changes : [];
+      return writes.length ? writes : null;
+    },
+    change: setting,
+    said: (before, { item }) => ({
+      title: whenSummary(whenOf(item)) || "No date, time or repeat",
+      detail: [quoted(item), " · was ", whenSummary(whenOf(before)) || "no date, time or repeat", " · in ", mono(item.path)],
+      undid: "changing the dates of",
+    }),
+  },
+  move: {
+    keys: ["m"],
+    label: "Move to a note or heading",
+    verb: "moved",
+    async ask(item) {
+      const [place, nested] = await Promise.all([openPlacePicker({ title: `Move ${quoted(item)} to`, near: item.path }), nestedIn(item)]);
+      return place && { ...place, nested };
+    },
+    change: ({ to }) => ({ op: "move", to }),
+    said: (before, { item }, { label, nested }) => ({
+      title: "Moved",
+      detail: [quoted(item), along(nested), " to ", label, " · ", mono(item.path)],
+      undid: "moving",
+    }),
+  },
+  up: step(-1, "up", "above"),
+  down: step(1, "down", "below"),
+  cancel: {
+    keys: ["Delete", "Backspace"],
+    label: "Cancel task",
+    verb: "cancelled",
+    change: () => ({ op: "set-status", state: "cancelled" }),
+    said: (before, { item }) => ({
+      title: "Task cancelled",
+      glyph: "x",
+      detail: [quoted(item), " stays in ", mono(item.path), ", struck through. Query lists every cancelled task."],
+      undid: "cancelling",
+      actions: [{ label: "Show cancelled", run: () => showQuery(CANCELLED) }],
+    }),
+  },
+  delete: {
+    keys: ["Shift+Delete", "Shift+Backspace"],
+    label: "Delete task and its subtasks",
+    danger: true,
+    verb: "deleted",
+    ask: async (item) => ({ nested: await nestedIn(item) }),
+    change: () => ({ op: "delete" }),
+    said: (before, result, { nested }) => ({
+      title: "Deleted",
+      detail: [quoted(before), along(nested), " taken out of ", mono(before.path)],
+      undid: "deleting",
+    }),
+  },
+  undo: { keys: ["u"], label: "Undo the last change, then the one before", run: () => undo() },
+};
+
+/** The row menu's entries for `item`: every action on a task, `{ name, label, key, danger }`. */
+export const menuEntries = (item) =>
+  Object.entries(ACTIONS)
+    .filter(([, action]) => action.change || action.onTask)
+    .map(([name, action]) => ({ name, label: action.menu?.(item) ?? action.label, key: action.keys[0], danger: Boolean(action.danger) }));
+
+const UNDO = { label: "Undo", key: "u", glyph: "undo", run: () => undo() };
+
+/** The day a recurring task's next occurrence happens on, as the toast's title says it. */
+function whenNext(created) {
+  const date = dateOf(created);
+  return date ? `${date.word.toLowerCase()} ${shortDate(date.iso)}` : "written";
+}
+
+const dayWord = (iso) => (iso === today() ? "today" : shortDate(iso));
+
+/** The done and cancelled dates a change wrote or took out, in words. */
+function written(before, after) {
+  const marks = [];
+  for (const field of ["done", "cancelled"]) {
+    const [was, now] = [before.fields?.[field], after.fields?.[field]];
+    if (now && now !== was) marks.push(` · marked ${field} ${dayWord(now)}`);
+    else if (was && !now) marks.push(` · no longer marked ${field}`);
+  }
+  return marks;
+}
+
+const along = (nested) => (nested ? ` and the ${plural(nested, "item")} under it` : "");
+
+const noteItems = async (path) => (await api.note(path))?.note.items ?? [];
+
+/** How many items are nested under the task, as its note reads now: they go where it goes. */
+async function nestedIn(item) {
+  const under = new Set([item.id]);
+  let n = 0;
+  for (const i of await noteItems(item.path)) {
+    if (!under.has(i.parent)) continue;
+    under.add(i.id);
+    n += 1;
+  }
+  return n;
+}
+
+/** Where the task goes to trade places with the next task of its parent and section, `by` -1 above or 1 below. */
+async function neighbour(item, by) {
+  const items = await noteItems(item.path);
+  const siblings = items.filter((i) => i.kind === "task" && i.parent === item.parent && i.section === item.section);
+  const at = siblings.findIndex((i) => i.id === item.id);
+  const next = at < 0 ? null : siblings[at + by];
+  if (!next) return nudge(item.id);
+  return { to: { path: item.path, at: { at: by < 0 ? "before" : "after", item: next.id } }, next };
+}
+
+/** Every loaded list that holds items. */
+const lists = () =>
+  [
+    app.open,
+    ...(app.agenda?.groups.map((g) => g.items) ?? []),
+    app.day?.items,
+    app.page?.note.items,
+    app.found,
+    ...(app.foundAgenda?.groups.map((g) => g.items) ?? []),
+  ].filter(Boolean);
+
+const findItem = (id) =>
+  lists()
+    .flat()
+    .find((item) => item.id === id);
+
+/** Puts the item as the engine read it back in place of the one each loaded list holds as `id`. */
+function patch(id, item) {
+  for (const list of lists()) {
+    const at = list.findIndex((i) => i.id === id);
+    if (at >= 0) list[at] = item;
+  }
+}
+
+let busy = false;
+
+/** Does the action `name`: to the task `id` (the picked row's when not given), unless it stands alone. */
+export async function act(name, id = pickedRow()?.dataset.item) {
+  const action = ACTIONS[name];
+  if (action.run) return action.run();
+  const found = findItem(id);
+  if (busy || found?.kind !== "task") return;
+  const before = snap(found);
+  settleRewrite();
+  const row = rowOf(id);
+  if (row) selectRow(row);
+  if (action.onTask) return action.onTask(before);
+  let asked = null;
+  if (action.ask) {
+    try {
+      asked = await action.ask(before);
+    } catch (error) {
+      return failed(error);
+    }
+    if (asked == null || busy) return;
+  }
+  await edit(before, action.change(asked), (result) => action.said(before, result, asked), action.verb);
+}
+
+export const tickTask = (id) => act("tick", id);
+export const cancelTask = (id) => act("cancel", id);
+export const deleteTask = (id) => act("delete", id);
+export const moveTask = (id) => act("move", id);
+/** Moves the task a step among its siblings in its note: up (-1) or down (1). */
+export const stepTask = (id, by) => act(by < 0 ? "up" : "down", id);
+/** Edits the task's words in its row. */
+export const editTaskText = (id) => act("rewrite", id);
+export const editTaskWhen = (id) => act("dates", id);
+
+/**
+ * Makes `change` (or several, saved as one write that the engine makes whole or not at all) to the
+ * task `before`: `said(result)` is the toast and what Undo calls the change, `verb` what a refusal
+ * says wasn't done. `change` may be a function that asks the engine for the changes, so asking
+ * waits for the last write and a refusal is told like the edit's. Day moving a task's time uses it.
+ */
+export async function edit(before, change, said, verb) {
+  if (busy) return;
+  busy = true;
+  try {
+    const changes = [typeof change === "function" ? await change() : change].flat();
+    const result = await api.edit({ path: before.path, item: before.id, rev: before.rev, changes });
+    await done(said(result), before, result, changes[0].op);
+  } catch (error) {
+    refused(error, before, verb);
+  } finally {
+    busy = false;
+  }
+}
+
+/** Says what a change wrote, offers to undo it, and shows the view as it is now. */
+async function done(said, before, { item: after, undo }, op) {
+  remember({ undo, undid: said.undid, text: quoted(after), from: after.id, back: before.id });
+  toast({ glyph: said.glyph, title: said.title, detail: said.detail, actions: [UNDO, ...(said.actions ?? [])] });
+  if (said.flash) flash(said.flash);
+  if (op !== "delete") renamed(before.id, after.id);
+  if (op !== "delete" && op !== "move") patch(before.id, after);
+  if (op === "move" || op === "set-text" || op === "set-field") flash(after.id);
+  await tick();
+  const row = rowOf(op === "delete" ? before.id : after.id);
+  if (app.view === "agenda" && row && (op === "delete" || (after.done && !before.done))) leave(row);
+  refresh().then(() => op === "set-field" && rowOf(after.id)?.scrollIntoView({ block: "nearest" }));
+}
+
+/**
+ * Writes a new task of `text` at `place` (a `Place`, model.rs; today's inbox when null) with the
+ * fields of `when` and `priority` on it, in one write, says so and offers to undo it. `label` names
+ * the place in the toast. Resolves `{ item }`, or `{ error: { reason, detail?, actions? } }` saying
+ * what to tell the person.
+ */
+export async function addTask({ text, place = null, label = "the inbox", when = NONE, priority = "" }) {
+  if (busy) return { error: { reason: "lode is still writing the last change", detail: "Try again in a moment." } };
+  busy = true;
+  try {
+    const { changes } = await api.whenWrites(null, snap(when));
+    const all = [...setting(changes), ...(priority ? [{ op: "set-field", name: "priority", value: priority }] : [])];
+    const made = await api.create({ place: snap(place), text, changes: all });
+    const item = made.item;
+    remember({ undo: made.undo, undid: "adding", text: quoted(item), from: item.id, back: null });
+    toast({ title: "Added", detail: [quoted(item), " to ", label, " · ", mono(item.path)], actions: [UNDO] });
+    flash(item.id);
+    refresh().then(() => {
+      const row = rowOf(item.id);
+      if (!row) return;
+      selectRow(row);
+      row.scrollIntoView({ block: "nearest" });
+    });
+    return { item };
+  } catch (error) {
+    const said = told(error, { path: place?.path ?? app.summary?.inbox?.path });
+    if (said.reread) refresh();
+    return { error: said };
+  } finally {
+    busy = false;
+  }
+}
+
+/** Undo goes back through this many changes. */
+const UNDOS = 50;
+
+/**
+ * Keeps a change's `Undo` on top of the ones before it. Each puts its files back only while they
+ * hold what that change wrote, so undoing from the top down puts every file back a step at a time.
+ */
+function remember(entry) {
+  app.undos.push({ ...entry, paths: entry.undo.files.map((file) => file.path) });
+  app.undos.splice(0, app.undos.length - UNDOS);
+}
+
+/**
+ * Puts back every file the newest change not undone yet wrote, as its `Undo` says, and picks the
+ * task it put back. The keys wait until the view shows it, so the next one can't act on the row
+ * that slid into its place meanwhile.
+ */
+export async function undo() {
+  if (busy) return;
+  const last = snap(app.undos.at(-1));
+  if (!last)
+    return toast({ glyph: "undo", title: "Nothing to undo", detail: "lode undoes what it changed since this folder was opened, newest first.", timeout: 3500 });
+  app.undos.pop();
+  busy = true;
+  try {
+    await api.undo(last.undo);
+    if (last.back) {
+      renamed(last.from, last.back);
+      flash(last.back);
+    }
+    await refresh();
+    const row = last.back && rowOf(last.back);
+    if (row) {
+      selectRow(row);
+      row.scrollIntoView({ block: "nearest" });
+    }
+    const paths = last.paths.flatMap((path, i) => [i ? ", " : " in ", mono(path)]);
+    const more = app.undos.length ? [UNDO] : [];
+    toast({ glyph: "undo", title: "Put back", detail: [`Undid ${last.undid} ${last.text}`, ...paths], actions: more, timeout: 4000 });
+  } catch (error) {
+    stale(error, last);
+  } finally {
+    busy = false;
+  }
+}
+
+/**
+ * Says why the engine wouldn't undo `last`, and forgets it with every older change to the same
+ * files: each of those expects the files as a change after it left them, which can't come back.
+ */
+function stale(error, last) {
+  const gone = app.undos.filter((entry) => entry.paths.some((path) => last.paths.includes(path)));
+  app.undos = app.undos.filter((entry) => !gone.includes(entry));
+  const path = last.paths[0];
+  const changed = error?.error === "changed";
+  const detail = changed
+    ? [
+        "Another program saved ",
+        mono(path),
+        " after that change, and putting the note back would lose what it wrote. lode wrote nothing.",
+        gone.length ? ` The ${plural(gone.length, "older change")} to it can't be undone either.` : "",
+      ]
+    : [told(error, { path }).reason, "."];
+  // The toast of the change offers to undo it, and its button would now undo an older one instead.
+  remove((t) => t.kind === "ok");
+  toast({
+    kind: "warn",
+    glyph: "alert",
+    title: `Can't undo ${last.undid} ${last.text}`,
+    detail,
+    actions: [{ label: "Show note", run: () => openNote(path) }],
+  });
+  refresh();
+}
+
+/** lode keeps no redo: an `Undo` holds what a file was, not what the change made it. */
+export const noRedo = () =>
+  toast({ glyph: "undo", title: "lode doesn't redo", detail: "Make the change again, and u undoes it as before.", timeout: 3500 });
+
+/** A row the agenda no longer holds strikes through, then slides out before the agenda is drawn again. */
+function leave(row) {
+  row.classList.add("ticking");
+  hold(700);
+  setTimeout(() => {
+    const out = { height: "0px", opacity: 0, paddingTop: "0px", paddingBottom: "0px", marginTop: "0px" };
+    row.animate([{ height: `${row.offsetHeight}px`, opacity: 1 }, out], { duration: 240, easing: "ease", fill: "forwards" });
+  }, 420);
+}
+
+/** Shakes the task's row: nothing was written. Returns null, so an `ask` can drop its change with it. */
+export function nudge(id) {
+  const row = rowOf(id);
+  row?.classList.remove("shake");
+  void row?.offsetWidth;
+  row?.classList.add("shake");
+  return null;
+}
+
+/** Asks for the task's new words in its row. Resolves them, or null when the person lets it be. */
+function rewrite(item) {
+  return new Promise((resolve) => {
+    app.rewrite = { id: item.id, text: item.text, was: item.text, done: resolve };
+    tick().then(() => {
+      const input = document.getElementById("rewrite");
+      input?.focus();
+      input?.setSelectionRange(input.value.length, input.value.length);
+    });
+  });
+}
+
+/** Ends editing the task's words, with `text` when given and changed. False when none was being edited. */
+export function settleRewrite(text = null) {
+  const editing = app.rewrite;
+  if (!editing) return false;
+  app.rewrite = null;
+  editing.done(text === editing.was ? null : text);
+  return true;
+}
+
+const inEditor = (item) => ({
+  label: "Open in editor",
+  key: "e",
+  glyph: "edit",
+  run: () => api.openInEditor(item.path).catch(failed),
+});
+
+/** What each `EditError` (model.rs) means to the person, and whether the view is read again. */
+const REFUSALS = {
+  changed: (e, item) => ({
+    reason: `“${titleOf(item.path)}” changed since lode read it`,
+    detail: ["Another program saved ", mono(item.path), ", so lode wrote nothing. The view now shows the note as it is; try again if you still mean to."],
+    actions: [{ label: "Show note", run: () => openNote(item.path) }],
+    reread: true,
+  }),
+  "not-found": (e, item) => ({
+    reason: item.id ? "the task isn't in its note any more" : "the place to put it isn't there any more",
+    detail: "Another program changed or removed it, so lode wrote nothing.",
+    reread: true,
+  }),
+  refused: (e, item) => ({ reason: "lode can't make this change", detail: sentence(e.why), actions: item.path ? [inEditor(item)] : [] }),
+  "read-back": (e) => ({ reason: "the change didn't read back as meant", detail: `${sentence(e.why)} lode wrote nothing.` }),
+  io: (e) => ({ reason: "lode couldn't read or write the note", detail: sentence(e.why) }),
+};
+
+/** What to tell the person about a rejected change to `item` (a task, or `{ path }` for a new one). */
+const told = (error, item) => REFUSALS[error?.error]?.(error, item) ?? { reason: api.problem(error) };
+
+function refused(error, item, verb) {
+  const said = told(error, item);
+  toast({ kind: "warn", glyph: "alert", title: `Not ${verb}: ${said.reason}`, detail: said.detail, actions: said.actions });
+  if (!said.reread) return nudge(item.id);
+  if (item.id) flash(item.id);
+  refresh();
+}
+
+// ---------- starting ----------
+
+let started = false;
+
+/** Listens for the engine and the window, reads the app's settings and opens the mine lode last had open. */
+export async function init() {
+  if (started) return;
+  started = true;
+  try {
+    window.addEventListener("focus", () => refresh());
+    api.onChanged(() => refresh());
+    api.onClosed((e) => closed(e.payload));
+    api.onDrag({
+      enter: () => (app.dropping = true),
+      leave: () => (app.dropping = false),
+      drop(paths) {
+        app.dropping = false;
+        if (paths.length === 1) openFolder(paths[0]);
+        else toast({ kind: "warn", glyph: "alert", title: "Drop one folder at a time", timeout: 4000 });
+      },
+    });
+    // The mouse's back and forward buttons step through the places shown.
+    document.addEventListener("mouseup", (e) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      if (!dialogOpen() && !app.keysOpen && app.ws) travel(e.button === 3 ? -1 : 1);
+    });
+    await loadPrefs();
+    const path = await api.startup();
+    if (!path) return openFirstRun();
+    app.opening = path;
+    await openFolder(path);
+  } catch (error) {
+    failed(error);
+  }
+}

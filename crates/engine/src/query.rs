@@ -57,7 +57,7 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
         && q.fields.iter().all(holds)
         && q.dates.iter().all(dated)
         && q.state.is_none_or(|state| item.state == Some(state))
-        && q.started.is_none_or(|by| started(item, by))
+        && q.started.is_none_or(|by| started_in(note, item, by))
         && (!q.problems || !item.problems.is_empty())
 }
 
@@ -69,6 +69,35 @@ pub fn started(item: &Item, by: Day) -> bool {
         .get(fields::START)
         .and_then(|start| Day::starting(start));
     item.kind == ItemKind::Task && start.is_none_or(|start| start <= by)
+}
+
+/// Whether `item`, in `note`, is a task that has started by `by`: neither it nor any of its
+/// ancestors has a start date (`start:`) after `by`.
+pub fn started_in(note: &Note, item: &Item, by: Day) -> bool {
+    if item.kind != ItemKind::Task {
+        return false;
+    }
+    let mut cur = Some(item);
+    let mut hops = 0;
+    while let Some(it) = cur {
+        if let Some(start) = it
+            .fields
+            .get(fields::START)
+            .and_then(|start| Day::starting(start))
+            && start > by
+        {
+            return false;
+        }
+        hops += 1;
+        if hops > note.items.len() {
+            break;
+        }
+        cur = it
+            .parent
+            .as_ref()
+            .and_then(|pid| note.items.iter().find(|i| &i.id == pid));
+    }
+    true
 }
 
 #[cfg(test)]

@@ -13,5 +13,7 @@ base64 = "0.23"
 lode-engine.workspace = true
 percent-encoding = "2.3"
 serde.workspace = true
+serde_json.workspace = true
 tauri = { version = "2.12", features = [] }
+tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"

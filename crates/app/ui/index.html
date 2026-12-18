@@ -4,9 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>lode</title>
-<!-- The app's CSP is default-src 'self' (and data: images): no inline <style>, <script> or style="" anywhere. -->
-<link rel="stylesheet" href="style.css">
-<script type="module" src="app.js"></script>
 </head>
 <body>
 
@@ -46,133 +43,10 @@
   <symbol id="i-history" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="4" height="4" rx="1"/><rect x="10" y="4.5" width="4" height="4" rx="1"/><rect x="16.5" y="4.5" width="4" height="4" rx="1"/><rect x="3.5" y="11" width="4" height="4" rx="1"/><rect x="10" y="11" width="4" height="4" rx="1"/><rect x="3.5" y="17.5" width="4" height="4" rx="1"/></symbol>
   <symbol id="i-map" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.5"/><circle cx="17.5" cy="5.5" r="2"/><circle cx="12" cy="13.5" r="3"/><circle cx="5.5" cy="19" r="2"/><circle cx="18.5" cy="18" r="2.5"/><path d="M8 8.5l2 3M15.8 7l-2.4 4M10 15.8l-3 2M14.8 15l1.8 1.5"/></symbol>
   <symbol id="i-start" viewBox="0 0 24 24"><path d="M4 12h11M11 7.5l4.5 4.5-4.5 4.5M19.5 5v14"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
 </svg>
 
-<div class="app" id="app" hidden>
-  <aside class="sidebar" aria-label="lode">
-    <div class="brand"><svg class="icon logo"><use href="#i-logo"/></svg><span>lode</span></div>
-    <button class="workspace" id="ws" type="button" title="Open another folder">
-      <span class="name"><svg class="icon sm"><use href="#i-folder"/></svg><span id="ws-name"></span></span>
-      <span class="path mono" id="ws-path"></span>
-    </button>
-    <button class="new-task" id="new-task" type="button" title="New task (n)">
-      <svg class="icon"><use href="#i-plus"/></svg><span class="label">New task</span><kbd>n</kbd>
-    </button>
-    <nav class="nav" id="nav" aria-label="Views">
-      <button type="button" data-view="agenda" title="Agenda (g a)">
-        <svg class="icon"><use href="#i-agenda"/></svg><span class="label">Agenda</span>
-        <span class="count" data-count="agenda"></span><span class="keys"><kbd>g</kbd><kbd>a</kbd></span>
-      </button>
-      <button type="button" data-view="day" title="Day (g d)">
-        <svg class="icon"><use href="#i-day"/></svg><span class="label">Day</span>
-        <span class="count"></span><span class="keys"><kbd>g</kbd><kbd>d</kbd></span>
-      </button>
-      <button type="button" data-view="notes" title="Notes (g n)">
-        <svg class="icon"><use href="#i-notes"/></svg><span class="label">Notes</span>
-        <span class="count" data-count="notes"></span><span class="keys"><kbd>g</kbd><kbd>n</kbd></span>
-      </button>
-      <button type="button" data-view="query" title="Query (g q)">
-        <svg class="icon"><use href="#i-query"/></svg><span class="label">Query</span>
-        <span class="count"></span><span class="keys"><kbd>g</kbd><kbd>q</kbd></span>
-      </button>
-      <button type="button" data-view="history" title="History (g h)">
-        <svg class="icon"><use href="#i-history"/></svg><span class="label">History</span>
-        <span class="count"></span><span class="keys"><kbd>g</kbd><kbd>h</kbd></span>
-      </button>
-      <button type="button" data-view="map" title="Map (g m)">
-        <svg class="icon"><use href="#i-map"/></svg><span class="label">Map</span>
-        <span class="count"></span><span class="keys"><kbd>g</kbd><kbd>m</kbd></span>
-      </button>
-    </nav>
-    <div class="side-foot">
-      <div class="watch" id="watch"><span class="dot"></span><span class="txt" id="watch-text"></span></div>
-      <button class="keys-btn" type="button" id="keys-open" title="Keyboard shortcuts (?)">
-        <svg class="icon sm"><use href="#i-keyboard"/></svg><span class="txt">Shortcuts</span><kbd class="txt">?</kbd>
-      </button>
-    </div>
-  </aside>
-  <main class="main" id="main"></main>
-</div>
-
-<section class="firstrun" id="firstrun" hidden aria-label="Choose a mine">
-  <div class="fr">
-    <div class="brand"><svg class="icon logo"><use href="#i-logo"/></svg><span>lode</span></div>
-    <h1>Open a mine</h1>
-    <p class="lead">A mine is the folder you keep your Markdown notes in. lode shows their tasks, headings and
-      links, so you can see what's due and count what you've done. To make a folder a mine, run
-      <code>lode init FOLDER</code> in a terminal. lode doesn't open an Obsidian vault.</p>
-    <form id="fr-form" autocomplete="off">
-      <label for="fr-path">Folder</label>
-      <div class="line">
-        <input class="input" id="fr-path" placeholder="~/Notes" spellcheck="false">
-        <button class="btn primary" type="submit">Open</button>
-      </div>
-      <div class="err" id="fr-err" role="alert"></div>
-    </form>
-    <div class="try">Or drop the folder onto this window. <button type="button" id="fr-cancel" hidden>Go back</button></div>
-    <div class="promise">
-      <div><svg class="icon sm"><use href="#i-check"/></svg><span>Your notes stay plain files. Keep writing them in Vim or anything else.</span></div>
-      <div><svg class="icon sm"><use href="#i-check"/></svg><span>lode changes only what you ask it to, one task at a time: adding, ticking, editing, moving or removing it. The rest of your writing stays as you wrote it.</span></div>
-      <div><svg class="icon sm"><use href="#i-check"/></svg><span>If another program changed a note after lode read it, lode writes nothing and tells you.</span></div>
-    </div>
-  </div>
-</section>
-
-<div class="drop" id="drop" hidden><p>Drop a folder to open it</p></div>
-
-<div class="toasts" id="toasts" aria-live="polite"></div>
-
-<div class="overlay" id="keys" hidden>
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="keys-title">
-    <h2><span id="keys-title">Keyboard</span><button class="btn ghost" type="button" id="keys-close" aria-label="Close"><kbd>Esc</kbd></button></h2>
-    <div class="keymap">
-      <div>
-        <h4>Anywhere</h4>
-        <dl>
-          <dt><kbd>g</kbd><kbd>a</kbd></dt><dd>Agenda</dd>
-          <dt><kbd>g</kbd><kbd>d</kbd></dt><dd>Day</dd>
-          <dt><kbd>g</kbd><kbd>n</kbd></dt><dd>Notes</dd>
-          <dt><kbd>g</kbd><kbd>q</kbd></dt><dd>Query</dd>
-          <dt><kbd>g</kbd><kbd>h</kbd></dt><dd>History</dd>
-          <dt><kbd>g</kbd><kbd>m</kbd></dt><dd>Map</dd>
-          <dt><kbd>/</kbd></dt><dd>Search notes, or the query's text</dd>
-          <dt><kbd>?</kbd></dt><dd>This list</dd>
-          <dt><kbd>Esc</kbd></dt><dd>Close, leave a field, go back</dd>
-          <dt><kbd>Alt</kbd><kbd>←</kbd><kbd>→</kbd></dt><dd>Back, forward through what you looked at</dd>
-          <dt><kbd>Ctrl</kbd><kbd>Z</kbd></dt><dd>Undo, as <kbd>u</kbd> does</dd>
-        </dl>
-        <h4>Lists</h4>
-        <dl>
-          <dt><kbd>j</kbd><kbd>k</kbd></dt><dd>Next, previous row</dd>
-          <dt><kbd>Enter</kbd></dt><dd>Open the note (in a note: its tasks)</dd>
-          <dt><kbd>o</kbd></dt><dd>Open in Obsidian</dd>
-          <dt><kbd>e</kbd></dt><dd>Open in your editor</dd>
-        </dl>
-        <h4>Day</h4>
-        <dl>
-          <dt><kbd>[</kbd><kbd>]</kbd></dt><dd>Previous, next day</dd>
-          <dt><kbd>t</kbd></dt><dd>Back to today</dd>
-          <dt><kbd>Alt</kbd><kbd>↑</kbd><kbd>↓</kbd></dt><dd>A task's time 15 minutes earlier, later; here they never move it in its note</dd>
-        </dl>
-        <h4>History and Map</h4>
-        <dl>
-          <dt><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Another day; on the map, the next note that way</dd>
-          <dt><kbd>b</kbd></dt><dd>Read the git history, when offered</dd>
-          <dt><kbd>+</kbd><kbd>-</kbd><kbd>0</kbd></dt><dd>Zoom the map in, out, to every note</dd>
-        </dl>
-      </div>
-      <div>
-        <h4>Tasks</h4>
-        <dl id="task-keys"></dl>
-        <p class="keys-note">Right-click a task for the same, with the mouse.</p>
-      </div>
-    </div>
-  </div>
-</div>
-
-<div class="gpending" id="gpending" hidden>
-  <span><kbd>a</kbd> Agenda</span><span><kbd>d</kbd> Day</span><span><kbd>n</kbd> Notes</span><span><kbd>q</kbd> Query</span><span><kbd>h</kbd> History</span><span><kbd>m</kbd> Map</span>
-</div>
-
+<div id="root"></div>
+<script type="module" src="/src/main.js"></script>
 </body>
 </html>

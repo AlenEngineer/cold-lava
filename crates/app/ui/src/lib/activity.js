@@ -1,7 +1,7 @@
 // The workspace's history (`Activity`, model.rs) as the History view and the Map read it: how much
 // a day weighs, how long a note has been left alone, and which band of recency that puts it in.
 
-import { daysFrom, isoOf, today } from "./items.js";
+import { daysFrom, isoOf, today } from "./format.js";
 
 /**
  * How much a day counts in the calendar. A note changed is the unit; a note made counts double,

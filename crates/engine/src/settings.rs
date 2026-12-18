@@ -17,9 +17,19 @@ pub(crate) struct Lode {
     date: Option<toml::Value>,
 }
 
+/// What `.lode.toml` sets (besides `format = 1`), for a client to display and edit. `None` means
+/// the key is omitted and lode's default applies (`Inbox.md`, `YYYY-MM-DD`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MineSettings {
+    pub inbox: Option<String>,
+    pub date: Option<String>,
+}
+
 /// What the mine's `.lode.toml` sets, read when the mine opens. A setting it leaves out is its
 /// default.
 pub struct Settings {
+    /// The strings `.lode.toml` holds for `inbox` and `date`, when each is a string.
+    raw: MineSettings,
     /// Where a new task with no place goes; else, while lode can't follow `inbox` or `date`, what
     /// it refuses and why.
     inbox: Result<Inbox, String>,
@@ -35,6 +45,11 @@ enum Inbox {
 }
 
 impl Settings {
+    /// What `.lode.toml` holds for `inbox` and `date` (`None` when default or unreadable).
+    pub fn raw(&self) -> &MineSettings {
+        &self.raw
+    }
+
     /// The inbox note on `day`; else what lode refuses and why, while it can't follow `inbox` or
     /// `date`.
     pub fn inbox_on(&self, day: Day) -> Result<InboxNote, String> {
@@ -67,9 +82,61 @@ fn refusal(why: &str) -> String {
 /// Never fails: a setting lode can't follow refuses what it sets, and `Settings::refusing` says
 /// why.
 pub(crate) fn load(lode: &Lode) -> Settings {
+    let raw = MineSettings {
+        inbox: lode
+            .inbox
+            .as_ref()
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
+        date: lode
+            .date
+            .as_ref()
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
+    };
     Settings {
+        raw,
         inbox: inbox(lode).map_err(|why| refusal(&why)),
     }
+}
+
+/// What `inbox` and `date` would resolve to on `day`, or why lode refuses them. Used by clients
+/// to preview settings with the engine's own rules before saving.
+pub fn preview(inbox: Option<&str>, date: Option<&str>, day: Day) -> Result<InboxNote, String> {
+    let lode = from_mine_settings(&MineSettings {
+        inbox: inbox.map(str::to_owned),
+        date: date.map(str::to_owned),
+    });
+    let parsed = self::inbox(&lode)?;
+    match parsed {
+        Inbox::Note(path) => Ok(InboxNote { path, daily: false }),
+        Inbox::Daily { pattern, date } => Ok(InboxNote {
+            path: named(&pattern, &date, &date.write(day))?,
+            daily: true,
+        }),
+    }
+}
+
+/// Turns edited `MineSettings` into a `Lode`, trimming whitespace and omitting keys that match
+/// the defaults (`Inbox.md`, `YYYY-MM-DD`) so `.lode.toml` stays minimal.
+pub(crate) fn from_mine_settings(settings: &MineSettings) -> Lode {
+    let clean = |s: &Option<String>, default: &str| {
+        s.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != default)
+            .map(|s| toml::Value::String(s.to_owned()))
+    };
+    Lode {
+        format: Some(toml::Spanned::new(0..0, toml::Value::Integer(1))),
+        inbox: clean(&settings.inbox, "Inbox.md"),
+        date: clean(&settings.date, "YYYY-MM-DD"),
+    }
+}
+
+/// Serializes `lode` as `.lode.toml` after checking its settings.
+pub(crate) fn format_lode(lode: &Lode) -> Result<String, String> {
+    self::inbox(lode)?;
+    toml::to_string(lode).map_err(|e| format!("can't write the settings: {e}"))
 }
 
 /// The text of a new mine's `.lode.toml`, which `lode init` and `lode import` write: `format = 1`,
@@ -83,8 +150,7 @@ pub(crate) fn new_mine(
         inbox,
         date,
     };
-    self::inbox(&lode)?;
-    toml::to_string(&lode).map_err(|e| format!("can't write the settings: {e}"))
+    format_lode(&lode)
 }
 
 /// The inbox `.lode.toml` sets: `inbox = "Inbox.md"` is one note, `inbox = "Journal/{date}.md"`
@@ -368,5 +434,55 @@ mod tests {
             let want = format!("Todo/{written}.md");
             assert_eq!(inbox(day), note(&want, true), "{date}");
         }
+    }
+
+    #[test]
+    fn save_settings_updates_lode_toml_and_in_memory_inbox_or_refuses_without_writing() {
+        let root = crate::write::tests::mine("settings-save");
+        let day = Day::parse("2026-12-16").unwrap();
+        let mut ws = Workspace::open(&root).unwrap();
+
+        let bad = super::MineSettings {
+            inbox: Some("Journal/{date}.md".into()),
+            date: Some("Do MMMM".into()),
+        };
+        assert!(
+            ws.save_settings(bad)
+                .unwrap_err()
+                .contains("\"Do\" isn't one")
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
+            "format = 1\n"
+        );
+
+        let daily = super::MineSettings {
+            inbox: Some("Journal/{date}.md".into()),
+            date: Some("DD.MM.YYYY".into()),
+        };
+        ws.save_settings(daily.clone()).unwrap();
+        assert_eq!(ws.settings().raw(), &daily);
+        assert_eq!(
+            ws.settings().inbox_on(day).unwrap().path.as_str(),
+            "Journal/16.12.2026.md"
+        );
+        assert_eq!(
+            super::preview(Some("Journal/{date}.md"), Some("DD.MM.YYYY"), day)
+                .unwrap()
+                .path
+                .as_str(),
+            "Journal/16.12.2026.md"
+        );
+
+        // Resetting to defaults writes a minimal `.lode.toml`.
+        ws.save_settings(super::MineSettings {
+            inbox: Some("Inbox.md".into()),
+            date: Some("YYYY-MM-DD".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
+            "format = 1\n"
+        );
     }
 }

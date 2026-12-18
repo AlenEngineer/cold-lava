@@ -1,2 +1,4 @@
 # Written by tauri-build on every build.
 /gen/schemas
+/dist
+/ui/node_modules

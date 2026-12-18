@@ -147,28 +147,80 @@ pub(crate) fn root(root: &Path) -> Result<(PathBuf, Lode), Unopened> {
 }
 
 /// Makes `folder` a mine by writing its `.lode.toml`, which says `format = 1`: the mine's root.
-/// Refused, with that row's words, for a folder where the table finds anything, so no mine is
-/// made in a vault or in another mine. The table looks only upward, so a vault or a mine inside
-/// `folder` doesn't stop it, and the new mine leaves that folder out.
+/// Creates `folder` (and any missing parent folders) when it doesn't exist yet. Refused, with
+/// that row's words, when `folder` or its nearest existing ancestor has anything in docs/mine.md's
+/// table, so no mine is made in a vault or in another mine, and nothing is created on refusal. The
+/// table looks only upward, so a vault or a mine inside an existing `folder` doesn't stop it, and
+/// the new mine leaves that folder out.
 pub fn init(folder: &Path) -> Result<PathBuf, String> {
-    let folder = real(folder).map_err(|e| e.to_string())?;
-    match lookup(&folder) {
-        Ok((root, _)) => Err(Unopened::InMine { folder, root }.to_string()),
+    if folder.as_os_str().is_empty() {
+        return Err("choose a folder for the mine".into());
+    }
+    let (target, check, missing) = match fs::symlink_metadata(folder) {
+        Ok(_) => {
+            let dir = real(folder).map_err(|e| e.to_string())?;
+            (dir.clone(), dir, false)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let (ancestor, tail) = split_missing(folder)?;
+            let ancestor = real(&ancestor).map_err(|e| e.to_string())?;
+            let target = tail.into_iter().fold(ancestor.clone(), |p, c| p.join(c));
+            (target, ancestor, true)
+        }
+        Err(e) => return Err(format!("can't read {}: {e}", folder.display())),
+    };
+    match lookup(&check) {
+        Ok((root, _)) => Err(Unopened::InMine {
+            folder: target,
+            root,
+        }
+        .to_string()),
         Err(Unopened::Nothing { .. }) => {
             let lode_toml = settings::new_mine(None, None)?;
-            match write::create_own(&folder, LODE_TOML, lode_toml.as_bytes()) {
-                Ok(()) => Ok(folder),
+            if missing {
+                fs::create_dir_all(&target)
+                    .map_err(|e| format!("can't create {}: {e}", target.display()))?;
+            }
+            match write::create_own(&target, LODE_TOML, lode_toml.as_bytes()) {
+                Ok(()) => Ok(target),
                 Err(write::WriteError::Changed) => Err(format!(
                     "another program made {} first; nothing was written",
-                    folder.join(LODE_TOML).display()
+                    target.join(LODE_TOML).display()
                 )),
                 Err(e) => Err(format!(
                     "can't write {}: {e}",
-                    folder.join(LODE_TOML).display()
+                    target.join(LODE_TOML).display()
                 )),
             }
         }
         Err(found) => Err(found.to_string()),
+    }
+}
+
+/// Splits a non-existent `folder` into its nearest existing ancestor and the missing normal
+/// components beneath it. Refuses `..` in the missing tail so a typo never climbs unexpectedly.
+fn split_missing(folder: &Path) -> Result<(PathBuf, Vec<std::ffi::OsString>), String> {
+    let mut cur = folder;
+    let mut tail = Vec::new();
+    loop {
+        if cur.as_os_str().is_empty() {
+            tail.reverse();
+            return Ok((PathBuf::from("."), tail));
+        }
+        match fs::symlink_metadata(cur) {
+            Ok(_) => {
+                tail.reverse();
+                return Ok((cur.to_path_buf(), tail));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let Some(name) = cur.file_name() else {
+                    return Err(format!("can't create {}", folder.display()));
+                };
+                tail.push(name.to_os_string());
+                cur = cur.parent().unwrap_or_else(|| Path::new(""));
+            }
+            Err(e) => return Err(format!("can't read {}: {e}", cur.display())),
+        }
     }
 }
 
@@ -501,5 +553,37 @@ mod tests {
             let words = answer.err().map(|e| e.to_string()).unwrap_or_default();
             assert!(words.contains(said), "from {from}: {words}");
         }
+    }
+
+    #[test]
+    fn init_creates_missing_folders_only_outside_existing_mines_and_vaults() {
+        let top = crate::write::tests::folder("mine-init-new");
+        let fresh = top.join("Fresh/Nested");
+        let root = init(&fresh).unwrap();
+        assert_eq!(root, fresh.canonicalize().unwrap());
+        assert_eq!(
+            fs::read_to_string(root.join(LODE_TOML)).unwrap(),
+            "format = 1\n"
+        );
+
+        // Refuses inside an existing mine without creating the missing folder.
+        let inside_mine = root.join("Child");
+        assert!(
+            init(&inside_mine)
+                .unwrap_err()
+                .contains("is in the mine at")
+        );
+        assert!(!inside_mine.exists());
+
+        // Refuses inside an Obsidian vault without creating the missing folder.
+        let vault = top.join("Vault");
+        fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        let inside_vault = vault.join("Child");
+        assert!(
+            init(&inside_vault)
+                .unwrap_err()
+                .contains("is an Obsidian vault")
+        );
+        assert!(!inside_vault.exists());
     }
 }

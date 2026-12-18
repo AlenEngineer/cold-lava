@@ -2,7 +2,7 @@
 // the timeline, side by side with the blocks it overlaps; the free time between blocks; and the
 // tasks with no time. The Day view only draws it.
 
-import { priorityRank } from "./items.js";
+import { priorityRank } from "./format.js";
 
 /** The grid a dragged block snaps to and the step keys move one by, in minutes. */
 export const STEP = 15;
