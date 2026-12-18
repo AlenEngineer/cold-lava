@@ -2,20 +2,40 @@
   An inline field as a pill that opens a small popover (lib/ui/Popover.svelte) to set it. Unset, it
   is quiet: its icon and `label`. Set, `shown` (the value in a few words) is highlighted in `tone`
   ("accent", "danger" or "warn") with an × beside it that calls `onclear`. `open` is bindable; the
-  popover's content is the children.
+  popover's content is the children. `name`: what the pill is for, as `data-pill` (`label` when
+  not given). `onput`: when the popover closes because a value was put (`put` returns true), the
+  focus goes where `onput` sends it instead of back to the pill, so Enter goes on to the next step.
 -->
 <script>
   import Popover from "../lib/ui/Popover.svelte";
   import Icon from "../lib/ui/Icon.svelte";
 
-  let { open = $bindable(false), icon, label, shown = null, tone = "accent", onclear = undefined, class: cls = "", children } = $props();
+  let {
+    open = $bindable(false),
+    icon,
+    label,
+    name = label,
+    shown = null,
+    tone = "accent",
+    onclear = undefined,
+    put = () => false,
+    onput = undefined,
+    class: cls = "",
+    children,
+  } = $props();
+
+  function closeFocus(e) {
+    if (!put() || !onput) return;
+    e.preventDefault();
+    onput();
+  }
 
   const set = $derived(shown != null && shown !== "");
 </script>
 
-<Popover bind:open class={["pill-pop", cls]}>
+<Popover bind:open class={["pill-pop", cls]} onclosefocus={closeFocus}>
   {#snippet trigger(props)}
-    <span class={["pill", set && "set", `tone-${tone}`]}>
+    <span class={["pill", set && "set", `tone-${tone}`]} data-pill={name}>
       <button {...props} type="button" class="pill-main" aria-label={set ? `${label}: ${shown}` : label}>
         <Icon name={icon} size="sm" />
         <span class="pill-text">{set ? shown : label}</span>

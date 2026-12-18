@@ -1,12 +1,13 @@
 <!--
   A task's times of day (`times`, model.rs's Slots) as a pill that opens a small picker: a box that
-  reads `9:30`, `9-10:15` or `9, 21` as `slotsOf` does, and a few quick picks.
+  reads `9:30`, `9-10:15` or `9, 21` as `slotsOf` does and says them in words, and a few quick
+  picks. `onput`: see Pill.svelte.
 -->
 <script>
-  import { lasting, slotsOf, spans } from "../lib/format.js";
+  import { slotsOf, spans, timesSaid } from "../lib/format.js";
   import Pill from "./Pill.svelte";
 
-  let { times = $bindable([]) } = $props();
+  let { times = $bindable([]), onput = undefined } = $props();
 
   let open = $state(false);
   let typed = $state("");
@@ -17,16 +18,27 @@
 
   const QUICK = [[{ start: "09:00" }], [{ start: "14:00" }], [{ start: "18:00" }], [{ start: "09:00", end: "10:00" }]];
 
+  /** The popover closes because times were put. */
+  let putting = false;
+
   $effect(() => {
     if (open) {
       typed = "";
       wrong = false;
+      putting = false;
     }
   });
 
   function put(slots) {
     times = slots;
+    putting = true;
     open = false;
+  }
+
+  function wasPut() {
+    const was = putting;
+    putting = false;
+    return was;
   }
 
   function keys(e) {
@@ -39,7 +51,7 @@
   }
 </script>
 
-<Pill bind:open icon="clock" label="Time" shown={times.length ? spans(times) : null} onclear={() => (times = [])}>
+<Pill bind:open icon="clock" label="Time" shown={times.length ? spans(times) : null} onclear={() => (times = [])} put={wasPut} {onput}>
   <div class="time-pop">
     <input
       class={["input", wrong && "shake"]}
@@ -55,7 +67,7 @@
     {#if bad}
       <p class="said bad">Try 9:30, 9-10:15 or 9, 21</p>
     {:else if read?.length}
-      <p class="said">{spans(read)}{#each read.filter((s) => s.end) as slot (slot.start)}<span class="muted"> · {lasting(slot)}</span>{/each}</p>
+      <p class="said">{timesSaid(read)}</p>
     {/if}
     <div class="quick">
       {#each QUICK as slots (spans(slots))}

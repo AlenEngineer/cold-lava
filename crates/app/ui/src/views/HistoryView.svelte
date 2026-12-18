@@ -106,9 +106,10 @@
     backfilling = true;
     try {
       await api.historyBackfill();
+      await refresh();
+      // Said once the calendar shows it.
       app.backfilled = true;
       toast({ glyph: "check", title: "Read the git history", detail: "The calendar now goes back as far as the commits do.", timeout: 4000 });
-      await refresh();
     } catch (error) {
       failed(error);
     } finally {

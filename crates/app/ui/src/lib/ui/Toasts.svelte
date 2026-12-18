@@ -24,11 +24,9 @@
       </div>
       <div class="acts">
         {#each t.actions as action, i (i)}
-          <button class="btn ghost" type="button" onclick={() => run(t, action)}>
-            {#if action.glyph}<Icon name={action.glyph} size="sm" />{/if}
-            {action.label}
-            {#if action.key}<Kbd keys={action.key} />{/if}
-          </button>
+          <button class="btn ghost" type="button" onclick={() => run(t, action)}
+            >{#if action.glyph}<Icon name={action.glyph} size="sm" />{/if}{action.label}{#if action.key}<Kbd keys={action.key} />{/if}</button
+          >
         {/each}
         <button class="x" type="button" aria-label="Dismiss" onclick={() => dismissToast(t.id)}><Icon name="x" size="sm" /></button>
       </div>

@@ -49,9 +49,9 @@
       >
         <Icon name={view} /><span class="label">{name}</span>
         {#if view === "agenda"}
-          <span class={["count", tally.overdue > 0 && "alert"]} title="{tally.overdue} overdue, {tally.today} today">{due || ""}</span>
+          <span class={["count", tally.overdue > 0 && "alert"]} data-count="agenda" title="{tally.overdue} overdue, {tally.today} today">{due || ""}</span>
         {:else if view === "notes"}
-          <span class="count">{notes ? notes.toLocaleString() : ""}</span>
+          <span class="count" data-count="notes">{notes ? notes.toLocaleString() : ""}</span>
         {:else}
           <span class="count"></span>
         {/if}

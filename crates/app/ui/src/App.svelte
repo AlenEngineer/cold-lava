@@ -151,7 +151,9 @@
     if ((e.key === " " || e.key === "Enter") && e.target?.closest?.("button")) return;
     const name = keyName(e);
     if (app.view === "day" && (name === "Alt+ArrowUp" || name === "Alt+ArrowDown")) return;
-    if ((app.view === "history" || app.view === "map") && (e.key.startsWith("Arrow") || e.key === "Enter")) return;
+    // History's arrows pick a day; the map's arrows and Enter are its own. Enter in History opens the picked note.
+    if ((app.view === "history" || app.view === "map") && e.key.startsWith("Arrow")) return;
+    if (app.view === "map" && e.key === "Enter") return;
     const run = KEYS[name];
     if (run) {
       e.preventDefault();

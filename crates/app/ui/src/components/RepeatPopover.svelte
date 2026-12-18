@@ -2,11 +2,13 @@
   How a task repeats as a pill that opens a small picker. `rule` (format.js's When rule, null when
   it doesn't), `whenDone` and `until` are bindable; `anchorDay` is the day it repeats from, whose
   weekday a weekly rule falls on when it names none; `times` go into the preview. While a rule is
-  set, the engine words it (`api.whenWrites`) and gives the next days (`api.previewRepeat`).
+  set, the engine words it (`api.whenWrites`) and gives the next days (`api.previewRepeat`), cut
+  at `until`. A monthly rule falls on the anchor's day of the month, or its weekday in the month
+  (the 2nd Wednesday, the last Wednesday); a rule the picker can't build is kept as written.
 -->
 <script>
   import * as api from "../lib/api.js";
-  import { NONE, WEEKDAYS, dayFrom, shortDate, today, weekdayOf, writtenRule } from "../lib/format.js";
+  import { NONE, WEEKDAYS, dayFrom, dayOf, monthDay, sameOn, shortDate, today, weekdayOf, writtenRule } from "../lib/format.js";
   import Pill from "./Pill.svelte";
 
   let { rule = $bindable(null), whenDone = $bindable(false), until = $bindable(null), anchorDay = null, times = [] } = $props();
@@ -30,6 +32,21 @@
   const shownDays = $derived(unit === "week" ? (rule.days.length ? rule.days : [own]) : []);
   const untilRead = $derived(untilTyped.trim() ? dayFrom(untilTyped, today()) : "");
 
+  /** The days of the month a monthly rule can fall on: the anchor's own, then its weekday in the month, and the one the rule has. */
+  const ownDay = $derived({ day: dayOf(from).getDate() });
+  const monthOptions = $derived.by(() => {
+    if (unit !== "month") return [];
+    const date = dayOf(from);
+    const day = date.getDate();
+    const nth = Math.ceil(day / 7);
+    const last = day + 7 > new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+    const options = [ownDay, ...(nth < 5 ? [{ nth, weekday: own }] : []), ...(last ? [{ nth: -1, weekday: own }] : [])];
+    const shown = rule.on ?? ownDay;
+    if (!options.some((o) => sameOn(o, shown))) options.push(shown);
+    return options;
+  });
+  const onPicked = (o) => sameOn(o, rule.on ?? ownDay);
+
   /** The rule in a few words, for the pill. */
   const summary = $derived.by(() => {
     if (!rule) return null;
@@ -37,7 +54,8 @@
     const [, name, word] = UNITS.find(([u]) => u === rule.unit);
     const every = rule.every > 1 && word ? `Every ${rule.every} ${word}s` : name;
     const days = rule.unit === "week" && rule.days.length ? ` · ${rule.days.map((d) => WEEKDAYS[d].slice(0, 3)).join(" ")}` : "";
-    return `${every}${days}${whenDone ? " · after done" : ""}`;
+    const on = rule.unit === "month" && rule.on ? ` · the ${monthDay(rule.on)}` : "";
+    return `${every}${days}${on}${whenDone ? " · after done" : ""}`;
   });
 
   $effect(() => {
@@ -56,6 +74,10 @@
     const on = shownDays.includes(d) ? shownDays.filter((x) => x !== d) : [...shownDays, d].sort();
     if (!on.length) return;
     rule = { ...rule, days: on.length === 1 && on[0] === own ? [] : on };
+  }
+
+  function setOn(o) {
+    rule = { ...rule, on: sameOn(o, ownDay) ? null : o };
   }
 
   function settleUntil() {
@@ -89,12 +111,15 @@
     return () => clearTimeout(timer);
   });
 
-  const kept = $derived((next ?? []).filter((d) => !until || d.slice(0, 10) <= until).slice(0, 3));
+  const within = $derived((next ?? []).filter((d) => !until || d.slice(0, 10) <= until));
+  const kept = $derived(within.slice(0, 3));
+  /** The repeat ends among the days the engine gave. */
+  const ends = $derived(within.length < (next ?? []).length);
 </script>
 
 <Pill bind:open icon="repeat" label="Repeat" shown={summary} onclear={clear}>
   <div class="repeat-pop">
-    {#if writtenRule(rule)}<p class="written">“{rule.text}”</p>{/if}
+    {#if writtenRule(rule)}<p class="written">Repeats “{rule.text}”, as written. Pick how it repeats to change it.</p>{/if}
     <div class="units">
       {#each UNITS as [u, name] (u)}
         <button type="button" class={["chip-btn", unit === u && "on"]} aria-pressed={unit === u} onclick={() => setUnit(u)}>{name}</button>
@@ -127,6 +152,14 @@
       </div>
     {/if}
 
+    {#if unit === "month"}
+      <div class="months" role="group" aria-label="On">
+        {#each monthOptions as o (monthDay(o))}
+          <button type="button" class={["chip-btn", onPicked(o) && "on"]} aria-pressed={onPicked(o)} onclick={() => setOn(o)}>the {monthDay(o)}</button>
+        {/each}
+      </div>
+    {/if}
+
     {#if rule}
       <label class="row toggle">
         <input type="checkbox" bind:checked={whenDone} />
@@ -140,18 +173,21 @@
           onblur={settleUntil}
           onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), settleUntil())}
           aria-invalid={untilRead === null}
+          aria-label="Repeats until"
           placeholder="+3m, 2027-06-30"
           spellcheck="false"
           autocomplete="off"
         />
         {#if untilRead}<span class="read">{shortDate(untilRead)}</span>{/if}
       </label>
+      {#if untilRead === null}<p class="bad">Try +4w, 2027-03-31 or a weekday</p>{/if}
       <div class="next" aria-live="polite">
         {#if cannot}
           <span class="bad">{cannot}</span>
         {:else if next}
-          <span class="muted">Next</span>
+          <span class="muted lead">Next</span>
           {#each kept as d (d)}<span class="mono">{shortDate(d.slice(0, 10))}{d.slice(10)}</span>{/each}
+          {#if until && !kept.length}<span class="muted">None: it ends first</span>{:else if until}<span class="muted">{ends ? "then no more" : `until ${shortDate(until)}`}</span>{/if}
         {/if}
       </div>
     {/if}
@@ -196,5 +232,6 @@
   .day.on { border-color: var(--accent); background: var(--accent); color: var(--accent-text); font-weight: 600; }
   .next { display: flex; flex-wrap: wrap; gap: 4px 10px; min-height: 18px; font-size: 12px; }
   .next .mono { font-size: 12px; color: var(--text-2); }
-  .bad { color: var(--danger); }
+  .bad { margin: 0; font-size: 12px; color: var(--danger); }
+  .months { display: flex; flex-wrap: wrap; gap: 4px; }
 </style>

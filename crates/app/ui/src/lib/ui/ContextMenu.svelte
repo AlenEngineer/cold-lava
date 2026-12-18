@@ -23,7 +23,7 @@
   }
 </script>
 
-<DropdownMenu.Root open={Boolean(menu)} onOpenChange={(open) => open || closeContextMenu()}>
+<DropdownMenu.Root bind:open={() => Boolean(menu), (open) => open || closeContextMenu()}>
   <DropdownMenu.Portal>
     <DropdownMenu.Content
       class="menu ui-menu"

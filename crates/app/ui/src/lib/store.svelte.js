@@ -292,6 +292,7 @@ function put({ view, summary, agenda, own }) {
 /** Once the view shows what was read: the picks kept on their rows, and an edit whose row went ended. */
 async function settle() {
   await tick();
+  stayed();
   syncSelection();
   if (app.rewrite && !document.getElementById("rewrite")) settleRewrite();
 }
@@ -883,7 +884,6 @@ const step = (by, word, side) => ({
  */
 export const ACTIONS = {
   new: { keys: ["n"], label: "New task", run: () => openNewTask() },
-  subtask: { keys: ["a"], label: "Add subtask", onTask: (item) => openNewTask({ parent: item }) },
   tick: {
     keys: ["x", " "],
     label: "Tick or untick",
@@ -897,6 +897,7 @@ export const ACTIONS = {
       flash: created?.id,
     }),
   },
+  subtask: { keys: ["a"], label: "Add subtask", onTask: (item) => openNewTask({ parent: item }) },
   rewrite: {
     keys: ["r"],
     label: "Edit the words",
@@ -1229,14 +1230,33 @@ function stale(error, last) {
 export const noRedo = () =>
   toast({ glyph: "undo", title: "lode doesn't redo", detail: "Make the change again, and u undoes it as before.", timeout: 3500 });
 
+/** The rows sliding out of the agenda, each with its animation once it has started. */
+const leaving = new Map();
+
 /** A row the agenda no longer holds strikes through, then slides out before the agenda is drawn again. */
 function leave(row) {
   row.classList.add("ticking");
+  leaving.set(row, null);
   hold(700);
   setTimeout(() => {
+    if (!leaving.has(row)) return;
     const out = { height: "0px", opacity: 0, paddingTop: "0px", paddingBottom: "0px", marginTop: "0px" };
-    row.animate([{ height: `${row.offsetHeight}px`, opacity: 1 }, out], { duration: 240, easing: "ease", fill: "forwards" });
+    leaving.set(row, row.animate([{ height: `${row.offsetHeight}px`, opacity: 1 }, out], { duration: 240, easing: "ease", fill: "forwards" }));
   }, 420);
+}
+
+/**
+ * A row that was sliding out but is drawn again stands as it was: its task came back before the
+ * agenda was drawn without it, as when the change is undone at once. Its element is the same one,
+ * so it would stay struck through, folded to nothing.
+ */
+function stayed() {
+  for (const [row, slide] of leaving) {
+    if (!row.isConnected) continue;
+    row.classList.remove("ticking");
+    slide?.cancel();
+  }
+  leaving.clear();
 }
 
 /** Shakes the task's row: nothing was written. Returns null, so an `ask` can drop its change with it. */
@@ -1325,12 +1345,6 @@ export async function init() {
         if (paths.length === 1) openFolder(paths[0]);
         else toast({ kind: "warn", glyph: "alert", title: "Drop one folder at a time", timeout: 4000 });
       },
-    });
-    // The mouse's back and forward buttons step through the places shown.
-    document.addEventListener("mouseup", (e) => {
-      if (e.button !== 3 && e.button !== 4) return;
-      e.preventDefault();
-      if (!dialogOpen() && !app.keysOpen && app.ws) travel(e.button === 3 ? -1 : 1);
     });
     await loadPrefs();
     if (app.prefs.unreadable)

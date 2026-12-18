@@ -7,7 +7,7 @@
   `title`: its heading, with the Esc button beside it (`header` false leaves both out; `ariaLabel`
   then names it). `glass`: the frosted translucent panel Settings is. `wide`: wider than the
   usual 620px. `top`: high in the window, as the pickers are, rather than in its middle.
-  `class`: the dialog's own (style.css's `picker`, `compose`, `when`). `initialFocus`: a selector
+  `id`: the dialog's, for a hook. `class`: the dialog's own (style.css's `picker`, `compose`, `when`). `initialFocus`: a selector
   for what takes the focus on opening, else the first field or button. `onkeydown`: keys the
   dialog answers itself.
 -->
@@ -24,6 +24,7 @@
     top = false,
     header = true,
     ariaLabel = undefined,
+    id = undefined,
     class: cls = "",
     initialFocus = null,
     onkeydown = undefined,
@@ -47,6 +48,7 @@
     <Dialog.Overlay class={["ui-overlay", glass && "glass"]} />
     <Dialog.Content
       bind:ref={content}
+      {id}
       class={["dialog", "ui-dialog", glass && "settings-panel", wide && "wide", top && "top", cls]}
       aria-label={header ? undefined : ariaLabel}
       onOpenAutoFocus={focusFirst}

@@ -297,33 +297,9 @@ export const writtenRule = (rule) => Boolean(rule && !rule.unit);
 
 /** How each day reads, in the order the picker offers them. */
 export const DAY_WORDS = { scheduled: "Do on", due: "Deadline", start: "Hide until" };
-/** What each day means, in the line under its name. */
+/** What each day means, in the line at the top of its picker. */
 export const DAY_MEANS = { scheduled: "Shows in Agenda & Day", due: "Turns red if missed", start: "Hidden until this day" };
-/** Icon for each date slot row. */
-export const DAY_ICONS = { scheduled: "cal", due: "alert", start: "start" };
-/** What each day says when it isn't set. */
-export const NO_DAY = { scheduled: "No planned day", due: "No deadline", start: "Visible right away" };
-export const MANY = { 2: "Twice", 3: "Three times", 4: "Four times" };
-
-/** The quick picks beside the calendar: a label, the words each types into the day field, and its hint. */
-export const QUICK = [
-  ["Today", "tod"],
-  ["Tomorrow", "tom"],
-  ["This weekend", "wknd"],
-  ["Next week", "mon"],
-  ["In N days", "+", "+N"],
-  ["No date", ""],
-];
-
-/** How a task can repeat, null for not at all. */
-export const UNITS = [
-  [null, "Never"],
-  ["day", "Daily"],
-  ["weekday", "Weekdays"],
-  ["week", "Weekly"],
-  ["month", "Monthly"],
-  ["year", "Yearly"],
-];
+const MANY = { 2: "Twice", 3: "Three times", 4: "Four times" };
 
 export function ordinal(n) {
   const teen = n % 100 > 10 && n % 100 < 14;
@@ -368,9 +344,18 @@ export function slotsOf(typed) {
 const minutesOf = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
 
 /** How long a span lasts, such as `1 h 15 min`; one that ends before it starts ends the next day. */
-export function lasting(slot) {
+function lasting(slot) {
   const n = (minutesOf(slot.end) - minutesOf(slot.start) + 1440) % 1440;
   return [Math.floor(n / 60) && `${Math.floor(n / 60)} h`, n % 60 && `${n % 60} min`].filter(Boolean).join(" ");
+}
+
+/** Times of day in words, such as `At 09:00`, `From 22:00 to 06:00 the next day · 8 h` or `Twice a day: 09:00 and 21:00`. */
+export function timesSaid(times) {
+  if (!times.length) return "No time of day";
+  const [one] = times;
+  const overnight = one.end < one.start ? " the next day" : "";
+  if (times.length === 1) return one.end ? `From ${one.start} to ${one.end}${overnight} · ${lasting(one)}` : `At ${one.start}`;
+  return `${MANY[times.length] ?? `${times.length} times`} a day: ${and(times.map(slotText))}`;
 }
 
 /** The first day after `iso` that is `weekday` (0 Monday). */
@@ -416,8 +401,10 @@ export const SHOWN_PLACES = 80;
 /**
  * Every note, its own note first, each followed by its headings: where a task can go. A heading
  * that only repeats the note's title is left out, since last under it is the note's end. Each place
- * is `{ to, label, path, find, inbox?, heading?, depth?, note? }`, `to` a `Place` (model.rs), null
- * for today's inbox when `inbox` (its path) is offered.
+ * is `{ to, label, path, find, inbox?, heading?, depth?, noteAt? }`, `to` a `Place` (model.rs), null
+ * for today's inbox when `inbox` (its path) is offered; a heading's `noteAt` is where its note is
+ * in the list. An index, not the note itself: the dialog holds the list as state, whose proxies
+ * make the note reached through a heading another object than the one in the list.
  */
 export function placesOf(notes, headings, near, inbox) {
   const under = new Map();
@@ -431,6 +418,7 @@ export function placesOf(notes, headings, near, inbox) {
   const out = inbox ? [{ inbox: true, to: null, label: "the inbox", path: inbox, find: fold(`inbox ${inbox}`) }] : [];
   for (const note of [...notes].sort((a, b) => first(a) - first(b) || a.path.localeCompare(b.path))) {
     const end = { to: { path: note.path, at: { at: "end" } }, label: note.title, path: note.path, find: fold(note.path) };
+    const noteAt = out.length;
     out.push(end);
     const own = (under.get(note.path) ?? []).sort((a, b) => a.line - b.line);
     const top = Math.min(...own.map((x) => x.level));
@@ -441,7 +429,7 @@ export function placesOf(notes, headings, near, inbox) {
         path: note.path,
         heading: x,
         depth: Math.min(x.level - top, 3),
-        note: end,
+        noteAt,
         find: fold(`${note.path} ${x.text}`),
       });
     }
@@ -454,12 +442,12 @@ export function matchingPlaces(all, typed) {
   const words = fold(typed).split(/\s+/).filter(Boolean);
   if (!words.length) return all;
   const kept = new Set();
-  for (const place of all) {
-    if (!words.every((word) => place.find.includes(word))) continue;
-    kept.add(place);
-    if (place.note) kept.add(place.note);
-  }
-  return all.filter((place) => kept.has(place));
+  all.forEach((place, at) => {
+    if (!words.every((word) => place.find.includes(word))) return;
+    kept.add(at);
+    if (place.noteAt != null) kept.add(place.noteAt);
+  });
+  return all.filter((place, at) => kept.has(at));
 }
 
 export const folderOf = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "");

@@ -12,7 +12,7 @@
 <script>
   import { tick } from "svelte";
   import { addTask, app, closeNewTask, failed, openPlacePicker } from "../lib/store.svelte.js";
-  import { NONE, PRIORITIES, plain, sentence, shortDate, today } from "../lib/format.js";
+  import { DAY_MEANS, NONE, PRIORITIES, plain, sentence, shortDate, today } from "../lib/format.js";
   import Dialog from "../lib/ui/Dialog.svelte";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
@@ -22,7 +22,7 @@
   import TimePopover from "./TimePopover.svelte";
 
   const opened = app.newTask;
-  const { inbox, fresh, refusing } = opened;
+  const { inbox, daily, fresh, refusing } = opened;
 
   /** The tasks being added under, outermost first: `{ id, path, text, start, children }`. */
   let parents = $state(
@@ -149,32 +149,34 @@
   />
 
   <div class="pills">
-    <DatePopover bind:value={scheduled} label="Do on" iconName="cal" tone="accent" otherDates={[due, start]} />
-    <DatePopover bind:value={due} label="Deadline" iconName="alert" tone="danger" otherDates={[scheduled, start]} />
-    <DatePopover bind:value={start} label="Hide until" iconName="start" tone="warn" otherDates={[scheduled, due]} />
-    <TimePopover bind:times />
+    <DatePopover bind:value={scheduled} label="Do on" means={DAY_MEANS.scheduled} iconName="cal" tone="accent" otherDates={[due, start]} onput={focus} />
+    <DatePopover bind:value={due} label="Deadline" means={DAY_MEANS.due} iconName="alert" tone="danger" otherDates={[scheduled, start]} onput={focus} />
+    <DatePopover bind:value={start} label="Hide until" means={DAY_MEANS.start} iconName="start" tone="warn" otherDates={[scheduled, due]} onput={focus} />
+    <TimePopover bind:times onput={focus} />
     <RepeatPopover bind:rule bind:whenDone bind:until anchorDay={due ?? scheduled ?? start ?? today()} {times} />
     <Select bind:value={priority} options={priorities} compact ariaLabel="Priority" />
     {#if cur}
       <span class="dest under" title={cur.path}><Icon name="notes" size="sm" /><span class="t">under {cur.text}</span></span>
     {:else}
-      <button type="button" class="dest" title="Goes to (↓)" onclick={choosePlace}>
-        <Icon name={place ? "notes" : "inbox"} size="sm" />
-        <span class="t">{place ? place.label : "Inbox"}</span>
-        {#if !place && fresh}<span class="tag">new note</span>{/if}
-        {#if !place && !inbox}<span class="tag refused">refused</span>{/if}
-      </button>
+      <button type="button" class="dest" title="Goes to (↓)" onclick={choosePlace}
+        ><Icon name={place ? "notes" : "inbox"} size="sm" /><span class="t">{place ? place.label : "Inbox"}</span
+        >{#if place || inbox}<span class="path mono">{place ? place.to.path : inbox}</span>{/if}{#if !place && fresh}<span class="tag">new note</span
+          >{/if}{#if !place && !inbox}<span class="tag refused">refused</span>{/if}</button
+      >
     {/if}
   </div>
 
-  {#if !cur && !place && !inbox && refusing.length}
-    <p class="refusing">{refusing.map(sentence).join(" ")}</p>
+  {#if !cur && !place}
+    {#if inbox}
+      <p class="tip">The inbox is {daily ? "today's daily note" : "the note new tasks go to"}, unless you pick another place.</p>
+    {:else}
+      <p class="tip refused">{refusing.map(sentence).join(" ")} Pick another place.</p>
+    {/if}
   {/if}
 
   {#if error}
     <div class="err" role="alert">
-      <Icon name="alert" size="sm" />
-      <span>
+      <Icon name="alert" size="sm" /><span>
         <b>{error.reason ? `Not added: ${error.reason}.` : ""}</b>
         {error.detail ?? ""}
         {#each error.actions ?? [] as action, i (i)}
@@ -245,7 +247,9 @@
   .dest .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tag { padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 11px; }
   .tag.refused { background: var(--warn-soft); color: var(--warn); }
-  .refusing { margin: 8px 2px 0; color: var(--warn); font-size: 12px; }
+  .dest .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 11.5px; }
+  .tip { margin: 8px 2px 0; color: var(--text-3); font-size: 12px; }
+  .tip.refused { color: var(--warn); }
   .err { display: flex; gap: 6px; align-items: flex-start; margin-top: 12px; color: var(--danger); font-size: 12.5px; }
   .err :global(.icon) { margin-top: 2px; flex: none; }
   .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }

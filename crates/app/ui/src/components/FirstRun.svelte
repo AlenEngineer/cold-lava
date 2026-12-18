@@ -95,7 +95,7 @@
 </script>
 
 {#if fr}
-  <section class="firstrun" aria-label="Choose or create a mine" transition:fade={{ duration: 140 }}>
+  <section class="firstrun" id="firstrun" aria-label="Choose or create a mine" transition:fade={{ duration: 140 }}>
     <div class="fr" in:fly={{ y: 8, duration: 180 }}>
       <div class="brand"><Icon name="logo" class="logo" /><span>lode</span></div>
       <h1>Open or create a mine</h1>
@@ -126,10 +126,9 @@
               <button class="btn" type="button" title="Choose a folder" onclick={browseOpen}>Browse…</button>
               <button class="btn primary" type="submit">Open</button>
             </div>
-            <div class="err" role="alert">
+            <div class="err" id="fr-err" role="alert">
               {#if fr.why}
-                <Icon name="alert" size="sm" /><span>{fr.why}</span>
-                {#if fr.canInit}
+                <Icon name="alert" size="sm" /><span>{fr.why}</span>{#if fr.canInit}
                   <button class="btn fr-init-btn" type="button" onclick={() => createMine(fr.path.trim())}>Make it a mine</button>
                 {/if}
               {/if}
@@ -169,7 +168,7 @@
 
       <div class="try">
         Or drop a folder onto this window.
-        {#if app.ws}<button type="button" onclick={closeFirstRun}>Go back</button>{/if}
+        {#if app.ws}<button type="button" id="fr-cancel" onclick={closeFirstRun}>Go back</button>{/if}
       </div>
       <div class="promise">
         <div><Icon name="check" size="sm" /><span>Your notes stay plain files. Keep writing them in Vim or anything else.</span></div>

@@ -449,8 +449,7 @@
                             type="button"
                             title="Query #{part.tag}"
                             onclick={stop(() => queryTag(part.tag))}>#{part.tag}</button
-                          >{:else}<button class="wikilink" type="button" title={part.link} onclick={stop(() => followLink(item, part.link))}>{part.shown}</button>{/if}{/each}
-                      {#if item.problems?.length}
+                          >{:else}<button class="wikilink" type="button" title={part.link} onclick={stop(() => followLink(item, part.link))}>{part.shown}</button>{/if}{/each}{#if item.problems?.length}
                         <span class="problems">
                           {#each item.problems as problem, i (i)}
                             <span class="field problem" title="{problem.word}: {problem.why}">

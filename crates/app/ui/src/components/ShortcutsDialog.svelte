@@ -52,7 +52,7 @@
 </script>
 
 {#if app.keysOpen}
-  <Dialog title="Keyboard" onclose={() => (app.keysOpen = false)}>
+  <Dialog title="Keyboard" id="keys" initialFocus={"[aria-label='Close']"} onclose={() => (app.keysOpen = false)}>
     <div class="keymap">
       <div>
         {#each PARTS as [heading, rows] (heading)}
@@ -67,7 +67,7 @@
       </div>
       <div>
         <h4>Tasks</h4>
-        <dl>
+        <dl id="task-keys">
           {#each Object.entries(ACTIONS) as [name, action] (name)}
             <dt><Kbd combo={action.keys[0]} /></dt>
             <dd>{action.label}</dd>
