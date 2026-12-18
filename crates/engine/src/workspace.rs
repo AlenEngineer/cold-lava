@@ -70,9 +70,10 @@ impl Workspace {
     }
 
     /// Saves `next` as `.lode.toml`'s `inbox` and `date` through `write::replace_own`, and reads
-    /// them at once, keeping the rest of the file as written. `was` is what the person was shown:
-    /// when the file no longer says that, another program changed it since, and nothing is
-    /// written. Values lode can't follow are refused, and nothing is written.
+    /// them at once, keeping the rest of the file as it is on disk, with whatever else another
+    /// program changed in it. `was` is the `inbox` and `date` the person was shown: when the file
+    /// no longer says those, another program changed them since, and nothing is written. Nor is
+    /// anything written for values lode can't follow, or a file that isn't TOML any more.
     pub fn save_settings(
         &mut self,
         was: &settings::MineSettings,
@@ -87,8 +88,9 @@ impl Workspace {
         };
         let expected =
             fs::read(&file).map_err(|e| format!("can't read {}: {e}", file.display()))?;
-        let text = std::str::from_utf8(&expected).map_err(|_| changed())?;
-        if settings::raw_of(text).as_ref() != Some(was) {
+        let broken = |why: String| format!("{} {why}; nothing was written", file.display());
+        let text = std::str::from_utf8(&expected).map_err(|_| broken("isn't UTF-8 text".into()))?;
+        if settings::raw_of(text).map_err(broken)? != *was {
             return Err(changed());
         }
         let (lode, text) = settings::edited(text, &next)?;

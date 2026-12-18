@@ -97,9 +97,11 @@ fn raw(lode: &Lode) -> MineSettings {
     }
 }
 
-/// What `text`, a `.lode.toml`, sets for `inbox` and `date`; `None` when it isn't TOML lode reads.
-pub(crate) fn raw_of(text: &str) -> Option<MineSettings> {
-    toml::from_str::<Lode>(text).ok().map(|lode| raw(&lode))
+/// What `text`, a `.lode.toml`, sets for `inbox` and `date`; else why it isn't TOML lode reads.
+pub(crate) fn raw_of(text: &str) -> Result<MineSettings, String> {
+    toml::from_str::<Lode>(text)
+        .map(|lode| raw(&lode))
+        .map_err(|e| format!("isn't valid TOML: {}", e.message()))
 }
 
 /// What `inbox` and `date` would resolve to on `day`, or why lode refuses them. Used by clients
@@ -501,6 +503,12 @@ mod tests {
             std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
             theirs
         );
+
+        // A file that isn't TOML any more is said as such, and kept.
+        std::fs::write(root.join(".lode.toml"), "inbox = ").unwrap();
+        let broken = ws.save_settings(&daily, super::MineSettings::default());
+        assert!(broken.unwrap_err().contains("isn't valid TOML"));
+        std::fs::write(root.join(".lode.toml"), theirs).unwrap();
 
         // Resetting to defaults takes the keys out, and keeps the rest of the file as written.
         let shown = super::MineSettings {

@@ -45,7 +45,7 @@
   const daily = $derived(inbox.includes("{date}"));
   const dirty = $derived(
     inbox.trim() !== saved.inbox.trim() ||
-      (daily ? date.trim() !== saved.date.trim() : saved.date.trim() !== DEFAULT_DATE),
+      (daily && date.trim() !== saved.date.trim()),
   );
 
   // ---------- the app ----------
@@ -104,7 +104,7 @@
     e.preventDefault();
     if (check?.error || !dirty) return;
     try {
-      const now = await api.saveMineSettings(shown, { inbox: inbox.trim() || null, date: daily ? date.trim() || null : null });
+      const now = await api.saveMineSettings(shown, { inbox: inbox.trim() || null, date: daily ? date.trim() || null : shown.date });
       shown = { inbox: now.inbox, date: now.date };
       inbox = now.inbox ?? DEFAULT_INBOX;
       date = now.date ?? DEFAULT_DATE;
