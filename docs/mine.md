@@ -130,6 +130,8 @@ line, before a `^block-id`, and changes an existing field where it is.
 | `time` | `HH:MM`, a span `HH:MM-HH:MM`, or several joined by `,` | `time:09:00,21:00` |
 | `next` | which of a task's times it is at now | `next:21:00` |
 
+- A task hasn't started until its `start` day, nor until the `start` day of any task it is
+  under: a subtask waits for its parent, and the later of the two is the day it starts.
 - `every` takes the rules `lode repeat` follows, without the leading "every": `every:day`,
   `every:2-weeks`, `every:weekday`, `every:month-on-the-last-friday`, `every:week-when-done`.
   lode writes rules lowercase, with nothing after a comma: `every:week-on-tuesday,friday`.

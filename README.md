@@ -3,8 +3,8 @@
 Your Markdown notes as data. lode reads a mine, the folder you keep your notes in
 ([docs/mine.md](docs/mine.md)), into tasks, headings and list items with stable ids, so scripts,
 the CLI and the desktop app can query them and make small, safe edits like ticking a task. Keep
-writing the notes in your editor. `lode init FOLDER` makes a folder a mine: it writes a
-`.lode.toml` that says `format = 1`. lode opens the mine a folder is in, found the way git finds
+writing the notes in your editor. `lode init FOLDER` makes a folder a mine, making the
+folder first when there's none yet: it writes a `.lode.toml` that says `format = 1`. lode opens the mine a folder is in, found the way git finds
 a repository. It opens no Obsidian vault, a folder that holds `.obsidian/` without being a mine.
 A mine leaves out every subfolder that holds its own `.obsidian/` or `.lode.toml`, so lode reads
 and writes nothing in a vault inside a mine.
@@ -27,7 +27,12 @@ lode query example-mine '{"kind":"task","done":false}'
 ## Install
 
 `./install.sh` builds a release and installs the `lode` CLI and the `lode-app` desktop app to
-`~/.local/bin`, with a launcher entry. Run it again to update.
+`~/.local/bin`, with a launcher entry. It needs [Bun](https://bun.sh) to build the app's UI. Run
+it again to update.
+
+In the app, Settings holds the mine's inbox and date format, saved to its `.lode.toml`, and the
+app's own: its theme, the view a mine opens on, whether Agenda shows tasks not started yet, and
+where a new mine goes. A new mine can be made from the first screen.
 
 ## Writing an extension
 
