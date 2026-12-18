@@ -7,7 +7,7 @@ rules.
 lode moved to the mine in step 2 of "The mine" in `TODO.md`. It opens only a mine, found by the
 table below, reads a task's statuses and fields, links and `%%` as this file says, and takes its
 settings only from `.lode.toml`. `lode init` makes a mine, and `lode import` makes one from a vault
-(step 3); the app's offers come in a later step. Where this file and LESSONS.md disagree, this file is the mine and LESSONS.md is
+(step 3), and the app makes one from its first screen. Where this file and LESSONS.md disagree, this file is the mine and LESSONS.md is
 what the importer translates.
 
 ## A folder whose `.lode.toml` says `format = 1` is a mine

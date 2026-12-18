@@ -806,23 +806,6 @@ export function closeWhenPicker(when = null) {
   open.resolve(when && snap(when));
 }
 
-/** The task's `start:` day, or the latest of its ancestors' in its note: what a subtask inherits. */
-async function inheritedStartOf(item) {
-  let latest = item.fields?.start ?? null;
-  // Without the note the dialog still opens: the subtask then says no inherited start.
-  const page = await api.note(item.path).catch(() => null);
-  const items = page?.note.items ?? [];
-  let cur = item;
-  let hops = 0;
-  while (cur?.parent && hops <= items.length) {
-    hops += 1;
-    cur = items.find((i) => i.id === cur.parent);
-    const s = cur?.fields?.start;
-    if (s && (!latest || s > latest)) latest = s;
-  }
-  return latest;
-}
-
 /**
  * Opens the new-task dialog; with `parent` (a task), in Subtasks mode under it. The dialog gets
  * `inbox` (today's inbox's path, null while lode refuses new tasks there and `refusing` says why),
@@ -835,7 +818,8 @@ export async function openNewTask({ parent = null } = {}) {
   const inbox = todays?.path ?? null;
   // Only the engine saying there's no note there makes it new: a failed read is said, not guessed.
   const fresh = !parent && inbox !== null && (await api.note(inbox).catch(failed)) === null;
-  const parentStart = parent ? await inheritedStartOf(parent) : null;
+  // A start the engine couldn't give is said; the dialog then shows none.
+  const parentStart = parent ? await api.starts(parent.path, parent.id).catch(failed) ?? null : null;
   if (dialogOpen()) return;
   app.newTask = { parent: parent && snap(parent), parentStart, inbox, daily: Boolean(todays?.daily), refusing: [...refused], fresh, near: hereNote() ?? null };
 }

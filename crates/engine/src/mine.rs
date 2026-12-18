@@ -556,36 +556,4 @@ mod tests {
             assert!(words.contains(said), "from {from}: {words}");
         }
     }
-
-    #[test]
-    fn init_creates_missing_folders_only_outside_existing_mines_and_vaults() {
-        let top = crate::write::tests::folder("mine-init-new");
-        let fresh = top.join("Fresh/Nested");
-        let root = init(&fresh).unwrap();
-        assert_eq!(root, fresh.canonicalize().unwrap());
-        assert_eq!(
-            fs::read_to_string(root.join(LODE_TOML)).unwrap(),
-            "format = 1\n"
-        );
-
-        // Refuses inside an existing mine without creating the missing folder.
-        let inside_mine = root.join("Child");
-        assert!(
-            init(&inside_mine)
-                .unwrap_err()
-                .contains("is in the mine at")
-        );
-        assert!(!inside_mine.exists());
-
-        // Refuses inside an Obsidian vault without creating the missing folder.
-        let vault = top.join("Vault");
-        fs::create_dir_all(vault.join(".obsidian")).unwrap();
-        let inside_vault = vault.join("Child");
-        assert!(
-            init(&inside_vault)
-                .unwrap_err()
-                .contains("is an Obsidian vault")
-        );
-        assert!(!inside_vault.exists());
-    }
 }

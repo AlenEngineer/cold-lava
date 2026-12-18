@@ -72,7 +72,8 @@ field and includes both end days, so `{"dates": {"due": {"after": "2026-12-01", 
 "2026-12-31"}}}` finds the items due in December. Add `"missing": true` to let items with no
 date in that field match too. Any field that holds a date works. The field `day` is the day a
 task is planned for, which is its scheduled date, or its due date when it has none.
-`"started": "2026-12-09"` keeps the tasks that have no start date or start by that day.
+`"started": "2026-12-09"` keeps the tasks that have no start date or start by that day, and
+whose parent tasks do too.
 `"state"` is a task's status (`todo`, `doing`, `done` or `cancelled`). On the command line,
 these are `--date due:2026-12-01..2026-12-31` (either end may be left out), `--missing FIELD`,
 `--on DAY` for `--date day:DAY`, `--started DAY` and `--state STATUS`.

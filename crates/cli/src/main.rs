@@ -20,8 +20,8 @@ that holds a .lode.toml or .obsidian/. A folder that holds .obsidian/ without be
 Obsidian vault: lode opens none and writes nothing into one. A PATH is a note's path from the
 mine's root, wherever ROOT is.
 
-  lode init [FOLDER]              make FOLDER a mine: write its .lode.toml, with format = 1;
-                                  refused, with what lode found, when FOLDER or a folder above
+  lode init [FOLDER]              make FOLDER a mine: write its .lode.toml, with format = 1,
+                                  making FOLDER when it isn't there yet; refused, with what lode found, when FOLDER or a folder above
                                   it holds a .lode.toml or .obsidian/
   lode import VAULT MINE          copy the Obsidian vault, or lode workspace from before the
                                   mine, at VAULT into a new mine at MINE, an empty folder or a
@@ -48,7 +48,8 @@ mine's root, wherever ROOT is.
       --on DAY                     tasks planned for DAY, as --date day:DAY
       --due-before DAY  --due-after DAY  --done-before DAY  --done-after DAY
       --state STATUS               tasks whose status is todo, doing, done or cancelled
-      --started DAY                tasks with no start date, or one on or before DAY
+      --started DAY                tasks with no start date, or one on or before DAY, on them
+                                   and on every task they are under
       --problems                   tasks with a field lode can't trust: a value it can't read, or
                                    a name written twice. Each is in the task's `problems`, and lode
                                    changes the task's status and fields only to set or remove it
@@ -125,7 +126,14 @@ fn run(args: &[String]) -> Result<ExitCode> {
     match command.as_str() {
         "help" => usage(),
         "init" => {
-            let made = mine::init(&split(words, 0)?.0).map_err(|why| anyhow!(why))?;
+            // The folder goes to `mine::init` as typed, as it makes one that isn't there yet.
+            no_flags(words)?;
+            let folder = match words {
+                [] => ".",
+                [folder] => folder.as_str(),
+                _ => bail!("wrong number of arguments; see `lode help`"),
+            };
+            let made = mine::init(Path::new(folder)).map_err(|why| anyhow!(why))?;
             print(&json!({ "mine": made }))
         }
         "import" => {

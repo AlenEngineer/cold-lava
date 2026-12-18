@@ -70,16 +70,14 @@ impl Workspace {
     }
 
     /// Saves `next` as `.lode.toml`'s `inbox` and `date` through `write::replace_own`, and reads
-    /// them at once. `was` is what the person was shown: when the file no longer says that,
-    /// another program changed it since, and nothing is written. Values lode can't follow are
-    /// refused before anything is read or written.
+    /// them at once, keeping the rest of the file as written. `was` is what the person was shown:
+    /// when the file no longer says that, another program changed it since, and nothing is
+    /// written. Values lode can't follow are refused, and nothing is written.
     pub fn save_settings(
         &mut self,
         was: &settings::MineSettings,
         next: settings::MineSettings,
     ) -> Result<(), String> {
-        let lode = settings::from_mine_settings(&next);
-        let text = settings::format_lode(&lode)?;
         let file = self.root.join(mine::LODE_TOML);
         let changed = || {
             format!(
@@ -89,12 +87,11 @@ impl Workspace {
         };
         let expected =
             fs::read(&file).map_err(|e| format!("can't read {}: {e}", file.display()))?;
-        let now = std::str::from_utf8(&expected)
-            .ok()
-            .and_then(settings::raw_of);
-        if now.as_ref() != Some(was) {
+        let text = std::str::from_utf8(&expected).map_err(|_| changed())?;
+        if settings::raw_of(text).as_ref() != Some(was) {
             return Err(changed());
         }
+        let (lode, text) = settings::edited(text, &next)?;
         crate::write::replace_own(&self.root, mine::LODE_TOML, &expected, text.as_bytes())
             .map_err(|e| match e {
                 crate::write::WriteError::Changed => changed(),

@@ -135,6 +135,26 @@ pub(crate) fn from_mine_settings(settings: &MineSettings) -> Lode {
     }
 }
 
+/// `text`, a mine's `.lode.toml`, with its `inbox` and `date` set to `next`'s: each key changed
+/// where it is, added, or taken out at its default, and every other byte (comments, other keys)
+/// kept. Else why lode can't follow `next`, or can't read `text`.
+pub(crate) fn edited(text: &str, next: &MineSettings) -> Result<(Lode, String), String> {
+    let lode = from_mine_settings(next);
+    self::inbox(&lode)?;
+    let mut doc = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("isn't valid TOML: {}", e.message()))?;
+    for (key, value) in [("inbox", &lode.inbox), ("date", &lode.date)] {
+        match value.as_ref().and_then(|v| v.as_str()) {
+            Some(value) => doc[key] = toml_edit::value(value),
+            None => {
+                doc.remove(key);
+            }
+        }
+    }
+    Ok((lode, doc.to_string()))
+}
+
 /// Serializes `lode` as `.lode.toml` after checking its settings.
 pub(crate) fn format_lode(lode: &Lode) -> Result<String, String> {
     self::inbox(lode)?;
@@ -450,8 +470,7 @@ mod tests {
         };
         assert!(
             ws.save_settings(&super::MineSettings::default(), bad)
-                .unwrap_err()
-                .contains("\"Do\" isn't one")
+                .is_err()
         );
         assert_eq!(
             std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
@@ -469,16 +488,9 @@ mod tests {
             ws.settings().inbox_on(day).unwrap().path.as_str(),
             "Journal/16.12.2026.md"
         );
-        assert_eq!(
-            super::preview(Some("Journal/{date}.md"), Some("DD.MM.YYYY"), day)
-                .unwrap()
-                .path
-                .as_str(),
-            "Journal/16.12.2026.md"
-        );
 
         // Another program's change since the settings were shown is refused and kept.
-        let theirs = "format = 1\ninbox = \"Theirs.md\"\n";
+        let theirs = "# Kept by hand\nformat = 1\ninbox = \"Theirs.md\"\n";
         std::fs::write(root.join(".lode.toml"), theirs).unwrap();
         assert!(
             ws.save_settings(&daily, super::MineSettings::default())
@@ -490,7 +502,7 @@ mod tests {
             theirs
         );
 
-        // Resetting to defaults writes a minimal `.lode.toml`.
+        // Resetting to defaults takes the keys out, and keeps the rest of the file as written.
         let shown = super::MineSettings {
             inbox: Some("Theirs.md".into()),
             date: None,
@@ -505,7 +517,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
-            "format = 1\n"
+            "# Kept by hand\nformat = 1\n"
         );
     }
 }

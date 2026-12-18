@@ -189,6 +189,7 @@ mod tests {
             "- [ ] In eight days due:2026-12-18",
             "- [ ] Someday",
             "- [ ] Not yet start:2026-12-12 due:2026-12-13",
+            "  - [ ] Its subtask",
             "- [x] Done done:2026-12-09 due:2026-12-01",
         ];
         fs::write(dir.join("n.md"), tasks.join("\n") + "\n").unwrap();
@@ -210,16 +211,25 @@ mod tests {
                 ),
                 (Group::Week, vec!["In a week".into(), "Not yet".into()]),
                 (Group::Later, vec!["In eight days".into()]),
-                (Group::Undated, vec!["Someday".into()]),
+                (Group::Undated, vec!["Someday".into(), "Its subtask".into()]),
             ]
         );
-        let not_yet = &agenda.groups[2].items[1];
-        assert_eq!(
-            agenda.waiting,
-            [Waiting {
-                id: not_yet.id.clone(),
-                starts: Day::parse("2026-12-12").unwrap()
-            }]
+        // A subtask waits for its parent's start.
+        let starts = Day::parse("2026-12-12").unwrap();
+        let waits = |item: &Item| Waiting {
+            id: item.id.clone(),
+            starts,
+        };
+        let (not_yet, subtask) = (&agenda.groups[2].items[1], &agenda.groups[4].items[1]);
+        assert_eq!(agenda.waiting, [waits(not_yet), waits(subtask)]);
+        let started = Query {
+            started: Some(today),
+            ..Query::default()
+        };
+        let started = crate::query::run(&ws, &started);
+        assert!(
+            started.iter().all(|i| i.id != subtask.id),
+            "nor has it started"
         );
         assert_eq!(
             agenda.tally,
@@ -230,7 +240,7 @@ mod tests {
                 later: 1,
                 undated: 1,
                 open: 7,
-                waiting: 1,
+                waiting: 2,
             }
         );
 
@@ -252,38 +262,5 @@ mod tests {
         );
         assert!(first.waiting.is_empty(), "only those shown wait");
         assert_eq!(first.tally, agenda.tally, "the tally counts them all");
-    }
-
-    #[test]
-    fn subtasks_inherit_an_ancestors_future_start_date() {
-        let dir = crate::write::tests::mine("agenda-inherit-start");
-        std::fs::write(
-            dir.join("n.md"),
-            "- [ ] Parent start:2026-12-21\n  - [ ] Child\n    - [ ] Grandchild\n- [ ] Active\n",
-        )
-        .unwrap();
-        let ws = Workspace::open(&dir).unwrap();
-        let before = Day::parse("2026-12-16").unwrap();
-        let ag = super::agenda(&ws, &Query::default(), before);
-        assert_eq!(ag.tally.open, 1);
-        assert_eq!(ag.tally.waiting, 3);
-        let on = Day::parse("2026-12-21").unwrap();
-        assert!(
-            ag.waiting.iter().all(|w| w.starts == on),
-            "they wait for the parent"
-        );
-        let started = crate::query::run(
-            &ws,
-            &Query {
-                started: Some(before),
-                ..Query::default()
-            },
-        );
-        assert_eq!(started.len(), 1);
-        assert_eq!(started[0].text, "Active");
-
-        let ag_on = super::agenda(&ws, &Query::default(), on);
-        assert_eq!(ag_on.tally.open, 4);
-        assert_eq!(ag_on.tally.waiting, 0);
     }
 }

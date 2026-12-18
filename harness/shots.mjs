@@ -1652,9 +1652,20 @@ const SCENARIOS = {
     assert.equal(await focused(page), "Repeat");
     await keys(page, "Enter");
     await page.waitForSelector(POP);
-    await page.click(`${POP} .units button:text-is("Weekdays")`);
-    assert.equal(await page.isVisible(`${POP} label:has-text("After completion") input[type=checkbox]`), true);
-    assert.equal(await page.isVisible(`${POP} input[aria-label="Repeats until"]`), true);
+    // Repeat by keys alone: Tab to a unit, Enter picks it, and Tab reaches "After completion"
+    // and "Repeats until" after it.
+    const tabTo = async (what, is) => {
+      for (let i = 0; i < 20; i++) {
+        if (await page.evaluate(is)) return;
+        await keys(page, "Tab");
+      }
+      assert.fail(`Tab never reached ${what} in Repeat`);
+    };
+    await tabTo("Weekdays", () => document.activeElement.textContent.trim() === "Weekdays");
+    await keys(page, "Enter");
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-pressed")), "true", "Enter picks the unit");
+    await tabTo("After completion", () => document.activeElement.closest("label")?.textContent.includes("After completion") ?? false);
+    await tabTo("Repeats until", () => document.activeElement.getAttribute("aria-label") === "Repeats until");
     await closePop(page);
     await page.click(".when .writes summary");
     assert.deepEqual(await tokens(page), ["time:09:00", "every:weekday", "due:2026-12-11"]);

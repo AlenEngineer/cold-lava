@@ -102,8 +102,16 @@ pub fn save(app: &AppHandle, mut next: AppSettings) -> Result<AppSettingsView, S
     Ok(view(app, next, &file, None))
 }
 
-/// Records `root` at the top of the recent mines list. `Err`, writing nothing, when the settings
-/// file can't be read, so an unreadable one is never replaced behind the person's back.
+/// The mine opened last, to open at start: the first of the recent mines, when the settings can
+/// be read and list one.
+pub fn last_opened(app: &AppHandle) -> Option<String> {
+    let file = settings_file(app).ok()?;
+    read(&file).ok()?.recent.into_iter().next()
+}
+
+/// Records `root` at the top of the recent mines list, the first of which opens at start. `Err`,
+/// writing nothing, when the settings file can't be read, so an unreadable one is never replaced
+/// behind the person's back; the app then says it won't reopen the mine.
 pub fn record_recent(app: &AppHandle, root: &Path) -> Result<(), String> {
     let file = settings_file(app)?;
     let mut settings = read(&file)?;

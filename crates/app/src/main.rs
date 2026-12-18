@@ -48,6 +48,7 @@ fn main() {
             ambiguous,
             search,
             note,
+            starts,
             render,
             image,
             query,
@@ -77,7 +78,7 @@ async fn startup(app: AppHandle) -> Option<String> {
     let named = std::env::args_os()
         .nth(1)
         .and_then(|arg| arg.into_string().ok());
-    named.or_else(|| last_opened(&app))
+    named.or_else(|| prefs::last_opened(&app))
 }
 
 /// Opens the mine the folder `path` is in, or says why lode opens nothing there.
@@ -106,11 +107,7 @@ async fn create_mine(
 
 fn open_root(app: &AppHandle, live: &State<'_, Live>, root: &Path) -> Result<Opened, String> {
     let mut opened = live.open(app, root)?;
-    opened.unremembered = remember(app, root).err();
-    // The recent mines list is a convenience, so failing to record one doesn't stop the mine
-    // opening. An unreadable settings file, the failure a person can do something about, is said
-    // where they'd fix it: the Settings panel shows why (`AppSettingsView::unreadable`).
-    let _ = prefs::record_recent(app, root);
+    opened.unremembered = prefs::record_recent(app, root).err();
     title(app, Some(&opened.name));
     Ok(opened)
 }
@@ -270,6 +267,18 @@ struct NotePage {
     note: Note,
     /// The note each link to this one is in, and the link.
     backlinks: Vec<(RelPath, Link)>,
+}
+
+/// The day the item `item` in the note at `path` starts (`query::starts`): its own `start:` or
+/// that of a task it is under, whichever is later. `None` when none has one, or when the item
+/// isn't there any more.
+#[tauri::command]
+async fn starts(live: State<'_, Live>, path: RelPath, item: ItemId) -> Result<Option<Day>, String> {
+    live.with(|ws| {
+        let note = ws.note(&path)?;
+        let item = note.items.iter().find(|i| i.id == item)?;
+        lode_engine::query::starts(note, item)
+    })
 }
 
 /// `None` when there's no note at `path`, or not any more.
@@ -510,38 +519,6 @@ fn folder(app: &AppHandle, typed: &str) -> Result<PathBuf, String> {
             "{typed} is a file. Pick the folder your notes are in."
         ))
     }
-}
-
-fn last_opened_file(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| format!("lode has no settings folder: {e}"))?;
-    Ok(dir.join("last-workspace"))
-}
-
-/// The folder opened last, when lode can tell. When it can't, the first-run screen asks for a
-/// folder, which is what the person sees either way, so the reason isn't kept.
-fn last_opened(app: &AppHandle) -> Option<String> {
-    let path = std::fs::read_to_string(last_opened_file(app).ok()?).ok()?;
-    (!path.is_empty()).then_some(path)
-}
-
-/// The app's own settings file, not a workspace file, so a plain write is right here. `Err` says
-/// why the next start (and the amane bar, which reads the file) won't know this folder.
-fn remember(app: &AppHandle, root: &Path) -> Result<(), String> {
-    let file = last_opened_file(app)?;
-    let wrote = file
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&file, root.to_string_lossy().as_bytes()));
-    wrote.map_err(|e| {
-        format!(
-            "Couldn't save {} as the folder to open next time ({}): {e}",
-            root.display(),
-            file.display()
-        )
-    })
 }
 
 #[cfg(test)]
