@@ -494,8 +494,8 @@ pub struct Query {
     pub dates: BTreeMap<String, DateRange>,
     /// Tasks with this status.
     pub state: Option<Status>,
-    /// Tasks that have started by this day: no `start`, or `start` on or before it, on them and on
-    /// every task they are under (`query::starts`).
+    /// Tasks that have started by this day, `query::starts` on or before it: their `start`, and
+    /// that of an open task they are under, but never past their own `due` or `scheduled`.
     pub started: Option<Day>,
     /// Only tasks with a field lode can't trust (`Item::problems`).
     pub problems: bool,

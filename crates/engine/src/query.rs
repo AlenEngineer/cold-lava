@@ -61,16 +61,29 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
         && (!q.problems || !item.problems.is_empty())
 }
 
-/// The day `item`, in `note`, starts: the latest start date (`start:`) of it and the items it is
-/// under, so a subtask waits for its parent; `None` when none has one.
+/// The day `item`, in `note`, starts (docs/mine.md): its own start date (`start:`), or later
+/// while a task it is under that isn't done or cancelled starts later, but never past its own
+/// `due` or `scheduled` day; `None` when nothing holds it back.
 pub fn starts(note: &Note, item: &Item) -> Option<Day> {
-    // A parse makes each item's parent an item before it, so the walk ends.
-    std::iter::successors(Some(item), |it| {
+    let day = |it: &Item, name| it.fields.get(name).and_then(|s| Day::starting(s));
+    let parent = |it: &Item| {
         let parent = it.parent.as_ref()?;
         note.items.iter().find(|i| &i.id == parent)
-    })
-    .filter_map(|it| it.fields.get(fields::START).and_then(|s| Day::starting(s)))
-    .max()
+    };
+    // A parse makes each item's parent an item before it, so the walk ends.
+    let above = std::iter::successors(parent(item), |it| parent(it))
+        .filter(|it| it.done != Some(true))
+        .filter_map(|it| day(it, fields::START))
+        .max();
+    let own_day = [fields::DUE, fields::SCHEDULED]
+        .into_iter()
+        .filter_map(|name| day(item, name))
+        .min();
+    let held = match (above, own_day) {
+        (Some(above), Some(own)) => Some(above.min(own)),
+        (above, _) => above,
+    };
+    day(item, fields::START).max(held)
 }
 
 /// Whether `item`, in `note`, is a task that has started by `by`: it doesn't `starts` after `by`.

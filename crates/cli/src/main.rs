@@ -48,8 +48,9 @@ mine's root, wherever ROOT is.
       --on DAY                     tasks planned for DAY, as --date day:DAY
       --due-before DAY  --due-after DAY  --done-before DAY  --done-after DAY
       --state STATUS               tasks whose status is todo, doing, done or cancelled
-      --started DAY                tasks with no start date, or one on or before DAY, on them
-                                   and on every task they are under
+      --started DAY                tasks that have started by DAY: by their start date and an
+                                   open parent's, but no later than their own due or scheduled
+                                   day (docs/mine.md)
       --problems                   tasks with a field lode can't trust: a value it can't read, or
                                    a name written twice. Each is in the task's `problems`, and lode
                                    changes the task's status and fields only to set or remove it

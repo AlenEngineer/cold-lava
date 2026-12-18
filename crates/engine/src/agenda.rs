@@ -190,6 +190,9 @@ mod tests {
             "- [ ] Someday",
             "- [ ] Not yet start:2026-12-12 due:2026-12-13",
             "  - [ ] Its subtask",
+            "  - [ ] Due before it due:2026-12-11",
+            "- [x] Finished start:2026-12-20",
+            "  - [ ] Left open",
             "- [x] Done done:2026-12-09 due:2026-12-01",
         ];
         fs::write(dir.join("n.md"), tasks.join("\n") + "\n").unwrap();
@@ -209,19 +212,32 @@ mod tests {
                     Group::Today,
                     vec!["Today high".into(), "Today plain".into()]
                 ),
-                (Group::Week, vec!["In a week".into(), "Not yet".into()]),
+                (
+                    Group::Week,
+                    vec!["In a week".into(), "Due before it".into(), "Not yet".into()]
+                ),
                 (Group::Later, vec!["In eight days".into()]),
-                (Group::Undated, vec!["Someday".into(), "Its subtask".into()]),
+                (
+                    Group::Undated,
+                    vec!["Someday".into(), "Left open".into(), "Its subtask".into()]
+                ),
             ]
         );
-        // A subtask waits for its parent's start.
-        let starts = Day::parse("2026-12-12").unwrap();
-        let waits = |item: &Item| Waiting {
+        // A subtask waits for its open parent's start, but not past a day of its own.
+        let waits = |item: &Item, starts| Waiting {
             id: item.id.clone(),
-            starts,
+            starts: Day::parse(starts).unwrap(),
         };
-        let (not_yet, subtask) = (&agenda.groups[2].items[1], &agenda.groups[4].items[1]);
-        assert_eq!(agenda.waiting, [waits(not_yet), waits(subtask)]);
+        let week = &agenda.groups[2].items;
+        let subtask = &agenda.groups[4].items[2];
+        assert_eq!(
+            agenda.waiting,
+            [
+                waits(&week[2], "2026-12-12"),
+                waits(subtask, "2026-12-12"),
+                waits(&week[1], "2026-12-11"),
+            ]
+        );
         let started = Query {
             started: Some(today),
             ..Query::default()
@@ -238,9 +254,9 @@ mod tests {
                 today: 2,
                 week: 1,
                 later: 1,
-                undated: 1,
-                open: 7,
-                waiting: 2,
+                undated: 2,
+                open: 8,
+                waiting: 3,
             }
         );
 
