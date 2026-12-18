@@ -61,43 +61,21 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
         && (!q.problems || !item.problems.is_empty())
 }
 
-/// Whether `item` is a task that has started by `by`: it has no start date (`start:`), or one on or
-/// before `by`.
-pub fn started(item: &Item, by: Day) -> bool {
-    let start = item
-        .fields
-        .get(fields::START)
-        .and_then(|start| Day::starting(start));
-    item.kind == ItemKind::Task && start.is_none_or(|start| start <= by)
+/// The day `item`, in `note`, starts: the latest start date (`start:`) of it and the items it is
+/// under, so a subtask waits for its parent; `None` when none has one.
+pub fn starts(note: &Note, item: &Item) -> Option<Day> {
+    // A parse makes each item's parent an item before it, so the walk ends.
+    std::iter::successors(Some(item), |it| {
+        let parent = it.parent.as_ref()?;
+        note.items.iter().find(|i| &i.id == parent)
+    })
+    .filter_map(|it| it.fields.get(fields::START).and_then(|s| Day::starting(s)))
+    .max()
 }
 
-/// Whether `item`, in `note`, is a task that has started by `by`: neither it nor any of its
-/// ancestors has a start date (`start:`) after `by`.
+/// Whether `item`, in `note`, is a task that has started by `by`: it doesn't `starts` after `by`.
 pub fn started_in(note: &Note, item: &Item, by: Day) -> bool {
-    if item.kind != ItemKind::Task {
-        return false;
-    }
-    let mut cur = Some(item);
-    let mut hops = 0;
-    while let Some(it) = cur {
-        if let Some(start) = it
-            .fields
-            .get(fields::START)
-            .and_then(|start| Day::starting(start))
-            && start > by
-        {
-            return false;
-        }
-        hops += 1;
-        if hops > note.items.len() {
-            break;
-        }
-        cur = it
-            .parent
-            .as_ref()
-            .and_then(|pid| note.items.iter().find(|i| &i.id == pid));
-    }
-    true
+    item.kind == ItemKind::Task && starts(note, item).is_none_or(|start| start <= by)
 }
 
 #[cfg(test)]

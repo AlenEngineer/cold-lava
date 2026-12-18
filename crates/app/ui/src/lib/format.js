@@ -231,13 +231,14 @@ const SHOWN = new Set(["due", "scheduled", "start", "priority", "every", "create
 /**
  * What a row says besides the task's words, as chips `{ text, title?, glyph?, k?, late? }`: its
  * status, when, how it repeats, its other fields. `where`: the row shows its note (the agenda).
- * `group`: the agenda group it is in, or `day`. `unstarted`: it starts after today.
+ * `group`: the agenda group it is in, or `day`. `unstarted`: the day it starts, after today, as
+ * the agenda says (its own `start:` or a parent's), or null.
  */
-export function chipsOf(item, { where = false, group = null, unstarted = false } = {}) {
+export function chipsOf(item, { where = false, group = null, unstarted = null } = {}) {
   const sub = [];
   if (item.state === "doing") sub.push({ text: STATUS.doing.name });
-  const start = isoDate(item.fields?.start);
-  if (unstarted && start) sub.push({ title: `Starts ${start}`, glyph: "start", text: `Starts ${shortDate(start)}` });
+  const start = unstarted;
+  if (start) sub.push({ title: `Starts ${start}`, glyph: "start", text: `Starts ${shortDate(start)}` });
   if (item.times?.length) sub.push({ title: "Time of day", glyph: "clock", text: item.times.map(slotText).join(", ") });
   const due = group && isoDate(item.fields?.due);
   if (due && due !== planned(item)?.iso) sub.push({ title: `Due ${due}`, k: "due", text: shortDate(due), late: due < today() && !item.done });

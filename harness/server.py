@@ -185,7 +185,7 @@ COMMANDS = {
     "save_app_settings": save_app_settings,
     "mine_settings": mine_settings,
     "preview_mine_settings": lambda inbox=None, date=None, today=TODAY: {"path": inbox or "Inbox.md", "daily": "{date}" in (inbox or "")},
-    "save_mine_settings": lambda settings: mine_settings(),
+    "save_mine_settings": lambda was, settings: mine_settings(),
     "open_mine_config": lambda: None,
     "summary": lambda: lode("summary", root()),
     "notes": notes,

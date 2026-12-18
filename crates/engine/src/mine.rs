@@ -156,19 +156,18 @@ pub fn init(folder: &Path) -> Result<PathBuf, String> {
     if folder.as_os_str().is_empty() {
         return Err("choose a folder for the mine".into());
     }
-    let (target, check, missing) = match fs::symlink_metadata(folder) {
-        Ok(_) => {
-            let dir = real(folder).map_err(|e| e.to_string())?;
-            (dir.clone(), dir, false)
-        }
+    // `check` is the folder that exists, where the table is read and the write starts; `tail` the
+    // folders under it that `write::create_own` makes with `.lode.toml`, so nothing is made when
+    // the table refuses, and folders are made only the way every other file of a mine is.
+    let (check, tail) = match fs::symlink_metadata(folder) {
+        Ok(_) => (real(folder).map_err(|e| e.to_string())?, Vec::new()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let (ancestor, tail) = split_missing(folder)?;
-            let ancestor = real(&ancestor).map_err(|e| e.to_string())?;
-            let target = tail.into_iter().fold(ancestor.clone(), |p, c| p.join(c));
-            (target, ancestor, true)
+            (real(&ancestor).map_err(|e| e.to_string())?, tail)
         }
         Err(e) => return Err(format!("can't read {}: {e}", folder.display())),
     };
+    let target = tail.iter().fold(check.clone(), |p, c| p.join(c));
     match lookup(&check) {
         Ok((root, _)) => Err(Unopened::InMine {
             folder: target,
@@ -177,11 +176,13 @@ pub fn init(folder: &Path) -> Result<PathBuf, String> {
         .to_string()),
         Err(Unopened::Nothing { .. }) => {
             let lode_toml = settings::new_mine(None, None)?;
-            if missing {
-                fs::create_dir_all(&target)
-                    .map_err(|e| format!("can't create {}: {e}", target.display()))?;
-            }
-            match write::create_own(&target, LODE_TOML, lode_toml.as_bytes()) {
+            let path = tail
+                .iter()
+                .map(String::as_str)
+                .chain([LODE_TOML])
+                .collect::<Vec<_>>()
+                .join("/");
+            match write::create_own(&check, &path, lode_toml.as_bytes()) {
                 Ok(()) => Ok(target),
                 Err(write::WriteError::Changed) => Err(format!(
                     "another program made {} first; nothing was written",
@@ -197,9 +198,10 @@ pub fn init(folder: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// Splits a non-existent `folder` into its nearest existing ancestor and the missing normal
-/// components beneath it. Refuses `..` in the missing tail so a typo never climbs unexpectedly.
-fn split_missing(folder: &Path) -> Result<(PathBuf, Vec<std::ffi::OsString>), String> {
+/// Splits a non-existent `folder` into its nearest existing ancestor and the missing folder names
+/// beneath it. Refuses `..` in the missing tail so a typo never climbs unexpectedly, and a name
+/// that isn't UTF-8, since a mine's paths are text.
+fn split_missing(folder: &Path) -> Result<(PathBuf, Vec<String>), String> {
     let mut cur = folder;
     let mut tail = Vec::new();
     loop {
@@ -213,10 +215,10 @@ fn split_missing(folder: &Path) -> Result<(PathBuf, Vec<std::ffi::OsString>), St
                 return Ok((cur.to_path_buf(), tail));
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let Some(name) = cur.file_name() else {
+                let Some(name) = cur.file_name().and_then(|name| name.to_str()) else {
                     return Err(format!("can't create {}", folder.display()));
                 };
-                tail.push(name.to_os_string());
+                tail.push(name.to_owned());
                 cur = cur.parent().unwrap_or_else(|| Path::new(""));
             }
             Err(e) => return Err(format!("can't read {}: {e}", cur.display())),

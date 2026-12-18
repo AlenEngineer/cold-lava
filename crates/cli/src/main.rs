@@ -338,7 +338,7 @@ fn agenda_items(args: &[String], today: Day) -> Result<ExitCode> {
     for grouped in agenda.groups.iter().filter(|g| !g.items.is_empty()) {
         writeln!(out, "{:?}", grouped.group)?;
         for item in &grouped.items {
-            let waits = agenda.waiting.contains(&item.id);
+            let waits = agenda.waiting.iter().any(|w| w.id == item.id);
             writeln!(
                 out,
                 "  {}{}",

@@ -51,17 +51,30 @@ pub struct AppSettingsView {
     pub xdg_mines_dir: String,
     /// Where app settings are saved on disk, shortened with `~` when under `$HOME`.
     pub config_path: String,
+    /// Why the settings file couldn't be read, when it couldn't: `settings` are then the defaults,
+    /// and lode leaves the file as it is until the person saves in Settings.
+    pub unreadable: Option<String>,
 }
 
 pub fn load(app: &AppHandle) -> Result<AppSettingsView, String> {
     let file = settings_file(app)?;
-    let mut settings = match fs::read_to_string(&file) {
-        Ok(text) => serde_json::from_str::<AppSettings>(&text).unwrap_or_default(),
+    let (settings, unreadable) = match read(&file) {
+        Ok(settings) => (settings, None),
+        Err(why) => (AppSettings::default(), Some(why)),
+    };
+    Ok(view(app, settings, &file, unreadable))
+}
+
+/// The settings in `file`, the defaults when there is none yet; else why it can't be read.
+fn read(file: &Path) -> Result<AppSettings, String> {
+    let mut settings = match fs::read_to_string(file) {
+        Ok(text) => serde_json::from_str::<AppSettings>(&text)
+            .map_err(|e| format!("{} isn't settings lode can read: {e}", file.display()))?,
         Err(e) if e.kind() == ErrorKind::NotFound => AppSettings::default(),
         Err(e) => return Err(format!("Can't read {}: {e}", file.display())),
     };
     normalize(&mut settings);
-    Ok(view(app, settings, &file))
+    Ok(settings)
 }
 
 pub fn save(app: &AppHandle, mut next: AppSettings) -> Result<AppSettingsView, String> {
@@ -77,25 +90,23 @@ pub fn save(app: &AppHandle, mut next: AppSettings) -> Result<AppSettingsView, S
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    // Preserve the existing recent list so a settings save never wipes it.
-    let existing = load(app).map(|v| v.settings.recent).unwrap_or_default();
-    if next.recent.is_empty() && !existing.is_empty() {
-        next.recent = existing;
-    }
     let file = settings_file(app)?;
+    // Keep the recent list on disk, so a save from a window that read none never wipes it. A file
+    // that can't be read has none to keep: saving from Settings is the person replacing it.
+    if next.recent.is_empty()
+        && let Ok(existing) = read(&file)
+    {
+        next.recent = existing.recent;
+    }
     write_file(&file, &next)?;
-    Ok(view(app, next, &file))
+    Ok(view(app, next, &file, None))
 }
 
-/// Records `root` at the top of the recent mines list. Best-effort: returns `Err` only if writing
-/// fails, without breaking `open_workspace`.
+/// Records `root` at the top of the recent mines list. `Err`, writing nothing, when the settings
+/// file can't be read, so an unreadable one is never replaced behind the person's back.
 pub fn record_recent(app: &AppHandle, root: &Path) -> Result<(), String> {
     let file = settings_file(app)?;
-    let mut settings = match fs::read_to_string(&file) {
-        Ok(text) => serde_json::from_str::<AppSettings>(&text).unwrap_or_default(),
-        Err(_) => AppSettings::default(),
-    };
-    normalize(&mut settings);
+    let mut settings = read(&file)?;
     let path = tilde(app, root);
     settings.recent.retain(|p| p != &path);
     settings.recent.insert(0, path);
@@ -173,10 +184,16 @@ fn write_file(file: &Path, settings: &AppSettings) -> Result<(), String> {
         .map_err(|e| format!("Can't save {}: {e}", file.display()))
 }
 
-fn view(app: &AppHandle, settings: AppSettings, file: &Path) -> AppSettingsView {
+fn view(
+    app: &AppHandle,
+    settings: AppSettings,
+    file: &Path,
+    unreadable: Option<String>,
+) -> AppSettingsView {
     AppSettingsView {
         settings,
         xdg_mines_dir: xdg_mines_dir(app),
         config_path: tilde(app, file),
+        unreadable,
     }
 }

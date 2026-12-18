@@ -82,22 +82,24 @@ fn refusal(why: &str) -> String {
 /// Never fails: a setting lode can't follow refuses what it sets, and `Settings::refusing` says
 /// why.
 pub(crate) fn load(lode: &Lode) -> Settings {
-    let raw = MineSettings {
-        inbox: lode
-            .inbox
-            .as_ref()
-            .and_then(|v| v.as_str())
-            .map(str::to_owned),
-        date: lode
-            .date
-            .as_ref()
-            .and_then(|v| v.as_str())
-            .map(str::to_owned),
-    };
     Settings {
-        raw,
+        raw: raw(lode),
         inbox: inbox(lode).map_err(|why| refusal(&why)),
     }
+}
+
+/// The strings `lode` holds for `inbox` and `date`, when each is a string.
+fn raw(lode: &Lode) -> MineSettings {
+    let text = |v: &Option<toml::Value>| v.as_ref().and_then(|v| v.as_str()).map(str::to_owned);
+    MineSettings {
+        inbox: text(&lode.inbox),
+        date: text(&lode.date),
+    }
+}
+
+/// What `text`, a `.lode.toml`, sets for `inbox` and `date`; `None` when it isn't TOML lode reads.
+pub(crate) fn raw_of(text: &str) -> Option<MineSettings> {
+    toml::from_str::<Lode>(text).ok().map(|lode| raw(&lode))
 }
 
 /// What `inbox` and `date` would resolve to on `day`, or why lode refuses them. Used by clients
@@ -447,7 +449,7 @@ mod tests {
             date: Some("Do MMMM".into()),
         };
         assert!(
-            ws.save_settings(bad)
+            ws.save_settings(&super::MineSettings::default(), bad)
                 .unwrap_err()
                 .contains("\"Do\" isn't one")
         );
@@ -460,7 +462,8 @@ mod tests {
             inbox: Some("Journal/{date}.md".into()),
             date: Some("DD.MM.YYYY".into()),
         };
-        ws.save_settings(daily.clone()).unwrap();
+        ws.save_settings(&super::MineSettings::default(), daily.clone())
+            .unwrap();
         assert_eq!(ws.settings().raw(), &daily);
         assert_eq!(
             ws.settings().inbox_on(day).unwrap().path.as_str(),
@@ -474,11 +477,31 @@ mod tests {
             "Journal/16.12.2026.md"
         );
 
+        // Another program's change since the settings were shown is refused and kept.
+        let theirs = "format = 1\ninbox = \"Theirs.md\"\n";
+        std::fs::write(root.join(".lode.toml"), theirs).unwrap();
+        assert!(
+            ws.save_settings(&daily, super::MineSettings::default())
+                .unwrap_err()
+                .contains("another program changed")
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
+            theirs
+        );
+
         // Resetting to defaults writes a minimal `.lode.toml`.
-        ws.save_settings(super::MineSettings {
-            inbox: Some("Inbox.md".into()),
-            date: Some("YYYY-MM-DD".into()),
-        })
+        let shown = super::MineSettings {
+            inbox: Some("Theirs.md".into()),
+            date: None,
+        };
+        ws.save_settings(
+            &shown,
+            super::MineSettings {
+                inbox: Some("Inbox.md".into()),
+                date: Some("YYYY-MM-DD".into()),
+            },
+        )
         .unwrap();
         assert_eq!(
             std::fs::read_to_string(root.join(".lode.toml")).unwrap(),

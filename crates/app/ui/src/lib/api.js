@@ -13,7 +13,8 @@ export const appSettings = () => invoke("app_settings");
 export const saveAppSettings = (settings) => invoke("save_app_settings", { settings });
 export const mineSettings = () => invoke("mine_settings");
 export const previewMineSettings = (inbox, date, today) => invoke("preview_mine_settings", { inbox, date, today });
-export const saveMineSettings = (settings) => invoke("save_mine_settings", { settings });
+/** `was`: the `inbox` and `date` the person was shown, so a change another program made since is refused. */
+export const saveMineSettings = (was, settings) => invoke("save_mine_settings", { was, settings });
 export const openMineConfig = () => invoke("open_mine_config");
 export const summary = () => invoke("summary");
 export const notes = (search) => invoke("notes", { search: search || null });

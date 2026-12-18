@@ -210,10 +210,10 @@ export function applyPrefs(view) {
 export async function loadPrefs() {
   try {
     applyPrefs(await api.appSettings());
-  } catch {
-    // An unreadable settings file must not keep the window from opening: the defaults stand in,
-    // and saving from the panel writes a good file over it.
-    applyPrefs(DEFAULT_PREFS);
+  } catch (error) {
+    // Settings that can't be read must not keep the window from opening: the defaults stand in,
+    // and the Settings panel says why.
+    applyPrefs({ ...DEFAULT_PREFS, unreadable: api.problem(error) });
   }
   return app.prefs;
 }
@@ -1333,6 +1333,8 @@ export async function init() {
       if (!dialogOpen() && !app.keysOpen && app.ws) travel(e.button === 3 ? -1 : 1);
     });
     await loadPrefs();
+    if (app.prefs.unreadable)
+      toast({ kind: "warn", glyph: "alert", title: "App settings couldn't be read; using the defaults", detail: sentence(app.prefs.unreadable) });
     const path = await api.startup();
     if (!path) return openFirstRun();
     app.opening = path;

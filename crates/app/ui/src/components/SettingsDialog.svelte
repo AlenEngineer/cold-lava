@@ -36,6 +36,8 @@
   let inbox = $state(DEFAULT_INBOX);
   let date = $state(DEFAULT_DATE);
   let saved = $state({ inbox: DEFAULT_INBOX, date: DEFAULT_DATE });
+  /** What `.lode.toml` said when read, as the engine gave it, so a save refuses another program's change since. */
+  let shown = { inbox: null, date: null };
   /** What the engine says of `inbox` and `date`: `{ note }`, where today's new tasks would go, or `{ error }`. */
   let check = $state(null);
   let saveError = $state("");
@@ -66,6 +68,7 @@
     draft = structuredClone($state.snapshot(prefs.settings));
     mine = view;
     if (view && !view.error) {
+      shown = { inbox: view.inbox, date: view.date };
       inbox = view.inbox ?? DEFAULT_INBOX;
       date = view.date ?? DEFAULT_DATE;
       saved = { inbox, date };
@@ -101,7 +104,8 @@
     e.preventDefault();
     if (check?.error || !dirty) return;
     try {
-      const now = await api.saveMineSettings({ inbox: inbox.trim() || null, date: daily ? date.trim() || null : null });
+      const now = await api.saveMineSettings(shown, { inbox: inbox.trim() || null, date: daily ? date.trim() || null : null });
+      shown = { inbox: now.inbox, date: now.date };
       inbox = now.inbox ?? DEFAULT_INBOX;
       date = now.date ?? DEFAULT_DATE;
       saved = { inbox, date };
@@ -274,6 +278,11 @@
                 <p class="settings-hint">Blank uses your XDG Documents folder ({app.prefs.xdg_mines_dir}).</p>
               </div>
             </div>
+            {#if app.prefs.unreadable}
+              <div class="settings-err" role="alert">
+                <Icon name="alert" size="sm" /><span>{sentence(app.prefs.unreadable)} These are the defaults, and lode leaves the file as it is until you change a setting here.</span>
+              </div>
+            {/if}
             <div class="settings-foot mono" title="Stored in {app.prefs.config_path} · this device only">
               Stored in {app.prefs.config_path} · this device only
             </div>

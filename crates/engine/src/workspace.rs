@@ -69,17 +69,37 @@ impl Workspace {
         &self.settings
     }
 
-    /// Validates and saves `.lode.toml` through `write::replace_own`, updating the in-memory
-    /// settings immediately. Refuses invalid values before touching disk, and refuses if another
-    /// program changed `.lode.toml` underneath.
-    pub fn save_settings(&mut self, next: settings::MineSettings) -> Result<(), String> {
+    /// Saves `next` as `.lode.toml`'s `inbox` and `date` through `write::replace_own`, and reads
+    /// them at once. `was` is what the person was shown: when the file no longer says that,
+    /// another program changed it since, and nothing is written. Values lode can't follow are
+    /// refused before anything is read or written.
+    pub fn save_settings(
+        &mut self,
+        was: &settings::MineSettings,
+        next: settings::MineSettings,
+    ) -> Result<(), String> {
         let lode = settings::from_mine_settings(&next);
         let text = settings::format_lode(&lode)?;
         let file = self.root.join(mine::LODE_TOML);
+        let changed = || {
+            format!(
+                "another program changed {} since it was read; nothing was written",
+                file.display()
+            )
+        };
         let expected =
             fs::read(&file).map_err(|e| format!("can't read {}: {e}", file.display()))?;
+        let now = std::str::from_utf8(&expected)
+            .ok()
+            .and_then(settings::raw_of);
+        if now.as_ref() != Some(was) {
+            return Err(changed());
+        }
         crate::write::replace_own(&self.root, mine::LODE_TOML, &expected, text.as_bytes())
-            .map_err(|e| format!("can't write {}: {e}", file.display()))?;
+            .map_err(|e| match e {
+                crate::write::WriteError::Changed => changed(),
+                e => format!("can't write {}: {e}", file.display()),
+            })?;
         self.settings = settings::load(&lode);
         Ok(())
     }

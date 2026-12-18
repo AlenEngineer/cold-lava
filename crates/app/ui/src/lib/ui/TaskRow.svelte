@@ -8,7 +8,7 @@
 
   The row is an option of the list it is in, which has role="listbox"; the window's keys act on
   the picked one. `zone`: the list it is in (store.svelte.js ZONES). `where`: show the note and section it is in.
-  `group`: the agenda group it is in, or the Day view's (`day`). `unstarted`: it starts after today.
+  `group`: the agenda group it is in, or the Day view's (`day`). `unstarted`: the day it starts, after today, or null.
 -->
 <script>
   import { FLASH_MS, app, followLink, openContextMenu, openNote, queryTag, selectRow, settleRewrite, tickTask } from "../store.svelte.js";
@@ -16,7 +16,7 @@
   import Icon from "./Icon.svelte";
   import Kbd from "./Kbd.svelte";
 
-  let { item, zone = "agenda", where = false, group = null, unstarted = false } = $props();
+  let { item, zone = "agenda", where = false, group = null, unstarted = null } = $props();
 
   let row = $state(null);
 

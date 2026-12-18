@@ -23,8 +23,9 @@
 
   const now = $derived(app.agenda?.today);
   const n = $derived(app.agenda?.tally ?? { overdue: 0, today: 0, week: 0, open: 0, waiting: 0 });
-  const waiting = $derived(new Set(app.agenda?.waiting ?? []));
-  const waits = (task) => waiting.has(task.id);
+  /** The day each task waiting to start starts (agenda.rs `Waiting`), by id. */
+  const waiting = $derived(new Map((app.agenda?.waiting ?? []).map((w) => [w.id, w.starts])));
+  const waits = (task) => waiting.get(task.id) ?? null;
 
   /** Each group with the tasks it shows: the ones waiting to start only once asked for. */
   const groups = $derived(

@@ -107,7 +107,9 @@ async fn create_mine(
 fn open_root(app: &AppHandle, live: &State<'_, Live>, root: &Path) -> Result<Opened, String> {
     let mut opened = live.open(app, root)?;
     opened.unremembered = remember(app, root).err();
-    // Recent mines list is convenience only; failure doesn't block opening.
+    // The recent mines list is a convenience, so failing to record one doesn't stop the mine
+    // opening. An unreadable settings file, the failure a person can do something about, is said
+    // where they'd fix it: the Settings panel shows why (`AppSettingsView::unreadable`).
     let _ = prefs::record_recent(app, root);
     title(app, Some(&opened.name));
     Ok(opened)
@@ -200,10 +202,11 @@ async fn preview_mine_settings(
 async fn save_mine_settings(
     app: AppHandle,
     live: State<'_, Live>,
+    was: MineSettings,
     settings: MineSettings,
 ) -> Result<MineSettingsView, String> {
     live.with(|ws| {
-        ws.save_settings(settings)?;
+        ws.save_settings(&was, settings)?;
         read_mine_settings(&app, ws)
     })?
 }

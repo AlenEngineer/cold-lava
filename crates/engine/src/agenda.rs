@@ -37,11 +37,19 @@ pub struct Agenda {
     pub today: Day,
     /// Every group, in `GROUPS` order, empty ones too, each with its tasks in the order shown.
     pub groups: Vec<Grouped>,
-    /// The tasks among `groups` that start after today (`start:`): they wait out of sight until
-    /// asked for, and count only in `Tally::waiting`.
+    /// The tasks among `groups` that start after today (`query::starts`): they wait out of sight
+    /// until asked for, and count only in `Tally::waiting`.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
-    pub waiting: Vec<ItemId>,
+    pub waiting: Vec<Waiting>,
     pub tally: Tally,
+}
+
+/// A task that starts after today, and the day it starts: its own `start:` or that of a task it is
+/// under, whichever is later.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waiting {
+    pub id: ItemId,
+    pub starts: Day,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -85,11 +93,18 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
     let mut waiting = Vec::new();
     for item in query::run(ws, &q) {
         let group = group(&item, today);
-        let is_started = ws.note(&item.path).map_or_else(
-            || query::started(&item, today),
-            |note| query::started_in(note, &item, today),
-        );
-        if is_started {
+        // Every item `query::run` finds is in one of the workspace's notes.
+        let starts = ws
+            .note(&item.path)
+            .and_then(|note| query::starts(note, &item))
+            .filter(|starts| *starts > today);
+        if let Some(starts) = starts {
+            tally.waiting += 1;
+            waiting.push(Waiting {
+                id: item.id.clone(),
+                starts,
+            });
+        } else {
             tally.open += 1;
             *match group {
                 Group::Overdue => &mut tally.overdue,
@@ -98,9 +113,6 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
                 Group::Later => &mut tally.later,
                 Group::Undated => &mut tally.undated,
             } += 1;
-        } else {
-            tally.waiting += 1;
-            waiting.push(item.id.clone());
         }
         let at = GROUPS.iter().position(|g| *g == group);
         groups[at.unwrap_or(GROUPS.len() - 1)].items.push(item);
@@ -110,7 +122,7 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
     // alike stay in the order of their notes and lines.
     for grouped in &mut groups {
         let by_day = matches!(grouped.group, Group::Overdue | Group::Week | Group::Later);
-        let key = |item: &Item| waiting.contains(&item.id);
+        let key = |item: &Item| waiting.iter().any(|w| w.id == item.id);
         grouped.items.sort_by(|a, b| {
             let days = if by_day {
                 a.day.cmp(&b.day)
@@ -125,7 +137,7 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
         grouped.items.truncate(left);
         left -= grouped.items.len();
     }
-    let shown = |id: &ItemId| groups.iter().flat_map(|g| &g.items).any(|i| &i.id == id);
+    let shown = |w: &Waiting| groups.iter().flat_map(|g| &g.items).any(|i| i.id == w.id);
     waiting.retain(shown);
     Agenda {
         today,
@@ -202,7 +214,13 @@ mod tests {
             ]
         );
         let not_yet = &agenda.groups[2].items[1];
-        assert_eq!(agenda.waiting, std::slice::from_ref(&not_yet.id));
+        assert_eq!(
+            agenda.waiting,
+            [Waiting {
+                id: not_yet.id.clone(),
+                starts: Day::parse("2026-12-12").unwrap()
+            }]
+        );
         assert_eq!(
             agenda.tally,
             Tally {
@@ -249,6 +267,11 @@ mod tests {
         let ag = super::agenda(&ws, &Query::default(), before);
         assert_eq!(ag.tally.open, 1);
         assert_eq!(ag.tally.waiting, 3);
+        let on = Day::parse("2026-12-21").unwrap();
+        assert!(
+            ag.waiting.iter().all(|w| w.starts == on),
+            "they wait for the parent"
+        );
         let started = crate::query::run(
             &ws,
             &Query {
@@ -259,7 +282,6 @@ mod tests {
         assert_eq!(started.len(), 1);
         assert_eq!(started[0].text, "Active");
 
-        let on = Day::parse("2026-12-21").unwrap();
         let ag_on = super::agenda(&ws, &Query::default(), on);
         assert_eq!(ag_on.tally.open, 4);
         assert_eq!(ag_on.tally.waiting, 0);
