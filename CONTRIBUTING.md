@@ -7,11 +7,11 @@ down: [AGENTS.md](AGENTS.md#where-to-look) lists where each answer is, in the or
 ## Issues and labels
 
 Every issue has one type: `type:bug` (it doesn't do what the docs or the code say),
-`type:feature` (something new), `type:finding` (noticed by a review or an agent, and not a
-must-fix) or `type:root` (a root cause found by five whys). The issue forms set it. Findings
-and root causes also get an area, and findings a severity and a reach. `scripts/labels.sh` is
-the one list of labels and what each means, severities and reaches worst first: read them
-there, change them there, then run it.
+`type:feature` (something new), `type:finding` (noticed by a review or an agent, and not
+fixed on the PR it came from) or `type:root` (a root cause found by five whys). The issue
+forms set it. Findings and root causes also get an area, and findings a severity and a
+reach. `scripts/labels.sh` is the one list of labels and what each means, severities and
+reaches worst first: read them there, change them there, then run it.
 
 An idea or feature decided against is closed as not planned with a one-line reason and the
 `wontfix` label, never silently, so whoever has it next finds the answer.
@@ -92,7 +92,12 @@ below with the `ship` skill.
      the rule it breaks, on every path that reaches it, not only the case the review saw. Or
      it is shown wrong in a PR comment. One that needs the owner's call goes to the owner,
      and their answer is posted on the PR.
-   - **Every other finding**, about the PR or not, is never fixed on the PR. It is filed as
+   - **Every other finding.** Set by the owner on 2026-12-13, replacing the 2026-12-12
+     "fix everything pertinent in the PR, the rest in one monolithic issue": small, localized
+     should-fixes on lines this PR itself adds or changes (a doc typo, a missing re-export, a
+     one-line nit, splitting a helper the PR just added) may be fixed alongside a must-fix
+     round instead of filing an issue. Everything else, wider refactors and anything outside
+     the PR's new lines, is never fixed on the PR. It is filed as
      [Findings and root causes](#findings-and-root-causes) says, and listed in the PR's
      Findings line.
    - **Rounds.** Round 1 reviews the whole PR. When a round has must-fixes, both reviews run
@@ -113,7 +118,7 @@ below with the `ship` skill.
 ## Findings and root causes
 
 A finding fixed where it was seen tends to come back somewhere else. So the findings that
-aren't must-fixes are collected, and fixed at the cause several of them share.
+aren't fixed on their PR are collected, and fixed at the cause several of them share.
 
 1. **One issue per finding.** Search the open issues first: a duplicate gets a comment there.
    Otherwise file it with the finding form: `type:finding`, `needs-5whys`, an area, a severity

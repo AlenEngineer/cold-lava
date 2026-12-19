@@ -1,5 +1,5 @@
 name: Finding
-description: Something a review or an agent noticed that isn't a must-fix. One finding per issue.
+description: Something a review or an agent noticed that isn't fixed on its PR. One finding per issue.
 labels: ["type:finding", "needs-5whys"]
 body:
   - type: markdown
