@@ -92,8 +92,8 @@ below with the `ship` skill.
      the rule it breaks, on every path that reaches it, not only the case the review saw. Or
      it is shown wrong in a PR comment. One that needs the owner's call goes to the owner,
      and their answer is posted on the PR.
-   - **Every other finding.** Set by the owner on 2026-12-13, replacing the 2026-12-12
-     "fix everything pertinent in the PR, the rest in one monolithic issue": small, localized
+   - **Every other finding.** Chosen by the owner on 2026-12-18 (#629), from the global
+     `ship` skill's text, which came from another project's five-whys pass: small, localized
      should-fixes on lines this PR itself adds or changes (a doc typo, a missing re-export, a
      one-line nit, splitting a helper the PR just added) may be fixed alongside a must-fix
      round instead of filing an issue. Everything else, wider refactors and anything outside
