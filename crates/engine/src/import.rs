@@ -760,7 +760,7 @@ fn settings_for(
     obsidian: &Obsidian,
     reported: &mut Vec<Reported>,
 ) -> Result<String, String> {
-    let inbox_md = || settings::new_mine(Some("Inbox.md".into()), None);
+    let inbox_md = || settings::new_mine(Some(settings::INBOX.into()), None);
     if let Some(mut old) = old {
         let (inbox, date) = (old.remove("inbox"), old.remove("date"));
         for key in old.keys() {
@@ -806,7 +806,7 @@ fn settings_for(
                 folder => format!("{folder}/{{date}}.md"),
             };
             let date = match daily.format.trim() {
-                "" | "YYYY-MM-DD" => None,
+                "" | settings::DATE => None,
                 format => Some(format.into()),
             };
             settings::new_mine(Some(inbox.into()), date).or_else(|why| unfollowable(&why, reported))
