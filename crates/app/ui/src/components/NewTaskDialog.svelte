@@ -25,7 +25,7 @@
   const opened = app.newTask;
   const { inbox, daily, fresh, refusing } = opened;
 
-  /** The tasks being added under, outermost first: `{ id, path, text, start, children }`, `start` the day each starts, as the engine says (query.rs `starts`). */
+  /** The tasks being added under, outermost first: `{ id, path, text, start, children }`, `start` the day a task with no dates of its own starts under it, as the engine says (query.rs `starts_under`). */
   let parents = $state(
     opened.parent ? [{ id: opened.parent.id, path: opened.parent.path, text: plain(opened.parent), start: opened.parentStart, children: [] }] : [],
   );
@@ -46,7 +46,7 @@
   let input = $state(null);
 
   const cur = $derived(parents.at(-1) ?? null);
-  // The engine's start of the task added under already counts every task above it.
+  // The engine's answer for the task added under already counts every task above it.
   const inherited = $derived(cur?.start ?? null);
   const PRIORITY_ICONS = { highest: "p-up2", high: "p-up2", medium: "p-up", low: "p-down", lowest: "p-down2" };
   const priorities = PRIORITIES.map((p) => ({ value: p, label: p ? p[0].toUpperCase() + p.slice(1) : "Priority", icon: PRIORITY_ICONS[p], muted: !p }));
@@ -87,7 +87,7 @@
     if (!cur && !deeper) return closeNewTask();
     if (cur) cur.children.push(plain(made));
     if (deeper) {
-      const start = (await api.starts(made.path, made.id).catch(failed)) ?? null;
+      const start = (await api.startsUnder(made.path, made.id).catch(failed)) ?? null;
       parents.push({ id: made.id, path: made.path, text: plain(made), start, children: [] });
     }
     reset();

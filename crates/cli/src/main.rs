@@ -21,8 +21,9 @@ Obsidian vault: lode opens none and writes nothing into one. A PATH is a note's 
 mine's root, wherever ROOT is.
 
   lode init [FOLDER]              make FOLDER a mine: write its .lode.toml, with format = 1,
-                                  making FOLDER when it isn't there yet; refused, with what lode found, when FOLDER or a folder above
-                                  it holds a .lode.toml or .obsidian/
+                                  making FOLDER when it isn't there yet; refused, with what
+                                  lode found, when FOLDER or a folder above it holds a
+                                  .lode.toml or .obsidian/
   lode import VAULT MINE          copy the Obsidian vault, or lode workspace from before the
                                   mine, at VAULT into a new mine at MINE, an empty folder or a
                                   new one, translating task lines, links and settings as

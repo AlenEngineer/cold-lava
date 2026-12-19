@@ -199,7 +199,7 @@ COMMANDS = {
     "ambiguous": lambda: [[f["from"], f["link"]] for f in lode("links", root(), "--ambiguous")],
     "search": lambda text: lode("search", root(), text),
     "note": note,
-    "starts": lambda path, item: unfaked("starts"),
+    "starts_under": lambda path, item: unfaked("starts_under"),
     "render": render,
     "image": image,
     "query": lambda q: lode("query", root(), json.dumps(q)),

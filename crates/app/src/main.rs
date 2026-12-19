@@ -48,7 +48,7 @@ fn main() {
             ambiguous,
             search,
             note,
-            starts,
+            starts_under,
             render,
             image,
             query,
@@ -269,15 +269,19 @@ struct NotePage {
     backlinks: Vec<(RelPath, Link)>,
 }
 
-/// The day the item `item` in the note at `path` starts (`query::starts`): its own `start:` or
-/// that of a task it is under, whichever is later. `None` when none has one, or when the item
-/// isn't there any more.
+/// The day a task with no dates of its own, added under the item `item` in the note at `path`,
+/// starts (`query::starts_under`). `None` when nothing holds it back, or when the item isn't
+/// there any more.
 #[tauri::command]
-async fn starts(live: State<'_, Live>, path: RelPath, item: ItemId) -> Result<Option<Day>, String> {
+async fn starts_under(
+    live: State<'_, Live>,
+    path: RelPath,
+    item: ItemId,
+) -> Result<Option<Day>, String> {
     live.with(|ws| {
         let note = ws.note(&path)?;
         let item = note.items.iter().find(|i| i.id == item)?;
-        lode_engine::query::starts(note, item)
+        lode_engine::query::starts_under(note, item)
     })
 }
 

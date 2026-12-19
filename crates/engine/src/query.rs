@@ -66,15 +66,7 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
 /// `due` or `scheduled` day; `None` when nothing holds it back.
 pub fn starts(note: &Note, item: &Item) -> Option<Day> {
     let day = |it: &Item, name| it.fields.get(name).and_then(|s| Day::starting(s));
-    let parent = |it: &Item| {
-        let parent = it.parent.as_ref()?;
-        note.items.iter().find(|i| &i.id == parent)
-    };
-    // A parse makes each item's parent an item before it, so the walk ends.
-    let above = std::iter::successors(parent(item), |it| parent(it))
-        .filter(|it| it.done != Some(true))
-        .filter_map(|it| day(it, fields::START))
-        .max();
+    let above = parent(note, item).and_then(|parent| starts_under(note, parent));
     let own_day = [fields::DUE, fields::SCHEDULED]
         .into_iter()
         .filter_map(|name| day(item, name))
@@ -84,6 +76,22 @@ pub fn starts(note: &Note, item: &Item) -> Option<Day> {
         (above, _) => above,
     };
     day(item, fields::START).max(held)
+}
+
+/// The day a task with no dates of its own, put under `item` in `note`, starts (`starts`): the
+/// latest start date of `item` and the items above it, each counted while it isn't done or
+/// cancelled; `None` when none holds it back.
+pub fn starts_under(note: &Note, item: &Item) -> Option<Day> {
+    // A parse makes each item's parent an item before it, so the walk ends.
+    std::iter::successors(Some(item), |it| parent(note, it))
+        .filter(|it| it.done != Some(true))
+        .filter_map(|it| it.fields.get(fields::START).and_then(|s| Day::starting(s)))
+        .max()
+}
+
+fn parent<'a>(note: &'a Note, item: &Item) -> Option<&'a Item> {
+    let parent = item.parent.as_ref()?;
+    note.items.iter().find(|i| &i.id == parent)
 }
 
 /// Whether `item`, in `note`, is a task that has started by `by`: it doesn't `starts` after `by`.

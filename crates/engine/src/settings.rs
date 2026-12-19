@@ -147,9 +147,20 @@ pub(crate) fn edited(text: &str, next: &MineSettings) -> Result<(Lode, String), 
         .parse::<toml_edit::DocumentMut>()
         .map_err(|e| format!("isn't valid TOML: {}", e.message()))?;
     for (key, value) in [("inbox", &lode.inbox), ("date", &lode.date)] {
-        match value.as_ref().and_then(|v| v.as_str()) {
-            Some(value) => doc[key] = toml_edit::value(value),
-            None => {
+        let value = value.as_ref().and_then(|v| v.as_str());
+        let was = doc.get(key).and_then(|item| item.as_value());
+        match (value, was) {
+            // The same value stays as written, with its comment and spacing.
+            (Some(value), Some(was)) if was.as_str() == Some(value) => {}
+            // A changed value keeps the spacing and comment around the old one.
+            (Some(value), Some(was)) => {
+                let decor = was.decor().clone();
+                let mut new = toml_edit::Value::from(value);
+                *new.decor_mut() = decor;
+                doc[key] = toml_edit::Item::Value(new);
+            }
+            (Some(value), None) => doc[key] = toml_edit::value(value),
+            (None, _) => {
                 doc.remove(key);
             }
         }
@@ -492,7 +503,7 @@ mod tests {
         );
 
         // Another program's change since the settings were shown is refused and kept.
-        let theirs = "# Kept by hand\nformat = 1\ninbox = \"Theirs.md\"\n";
+        let theirs = "# Kept by hand\nformat = 1\ninbox = \"Theirs.md\" # mine\ndate = \"DD.MM.YYYY\" # keep\n";
         std::fs::write(root.join(".lode.toml"), theirs).unwrap();
         assert!(
             ws.save_settings(&daily, super::MineSettings::default())
@@ -508,13 +519,27 @@ mod tests {
         std::fs::write(root.join(".lode.toml"), "inbox = ").unwrap();
         let broken = ws.save_settings(&daily, super::MineSettings::default());
         assert!(broken.unwrap_err().contains("isn't valid TOML"));
+        let kept = std::fs::read_to_string(root.join(".lode.toml")).unwrap();
+        assert_eq!(kept, "inbox = ");
         std::fs::write(root.join(".lode.toml"), theirs).unwrap();
 
-        // Resetting to defaults takes the keys out, and keeps the rest of the file as written.
+        // A changed value keeps its comment, and one left as it was stays as written.
         let shown = super::MineSettings {
             inbox: Some("Theirs.md".into()),
-            date: None,
+            date: Some("DD.MM.YYYY".into()),
         };
+        let ours = super::MineSettings {
+            inbox: Some("Ours.md".into()),
+            ..shown.clone()
+        };
+        ws.save_settings(&shown, ours.clone()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
+            theirs.replace("Theirs", "Ours")
+        );
+
+        // Resetting to defaults takes the keys out, and keeps the rest of the file as written.
+        let shown = ours;
         ws.save_settings(
             &shown,
             super::MineSettings {
