@@ -102,13 +102,27 @@ pub(crate) fn load(lode: &Lode) -> Settings {
     }
 }
 
-/// The strings `lode` holds for `inbox` and `date`, when each is a string.
-fn raw(lode: &Lode) -> MineSettings {
-    let text = |v: &Option<toml::Value>| v.as_ref().and_then(|v| v.as_str()).map(str::to_owned);
+/// The strings a `.lode.toml` holds for `inbox` and `date`, read through `get`: a key whose
+/// value isn't a string is unset. `raw` and `held` both read through it.
+fn strings<'a>(get: impl Fn(&str) -> Option<&'a str>) -> MineSettings {
+    let text = |key| get(key).map(str::to_owned);
     MineSettings {
-        inbox: text(&lode.inbox),
-        date: text(&lode.date),
+        inbox: text("inbox"),
+        date: text("date"),
     }
+}
+
+/// The strings `lode` holds for `inbox` and `date`.
+fn raw(lode: &Lode) -> MineSettings {
+    strings(|key| {
+        let value = match key {
+            "inbox" => &lode.inbox,
+            "date" => &lode.date,
+            // `strings` asks for no other key.
+            _ => return None,
+        };
+        value.as_ref().and_then(|v| v.as_str())
+    })
 }
 
 /// `text`, a `.lode.toml`, as `edited` changes it; else why it isn't TOML lode reads.
@@ -117,13 +131,9 @@ pub(crate) fn document(text: &str) -> Result<toml_edit::DocumentMut, String> {
         .map_err(|e| format!("isn't valid TOML: {}", e.message()))
 }
 
-/// The strings `doc` holds for `inbox` and `date`, as `raw` reads them from a `Lode`.
+/// The strings `doc` holds for `inbox` and `date`.
 pub(crate) fn held(doc: &toml_edit::DocumentMut) -> MineSettings {
-    let text = |key: &str| doc.get(key).and_then(|v| v.as_str()).map(str::to_owned);
-    MineSettings {
-        inbox: text("inbox"),
-        date: text("date"),
-    }
+    strings(|key| doc.get(key).and_then(|v| v.as_str()))
 }
 
 /// What `inbox` and `date` would resolve to on `day`, or why lode refuses them. Used by clients

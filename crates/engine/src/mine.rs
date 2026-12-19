@@ -81,12 +81,12 @@ impl fmt::Display for Unopened {
                 folder,
                 unformatted,
             } => {
-                write!(f, "{} is {}. ", folder.display(), unmined(true))?;
+                write!(f, "{} is {}. ", folder.display(), VAULT)?;
                 import(f, folder, "the vault")?;
                 f.write_str(&put_back(folder, *unformatted))
             }
             Unopened::Unformatted { folder } => {
-                write!(f, "{} is {}. ", folder.display(), unmined(false))?;
+                write!(f, "{} is {}. ", folder.display(), UNFORMATTED)?;
                 import(f, folder, "its notes")?;
                 f.write_str(&put_back(folder, true))
             }
@@ -111,16 +111,13 @@ impl fmt::Display for Unopened {
 
 impl std::error::Error for Unopened {}
 
-/// What the nearest folder is when it holds no mine's `.lode.toml`: a vault when it holds
-/// `.obsidian/`, else a lode workspace from before the mine. `Unopened`'s words, which `makeable`
-/// says too.
-fn unmined(obsidian: bool) -> &'static str {
-    if obsidian {
-        "an Obsidian vault: it holds .obsidian/"
-    } else {
-        "a lode workspace from before the mine: its .lode.toml has no format"
-    }
-}
+/// What the nearest folder is when it holds `.obsidian/` and no mine's `.lode.toml`.
+/// `Unopened`'s words, which `makeable` says too.
+const VAULT: &str = "an Obsidian vault: it holds .obsidian/";
+
+/// What the nearest folder is when its `.lode.toml` has no format. `Unopened`'s words, which
+/// `makeable` says too.
+const UNFORMATTED: &str = "a lode workspace from before the mine: its .lode.toml has no format";
 
 /// For a `folder` whose `.lode.toml` has no format, which may be a mine that lost that line, how
 /// to make it one again; nothing for a folder with no `.lode.toml`.
@@ -298,13 +295,13 @@ pub(crate) fn makeable(mine: &Path, vault: &Path) -> Result<PathBuf, String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => made.parent().unwrap_or(&made),
         Err(e) => return Err(format!("can't read {}: {e}", made.display())),
     };
-    let inside = |folder: &Path, obsidian: bool, unformatted: bool| {
+    let inside = |folder: &Path, what: &str, unformatted: bool| {
         format!(
             "{} is in {}, which is {}. lode import makes no mine inside one. Choose a MINE \
              outside it.{}",
             made.display(),
             folder.display(),
-            unmined(obsidian),
+            what,
             put_back(folder, unformatted)
         )
     };
@@ -314,8 +311,8 @@ pub(crate) fn makeable(mine: &Path, vault: &Path) -> Result<PathBuf, String> {
         Err(Unopened::Vault {
             folder,
             unformatted,
-        }) => Err(inside(&folder, true, unformatted)),
-        Err(Unopened::Unformatted { folder }) => Err(inside(&folder, false, true)),
+        }) => Err(inside(&folder, VAULT, unformatted)),
+        Err(Unopened::Unformatted { folder }) => Err(inside(&folder, UNFORMATTED, true)),
         Err(e) => Err(e.to_string()),
     }
 }
