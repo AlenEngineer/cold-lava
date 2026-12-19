@@ -53,13 +53,6 @@ impl fmt::Display for Unopened {
                 shell(folder)
             )
         };
-        let put_back = |f: &mut fmt::Formatter<'_>, folder: &Path| {
-            write!(
-                f,
-                " If {} was a mine, put back format = 1 in its .lode.toml.",
-                folder.display()
-            )
-        };
         match self {
             Unopened::Broken {
                 file,
@@ -88,25 +81,14 @@ impl fmt::Display for Unopened {
                 folder,
                 unformatted,
             } => {
-                write!(
-                    f,
-                    "{} is an Obsidian vault: it holds .obsidian/. ",
-                    folder.display()
-                )?;
+                write!(f, "{} is {}. ", folder.display(), unmined(true))?;
                 import(f, folder, "the vault")?;
-                if *unformatted {
-                    put_back(f, folder)?;
-                }
-                Ok(())
+                f.write_str(&put_back(folder, *unformatted))
             }
             Unopened::Unformatted { folder } => {
-                write!(
-                    f,
-                    "{} is a lode workspace from before the mine: its .lode.toml has no format. ",
-                    folder.display()
-                )?;
+                write!(f, "{} is {}. ", folder.display(), unmined(false))?;
                 import(f, folder, "its notes")?;
-                put_back(f, folder)
+                f.write_str(&put_back(folder, true))
             }
             Unopened::Nothing { folder } => write!(
                 f,
@@ -128,6 +110,30 @@ impl fmt::Display for Unopened {
 }
 
 impl std::error::Error for Unopened {}
+
+/// What the nearest folder is when it holds no mine's `.lode.toml`: a vault when it holds
+/// `.obsidian/`, else a lode workspace from before the mine. `Unopened`'s words, which `makeable`
+/// says too.
+fn unmined(obsidian: bool) -> &'static str {
+    if obsidian {
+        "an Obsidian vault: it holds .obsidian/"
+    } else {
+        "a lode workspace from before the mine: its .lode.toml has no format"
+    }
+}
+
+/// For a `folder` whose `.lode.toml` has no format, which may be a mine that lost that line, how
+/// to make it one again; nothing for a folder with no `.lode.toml`.
+fn put_back(folder: &Path, unformatted: bool) -> String {
+    if unformatted {
+        format!(
+            " If {} was a mine, put back format = 1 in its .lode.toml.",
+            folder.display()
+        )
+    } else {
+        String::new()
+    }
+}
 
 /// The root of the mine `folder` is in, or why lode opens nothing there. A folder in a mine opens
 /// that mine.
@@ -292,20 +298,24 @@ pub(crate) fn makeable(mine: &Path, vault: &Path) -> Result<PathBuf, String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => made.parent().unwrap_or(&made),
         Err(e) => return Err(format!("can't read {}: {e}", made.display())),
     };
-    let inside = |folder: &Path, what: &str| {
+    let inside = |folder: &Path, obsidian: bool, unformatted: bool| {
         format!(
-            "{} is in {}, {what}: lode import makes no mine inside one. Choose a MINE outside it.",
+            "{} is in {}, which is {}. lode import makes no mine inside one. Choose a MINE \
+             outside it.{}",
             made.display(),
-            folder.display()
+            folder.display(),
+            unmined(obsidian),
+            put_back(folder, unformatted)
         )
     };
     match lookup(at) {
         Err(Unopened::Nothing { .. }) => Ok(made),
         Ok((root, _)) => Err(Unopened::InMine { folder: made, root }.to_string()),
-        Err(Unopened::Vault { folder, .. }) => Err(inside(&folder, "an Obsidian vault")),
-        Err(Unopened::Unformatted { folder }) => {
-            Err(inside(&folder, "a lode workspace from before the mine"))
-        }
+        Err(Unopened::Vault {
+            folder,
+            unformatted,
+        }) => Err(inside(&folder, true, unformatted)),
+        Err(Unopened::Unformatted { folder }) => Err(inside(&folder, false, true)),
         Err(e) => Err(e.to_string()),
     }
 }

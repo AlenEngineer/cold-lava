@@ -1627,7 +1627,7 @@ mod tests {
             (
                 "vault",
                 "other/Mine",
-                "an Obsidian vault: lode import makes no mine inside one",
+                "Obsidian vault: it holds .obsidian/. lode import makes no mine inside one",
             ),
             ("mine", "New", "is a mine already"),
             ("vault/.obsidian", "New", "import"),

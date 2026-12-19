@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 /// Where the moments go, under the workspace root.
-pub const FILE: &str = ".lode/history/git.jsonl";
+fn file() -> String {
+    format!("{}/{}", history::FOLDER, history::GIT)
+}
 
 /// What a run did, as `lode history --backfill` prints it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -25,7 +27,7 @@ pub struct Backfilled {
 }
 
 /// Reads the git history of the repository `root` is in and writes what it says happened to
-/// the mine's notes to `FILE`. Refuses a folder that isn't a mine's root, as opening one does.
+/// the mine's notes to `file()`. Refuses a folder that isn't a mine's root, as opening one does.
 pub fn run(root: &Path) -> io::Result<Backfilled> {
     let (root, _) = mine::root(root).map_err(io::Error::other)?;
     let prefix = prefix(&root)?;
@@ -105,11 +107,12 @@ pub fn run(root: &Path) -> io::Result<Backfilled> {
         text.push_str(&serde_json::to_string(moment).map_err(io::Error::other)?);
         text.push('\n');
     }
-    let written = match fs::read(root.join(FILE)) {
+    let file = file();
+    let written = match fs::read(root.join(&file)) {
         Ok(old) if old == text.as_bytes() => false,
-        Ok(old) => store(write::replace_own(&root, FILE, &old, text.as_bytes()))?,
+        Ok(old) => store(write::replace_own(&root, &file, &old, text.as_bytes()))?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            store(write::create_own(&root, FILE, text.as_bytes()))?
+            store(write::create_own(&root, &file, text.as_bytes()))?
         }
         Err(e) => return Err(e),
     };
@@ -124,9 +127,10 @@ fn store(written: Result<(), write::WriteError>) -> io::Result<bool> {
     match written {
         Ok(()) => Ok(true),
         Err(write::WriteError::Changed) => Err(io::Error::other(format!(
-            "{FILE} changed while it was written; run again"
+            "{} changed while it was written; run again",
+            file()
         ))),
-        Err(e) => Err(io::Error::other(format!("can't write {FILE}: {e:?}"))),
+        Err(e) => Err(io::Error::other(format!("can't write {}: {e:?}", file()))),
     }
 }
 
@@ -346,7 +350,7 @@ mod tests {
     }
 
     fn read(root: &Path) -> (Vec<u8>, Vec<Moment>) {
-        let bytes = fs::read(root.join(FILE)).unwrap();
+        let bytes = fs::read(root.join(file())).unwrap();
         let moments = String::from_utf8(bytes.clone())
             .unwrap()
             .lines()

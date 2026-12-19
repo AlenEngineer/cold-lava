@@ -18,6 +18,9 @@ use std::path::Path;
 
 pub(crate) const FOLDER: &str = ".lode/history";
 
+/// The log in `FOLDER` that backfill makes from the git history; every other log is a machine's.
+pub(crate) const GIT: &str = "git.jsonl";
+
 /// Shapes are this many slots; two files whose shapes share `NEAR` of them are near-identical.
 const SLOTS: usize = 8;
 const NEAR: usize = 6;
@@ -651,7 +654,7 @@ fn replay(root: &Path, machine: &str) -> (State, Vec<(i64, Moment)>, Unread) {
                 lines.len()
             ));
         }
-        if name == "git.jsonl" {
+        if name == GIT {
             moments.sort_by_key(|(secs, _)| *secs);
         }
         logs.push((name == own, moments));
@@ -997,7 +1000,7 @@ mod tests {
             fs::write(dir.join(path), format!("# {path}\n")).unwrap();
             touch(&dir.join(path), modified.into());
         }
-        let git = dir.join(FOLDER).join("git.jsonl");
+        let git = dir.join(FOLDER).join(GIT);
         fs::create_dir_all(git.parent().unwrap()).unwrap();
         let before = [
             line("g1", at(2, 9), "created", "n.md"),
