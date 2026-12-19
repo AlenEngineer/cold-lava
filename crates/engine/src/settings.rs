@@ -146,12 +146,19 @@ pub(crate) fn edited(text: &str, next: &MineSettings) -> Result<(Lode, String), 
     let mut doc = text
         .parse::<toml_edit::DocumentMut>()
         .map_err(|e| format!("isn't valid TOML: {}", e.message()))?;
-    for (key, value) in [("inbox", &lode.inbox), ("date", &lode.date)] {
+    fn typed(s: &Option<String>) -> Option<&str> {
+        s.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+    for (key, wanted, value) in [
+        ("inbox", typed(&next.inbox), &lode.inbox),
+        ("date", typed(&next.date), &lode.date),
+    ] {
         let value = value.as_ref().and_then(|v| v.as_str());
         let was = doc.get(key).and_then(|item| item.as_value());
         match (value, was) {
-            // The same value stays as written, with its comment and spacing.
-            (Some(value), Some(was)) if was.as_str() == Some(value) => {}
+            // The same value stays as written, with its comment and spacing, even a default
+            // (`lode import` writes `inbox = "Inbox.md"` so the person sees where).
+            (_, Some(was)) if was.as_str().is_some() && was.as_str() == wanted => {}
             // A changed value keeps the spacing and comment around the old one.
             (Some(value), Some(was)) => {
                 let decor = was.decor().clone();
@@ -537,6 +544,25 @@ mod tests {
             std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
             theirs.replace("Theirs", "Ours")
         );
+
+        // An inbox written at its default, as `lode import` writes it, stays when only the date
+        // changes.
+        let imported = "format = 1\ninbox = \"Inbox.md\" # here\n";
+        std::fs::write(root.join(".lode.toml"), imported).unwrap();
+        let shown_default = super::MineSettings {
+            inbox: Some("Inbox.md".into()),
+            date: None,
+        };
+        let dated = super::MineSettings {
+            date: Some("DD.MM.YYYY".into()),
+            ..shown_default.clone()
+        };
+        ws.save_settings(&shown_default, dated).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
+            format!("{imported}date = \"DD.MM.YYYY\"\n")
+        );
+        std::fs::write(root.join(".lode.toml"), theirs.replace("Theirs", "Ours")).unwrap();
 
         // Resetting to defaults takes the keys out, and keeps the rest of the file as written.
         let shown = ours;

@@ -183,12 +183,16 @@ fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join(SETTINGS_FILE))
 }
 
+/// Writes `settings` to `file` whole: staged beside it, then renamed over it, so a reader (the
+/// amane bar watches this file for the mine to show) never sees it half written.
 fn write_file(file: &Path, settings: &AppSettings) -> Result<(), String> {
     let json = serde_json::to_string_pretty(settings)
         .map_err(|e| format!("Can't encode settings: {e}"))?;
+    let staged = file.with_extension("json.tmp");
     file.parent()
         .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::write(file, json.as_bytes()))
+        .and_then(|()| fs::write(&staged, json.as_bytes()))
+        .and_then(|()| fs::rename(&staged, file))
         .map_err(|e| format!("Can't save {}: {e}", file.display()))
 }
 
