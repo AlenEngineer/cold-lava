@@ -16,7 +16,7 @@ list=$(cat <<'LABELS'
 # The type: one per issue.
 type:bug|d73a4a|Doesn't do what the docs or the code say|bug
 type:feature|a2eeef|Something new it should do|enhancement
-type:finding|fbca04|Noticed by a review or an agent, not a must-fix: one finding per issue
+type:finding|fbca04|Noticed by a review or an agent, not fixed on its PR: one finding per issue
 type:root|5319e7|A root cause from a five-whys pass, with the findings it explains
 
 # Where a finding or a root cause stands.
