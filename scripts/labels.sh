@@ -21,6 +21,7 @@ type:root|5319e7|A root cause from a five-whys pass, with the findings it explai
 
 # Where a finding or a root cause stands.
 needs-5whys|e99695|A finding waiting for the next five-whys pass
+candidate-root|fef2c0|A finding whose cause is below the bar for a root, read again each pass
 rooted|c5def5|A finding a type:root issue explains, closed as a duplicate of it
 scheduled|0e8a16|A root cause ranked in the roadmap
 

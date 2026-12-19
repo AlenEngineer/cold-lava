@@ -21,6 +21,7 @@ An idea or feature decided against is closed as not planned with a one-line reas
 | Issues with no type yet | `gh issue list --search '-label:"type:bug" -label:"type:feature" -label:"type:finding" -label:"type:root"'` |
 | Bugs, features | `gh issue list --label type:bug`, `gh issue list --label type:feature` |
 | Findings waiting for five whys | `gh issue list --label needs-5whys` |
+| Findings whose cause is below the bar for a root (step 2), read again each pass | `gh issue list --label candidate-root` |
 | Root causes not ranked yet | `gh issue list --label type:root --search '-label:scheduled'` |
 | Root causes ranked (in the order of the [roadmap](TODO.md#root-causes)) | `gh issue list --label type:root --label scheduled` |
 | Findings closed into a root cause (each root's own are on its checklist) | `gh issue list --state closed --label rooted` |
@@ -126,16 +127,23 @@ aren't fixed on their PR are collected, and fixed at the cause several of them s
    and its scenario. A `reach:contrived` finding, one only constructed inputs reach, is not
    filed: the PR's Findings line lists it as "contrived, not filed". Agents use the
    `file-finding` skill.
-2. **Five whys** run over every open `needs-5whys` issue when ten or more are open, and
-   before each release (agents: the `root-causes` skill). First a triage gives each of them
-   a reach label, if it has none. A `reach:contrived` one is closed as not planned with
-   "Not reachable in use: <why>.", keeping its reach label and not `wontfix` (that is for
-   ideas decided against), and goes no further. Each root cause becomes a `type:root` issue,
-   or a checkbox on an open one with the same cause, with an area and one `cause:` label
-   (`scripts/labels.sh` says what each means). Its body holds the chain, the fix at the root,
-   a small first step, and a checklist of the findings it explains. Each finding is then
-   closed as a duplicate of its root, with the `rooted` label, or closed with the reason it
-   doesn't hold on `main`.
+2. **Five whys** run over every open `needs-5whys` and `candidate-root` issue when ten or more
+   `needs-5whys` are open, and before each release (agents: the `root-causes` skill). First a
+   triage gives each of them a reach label, if it has none. A `reach:contrived` one is closed
+   as not planned with "Not reachable in use: <why>.", keeping its reach label and not
+   `wontfix` (that is for ideas decided against), and goes no further. A root cause that an
+   open `type:root` issue already names becomes a checkbox on it. Any other becomes a
+   `type:root` issue only when it explains three or more findings, two or more that include one
+   of the two worst severities, or one with the worst severity and `reach:normal`, counting
+   open `candidate-root` findings with the same cause; a `cause:process` root, found from how
+   the work went, is filed with none. Each has an area and one `cause:` label
+   (`scripts/labels.sh` says what each means). Its body holds the chain, the fix at the root, a
+   small first step, and a checklist of the findings it explains. Each finding is then closed
+   as a duplicate of its root, with the `rooted` label, or closed with the reason it doesn't
+   hold on `main`. A finding whose cause is below that bar stays open: it moves from
+   `needs-5whys` to `candidate-root`, with a comment naming its cause. It no longer counts
+   toward the ten, and each later pass reads it again, so a second finding with the same cause
+   can lift it over the bar.
 3. **Ranking.** Root causes are ranked in the [roadmap](TODO.md#root-causes), and labelled
    `scheduled` once there; the first is next. A finding scores its severity's points times its
    reach's weight. The worst severity scores as many points as there are levels, the least 1
