@@ -90,10 +90,11 @@ impl Workspace {
             fs::read(&file).map_err(|e| format!("can't read {}: {e}", file.display()))?;
         let broken = |why: String| format!("{} {why}; nothing was written", file.display());
         let text = std::str::from_utf8(&expected).map_err(|_| broken("isn't UTF-8 text".into()))?;
-        if settings::raw_of(text).map_err(broken)? != *was {
+        let doc = settings::document(text).map_err(broken)?;
+        if settings::held(&doc) != *was {
             return Err(changed());
         }
-        let (lode, text) = settings::edited(text, &next)?;
+        let (lode, text) = settings::edited(doc, &next)?;
         crate::write::replace_own(&self.root, mine::LODE_TOML, &expected, text.as_bytes())
             .map_err(|e| match e {
                 crate::write::WriteError::Changed => changed(),
@@ -515,7 +516,8 @@ fn folders<'a>(root: &'a Path, abs: &'a Path) -> impl Iterator<Item = &'a Path> 
     abs.ancestors().skip(1).take_while(move |at| *at != root)
 }
 
-/// What the scan finds at or under a path.
+/// What the scan finds at or under a path. The import walks a vault with its own `Walked`, which
+/// copies folders and reports what it leaves out; both skip by `skipped`.
 #[derive(Default)]
 struct Walked {
     /// The files, by their workspace paths.

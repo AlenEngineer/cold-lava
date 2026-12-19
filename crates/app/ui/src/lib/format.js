@@ -140,11 +140,13 @@ export const PRIORITIES = ["", "highest", "high", "medium", "low", "lowest"];
 /** A task's priorities: their icon and where they sort, none between medium and low. */
 const PRIORITY = { highest: ["p-up2", 0], high: ["p-up2", 1], medium: ["p-up", 2], low: ["p-down", 4], lowest: ["p-down2", 5] };
 export const priorityRank = (item) => PRIORITY[item.fields?.priority]?.[1] ?? 3;
+/** The icon of priority `p`, a name in PRIORITIES; none for "". */
+export const priorityGlyph = (p) => PRIORITY[p]?.[0];
 
 /** The task's priority as a row shows it: `{ name, glyph }`, or null when it has none. */
 export function priorityOf(item) {
   const p = item.fields?.priority;
-  return PRIORITY[p] ? { name: p, glyph: PRIORITY[p][0] } : null;
+  return PRIORITY[p] ? { name: p, glyph: priorityGlyph(p) } : null;
 }
 
 /** Each status's name, its checkbox's look (style.css `.check.<check>`) and its query split. */

@@ -569,7 +569,10 @@ impl InVault {
     }
 }
 
-/// The vault's files and folders the import copies, and what it leaves out.
+/// The vault's files and folders the import copies, and what it leaves out. Not the workspace's
+/// `Walked`: the import keeps every folder's metadata to copy it, reports each entry it leaves
+/// out, and refuses on a read error, where a scan passes over what it can't read; both skip by
+/// `skipped`.
 struct Walked {
     /// The vault's own folder's metadata.
     root: fs::Metadata,
@@ -760,7 +763,7 @@ fn settings_for(
     obsidian: &Obsidian,
     reported: &mut Vec<Reported>,
 ) -> Result<String, String> {
-    let inbox_md = || settings::new_mine(Some("Inbox.md".into()), None);
+    let inbox_md = || settings::new_mine(Some(settings::INBOX.into()), None);
     if let Some(mut old) = old {
         let (inbox, date) = (old.remove("inbox"), old.remove("date"));
         for key in old.keys() {
@@ -806,7 +809,7 @@ fn settings_for(
                 folder => format!("{folder}/{{date}}.md"),
             };
             let date = match daily.format.trim() {
-                "" | "YYYY-MM-DD" => None,
+                "" | settings::DATE => None,
                 format => Some(format.into()),
             };
             settings::new_mine(Some(inbox.into()), date).or_else(|why| unfollowable(&why, reported))
@@ -1627,7 +1630,7 @@ mod tests {
             (
                 "vault",
                 "other/Mine",
-                "an Obsidian vault: lode import makes no mine inside one",
+                "Obsidian vault: it holds .obsidian/. lode import makes no mine inside one",
             ),
             ("mine", "New", "is a mine already"),
             ("vault/.obsidian", "New", "import"),

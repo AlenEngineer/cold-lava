@@ -4,6 +4,7 @@ import { chromium } from "/home/alen/.cache/mayordomo-shots/node_modules/playwri
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { NONE } from "../crates/app/ui/src/lib/format.js";
 import { held } from "./memory.mjs";
 
 // One run at a time on this machine: each holds a headless Chromium of its own, and several at once
@@ -761,16 +762,15 @@ const SCENARIOS = {
       "every:3-years",
     ];
     // As the app does it: a task's When as the engine read it (format.js whenOf), asked what saving it writes.
-    const back = await page.evaluate(async (lines) => {
+    const back = await page.evaluate(async ([lines, NONE]) => {
       const invoke = window.__TAURI__.core.invoke;
-      const NONE = { due: null, scheduled: null, start: null, times: [], rule: null, when_done: false, until: null };
       const out = [];
       for (const [i, fields] of lines.entries()) {
         const { item } = await invoke("create", { req: { place: null, text: `Round trip ${i} ${fields}` } });
         out.push((await invoke("when_writes", { item: null, when: { ...NONE, ...item.when } })).set.join(" "));
       }
       return out;
-    }, lines);
+    }, [lines, NONE]);
     assert.deepEqual(back, lines, "each line's fields as the engine reads them back, written again, are the fields");
   },
 

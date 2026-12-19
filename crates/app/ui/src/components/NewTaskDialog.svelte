@@ -13,7 +13,7 @@
   import { tick } from "svelte";
   import * as api from "../lib/api.js";
   import { addTask, app, closeNewTask, failed, openPlacePicker } from "../lib/store.svelte.js";
-  import { DAY_MEANS, NONE, PRIORITIES, plain, sentence, shortDate, today } from "../lib/format.js";
+  import { DAY_MEANS, NONE, PRIORITIES, plain, priorityGlyph, sentence, shortDate, today } from "../lib/format.js";
   import Dialog from "../lib/ui/Dialog.svelte";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
@@ -48,8 +48,7 @@
   const cur = $derived(parents.at(-1) ?? null);
   // The engine's answer for the task added under already counts every task above it.
   const inherited = $derived(cur?.start ?? null);
-  const PRIORITY_ICONS = { highest: "p-up2", high: "p-up2", medium: "p-up", low: "p-down", lowest: "p-down2" };
-  const priorities = PRIORITIES.map((p) => ({ value: p, label: p ? p[0].toUpperCase() + p.slice(1) : "Priority", icon: PRIORITY_ICONS[p], muted: !p }));
+  const priorities = PRIORITIES.map((p) => ({ value: p, label: p ? p[0].toUpperCase() + p.slice(1) : "Priority", icon: priorityGlyph(p), muted: !p }));
 
   const focus = () => tick().then(() => input?.focus());
 

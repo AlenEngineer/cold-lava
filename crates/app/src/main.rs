@@ -6,7 +6,7 @@ mod live;
 mod prefs;
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
-use live::{Live, Opened, folder_name, title};
+use live::{Live, Opened, folder_name};
 use lode_engine::agenda::Agenda;
 use lode_engine::settings::MineSettings;
 use lode_engine::when::{When, Writes};
@@ -108,7 +108,6 @@ async fn create_mine(
 fn open_root(app: &AppHandle, live: &State<'_, Live>, root: &Path) -> Result<Opened, String> {
     let mut opened = live.open(app, root)?;
     opened.unremembered = prefs::record_recent(app, root).err();
-    title(app, Some(&opened.name));
     Ok(opened)
 }
 

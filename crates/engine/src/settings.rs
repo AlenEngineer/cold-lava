@@ -17,6 +17,11 @@ pub(crate) struct Lode {
     date: Option<toml::Value>,
 }
 
+/// The inbox when `.lode.toml` sets none.
+pub(crate) const INBOX: &str = "Inbox.md";
+/// How `{date}` is written when `.lode.toml` sets no `date`.
+pub(crate) const DATE: &str = "YYYY-MM-DD";
+
 /// What `.lode.toml` sets (besides `format = 1`), for a client to display and edit. `None` means
 /// the key is omitted and lode's default applies (`Inbox.md`, `YYYY-MM-DD`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,15 +59,8 @@ impl Settings {
     /// `date`.
     pub fn inbox_on(&self, day: Day) -> Result<InboxNote, String> {
         match &self.inbox {
-            Ok(Inbox::Note(path)) => Ok(InboxNote {
-                path: path.clone(),
-                daily: false,
-            }),
-            Ok(Inbox::Daily { pattern, date }) => Ok(InboxNote {
-                // Can't fail on a day once `load` named the path with `shape()` (see `shape`).
-                path: named(pattern, date, &date.write(day)).map_err(|why| refusal(&why))?,
-                daily: true,
-            }),
+            // Can't fail on a day once `load` named the path with `shape()` (see `shape`).
+            Ok(inbox) => inbox.on(day).map_err(|why| refusal(&why)),
             Err(refusing) => Err(refusing.clone()),
         }
     }
@@ -71,6 +69,22 @@ impl Settings {
     /// client to say when it opens the mine.
     pub fn refusing(&self) -> Option<&str> {
         self.inbox.as_ref().err().map(String::as_str)
+    }
+}
+
+impl Inbox {
+    /// The inbox note on `day`; else why `date` can't name it.
+    fn on(&self, day: Day) -> Result<InboxNote, String> {
+        Ok(match self {
+            Inbox::Note(path) => InboxNote {
+                path: path.clone(),
+                daily: false,
+            },
+            Inbox::Daily { pattern, date } => InboxNote {
+                path: named(pattern, date, &date.write(day))?,
+                daily: true,
+            },
+        })
     }
 }
 
@@ -88,20 +102,38 @@ pub(crate) fn load(lode: &Lode) -> Settings {
     }
 }
 
-/// The strings `lode` holds for `inbox` and `date`, when each is a string.
-fn raw(lode: &Lode) -> MineSettings {
-    let text = |v: &Option<toml::Value>| v.as_ref().and_then(|v| v.as_str()).map(str::to_owned);
+/// The strings a `.lode.toml` holds for `inbox` and `date`, read through `get`: a key whose
+/// value isn't a string is unset. `raw` and `held` both read through it.
+fn strings<'a>(get: impl Fn(&str) -> Option<&'a str>) -> MineSettings {
+    let text = |key| get(key).map(str::to_owned);
     MineSettings {
-        inbox: text(&lode.inbox),
-        date: text(&lode.date),
+        inbox: text("inbox"),
+        date: text("date"),
     }
 }
 
-/// What `text`, a `.lode.toml`, sets for `inbox` and `date`; else why it isn't TOML lode reads.
-pub(crate) fn raw_of(text: &str) -> Result<MineSettings, String> {
-    toml::from_str::<Lode>(text)
-        .map(|lode| raw(&lode))
+/// The strings `lode` holds for `inbox` and `date`.
+fn raw(lode: &Lode) -> MineSettings {
+    strings(|key| {
+        let value = match key {
+            "inbox" => &lode.inbox,
+            "date" => &lode.date,
+            // `strings` asks for no other key.
+            _ => return None,
+        };
+        value.as_ref().and_then(|v| v.as_str())
+    })
+}
+
+/// `text`, a `.lode.toml`, as `edited` changes it; else why it isn't TOML lode reads.
+pub(crate) fn document(text: &str) -> Result<toml_edit::DocumentMut, String> {
+    (text.parse::<toml_edit::DocumentMut>())
         .map_err(|e| format!("isn't valid TOML: {}", e.message()))
+}
+
+/// The strings `doc` holds for `inbox` and `date`.
+pub(crate) fn held(doc: &toml_edit::DocumentMut) -> MineSettings {
+    strings(|key| doc.get(key).and_then(|v| v.as_str()))
 }
 
 /// What `inbox` and `date` would resolve to on `day`, or why lode refuses them. Used by clients
@@ -111,44 +143,37 @@ pub fn preview(inbox: Option<&str>, date: Option<&str>, day: Day) -> Result<Inbo
         inbox: inbox.map(str::to_owned),
         date: date.map(str::to_owned),
     });
-    let parsed = self::inbox(&lode)?;
-    match parsed {
-        Inbox::Note(path) => Ok(InboxNote { path, daily: false }),
-        Inbox::Daily { pattern, date } => Ok(InboxNote {
-            path: named(&pattern, &date, &date.write(day))?,
-            daily: true,
-        }),
-    }
+    self::inbox(&lode)?.on(day)
 }
 
 /// Turns edited `MineSettings` into a `Lode`, trimming whitespace and omitting keys that match
 /// the defaults (`Inbox.md`, `YYYY-MM-DD`) so `.lode.toml` stays minimal.
 pub(crate) fn from_mine_settings(settings: &MineSettings) -> Lode {
     let clean = |s: &Option<String>, default: &str| {
-        s.as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && *s != default)
-            .map(|s| toml::Value::String(s.to_owned()))
+        let s = typed(s).filter(|s| *s != default);
+        s.map(|s| toml::Value::String(s.to_owned()))
     };
     Lode {
         format: Some(toml::Spanned::new(0..0, toml::Value::Integer(1))),
-        inbox: clean(&settings.inbox, "Inbox.md"),
-        date: clean(&settings.date, "YYYY-MM-DD"),
+        inbox: clean(&settings.inbox, INBOX),
+        date: clean(&settings.date, DATE),
     }
 }
 
-/// `text`, a mine's `.lode.toml`, with its `inbox` and `date` set to `next`'s: each key changed
+/// A setting as typed, trimmed; `None` when that leaves nothing, which unsets it.
+fn typed(s: &Option<String>) -> Option<&str> {
+    s.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// `doc`, a mine's `.lode.toml`, with its `inbox` and `date` set to `next`'s: each key changed
 /// where it is, added, or taken out at its default, and every other byte (comments, other keys)
-/// kept. Else why lode can't follow `next`, or can't read `text`.
-pub(crate) fn edited(text: &str, next: &MineSettings) -> Result<(Lode, String), String> {
+/// kept. Else why lode can't follow `next`.
+pub(crate) fn edited(
+    mut doc: toml_edit::DocumentMut,
+    next: &MineSettings,
+) -> Result<(Lode, String), String> {
     let lode = from_mine_settings(next);
     self::inbox(&lode)?;
-    let mut doc = text
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(|e| format!("isn't valid TOML: {}", e.message()))?;
-    fn typed(s: &Option<String>) -> Option<&str> {
-        s.as_deref().map(str::trim).filter(|s| !s.is_empty())
-    }
     for (key, wanted, value) in [
         ("inbox", typed(&next.inbox), &lode.inbox),
         ("date", typed(&next.date), &lode.date),
@@ -175,12 +200,6 @@ pub(crate) fn edited(text: &str, next: &MineSettings) -> Result<(Lode, String), 
     Ok((lode, doc.to_string()))
 }
 
-/// Serializes `lode` as `.lode.toml` after checking its settings.
-pub(crate) fn format_lode(lode: &Lode) -> Result<String, String> {
-    self::inbox(lode)?;
-    toml::to_string(lode).map_err(|e| format!("can't write the settings: {e}"))
-}
-
 /// The text of a new mine's `.lode.toml`, which `lode init` and `lode import` write: `format = 1`,
 /// and `inbox` and `date` when set. Else why lode couldn't follow them.
 pub(crate) fn new_mine(
@@ -192,7 +211,8 @@ pub(crate) fn new_mine(
         inbox,
         date,
     };
-    format_lode(&lode)
+    self::inbox(&lode)?;
+    toml::to_string(&lode).map_err(|e| format!("can't write the settings: {e}"))
 }
 
 /// The inbox `.lode.toml` sets: `inbox = "Inbox.md"` is one note, `inbox = "Journal/{date}.md"`
@@ -219,7 +239,7 @@ fn inbox(lode: &Lode) -> Result<Inbox, String> {
 /// `.lode.toml`'s `inbox` as written, `.md` added when missing: `Inbox.md` when it sets none.
 fn pattern(lode: &Lode) -> Result<String, String> {
     match &lode.inbox {
-        None => Ok("Inbox.md".into()),
+        None => Ok(INBOX.into()),
         Some(toml::Value::String(path)) if path.ends_with(".md") => Ok(path.clone()),
         Some(toml::Value::String(path)) => Ok(format!("{path}.md")),
         Some(_) => Err("inbox is a path in quotes, like inbox = \"Inbox.md\"".into()),
@@ -229,7 +249,7 @@ fn pattern(lode: &Lode) -> Result<String, String> {
 /// `.lode.toml`'s `date`, how `{date}` in `inbox` is written: `YYYY-MM-DD` when it sets none.
 fn date(lode: &Lode) -> Result<DateFormat, String> {
     let written = match &lode.date {
-        None => "YYYY-MM-DD",
+        None => DATE,
         Some(toml::Value::String(written)) => written,
         Some(_) => return Err("date is a format in quotes, like date = \"DD.MM.YYYY\"".into()),
     };

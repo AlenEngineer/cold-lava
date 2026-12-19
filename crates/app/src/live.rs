@@ -41,7 +41,8 @@ struct Open {
 }
 
 impl Live {
-    /// Opens the workspace at `root` in place of the one open now, and follows its files.
+    /// Opens the workspace at `root` in place of the one open now, names it in the window's
+    /// title, and follows its files.
     pub fn open(&self, app: &AppHandle, root: &Path) -> Result<Opened, String> {
         let (ws, watching) = catch(|| {
             // Watch first, so a file changed while the scan runs is read again after it.
@@ -73,6 +74,7 @@ impl Live {
             let app = app.clone();
             thread::spawn(move || follow(&app, &news, id));
         }
+        title(app, Some(&opened.name));
         Ok(opened)
     }
 
@@ -117,7 +119,7 @@ pub fn folder_name(root: &Path) -> String {
 }
 
 /// Names the open mine in the window's title, or only lode once none is open.
-pub fn title(app: &AppHandle, mine: Option<&str>) {
+fn title(app: &AppHandle, mine: Option<&str>) {
     let title = mine.map_or_else(|| "lode".into(), |name| format!("{name} – lode"));
     if let Some(window) = app.get_webview_window("main") {
         // The title only repeats the folder name the sidebar shows; a window without one is fine.

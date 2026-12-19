@@ -2,9 +2,9 @@
 //! it (the app's picker does); this module reads it from a task's fields, words its rule for a
 //! person, and says what saving it writes.
 
-use crate::fields;
 use crate::model::{EditError, Item, ItemKind, Slot};
 use crate::recur::Recurrence;
+use crate::{edit, fields};
 use serde::{Deserialize, Serialize};
 
 /// When a task happens. Days are YYYY-MM-DD; `when_done` and `until` count only with a `rule`.
@@ -277,8 +277,7 @@ pub fn writes(item: Option<&Item>, mut now: When) -> Result<Writes, EditError> {
             was,
         })
         .collect();
-    let problems = item.map_or(&[][..], |item| &item.problems);
-    changes.sort_by_key(|change| !problems.iter().any(|p| p.field == change.name));
+    changes.sort_by_key(|change| !item.is_some_and(|item| edit::fixes(item, &change.name)));
     let word = |name: &str, value: &str| match fields::write(name, value) {
         Ok(value) => Ok(value.word),
         Err(why) => Err(EditError::Refused { why }),
