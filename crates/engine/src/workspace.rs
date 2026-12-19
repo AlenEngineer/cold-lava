@@ -516,7 +516,8 @@ fn folders<'a>(root: &'a Path, abs: &'a Path) -> impl Iterator<Item = &'a Path> 
     abs.ancestors().skip(1).take_while(move |at| *at != root)
 }
 
-/// What the scan finds at or under a path.
+/// What the scan finds at or under a path. The import walks a vault with its own `Walked`, which
+/// copies folders and reports what it leaves out; both skip by `skipped`.
 #[derive(Default)]
 struct Walked {
     /// The files, by their workspace paths.

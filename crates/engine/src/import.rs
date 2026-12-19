@@ -569,7 +569,10 @@ impl InVault {
     }
 }
 
-/// The vault's files and folders the import copies, and what it leaves out.
+/// The vault's files and folders the import copies, and what it leaves out. Not the workspace's
+/// `Walked`: the import keeps every folder's metadata to copy it, reports each entry it leaves
+/// out, and refuses on a read error, where a scan passes over what it can't read; both skip by
+/// `skipped`.
 struct Walked {
     /// The vault's own folder's metadata.
     root: fs::Metadata,
