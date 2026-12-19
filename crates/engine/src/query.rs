@@ -57,18 +57,46 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
         && q.fields.iter().all(holds)
         && q.dates.iter().all(dated)
         && q.state.is_none_or(|state| item.state == Some(state))
-        && q.started.is_none_or(|by| started(item, by))
+        && q.started.is_none_or(|by| started_in(note, item, by))
         && (!q.problems || !item.problems.is_empty())
 }
 
-/// Whether `item` is a task that has started by `by`: it has no start date (`start:`), or one on or
-/// before `by`.
-pub fn started(item: &Item, by: Day) -> bool {
-    let start = item
-        .fields
-        .get(fields::START)
-        .and_then(|start| Day::starting(start));
-    item.kind == ItemKind::Task && start.is_none_or(|start| start <= by)
+/// The day `item`, in `note`, starts (docs/mine.md): its own start date (`start:`), or later
+/// while a task it is under that isn't done or cancelled starts later, but never past its own
+/// `due` or `scheduled` day; `None` when nothing holds it back.
+pub fn starts(note: &Note, item: &Item) -> Option<Day> {
+    let day = |it: &Item, name| it.fields.get(name).and_then(|s| Day::starting(s));
+    let above = parent(note, item).and_then(|parent| starts_under(note, parent));
+    let own_day = [fields::DUE, fields::SCHEDULED]
+        .into_iter()
+        .filter_map(|name| day(item, name))
+        .min();
+    let held = match (above, own_day) {
+        (Some(above), Some(own)) => Some(above.min(own)),
+        (above, _) => above,
+    };
+    day(item, fields::START).max(held)
+}
+
+/// The day a task with no dates of its own, put under `item` in `note`, starts (`starts`): the
+/// latest start date of `item` and the items above it, each counted while it isn't done or
+/// cancelled; `None` when none holds it back.
+pub fn starts_under(note: &Note, item: &Item) -> Option<Day> {
+    // A parse makes each item's parent an item before it, so the walk ends.
+    std::iter::successors(Some(item), |it| parent(note, it))
+        .filter(|it| it.done != Some(true))
+        .filter_map(|it| it.fields.get(fields::START).and_then(|s| Day::starting(s)))
+        .max()
+}
+
+fn parent<'a>(note: &'a Note, item: &Item) -> Option<&'a Item> {
+    let parent = item.parent.as_ref()?;
+    note.items.iter().find(|i| &i.id == parent)
+}
+
+/// Whether `item`, in `note`, is a task that has started by `by`: it doesn't `starts` after `by`.
+pub fn started_in(note: &Note, item: &Item, by: Day) -> bool {
+    item.kind == ItemKind::Task && starts(note, item).is_none_or(|start| start <= by)
 }
 
 #[cfg(test)]

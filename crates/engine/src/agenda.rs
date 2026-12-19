@@ -37,11 +37,19 @@ pub struct Agenda {
     pub today: Day,
     /// Every group, in `GROUPS` order, empty ones too, each with its tasks in the order shown.
     pub groups: Vec<Grouped>,
-    /// The tasks among `groups` that start after today (`start:`): they wait out of sight until
-    /// asked for, and count only in `Tally::waiting`.
+    /// The tasks among `groups` that start after today (`query::starts`): they wait out of sight
+    /// until asked for, and count only in `Tally::waiting`.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
-    pub waiting: Vec<ItemId>,
+    pub waiting: Vec<Waiting>,
     pub tally: Tally,
+}
+
+/// A task that starts after today, and the day it starts: its own `start:` or that of a task it is
+/// under, whichever is later.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waiting {
+    pub id: ItemId,
+    pub starts: Day,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -85,7 +93,18 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
     let mut waiting = Vec::new();
     for item in query::run(ws, &q) {
         let group = group(&item, today);
-        if query::started(&item, today) {
+        // Every item `query::run` finds is in one of the workspace's notes.
+        let starts = ws
+            .note(&item.path)
+            .and_then(|note| query::starts(note, &item))
+            .filter(|starts| *starts > today);
+        if let Some(starts) = starts {
+            tally.waiting += 1;
+            waiting.push(Waiting {
+                id: item.id.clone(),
+                starts,
+            });
+        } else {
             tally.open += 1;
             *match group {
                 Group::Overdue => &mut tally.overdue,
@@ -94,9 +113,6 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
                 Group::Later => &mut tally.later,
                 Group::Undated => &mut tally.undated,
             } += 1;
-        } else {
-            tally.waiting += 1;
-            waiting.push(item.id.clone());
         }
         let at = GROUPS.iter().position(|g| *g == group);
         groups[at.unwrap_or(GROUPS.len() - 1)].items.push(item);
@@ -106,7 +122,7 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
     // alike stay in the order of their notes and lines.
     for grouped in &mut groups {
         let by_day = matches!(grouped.group, Group::Overdue | Group::Week | Group::Later);
-        let key = |item: &Item| waiting.contains(&item.id);
+        let key = |item: &Item| waiting.iter().any(|w| w.id == item.id);
         grouped.items.sort_by(|a, b| {
             let days = if by_day {
                 a.day.cmp(&b.day)
@@ -121,7 +137,7 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
         grouped.items.truncate(left);
         left -= grouped.items.len();
     }
-    let shown = |id: &ItemId| groups.iter().flat_map(|g| &g.items).any(|i| &i.id == id);
+    let shown = |w: &Waiting| groups.iter().flat_map(|g| &g.items).any(|i| i.id == w.id);
     waiting.retain(shown);
     Agenda {
         today,
@@ -173,6 +189,10 @@ mod tests {
             "- [ ] In eight days due:2026-12-18",
             "- [ ] Someday",
             "- [ ] Not yet start:2026-12-12 due:2026-12-13",
+            "  - [ ] Its subtask",
+            "  - [ ] Due before it due:2026-12-11",
+            "- [x] Finished start:2026-12-20",
+            "  - [ ] Left open",
             "- [x] Done done:2026-12-09 due:2026-12-01",
         ];
         fs::write(dir.join("n.md"), tasks.join("\n") + "\n").unwrap();
@@ -192,13 +212,41 @@ mod tests {
                     Group::Today,
                     vec!["Today high".into(), "Today plain".into()]
                 ),
-                (Group::Week, vec!["In a week".into(), "Not yet".into()]),
+                (
+                    Group::Week,
+                    vec!["In a week".into(), "Due before it".into(), "Not yet".into()]
+                ),
                 (Group::Later, vec!["In eight days".into()]),
-                (Group::Undated, vec!["Someday".into()]),
+                (
+                    Group::Undated,
+                    vec!["Someday".into(), "Left open".into(), "Its subtask".into()]
+                ),
             ]
         );
-        let not_yet = &agenda.groups[2].items[1];
-        assert_eq!(agenda.waiting, std::slice::from_ref(&not_yet.id));
+        // A subtask waits for its open parent's start, but not past a day of its own.
+        let waits = |item: &Item, starts| Waiting {
+            id: item.id.clone(),
+            starts: Day::parse(starts).unwrap(),
+        };
+        let week = &agenda.groups[2].items;
+        let subtask = &agenda.groups[4].items[2];
+        assert_eq!(
+            agenda.waiting,
+            [
+                waits(&week[2], "2026-12-12"),
+                waits(subtask, "2026-12-12"),
+                waits(&week[1], "2026-12-11"),
+            ]
+        );
+        let started = Query {
+            started: Some(today),
+            ..Query::default()
+        };
+        let started = crate::query::run(&ws, &started);
+        assert!(
+            started.iter().all(|i| i.id != subtask.id),
+            "nor has it started"
+        );
         assert_eq!(
             agenda.tally,
             Tally {
@@ -206,9 +254,9 @@ mod tests {
                 today: 2,
                 week: 1,
                 later: 1,
-                undated: 1,
-                open: 7,
-                waiting: 1,
+                undated: 2,
+                open: 8,
+                waiting: 3,
             }
         );
 

@@ -1,0 +1,262 @@
+<!--
+  The new-task dialog, while `app.newTask` is open: the task's words, then a bar of pills for its
+  days, time, repeat and priority, and where it goes. Enter adds it and closes; Shift+Enter adds it
+  and stays to add subtasks under it.
+
+  In Subtasks mode (`parents` not empty: after Shift+Enter, or opened on a task with `a`) each
+  task goes under the last of `parents`, shown with the subtasks added so far. Enter adds a sibling
+  and stays; Shift+Enter adds one and goes under it; Shift+Tab goes back up; Enter with no words,
+  Esc or Done closes. A subtask's line never gets the `start:` it inherits: the engine reads it
+  from its ancestors, so the dialog only says so.
+-->
+<script>
+  import { tick } from "svelte";
+  import * as api from "../lib/api.js";
+  import { addTask, app, closeNewTask, failed, openPlacePicker } from "../lib/store.svelte.js";
+  import { DAY_MEANS, NONE, PRIORITIES, plain, sentence, shortDate, today } from "../lib/format.js";
+  import Dialog from "../lib/ui/Dialog.svelte";
+  import Icon from "../lib/ui/Icon.svelte";
+  import Kbd from "../lib/ui/Kbd.svelte";
+  import Select from "../lib/ui/Select.svelte";
+  import DatePopover from "./DatePopover.svelte";
+  import RepeatPopover from "./RepeatPopover.svelte";
+  import TimePopover from "./TimePopover.svelte";
+
+  const opened = app.newTask;
+  const { inbox, daily, fresh, refusing } = opened;
+
+  /** The tasks being added under, outermost first: `{ id, path, text, start, children }`, `start` the day a task with no dates of its own starts under it, as the engine says (query.rs `starts_under`). */
+  let parents = $state(
+    opened.parent ? [{ id: opened.parent.id, path: opened.parent.path, text: plain(opened.parent), start: opened.parentStart, children: [] }] : [],
+  );
+  let text = $state("");
+  let scheduled = $state(null);
+  let due = $state(null);
+  let start = $state(null);
+  let times = $state([]);
+  let rule = $state(null);
+  let whenDone = $state(false);
+  let until = $state(null);
+  let priority = $state("");
+  /** Where a top-level task goes: `{ to, label }` from the place picker, null for the inbox. */
+  let place = $state(null);
+  let error = $state(null);
+  let shake = $state(false);
+  let adding = $state(false);
+  let input = $state(null);
+
+  const cur = $derived(parents.at(-1) ?? null);
+  // The engine's answer for the task added under already counts every task above it.
+  const inherited = $derived(cur?.start ?? null);
+  const PRIORITY_ICONS = { highest: "p-up2", high: "p-up2", medium: "p-up", low: "p-down", lowest: "p-down2" };
+  const priorities = PRIORITIES.map((p) => ({ value: p, label: p ? p[0].toUpperCase() + p.slice(1) : "Priority", icon: PRIORITY_ICONS[p], muted: !p }));
+
+  const focus = () => tick().then(() => input?.focus());
+
+  function reset() {
+    text = "";
+    scheduled = due = start = until = rule = null;
+    times = [];
+    whenDone = false;
+    priority = "";
+    error = null;
+  }
+
+  function nudge(said) {
+    error = said;
+    shake = false;
+    requestAnimationFrame(() => (shake = true));
+    focus();
+  }
+
+  async function submit(deeper = false) {
+    if (adding) return;
+    const words = text.trim();
+    if (!words) {
+      if (cur && !deeper) return closeNewTask();
+      return nudge({ reason: "Type what needs doing first" });
+    }
+    const when = { ...NONE, scheduled, due, start, times: $state.snapshot(times), rule: $state.snapshot(rule), when_done: Boolean(rule) && whenDone, until: rule ? until : null };
+    const to = cur ? { path: cur.path, at: { at: "under", item: cur.id } } : (place?.to ?? null);
+    const label = cur ? `“${cur.text}”` : (place?.label ?? "the inbox");
+    adding = true;
+    const result = await addTask({ text: words, place: to, label, when, priority });
+    adding = false;
+    if (result.error) return nudge(result.error);
+    const made = result.item;
+    if (!cur && !deeper) return closeNewTask();
+    if (cur) cur.children.push(plain(made));
+    if (deeper) {
+      const start = (await api.startsUnder(made.path, made.id).catch(failed)) ?? null;
+      parents.push({ id: made.id, path: made.path, text: plain(made), start, children: [] });
+    }
+    reset();
+    focus();
+  }
+
+  function up() {
+    if (parents.length > 1) parents.pop();
+    focus();
+  }
+
+  async function choosePlace() {
+    if (cur) return;
+    const picked = await openPlacePicker({ title: "Add the task to", near: opened.near, inbox }).catch(failed);
+    if (picked !== undefined && picked !== null) place = picked.to ? picked : null;
+    focus();
+  }
+
+  function keys(e) {
+    if (e.key === "Enter" && !e.isComposing) {
+      e.preventDefault();
+      submit(e.shiftKey);
+    } else if (e.key === "Tab" && e.shiftKey && parents.length > 1) {
+      e.preventDefault();
+      up();
+    } else if (e.key === "ArrowDown" && !cur) {
+      e.preventDefault();
+      choosePlace();
+    }
+  }
+</script>
+
+<Dialog title={cur ? "Subtasks" : "New task"} top class="compose" onclose={closeNewTask} initialFocus="#new-text">
+  {#if cur}
+    <div class="outline">
+      <div class="parent">
+        <span class="box"></span>
+        <strong>{cur.text}</strong>
+        {#if parents.length > 1}
+          <button type="button" class="btn ghost up" title="Back up a level" onclick={up}>← Up <Kbd keys={["Shift", "Tab"]} /></button>
+        {/if}
+      </div>
+      {#each cur.children as child, i (i)}
+        <div class="child"><span class="box"></span><span>{child}</span></div>
+      {/each}
+      <div class="child next"><span class="box dashed"></span><span>{text.trim() || "next subtask…"}</span></div>
+    </div>
+    {#if inherited}
+      <div class="inherits"><Icon name="start" size="sm" />Inherits Hide until {shortDate(inherited)}</div>
+    {/if}
+  {/if}
+
+  <input
+    bind:this={input}
+    bind:value={text}
+    class={["input", shake && "shake"]}
+    id="new-text"
+    placeholder={cur ? "Subtask" : "What needs doing?"}
+    aria-label={cur ? `Subtask of ${cur.text}` : "Task"}
+    spellcheck="false"
+    autocomplete="off"
+    onkeydown={keys}
+    oninput={() => (error = null)}
+  />
+
+  <div class="pills">
+    <DatePopover bind:value={scheduled} label="Do on" means={DAY_MEANS.scheduled} iconName="cal" tone="accent" otherDates={[due, start]} onput={focus} />
+    <DatePopover bind:value={due} label="Deadline" means={DAY_MEANS.due} iconName="alert" tone="danger" otherDates={[scheduled, start]} onput={focus} />
+    <DatePopover bind:value={start} label="Hide until" means={DAY_MEANS.start} iconName="start" tone="warn" otherDates={[scheduled, due]} onput={focus} />
+    <TimePopover bind:times onput={focus} />
+    <RepeatPopover bind:rule bind:whenDone bind:until anchorDay={due ?? scheduled ?? start ?? today()} {times} />
+    <Select bind:value={priority} options={priorities} compact ariaLabel="Priority" />
+    {#if cur}
+      <span class="dest under" title={cur.path}><Icon name="notes" size="sm" /><span class="t">under {cur.text}</span></span>
+    {:else}
+      <button type="button" class="dest" title="Goes to (↓)" onclick={choosePlace}
+        ><Icon name={place ? "notes" : "inbox"} size="sm" /><span class="t">{place ? place.label : "Inbox"}</span
+        >{#if place || inbox}<span class="path mono">{place ? place.to.path : inbox}</span>{/if}{#if !place && fresh}<span class="tag">new note</span
+          >{/if}{#if !place && !inbox}<span class="tag refused">refused</span>{/if}</button
+      >
+    {/if}
+  </div>
+
+  {#if !cur && !place}
+    {#if inbox}
+      <p class="tip">The inbox is {daily ? "today's daily note" : "the note new tasks go to"}, unless you pick another place.</p>
+    {:else}
+      <p class="tip refused">{refusing.map(sentence).join(" ")} Pick another place.</p>
+    {/if}
+  {/if}
+
+  {#if error}
+    <div class="err" role="alert">
+      <Icon name="alert" size="sm" /><span>
+        <b>{error.reason ? `Not added: ${error.reason}.` : ""}</b>
+        {error.detail ?? ""}
+        {#each error.actions ?? [] as action, i (i)}
+          <button type="button" class="btn ghost" onclick={action.run}>{action.label}</button>
+        {/each}
+      </span>
+    </div>
+  {/if}
+
+  <div class="foot">
+    {#if cur}<button type="button" class="btn ghost" onclick={closeNewTask}>Done</button>{/if}
+    <button type="button" class="btn" disabled={adding} onclick={() => submit(true)}>{cur ? "Add & nest" : "Add & subtasks"} <Kbd keys={["⇧", "↵"]} /></button>
+    <button type="button" class="btn primary" disabled={adding} onclick={() => submit(false)}>{cur ? "Add subtask" : "Add task"} <Kbd keys="↵" /></button>
+  </div>
+</Dialog>
+
+<style>
+  .outline {
+    display: grid;
+    gap: 5px;
+    margin-bottom: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    font-size: 13px;
+  }
+  .parent, .child { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .parent strong, .child span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .child { padding-left: 20px; color: var(--text-2); }
+  .child.next { color: var(--text-3); }
+  .box { flex: none; width: 13px; height: 13px; border-radius: 3px; border: 1.5px solid var(--border-strong); }
+  .box.dashed { border-style: dashed; border-color: var(--accent); }
+  .up { margin-left: auto; height: 22px; padding: 0 6px; font-size: 12px; }
+  .inherits {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 10px;
+    padding: 3px 9px;
+    border-radius: 12px;
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-size: 12px;
+  }
+  #new-text { height: 38px; font-size: 15px; }
+  .shake { animation: shake 320ms ease; }
+  .pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+  .pills :global(.ui-select.compact) { height: 28px; border-radius: 14px; border-color: var(--border); background: transparent; }
+  .dest {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    max-width: 100%;
+    margin-left: auto;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  button.dest:hover { border-color: var(--border-strong); color: var(--text); }
+  .dest.under { cursor: default; }
+  .dest .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tag { padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 11px; }
+  .tag.refused { background: var(--warn-soft); color: var(--warn); }
+  .dest .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 11.5px; }
+  .tip { margin: 8px 2px 0; color: var(--text-3); font-size: 12px; }
+  .tip.refused { color: var(--warn); }
+  .err { display: flex; gap: 6px; align-items: flex-start; margin-top: 12px; color: var(--danger); font-size: 12.5px; }
+  .err :global(.icon) { margin-top: 2px; flex: none; }
+  .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+  .foot .btn[disabled] { opacity: 0.6; }
+</style>

@@ -8,6 +8,8 @@ cd "$(dirname "$0")"
 bin="${XDG_BIN_HOME:-$HOME/.local/bin}"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 
+(cd crates/app/ui && bun install --frozen-lockfile || bun install)
+(cd crates/app/ui && bun run build)
 cargo build --release -p lode-app -p lode
 
 install -Dm755 target/release/lode-app "$bin/lode-app"

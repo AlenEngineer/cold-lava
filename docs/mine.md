@@ -7,7 +7,7 @@ rules.
 lode moved to the mine in step 2 of "The mine" in `TODO.md`. It opens only a mine, found by the
 table below, reads a task's statuses and fields, links and `%%` as this file says, and takes its
 settings only from `.lode.toml`. `lode init` makes a mine, and `lode import` makes one from a vault
-(step 3); the app's offers come in a later step. Where this file and LESSONS.md disagree, this file is the mine and LESSONS.md is
+(step 3), and the app makes one from its first screen. Where this file and LESSONS.md disagree, this file is the mine and LESSONS.md is
 what the importer translates.
 
 ## A folder whose `.lode.toml` says `format = 1` is a mine
@@ -130,6 +130,9 @@ line, before a `^block-id`, and changes an existing field where it is.
 | `time` | `HH:MM`, a span `HH:MM-HH:MM`, or several joined by `,` | `time:09:00,21:00` |
 | `next` | which of a task's times it is at now | `next:21:00` |
 
+- A task hasn't started until its `start` day, nor until the `start` day of any task it is
+  under that isn't done or cancelled: a subtask waits for its parent. It never waits past its own
+  `due` or `scheduled` day, whichever is earlier: from that day it has started.
 - `every` takes the rules `lode repeat` follows, without the leading "every": `every:day`,
   `every:2-weeks`, `every:weekday`, `every:month-on-the-last-friday`, `every:week-when-done`.
   lode writes rules lowercase, with nothing after a comma: `every:week-on-tuesday,friday`.

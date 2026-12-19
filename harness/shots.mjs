@@ -101,23 +101,57 @@ const groups = (page) =>
   page.evaluate(() =>
     [...document.querySelectorAll(".group")].map((g) => [g.querySelector("h2").textContent, [...g.querySelectorAll(".row .text")].map((t) => t.textContent)]),
   );
+/** The row menu's entries, each its words then its key. */
+const menuLabels = (page) => page.evaluate(() => [...document.querySelectorAll('.menu [role="menuitem"]')].map((b) => [...b.children].map((c) => c.textContent).join("")));
 const toastTitles = (page) => page.evaluate(() => [...document.querySelectorAll(".toast .t")].map((t) => t.textContent));
 const toast = (page, title) => page.waitForFunction((title) => document.querySelector(".toast .t")?.textContent === title, title);
 const file = (path) => readFileSync(`${EX}/${path}`, "utf8");
 const focused = (page) => page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.id);
-const said = (page, part) => page.textContent(`.when ${part} .said`);
+/**
+ * The dates picker (`d` on a task) and the new-task dialog set a task's days, time and repeat with
+ * pills, each opening a popover of its own. `scope` is the dialog: ".dialog.when" or ".compose".
+ */
+const pill = (page, name, scope = ".dialog.when") => page.locator(`${scope} [data-pill="${name}"] .pill-main`);
+/** What a pill shows: its value, or its name while unset. */
+const pillShows = (page, name, scope) => pill(page, name, scope).textContent().then((t) => t.trim());
+/** The popover open: one closing may still be on screen beside it. */
+const POP = '.ui-popover[data-state="open"]';
+/** Opens a pill's popover with a click. */
+async function openPill(page, name, scope) {
+  await pill(page, name, scope).click();
+  await page.waitForFunction(() => document.querySelector('.ui-popover[data-state="open"]')?.contains(document.activeElement));
+}
+/** Closes the popover open with Esc, leaving the dialog open. */
+async function closePop(page) {
+  await keys(page, "Escape");
+  await page.waitForFunction(() => !document.querySelector(".ui-popover"));
+}
+/** What the open popover says of what was typed in it: the day it reads, the times, or why not. */
+const said = (page) => page.textContent(`${POP} .read, ${POP} .said, ${POP} .bad`);
 /** The picker's foot, once the engine has answered what saving writes. */
 const writes = (page, inside = "") => page.waitForSelector(".when .writes:not([aria-busy])").then(() => page.textContent(`.when .writes${inside}`));
 const tokens = (page) =>
   page.waitForSelector(".when .writes:not([aria-busy])").then(() => page.evaluate(() => [...document.querySelectorAll(".when .writes .tok")].map((t) => t.textContent)));
-const pressed = (page) => page.evaluate(() => [...document.querySelectorAll('.weekdays [aria-pressed="true"]')].map((b) => b.title));
-/** The next ones the picker shows, once they are `want` or the engine's preview has had two seconds. */
+/** The weekdays a weekly repeat falls on, as pressed in the Repeat popover. */
+const pressed = (page) => page.evaluate(() => [...document.querySelectorAll('.ui-popover[data-state="open"] .days [aria-pressed="true"]')].map((b) => b.getAttribute("aria-label")));
+const unitPicked = (page) => page.evaluate(() => document.querySelector('.ui-popover[data-state="open"] .units [aria-pressed="true"]')?.textContent ?? null);
+/** The next ones the Repeat popover shows, once they are `want` or the engine's preview has had two seconds. */
 async function nextOnes(page, want) {
-  const shown = () => [...document.querySelectorAll(".when .next > span")].map((s) => s.textContent);
-  const same = (want) => JSON.stringify([...document.querySelectorAll(".when .next > span")].map((s) => s.textContent)) === want;
+  const shown = () => [...document.querySelectorAll('.ui-popover[data-state="open"] .next > span:not(.lead)')].map((s) => s.textContent);
+  const same = (want) => JSON.stringify([...document.querySelectorAll('.ui-popover[data-state="open"] .next > span:not(.lead)')].map((s) => s.textContent)) === want;
   await page.waitForFunction(same, JSON.stringify(want), { timeout: 2000 }).catch(() => {});
   return page.evaluate(shown);
 }
+/** Types a day into the open date popover, replacing what was there. */
+const typeDay = (page, typed) => page.fill(`${POP} .typed input`, typed);
+const typeTime = (page, typed) => page.fill(`${POP} input[aria-label="Time"]`, typed);
+const typeUntil = async (page, typed) => {
+  await page.fill(`${POP} input[aria-label="Repeats until"]`, typed);
+  await keys(page, "Enter");
+};
+/** Whether the dates picker's Save button holds the focus. */
+const onSave = (page) => page.evaluate(() => document.activeElement.matches(".dialog.when .foot .btn.primary"));
+const saveWhen = (page) => page.click(".dialog.when .foot .btn.primary");
 
 const JOURNAL = "Journal/2026-12-08.md";
 const ASH = "Volcanoes/Eyjafjallajökull.md";
@@ -247,7 +281,11 @@ const SCENARIOS = {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.click(".presets button:text-is('Done this week')");
     await page.waitForFunction(() => document.querySelector(".qjson")?.textContent.includes('"done":{"after"'));
-    await page.waitForSelector(".results tbody tr");
+    // The table shows what the last query found until the engine answers this one.
+    await page.waitForFunction(() => {
+      const rows = [...document.querySelectorAll(".results tbody tr")];
+      return rows.length && rows.every((tr) => tr.querySelector('.check[aria-checked="true"]'));
+    });
     const done = await page.evaluate(() => [...document.querySelectorAll(".results tbody .t-text")].map((t) => t.textContent));
     assert.deepEqual(done.sort(), ["Check Krakatoa numbers", "Draw the cross-section #diagram", "Ring the rental place about the 4x4", "Sketch the Subduction Zone diagram #diagram"]);
     await shot(page, "query-done-week", theme);
@@ -263,7 +301,7 @@ const SCENARIOS = {
     await page.waitForSelector(".agenda .row");
     await keys(page, "?");
     await page.waitForSelector("#keys:not([hidden])");
-    assert.equal(await page.evaluate(() => document.querySelectorAll("#task-keys dt").length), 10);
+    assert.equal(await page.evaluate(() => document.querySelectorAll("#task-keys dt").length), 11, "every action on a task, Add subtask among them");
     await shot(page, "keyboard", theme);
     await keys(page, "Escape");
     assert.equal(await page.isHidden("#keys"), true);
@@ -452,7 +490,7 @@ const SCENARIOS = {
     await keys(page, "n");
     await page.waitForSelector("#new-text:focus");
     assert.equal(await page.textContent(".dest"), "InboxJournal/9 December 2026.mdnew note");
-    assert.equal(await page.textContent(".compose .opts + .tip"), "The inbox is today's daily note, unless you pick another place.");
+    assert.equal(await page.textContent(".compose .pills + .tip"), "The inbox is today's daily note, unless you pick another place.");
     await page.keyboard.type("Ask about the permit fee");
     await shot(page, "fixed-inbox", theme);
     await keys(page, "Enter");
@@ -468,56 +506,61 @@ const SCENARIOS = {
     await page.waitForSelector(".agenda .row");
     await pickRow(page, "Pack the gas masks");
     await keys(page, "d");
-    await page.waitForSelector("#when-day:focus");
-    assert.equal(await page.inputValue("#when-day"), "2026-12-12");
-    assert.equal(await page.textContent('.when .targets [aria-checked="true"] .day'), "DueSat 12 Dec");
-    assert.equal(await page.textContent('.cal-days [aria-selected="true"]'), "12");
+    await page.waitForSelector(".dialog.when");
+    assert.equal(await pillShows(page, "Deadline"), "Sat 12 Dec", "the day the task is due");
+    assert.equal(await pillShows(page, "Do on"), "Do on", "a day it hasn't shows the pill's name");
     assert.match(await writes(page), /No change yet/);
+    await pill(page, "Deadline").focus();
+    await keys(page, "Enter");
+    await page.waitForSelector(`${POP} .typed input:focus`);
+    assert.equal(await page.getAttribute(`${POP} [aria-pressed="true"]`, "data-day"), "2026-12-12", "the month shows the day it has");
     await page.keyboard.type("tom");
-    assert.equal(await said(page, ".typed"), "Thursday 10 December 2026 · tomorrow");
-    assert.equal(await page.textContent('.cal-days [aria-selected="true"]'), "10");
-    await keys(page, "Alt+ArrowDown");
-    assert.equal(await focused(page), "Thursday 10 December 2026");
+    assert.equal(await said(page), "Thu 10 Dec");
+    await keys(page, "ArrowDown");
+    assert.equal(await focused(page), "Thursday 10 December 2026", "the month is a key away, on the day typed");
     await keys(page, "ArrowDown", "PageDown");
-    assert.equal(await page.textContent(".cal-head .t"), "January 2027");
+    assert.equal(await page.textContent(`${POP} .month-name`), "January 2027");
     assert.equal(await focused(page), "Sunday 17 January 2027");
     await keys(page, "PageUp", "ArrowUp");
     assert.equal(await focused(page), "Thursday 10 December 2026");
-    assert.equal(await page.inputValue("#when-day"), "2026-12-10");
-    await keys(page, "Tab");
-    assert.equal(await focused(page), "Time of day");
+    await keys(page, "Enter");
+    await page.waitForFunction(() => !document.querySelector(".ui-popover"));
+    assert.equal(await pillShows(page, "Deadline"), "Thu 10 Dec");
+    assert.ok(await onSave(page), "a day picked with a key hands the keys to Save");
+    await openPill(page, "Time");
+    assert.equal(await focused(page), "Time");
     await page.keyboard.type("9-10:15");
-    assert.equal(await said(page, ".parts"), "From 09:00 to 10:15 · 1 h 15 min");
-    await keys(page, "Tab");
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Never");
-    await keys(page, "ArrowRight", "ArrowRight", "ArrowRight");
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Weekly");
-    await keys(page, "Tab");
-    assert.equal(await focused(page), "Every how many");
-    await keys(page, "Tab");
-    assert.equal(await focused(page), "Thursday");
-    await keys(page, "ArrowLeft", "ArrowLeft", "ArrowLeft", "Space");
+    assert.equal(await said(page), "From 09:00 to 10:15 · 1 h 15 min");
+    await keys(page, "Enter");
+    await page.waitForFunction(() => !document.querySelector(".ui-popover"));
+    assert.equal(await pillShows(page, "Time"), "09:00-10:15");
+    await openPill(page, "Repeat");
+    await page.click(`${POP} .units button:text-is("Weekly")`);
+    assert.equal(await unitPicked(page), "Weekly");
+    assert.equal(await page.inputValue(`${POP} input[aria-label="Every how many weeks"]`), "1");
+    assert.deepEqual(await pressed(page), ["Thursday"], "a weekly repeat falls on its day's own weekday");
+    await page.click(`${POP} .days [aria-label="Monday"]`);
     assert.deepEqual(await pressed(page), ["Monday", "Thursday"]);
-    await keys(page, "Tab", "Tab");
-    assert.equal(await focused(page), "Repeats until");
-    await page.keyboard.type("2027-01-31");
-    assert.equal(await writes(page, " .plain"), "Due Thu 10 Dec · 09:00–10:15 · every week on Monday, Thursday until Sun 31 Jan 2027");
+    await typeUntil(page, "2027-01-31");
+    assert.equal(await writes(page, " .plain"), "Deadline Thu 10 Dec · 09:00–10:15 · every week on Monday, Thursday until Sun 31 Jan 2027");
     assert.equal(await page.isVisible(".when .writes .tok"), false, "the fields as written wait folded until asked for");
     assert.deepEqual(await tokens(page), ["time:09:00-10:15", "every:week-on-monday,thursday", "until:2027-01-31", "due:2026-12-10"]);
-    const weekly = ["Mon 14 Dec 09:00", "Thu 17 Dec 09:00", "Mon 21 Dec 09:00", "Thu 24 Dec 09:00", "until Sun 31 Jan 2027"];
+    const weekly = ["Mon 14 Dec 09:00", "Thu 17 Dec 09:00", "Mon 21 Dec 09:00", "until Sun 31 Jan 2027"];
     assert.deepEqual(await nextOnes(page, weekly), weekly);
-    await page.fill("#when-until", "2026-12-20");
+    await typeUntil(page, "2026-12-20");
     const ending = ["Mon 14 Dec 09:00", "Thu 17 Dec 09:00", "then no more"];
     assert.deepEqual(await nextOnes(page, ending), ending);
-    await page.fill("#when-until", "2027-01-31");
+    await typeUntil(page, "2027-01-31");
     assert.deepEqual(await nextOnes(page, weekly), weekly);
     await shot(page, "dates-picker", theme);
     await page.setViewportSize({ width: 640, height: 720 });
     await shot(page, "dates-picker-640", theme);
     await page.setViewportSize({ width: 1280, height: 800 });
-    await keys(page, "Enter");
-    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent.startsWith("Due Thu 10 Dec"));
-    assert.equal(await page.textContent(".toast .t"), "Due Thu 10 Dec · 09:00–10:15 · every week on Monday, Thursday until Sun 31 Jan 2027");
+    await closePop(page);
+    assert.equal(await pillShows(page, "Repeat"), "Weekly · Mon Thu");
+    await saveWhen(page);
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent.startsWith("Deadline Thu 10 Dec"));
+    assert.equal(await page.textContent(".toast .t"), "Deadline Thu 10 Dec · 09:00–10:15 · every week on Monday, Thursday until Sun 31 Jan 2027");
     assert.match(
       file(SEASON),
       /\n- \[ \] Pack the gas masks #trip due:2026-12-10 time:09:00-10:15 every:week-on-monday,thursday until:2027-01-31\n/,
@@ -536,52 +579,64 @@ const SCENARIOS = {
     await page.waitForSelector(".agenda .row");
     await pickRow(page, "Review the eruption timeline board");
     await keys(page, "d");
-    await page.waitForSelector("#when-day:focus");
-    assert.equal(await page.textContent('.when .targets [aria-checked="true"] .day'), "ScheduledWed 9 Dec");
-    assert.equal(await page.textContent('.when .units [aria-checked="true"]'), "Weekly");
+    await page.waitForSelector(".dialog.when");
+    assert.equal(await pillShows(page, "Do on"), "Wed 9 Dec");
+    assert.equal(await pillShows(page, "Repeat"), "Weekly");
+    await openPill(page, "Repeat");
+    assert.equal(await unitPicked(page), "Weekly");
     assert.deepEqual(await pressed(page), ["Wednesday"]);
-    const weekly = ["Wed 16 Dec", "Wed 23 Dec", "Wed 30 Dec", "Wed 6 Jan 2027"];
+    const weekly = ["Wed 16 Dec", "Wed 23 Dec", "Wed 30 Dec"];
     assert.deepEqual(await nextOnes(page, weekly), weekly);
     for (const [unit, rule, next] of [
-      ["Daily", "every:day", ["Thu 10 Dec", "Fri 11 Dec", "Sat 12 Dec", "Sun 13 Dec"]],
-      ["Weekdays", "every:weekday", ["Thu 10 Dec", "Fri 11 Dec", "Mon 14 Dec", "Tue 15 Dec"]],
-      ["Monthly", "every:month", ["Sat 9 Jan 2027", "Tue 9 Feb 2027", "Tue 9 Mar 2027", "Fri 9 Apr 2027"]],
-      ["Yearly", "every:year", ["Thu 9 Dec 2027", "Sat 9 Dec 2028", "Sun 9 Dec 2029", "Mon 9 Dec 2030"]],
+      ["Daily", "every:day", ["Thu 10 Dec", "Fri 11 Dec", "Sat 12 Dec"]],
+      ["Weekdays", "every:weekday", ["Thu 10 Dec", "Fri 11 Dec", "Mon 14 Dec"]],
+      ["Monthly", "every:month", ["Sat 9 Jan 2027", "Tue 9 Feb 2027", "Tue 9 Mar 2027"]],
+      ["Yearly", "every:year", ["Thu 9 Dec 2027", "Sat 9 Dec 2028", "Sun 9 Dec 2029"]],
     ]) {
-      await page.click(`.when .units button:text-is("${unit}")`);
+      await page.click(`${POP} .units button:text-is("${unit}")`);
       assert.deepEqual(await tokens(page), [rule], unit);
       assert.deepEqual(await nextOnes(page, next), next, unit);
     }
-    await page.click('.when .units button:text-is("Monthly")');
-    await page.click('.when .months button:text-is("the 2nd Wednesday")');
+    await page.click(`${POP} .units button:text-is("Monthly")`);
+    const on = await page.evaluate(() => [...document.querySelectorAll('.ui-popover[data-state="open"] .months button')].map((b) => b.textContent));
+    assert.deepEqual(on, ["the 9th", "the 2nd Wednesday"], "a monthly repeat falls on its day's date, or its weekday in the month");
+    await page.click(`${POP} .months button:text-is("the 2nd Wednesday")`);
     assert.deepEqual(await tokens(page), ["every:month-on-the-2nd-wednesday"]);
-    const monthly = ["Wed 13 Jan 2027", "Wed 10 Feb 2027", "Wed 10 Mar 2027", "Wed 14 Apr 2027"];
+    const monthly = ["Wed 13 Jan 2027", "Wed 10 Feb 2027", "Wed 10 Mar 2027"];
     assert.deepEqual(await nextOnes(page, monthly), monthly);
-    await page.click('.when .units button:text-is("Weekly")');
-    await page.fill("#when-every", "2");
+    await page.click(`${POP} .units button:text-is("Weekly")`);
+    await page.fill(`${POP} input[aria-label="Every how many weeks"]`, "2");
     assert.deepEqual(await tokens(page), ["every:2-weeks"]);
-    const fortnightly = ["Wed 23 Dec", "Wed 6 Jan 2027", "Wed 20 Jan 2027", "Wed 3 Feb 2027"];
+    const fortnightly = ["Wed 23 Dec", "Wed 6 Jan 2027", "Wed 20 Jan 2027"];
     assert.deepEqual(await nextOnes(page, fortnightly), fortnightly);
+    await closePop(page);
+    await openPill(page, "Time");
     for (const [typed, line] of [
       ["22-6", "From 22:00 to 06:00 the next day · 8 h"],
       ["9, 9", "At 09:00"],
-      ["9-9", "Not a time: type 9, 9:30, 9-10:15 or 9, 21"],
+      ["9-9", "Try 9:30, 9-10:15 or 9, 21"],
     ]) {
-      await page.fill("#when-time", typed);
-      assert.equal(await said(page, ".parts"), line, typed);
+      await typeTime(page, typed);
+      assert.equal(await said(page), line, typed);
     }
+    await closePop(page);
     await keys(page, "Escape");
     await page.waitForFunction(() => !document.querySelector(".dialog.when"));
 
     await pickRow(page, "Check the ash advisory");
     await keys(page, "d");
-    await page.waitForSelector("#when-day:focus");
-    assert.equal(await page.$('.when .units [aria-checked="true"]'), null, "a rule the picker can't build picks no unit");
-    assert.equal(await page.textContent(".when .raw"), "Repeats “every month on the 1st and 15th”, as written. Pick how it repeats to change it.");
-    const twiceMonthly = ["Tue 15 Dec", "Fri 1 Jan 2027", "Fri 15 Jan 2027", "Mon 1 Feb 2027"];
-    assert.deepEqual(await nextOnes(page, twiceMonthly), twiceMonthly, "lode follows the rule the picker can't build");
+    await page.waitForSelector(".dialog.when");
+    assert.equal(await pillShows(page, "Repeat"), "every month on the 1st and 15th");
     assert.match(await writes(page), /No change yet/);
+    await openPill(page, "Repeat");
+    assert.equal(await unitPicked(page), null, "a rule the picker can't build picks no unit");
+    assert.equal(await page.textContent(`${POP} .written`), "Repeats “every month on the 1st and 15th”, as written. Pick how it repeats to change it.");
+    const twiceMonthly = ["Tue 15 Dec", "Fri 1 Jan 2027", "Fri 15 Jan 2027"];
+    assert.deepEqual(await nextOnes(page, twiceMonthly), twiceMonthly, "lode follows the rule the picker can't build");
+    await closePop(page);
+    await openPill(page, "Deadline");
     await page.keyboard.type("+3");
+    await keys(page, "Enter");
     assert.deepEqual(await tokens(page), ["due:2026-12-12"], "a rule kept as written isn't written again");
     await shot(page, "dates-raw-rule", theme);
     await keys(page, "Escape");
@@ -596,57 +651,57 @@ const SCENARIOS = {
     await page.waitForSelector(".agenda .row");
     await keys(page, "n");
     await page.waitForSelector("#new-text:focus");
-    assert.equal(await page.textContent(".when-btn"), "No date");
+    assert.equal(await page.locator(".compose .pill.set").count(), 0, "a new task has no day, time or repeat until one is picked");
     await page.keyboard.type("Call the observatory about the permit priority:high");
-    await keys(page, "ArrowUp");
-    await page.waitForSelector("#when-day:focus");
-    assert.equal(await page.textContent(".when .lead"), "“Call the observatory about the permit priority:high”");
-    assert.equal(await page.inputValue("#when-day"), "");
-    assert.equal(await said(page, ".typed"), "No due date");
-    assert.equal(await writes(page), "SavesNothing yet: pick a day, a time or a repeat");
-    await page.click(".when .quick button:has-text('This weekend')");
-    assert.equal(await said(page, ".typed"), "Saturday 12 December 2026 · in 3 days");
-    await page.click(".cal-head button[aria-label='Month after']");
-    assert.equal(await page.textContent(".cal-head .t"), "January 2027");
-    await page.click(".cal-days button[aria-label='Friday 15 January 2027']");
-    assert.equal(await page.inputValue("#when-day"), "2027-01-15");
-    assert.equal(await focused(page), "Day", "a click leaves the keys with the field");
+    await openPill(page, "Deadline", ".compose");
+    await page.click(`${POP} .quick button:text-is("Tomorrow")`);
+    await page.waitForFunction(() => !document.querySelector(".ui-popover"));
+    assert.equal(await pillShows(page, "Deadline", ".compose"), "Thu 10 Dec");
+    await page.waitForSelector("#new-text:focus");
+    assert.equal(await page.inputValue("#new-text"), "Call the observatory about the permit priority:high", "a pick hands the keys back to the words, as they were");
+    await openPill(page, "Deadline", ".compose");
+    await page.click(`${POP} button[aria-label='Next month']`);
+    assert.equal(await page.textContent(`${POP} .month-name`), "January 2027");
+    await page.click(`${POP} button[aria-label='Friday 15 January 2027']`);
+    assert.equal(await pillShows(page, "Deadline", ".compose"), "Fri 15 Jan 2027");
+    await openPill(page, "Deadline", ".compose");
     for (const [typed, day] of [
-      ["tod", "Wednesday 9 December 2026 · today"],
-      ["+3", "Saturday 12 December 2026 · in 3 days"],
-      ["+2w", "Wednesday 23 December 2026 · in 14 days"],
-      ["+1m", "Saturday 9 January 2027 · in 31 days"],
-      ["wknd", "Saturday 12 December 2026 · in 3 days"],
-      ["next week", "Monday 14 December 2026 · in 5 days"],
-      ["wed", "Wednesday 16 December 2026 · in 7 days"],
-      ["2026-12-24", "Thursday 24 December 2026 · in 15 days"],
-      ["2026-02-30", "Not a day: type tod, tom, fri, +3 or 2026-12-24"],
-      ["fri", "Friday 11 December 2026 · in 2 days"],
+      ["tod", "Wed 9 Dec"],
+      ["+3", "Sat 12 Dec"],
+      ["+2w", "Wed 23 Dec"],
+      ["+1m", "Sat 9 Jan 2027"],
+      ["wknd", "Sat 12 Dec"],
+      ["next week", "Mon 14 Dec"],
+      ["wed", "Wed 16 Dec"],
+      ["2026-12-24", "Thu 24 Dec"],
+      ["2026-02-30", "Try tod, tom, fri, +3 or 2026-12-24"],
+      ["fri", "Fri 11 Dec"],
     ]) {
-      await page.fill("#when-day", typed);
-      assert.equal(await said(page, ".typed"), day, typed);
+      await typeDay(page, typed);
+      assert.equal(await said(page), day, typed);
     }
-    await keys(page, "Tab");
-    assert.equal(await focused(page), "Time of day");
-    await page.keyboard.type("9, 21");
-    assert.equal(await said(page, ".parts"), "Twice a day: 09:00 and 21:00");
-    await keys(page, "Tab", "ArrowRight");
-    assert.equal(await page.textContent('.when .units [aria-checked="true"]'), "Daily");
-    assert.deepEqual(await tokens(page), ["time:09:00,21:00", "every:day", "due:2026-12-11"]);
-    const twice = ["Fri 11 Dec 21:00", "Sat 12 Dec 09:00", "Sat 12 Dec 21:00", "Sun 13 Dec 09:00"];
-    assert.deepEqual(await nextOnes(page, twice), twice);
-    await shot(page, "dates-new-task", theme);
     await keys(page, "Enter");
     await page.waitForSelector("#new-text:focus");
-    assert.equal(await page.textContent(".when-btn"), "Due Fri 11 Dec · 09:00, 21:00 · every day");
-    await page.click(".when-btn");
-    await page.waitForSelector("#when-day:focus");
-    assert.equal(await page.inputValue("#when-day"), "2026-12-11");
-    assert.equal(await page.inputValue("#when-time"), "09:00, 21:00");
-    await page.fill("#when-time", "");
-    await keys(page, "Escape");
+    assert.equal(await pillShows(page, "Deadline", ".compose"), "Fri 11 Dec");
+    await openPill(page, "Time", ".compose");
+    await page.keyboard.type("9, 21");
+    assert.equal(await said(page), "Twice a day: 09:00 and 21:00");
+    await keys(page, "Enter");
     await page.waitForSelector("#new-text:focus");
-    assert.equal(await page.textContent(".when-btn"), "Due Fri 11 Dec · 09:00, 21:00 · every day", "Esc keeps what was picked before");
+    await openPill(page, "Repeat", ".compose");
+    await page.click(`${POP} .units button:text-is("Daily")`);
+    assert.equal(await unitPicked(page), "Daily");
+    const twice = ["Fri 11 Dec 21:00", "Sat 12 Dec 09:00", "Sat 12 Dec 21:00"];
+    assert.deepEqual(await nextOnes(page, twice), twice);
+    await shot(page, "dates-new-task", theme);
+    await closePop(page);
+    const pills = () => Promise.all(["Deadline", "Time", "Repeat"].map((name) => pillShows(page, name, ".compose")));
+    assert.deepEqual(await pills(), ["Fri 11 Dec", "09:00, 21:00", "Daily"]);
+    await openPill(page, "Time", ".compose");
+    await page.keyboard.type("10");
+    await closePop(page);
+    assert.deepEqual(await pills(), ["Fri 11 Dec", "09:00, 21:00", "Daily"], "Esc keeps what was picked before");
+    await page.focus("#new-text");
     await shot(page, "dates-new-task-compose", theme);
     await keys(page, "Enter");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Added");
@@ -667,11 +722,15 @@ const SCENARIOS = {
     await journalInNotes(page);
     await pickTask(page, "Find a source");
     await keys(page, "d");
-    await page.waitForSelector("#when-day:focus");
-    assert.equal(await page.inputValue("#when-day"), "");
-    await page.keyboard.type("tom");
+    await page.waitForSelector(".dialog.when");
+    assert.equal(await pillShows(page, "Deadline"), "Deadline");
+    // All by keys: the pill, the day typed, then Enter on Save.
+    await pill(page, "Deadline").focus();
     await keys(page, "Enter");
-    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Due Thu 10 Dec");
+    await page.waitForSelector(`${POP} .typed input:focus`);
+    await page.keyboard.type("tom");
+    await keys(page, "Enter", "Enter");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Deadline Thu 10 Dec");
     assert.match(file(JOURNAL), /\n- \[ \] Find a source for the 1980 death toll #source due:2026-12-10\n/);
     await keys(page, "u");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
@@ -681,8 +740,8 @@ const SCENARIOS = {
     await page.waitForSelector(".results tbody tr");
     await pickRow(page, "Renew the travel insurance");
     await keys(page, "d");
-    await page.waitForSelector("#when-day:focus");
-    assert.equal(await page.inputValue("#when-day"), "2026-12-05");
+    await page.waitForSelector(".dialog.when");
+    assert.equal(await pillShows(page, "Deadline"), "Sat 5 Dec");
     await keys(page, "Escape");
     await page.waitForFunction(() => !document.querySelector(".dialog.when"));
   },
@@ -701,13 +760,14 @@ const SCENARIOS = {
       "every:weekday",
       "every:3-years",
     ];
+    // As the app does it: a task's When as the engine read it (format.js whenOf), asked what saving it writes.
     const back = await page.evaluate(async (lines) => {
-      const { whenOf } = await import("./when.js");
-      const { create, whenWrites } = await import("./api.js");
+      const invoke = window.__TAURI__.core.invoke;
+      const NONE = { due: null, scheduled: null, start: null, times: [], rule: null, when_done: false, until: null };
       const out = [];
       for (const [i, fields] of lines.entries()) {
-        const { item } = await create({ place: null, text: `Round trip ${i} ${fields}` });
-        out.push((await whenWrites(null, whenOf(item))).set.join(" "));
+        const { item } = await invoke("create", { req: { place: null, text: `Round trip ${i} ${fields}` } });
+        out.push((await invoke("when_writes", { item: null, when: { ...NONE, ...item.when } })).set.join(" "));
       }
       return out;
     }, lines);
@@ -762,8 +822,8 @@ const SCENARIOS = {
     await pickRow(page, "Draft the VEI comparison table");
     await keys(page, "m");
     await page.waitForSelector("#pick-filter:focus");
-    const first = await page.evaluate(() => [...document.querySelectorAll(".places li")].slice(0, 4).map((li) => li.textContent));
-    assert.deepEqual(first, ["2026-12-08Journal/", "H1Tuesday 8 December", "H2Tasks", "H2Ideas"], "its own note comes first");
+    const first = await page.evaluate(() => [...document.querySelectorAll(".places li")].slice(0, 4).map((li) => li.textContent.trim()));
+    assert.deepEqual(first, ["2026-12-08 Journal/", "H1 Tuesday 8 December", "H2 Tasks", "H2 Ideas"], "its own note comes first");
     await shot(page, "move-picker", theme);
     await page.keyboard.type("field to do");
     await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
@@ -849,7 +909,7 @@ const SCENARIOS = {
     await page.waitForSelector(".results tbody tr");
     const found = await page.evaluate(() => [...document.querySelectorAll(".results tbody .t-text")].map((t) => t.textContent));
     assert.deepEqual(found.sort(), ["Buy a second tripod", "Pack the gas masks #trip", "Visit a working mine", "Watch the Super Pit's daily blast live"]);
-    assert.equal(await page.textContent('.builder .seg button[aria-pressed="true"] >> nth=1'), "Cancelled");
+    assert.equal(await page.textContent('.builder .seg[aria-label="Status"] button[aria-pressed="true"]'), "Cancelled");
     await shot(page, "cancelled-in-query", theme);
     await keys(page, "u");
     await toast(page, "Put back");
@@ -896,9 +956,9 @@ const SCENARIOS = {
     await page.waitForSelector(".agenda .row");
     await page.locator(".agenda .row", { hasText: "Pack the gas masks" }).click({ button: "right" });
     await page.waitForSelector(".menu");
-    const labels = await page.evaluate(() => [...document.querySelectorAll(".menu button")].map((b) => b.textContent));
-    assert.deepEqual(labels, [
+    assert.deepEqual(await menuLabels(page), [
       "Tickx",
+      "Add subtaska",
       "Edit the wordsr",
       "Dates and repeatd",
       "Move to a note or headingm",
@@ -908,7 +968,7 @@ const SCENARIOS = {
       "Delete task and its subtasksShiftDel",
     ]);
     await shot(page, "row-menu", theme);
-    await page.click(".menu button:has-text('Cancel')");
+    await page.click('.menu [role="menuitem"]:has-text("Cancel")');
     await toast(page, "Task cancelled");
     assert.match(file("Inbox/Field Season.md"), /- \[-\] Pack the gas masks/);
     await keys(page, "u");
@@ -1041,7 +1101,7 @@ const SCENARIOS = {
     await page.click(".toast.warn .x");
 
     await keys(page, "g", "q");
-    await page.click(".presets button:text-is('Fields to fix')");
+    await page.click(".presets button:text-is('Problems')");
     await page.waitForFunction(() => document.querySelectorAll(".results tbody tr").length === 3);
     const found = await page.evaluate(() => [...document.querySelectorAll(".results tbody .t-text")].map((t) => t.textContent));
     assert.deepEqual(found.sort(), [
@@ -1060,12 +1120,14 @@ const SCENARIOS = {
     await page.waitForSelector(".agenda .row");
     await pickRow(page, "Pack the gas masks");
     await keys(page, "d");
-    await page.waitForSelector("#when-day:focus");
-    await page.click('.when .units button:text-is("Weekly")');
+    await page.waitForSelector(".dialog.when");
+    await openPill(page, "Repeat");
+    await page.click(`${POP} .units button:text-is("Weekly")`);
     assert.deepEqual(await tokens(page), ["every:week"]);
-    await keys(page, "Enter");
+    await closePop(page);
+    await saveWhen(page);
     const titled = (start) => [...document.querySelectorAll(".toast .t")].some((t) => t.textContent.startsWith(start));
-    await page.waitForFunction(titled, "Due Sat 12 Dec");
+    await page.waitForFunction(titled, "Deadline Sat 12 Dec");
     assert.match(file(SEASON), /\n- \[ \] Pack the gas masks #trip every:week due:2026-12-12\n/, "setting the field writes it in place of the word lode couldn't trust");
     await page.waitForFunction(() => {
       const row = [...document.querySelectorAll(".agenda .row")].find((r) => r.textContent.includes("Pack the gas masks"));
@@ -1384,8 +1446,7 @@ const SCENARIOS = {
     await page.locator("#note .page li.task > .own", { hasText: "Find a source" }).click({ button: "right" });
     await shot(page, "seam-menu", theme);
     await page.waitForSelector(".menu", { timeout: 3000 });
-    const labels = await page.evaluate(() => [...document.querySelectorAll(".menu button")].map((b) => b.textContent));
-    assert.equal(labels[0], "Tickx");
+    assert.equal((await menuLabels(page))[0], "Tickx");
     await keys(page, "Escape");
   },
 
@@ -1528,12 +1589,12 @@ const SCENARIOS = {
     assert.match(await dayPicked(page), /^Buy fuel for the camp stove/);
     await shot(page, "day-untimed", theme);
     await page.click(".toast button:has-text('Set a time')");
-    await page.waitForSelector("#when-day:focus");
-    await keys(page, "Tab");
+    await page.waitForSelector(".dialog.when");
+    await openPill(page, "Time");
     await page.keyboard.type("9");
-    assert.equal(await said(page, ".parts"), "At 09:00");
-    await keys(page, "Enter");
-    await toast(page, "Scheduled Wed 9 Dec · 09:00");
+    assert.equal(await said(page), "At 09:00");
+    await keys(page, "Enter", "Enter");
+    await toast(page, "Do on Wed 9 Dec · 09:00");
     assert.match(file(PLAN), /- \[ \] Buy fuel for the camp stove scheduled:2026-12-09 time:09:00\n/);
     await page.waitForFunction(() => [...document.querySelectorAll(".dayview .block")].some((b) => b.textContent.includes("Buy fuel")));
     await keys(page, "u");
@@ -1546,34 +1607,67 @@ const SCENARIOS = {
     await page.waitForSelector(".agenda .row");
     await pickRow(page, "Pack the gas masks");
     await keys(page, "d");
-    await page.waitForSelector("#when-day:focus");
-    const means = await page.evaluate(() => [...document.querySelectorAll(".when .targets .means")].map((m) => m.textContent));
-    assert.deepEqual(means, ["the day it must be done by", "the day you'll do it, at a time", "hidden until this day"]);
-    assert.equal(await page.getAttribute("#when-time", "placeholder"), "9:30 or 9-10:15");
+    await page.waitForSelector(".dialog.when");
+    assert.equal(await focused(page), "Do on", "the picker opens on its first pill");
+    const means = [];
+    for (const name of ["Do on", "Deadline", "Hide until"]) {
+      await openPill(page, name);
+      means.push(await page.textContent(`${POP} .means`));
+      await closePop(page);
+    }
+    assert.deepEqual(means, ["Do on · Shows in Agenda & Day", "Deadline · Turns red if missed", "Hide until · Hidden until this day"], "each day says what it means");
+    await openPill(page, "Time");
+    assert.equal(await page.getAttribute(`${POP} input[aria-label="Time"]`, "placeholder"), "9:30, 9-10:15, 9, 21");
+    await closePop(page);
+    // Tab goes through the pills in order, then to Save.
+    await page.focus('.dialog.when [data-pill="Do on"] .pill-main');
+    const order = [await focused(page)];
+    for (let i = 0; i < 5; i++) {
+      await keys(page, "Tab");
+      order.push(await focused(page));
+    }
+    assert.deepEqual(order, ["Do on", "Deadline: Sat 12 Dec", "Clear Deadline", "Hide until", "Time", "Repeat"]);
+    await keys(page, "Tab");
+    assert.ok(await onSave(page));
+    await pill(page, "Deadline").focus();
+    await keys(page, "Enter");
+    await page.waitForSelector(`${POP} .typed input:focus`);
     await page.keyboard.type("tom");
-    await keys(page, "Tab");
+    await keys(page, "ArrowDown");
+    assert.equal(await focused(page), "Thursday 10 December 2026", "the month is a key away from the day typed");
+    await keys(page, "ArrowRight", "Enter");
+    assert.equal(await pillShows(page, "Deadline"), "Fri 11 Dec");
+    assert.ok(await onSave(page));
+    await keys(page, "Shift+Tab", "Shift+Tab");
+    assert.equal(await focused(page), "Time");
+    await keys(page, "Enter");
+    await page.waitForSelector(`${POP} input[aria-label="Time"]:focus`);
     await page.keyboard.type("9");
-    assert.equal(await page.inputValue("#when-time"), "9", "Tab goes from the day to the time, so the 9 lands there");
-    assert.equal(await said(page, ".parts"), "At 09:00");
-    await keys(page, "Tab");
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Never");
-    await keys(page, "ArrowRight", "ArrowRight", "Tab");
-    assert.equal(await focused(page), "when-done");
-    await keys(page, "Tab");
-    assert.equal(await focused(page), "Repeats until");
-    await writes(page);
-    await keys(page, "Tab");
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), "As written in the note");
-    await keys(page, "Tab");
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), "SaveEnter");
-    await page.focus("#when-day");
-    await keys(page, "Alt+ArrowDown");
-    assert.equal(await focused(page), "Thursday 10 December 2026", "the calendar is a key away from the day");
-    await keys(page, "ArrowRight");
-    assert.equal(await page.inputValue("#when-day"), "2026-12-11");
-    await keys(page, "Tab");
-    assert.equal(await focused(page), "Time of day");
-    await page.click(".as-written summary");
+    assert.equal(await said(page), "At 09:00");
+    await keys(page, "Enter");
+    assert.ok(await onSave(page), "Enter in the time hands the keys to Save too");
+    await keys(page, "Shift+Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "As written in the note", "with a change to save, the fields as written are a key away");
+    await keys(page, "Shift+Tab");
+    assert.equal(await focused(page), "Repeat");
+    await keys(page, "Enter");
+    await page.waitForSelector(POP);
+    // Repeat by keys alone: Tab to a unit, Enter picks it, and Tab reaches "After completion"
+    // and "Repeats until" after it.
+    const tabTo = async (what, is) => {
+      for (let i = 0; i < 20; i++) {
+        if (await page.evaluate(is)) return;
+        await keys(page, "Tab");
+      }
+      assert.fail(`Tab never reached ${what} in Repeat`);
+    };
+    await tabTo("Weekdays", () => document.activeElement.textContent.trim() === "Weekdays");
+    await keys(page, "Enter");
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-pressed")), "true", "Enter picks the unit");
+    await tabTo("After completion", () => document.activeElement.closest("label")?.textContent.includes("After completion") ?? false);
+    await tabTo("Repeats until", () => document.activeElement.getAttribute("aria-label") === "Repeats until");
+    await closePop(page);
+    await page.click(".when .writes summary");
     assert.deepEqual(await tokens(page), ["time:09:00", "every:weekday", "due:2026-12-11"]);
     await shot(page, "dates-tab", theme);
     await keys(page, "Escape");
@@ -1850,7 +1944,7 @@ const SCENARIOS = {
     assert.match(await detail(page), /^Today/);
     const stats = await page.$$eval("#main .stats .card", (cards) => cards.map((c) => c.textContent));
     assert.equal(stats.length, 5);
-    assert.match(stats[4], /^Streak\d+ days?longest \d+$/);
+    assert.match(stats[4], /^Streak\s*\d+ days?longest \d+$/);
     await shot(page, "history", theme);
     await page.setViewportSize({ width: 640, height: 900 });
     await shot(page, "history-640", theme);
@@ -2050,15 +2144,16 @@ const oldest = () => {
   const last = (n) => (n.opened && new Date(n.opened) > new Date(n.changed) ? n.opened : n.changed);
   return activity().notes.sort((a, b) => new Date(last(a)) - new Date(last(b)))[0].path;
 };
-/** A point on the map over a dot: where the pointer turns to a hand, to click. */
+/** A point on the map over a dot: where the pointer turns to a hand, to click. The page draws a pointer's move a microtask later. */
 const dotAt = (page) =>
-  page.evaluate(() => {
+  page.evaluate(async () => {
     const canvas = document.querySelector("#main .mapcanvas");
     const box = canvas.getBoundingClientRect();
     for (let y = box.top + 60; y < box.bottom - 60; y += 4)
       for (let x = box.left + 200; x < box.right - 20; x += 4) {
         if (document.elementFromPoint(x, y) !== canvas) continue;
         canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: y, bubbles: true }));
+        await Promise.resolve();
         if (canvas.classList.contains("over")) return { x, y };
       }
     return null;

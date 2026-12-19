@@ -147,28 +147,82 @@ pub(crate) fn root(root: &Path) -> Result<(PathBuf, Lode), Unopened> {
 }
 
 /// Makes `folder` a mine by writing its `.lode.toml`, which says `format = 1`: the mine's root.
-/// Refused, with that row's words, for a folder where the table finds anything, so no mine is
-/// made in a vault or in another mine. The table looks only upward, so a vault or a mine inside
-/// `folder` doesn't stop it, and the new mine leaves that folder out.
+/// Creates `folder` (and any missing parent folders) when it doesn't exist yet. Refused, with
+/// that row's words, when `folder` or its nearest existing ancestor has anything in docs/mine.md's
+/// table, so no mine is made in a vault or in another mine, and nothing is created on refusal. The
+/// table looks only upward, so a vault or a mine inside an existing `folder` doesn't stop it, and
+/// the new mine leaves that folder out.
 pub fn init(folder: &Path) -> Result<PathBuf, String> {
-    let folder = real(folder).map_err(|e| e.to_string())?;
-    match lookup(&folder) {
-        Ok((root, _)) => Err(Unopened::InMine { folder, root }.to_string()),
+    if folder.as_os_str().is_empty() {
+        return Err("choose a folder for the mine".into());
+    }
+    // `check` is the folder that exists, where the table is read and the write starts; `tail` the
+    // folders under it that `write::create_own` makes with `.lode.toml`, so nothing is made when
+    // the table refuses, and folders are made only the way every other file of a mine is.
+    let (check, tail) = match fs::symlink_metadata(folder) {
+        Ok(_) => (real(folder).map_err(|e| e.to_string())?, Vec::new()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let (ancestor, tail) = split_missing(folder)?;
+            (real(&ancestor).map_err(|e| e.to_string())?, tail)
+        }
+        Err(e) => return Err(format!("can't read {}: {e}", folder.display())),
+    };
+    let target = tail.iter().fold(check.clone(), |p, c| p.join(c));
+    match lookup(&check) {
+        Ok((root, _)) => Err(Unopened::InMine {
+            folder: target,
+            root,
+        }
+        .to_string()),
         Err(Unopened::Nothing { .. }) => {
             let lode_toml = settings::new_mine(None, None)?;
-            match write::create_own(&folder, LODE_TOML, lode_toml.as_bytes()) {
-                Ok(()) => Ok(folder),
+            let path = tail
+                .iter()
+                .map(String::as_str)
+                .chain([LODE_TOML])
+                .collect::<Vec<_>>()
+                .join("/");
+            match write::create_own(&check, &path, lode_toml.as_bytes()) {
+                Ok(()) => Ok(target),
                 Err(write::WriteError::Changed) => Err(format!(
                     "another program made {} first; nothing was written",
-                    folder.join(LODE_TOML).display()
+                    target.join(LODE_TOML).display()
                 )),
                 Err(e) => Err(format!(
                     "can't write {}: {e}",
-                    folder.join(LODE_TOML).display()
+                    target.join(LODE_TOML).display()
                 )),
             }
         }
         Err(found) => Err(found.to_string()),
+    }
+}
+
+/// Splits a non-existent `folder` into its nearest existing ancestor and the missing folder names
+/// beneath it. Refuses `..` in the missing tail so a typo never climbs unexpectedly, and a name
+/// that isn't UTF-8, since a mine's paths are text.
+fn split_missing(folder: &Path) -> Result<(PathBuf, Vec<String>), String> {
+    let mut cur = folder;
+    let mut tail = Vec::new();
+    loop {
+        if cur.as_os_str().is_empty() {
+            tail.reverse();
+            return Ok((PathBuf::from("."), tail));
+        }
+        match fs::symlink_metadata(cur) {
+            Ok(_) => {
+                tail.reverse();
+                return Ok((cur.to_path_buf(), tail));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let Some(name) = cur.file_name().and_then(|name| name.to_str()) else {
+                    return Err(format!("can't create {}", folder.display()));
+                };
+                tail.push(name.to_owned());
+                cur = cur.parent().unwrap_or_else(|| Path::new(""));
+            }
+            Err(e) => return Err(format!("can't read {}: {e}", cur.display())),
+        }
     }
 }
 

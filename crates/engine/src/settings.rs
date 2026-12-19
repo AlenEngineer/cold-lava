@@ -17,9 +17,19 @@ pub(crate) struct Lode {
     date: Option<toml::Value>,
 }
 
+/// What `.lode.toml` sets (besides `format = 1`), for a client to display and edit. `None` means
+/// the key is omitted and lode's default applies (`Inbox.md`, `YYYY-MM-DD`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MineSettings {
+    pub inbox: Option<String>,
+    pub date: Option<String>,
+}
+
 /// What the mine's `.lode.toml` sets, read when the mine opens. A setting it leaves out is its
 /// default.
 pub struct Settings {
+    /// The strings `.lode.toml` holds for `inbox` and `date`, when each is a string.
+    raw: MineSettings,
     /// Where a new task with no place goes; else, while lode can't follow `inbox` or `date`, what
     /// it refuses and why.
     inbox: Result<Inbox, String>,
@@ -35,6 +45,11 @@ enum Inbox {
 }
 
 impl Settings {
+    /// What `.lode.toml` holds for `inbox` and `date` (`None` when default or unreadable).
+    pub fn raw(&self) -> &MineSettings {
+        &self.raw
+    }
+
     /// The inbox note on `day`; else what lode refuses and why, while it can't follow `inbox` or
     /// `date`.
     pub fn inbox_on(&self, day: Day) -> Result<InboxNote, String> {
@@ -68,8 +83,102 @@ fn refusal(why: &str) -> String {
 /// why.
 pub(crate) fn load(lode: &Lode) -> Settings {
     Settings {
+        raw: raw(lode),
         inbox: inbox(lode).map_err(|why| refusal(&why)),
     }
+}
+
+/// The strings `lode` holds for `inbox` and `date`, when each is a string.
+fn raw(lode: &Lode) -> MineSettings {
+    let text = |v: &Option<toml::Value>| v.as_ref().and_then(|v| v.as_str()).map(str::to_owned);
+    MineSettings {
+        inbox: text(&lode.inbox),
+        date: text(&lode.date),
+    }
+}
+
+/// What `text`, a `.lode.toml`, sets for `inbox` and `date`; else why it isn't TOML lode reads.
+pub(crate) fn raw_of(text: &str) -> Result<MineSettings, String> {
+    toml::from_str::<Lode>(text)
+        .map(|lode| raw(&lode))
+        .map_err(|e| format!("isn't valid TOML: {}", e.message()))
+}
+
+/// What `inbox` and `date` would resolve to on `day`, or why lode refuses them. Used by clients
+/// to preview settings with the engine's own rules before saving.
+pub fn preview(inbox: Option<&str>, date: Option<&str>, day: Day) -> Result<InboxNote, String> {
+    let lode = from_mine_settings(&MineSettings {
+        inbox: inbox.map(str::to_owned),
+        date: date.map(str::to_owned),
+    });
+    let parsed = self::inbox(&lode)?;
+    match parsed {
+        Inbox::Note(path) => Ok(InboxNote { path, daily: false }),
+        Inbox::Daily { pattern, date } => Ok(InboxNote {
+            path: named(&pattern, &date, &date.write(day))?,
+            daily: true,
+        }),
+    }
+}
+
+/// Turns edited `MineSettings` into a `Lode`, trimming whitespace and omitting keys that match
+/// the defaults (`Inbox.md`, `YYYY-MM-DD`) so `.lode.toml` stays minimal.
+pub(crate) fn from_mine_settings(settings: &MineSettings) -> Lode {
+    let clean = |s: &Option<String>, default: &str| {
+        s.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != default)
+            .map(|s| toml::Value::String(s.to_owned()))
+    };
+    Lode {
+        format: Some(toml::Spanned::new(0..0, toml::Value::Integer(1))),
+        inbox: clean(&settings.inbox, "Inbox.md"),
+        date: clean(&settings.date, "YYYY-MM-DD"),
+    }
+}
+
+/// `text`, a mine's `.lode.toml`, with its `inbox` and `date` set to `next`'s: each key changed
+/// where it is, added, or taken out at its default, and every other byte (comments, other keys)
+/// kept. Else why lode can't follow `next`, or can't read `text`.
+pub(crate) fn edited(text: &str, next: &MineSettings) -> Result<(Lode, String), String> {
+    let lode = from_mine_settings(next);
+    self::inbox(&lode)?;
+    let mut doc = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("isn't valid TOML: {}", e.message()))?;
+    fn typed(s: &Option<String>) -> Option<&str> {
+        s.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+    for (key, wanted, value) in [
+        ("inbox", typed(&next.inbox), &lode.inbox),
+        ("date", typed(&next.date), &lode.date),
+    ] {
+        let value = value.as_ref().and_then(|v| v.as_str());
+        let was = doc.get(key).and_then(|item| item.as_value());
+        match (value, was) {
+            // The same value stays as written, with its comment and spacing, even a default
+            // (`lode import` writes `inbox = "Inbox.md"` so the person sees where).
+            (_, Some(was)) if was.as_str().is_some() && was.as_str() == wanted => {}
+            // A changed value keeps the spacing and comment around the old one.
+            (Some(value), Some(was)) => {
+                let decor = was.decor().clone();
+                let mut new = toml_edit::Value::from(value);
+                *new.decor_mut() = decor;
+                doc[key] = toml_edit::Item::Value(new);
+            }
+            (Some(value), None) => doc[key] = toml_edit::value(value),
+            (None, _) => {
+                doc.remove(key);
+            }
+        }
+    }
+    Ok((lode, doc.to_string()))
+}
+
+/// Serializes `lode` as `.lode.toml` after checking its settings.
+pub(crate) fn format_lode(lode: &Lode) -> Result<String, String> {
+    self::inbox(lode)?;
+    toml::to_string(lode).map_err(|e| format!("can't write the settings: {e}"))
 }
 
 /// The text of a new mine's `.lode.toml`, which `lode init` and `lode import` write: `format = 1`,
@@ -83,8 +192,7 @@ pub(crate) fn new_mine(
         inbox,
         date,
     };
-    self::inbox(&lode)?;
-    toml::to_string(&lode).map_err(|e| format!("can't write the settings: {e}"))
+    format_lode(&lode)
 }
 
 /// The inbox `.lode.toml` sets: `inbox = "Inbox.md"` is one note, `inbox = "Journal/{date}.md"`
@@ -368,5 +476,107 @@ mod tests {
             let want = format!("Todo/{written}.md");
             assert_eq!(inbox(day), note(&want, true), "{date}");
         }
+    }
+
+    #[test]
+    fn save_settings_updates_lode_toml_and_in_memory_inbox_or_refuses_without_writing() {
+        let root = crate::write::tests::mine("settings-save");
+        let day = Day::parse("2026-12-16").unwrap();
+        let mut ws = Workspace::open(&root).unwrap();
+
+        let bad = super::MineSettings {
+            inbox: Some("Journal/{date}.md".into()),
+            date: Some("Do MMMM".into()),
+        };
+        assert!(
+            ws.save_settings(&super::MineSettings::default(), bad)
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
+            "format = 1\n"
+        );
+
+        let daily = super::MineSettings {
+            inbox: Some("Journal/{date}.md".into()),
+            date: Some("DD.MM.YYYY".into()),
+        };
+        ws.save_settings(&super::MineSettings::default(), daily.clone())
+            .unwrap();
+        assert_eq!(ws.settings().raw(), &daily);
+        assert_eq!(
+            ws.settings().inbox_on(day).unwrap().path.as_str(),
+            "Journal/16.12.2026.md"
+        );
+
+        // Another program's change since the settings were shown is refused and kept.
+        let theirs = "# Kept by hand\nformat = 1\ninbox = \"Theirs.md\" # mine\ndate = \"DD.MM.YYYY\" # keep\n";
+        std::fs::write(root.join(".lode.toml"), theirs).unwrap();
+        assert!(
+            ws.save_settings(&daily, super::MineSettings::default())
+                .unwrap_err()
+                .contains("another program changed")
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
+            theirs
+        );
+
+        // A file that isn't TOML any more is said as such, and kept.
+        std::fs::write(root.join(".lode.toml"), "inbox = ").unwrap();
+        let broken = ws.save_settings(&daily, super::MineSettings::default());
+        assert!(broken.unwrap_err().contains("isn't valid TOML"));
+        let kept = std::fs::read_to_string(root.join(".lode.toml")).unwrap();
+        assert_eq!(kept, "inbox = ");
+        std::fs::write(root.join(".lode.toml"), theirs).unwrap();
+
+        // A changed value keeps its comment, and one left as it was stays as written.
+        let shown = super::MineSettings {
+            inbox: Some("Theirs.md".into()),
+            date: Some("DD.MM.YYYY".into()),
+        };
+        let ours = super::MineSettings {
+            inbox: Some("Ours.md".into()),
+            ..shown.clone()
+        };
+        ws.save_settings(&shown, ours.clone()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
+            theirs.replace("Theirs", "Ours")
+        );
+
+        // An inbox written at its default, as `lode import` writes it, stays when only the date
+        // changes.
+        let imported = "format = 1\ninbox = \"Inbox.md\" # here\n";
+        std::fs::write(root.join(".lode.toml"), imported).unwrap();
+        let shown_default = super::MineSettings {
+            inbox: Some("Inbox.md".into()),
+            date: None,
+        };
+        let dated = super::MineSettings {
+            date: Some("DD.MM.YYYY".into()),
+            ..shown_default.clone()
+        };
+        ws.save_settings(&shown_default, dated).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
+            format!("{imported}date = \"DD.MM.YYYY\"\n")
+        );
+        std::fs::write(root.join(".lode.toml"), theirs.replace("Theirs", "Ours")).unwrap();
+
+        // Resetting to defaults takes the keys out, and keeps the rest of the file as written.
+        let shown = ours;
+        ws.save_settings(
+            &shown,
+            super::MineSettings {
+                inbox: Some("Inbox.md".into()),
+                date: Some("YYYY-MM-DD".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
+            "# Kept by hand\nformat = 1\n"
+        );
     }
 }

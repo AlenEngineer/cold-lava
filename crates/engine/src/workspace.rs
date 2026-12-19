@@ -69,6 +69,40 @@ impl Workspace {
         &self.settings
     }
 
+    /// Saves `next` as `.lode.toml`'s `inbox` and `date` through `write::replace_own`, and reads
+    /// them at once, keeping the rest of the file as it is on disk, with whatever else another
+    /// program changed in it. `was` is the `inbox` and `date` the person was shown: when the file
+    /// no longer says those, another program changed them since, and nothing is written. Nor is
+    /// anything written for values lode can't follow, or a file that isn't TOML any more.
+    pub fn save_settings(
+        &mut self,
+        was: &settings::MineSettings,
+        next: settings::MineSettings,
+    ) -> Result<(), String> {
+        let file = self.root.join(mine::LODE_TOML);
+        let changed = || {
+            format!(
+                "another program changed {} since it was read; nothing was written",
+                file.display()
+            )
+        };
+        let expected =
+            fs::read(&file).map_err(|e| format!("can't read {}: {e}", file.display()))?;
+        let broken = |why: String| format!("{} {why}; nothing was written", file.display());
+        let text = std::str::from_utf8(&expected).map_err(|_| broken("isn't UTF-8 text".into()))?;
+        if settings::raw_of(text).map_err(broken)? != *was {
+            return Err(changed());
+        }
+        let (lode, text) = settings::edited(text, &next)?;
+        crate::write::replace_own(&self.root, mine::LODE_TOML, &expected, text.as_bytes())
+            .map_err(|e| match e {
+                crate::write::WriteError::Changed => changed(),
+                e => format!("can't write {}: {e}", file.display()),
+            })?;
+        self.settings = settings::load(&lode);
+        Ok(())
+    }
+
     /// Sorted by path.
     pub fn notes(&self) -> Box<dyn Iterator<Item = &Note> + '_> {
         Box::new(self.notes.values())

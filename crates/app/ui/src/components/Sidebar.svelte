@@ -1,0 +1,79 @@
+<!--
+  The window's left column: the mine open (a click opens or makes another), New task, the views
+  with the agenda's overdue-and-today count and the number of notes, and at its foot whether lode
+  is watching the mine for changes, Settings and the list of keys.
+-->
+<script>
+  import { app, go, openFirstRun, openNewTask, openSettings, VIEW_NAMES } from "../lib/store.svelte.js";
+  import { plural } from "../lib/format.js";
+  import Icon from "../lib/ui/Icon.svelte";
+
+  /** Each view's key after `g`. */
+  const KEYS = { agenda: "a", day: "d", notes: "n", query: "q", history: "h", map: "m" };
+
+  const tally = $derived(app.agenda?.tally ?? { overdue: 0, today: 0 });
+  const due = $derived(tally.overdue + tally.today);
+  const notes = $derived(app.summary?.notes ?? 0);
+  const unwatched = $derived(app.ws?.unwatched ?? null);
+  const watching = $derived(
+    unwatched
+      ? "Not watching for changes"
+      : notes
+        ? `Watching · ${plural(notes, "note")}, ${plural(app.summary?.tasks ?? 0, "task")}`
+        : "Watching · no notes",
+  );
+</script>
+
+<aside class="sidebar" aria-label="lode">
+  <div class="brand"><Icon name="logo" class="logo" /><span>lode</span></div>
+  <button
+    class="workspace"
+    id="ws"
+    type="button"
+    title={`${app.ws?.root ?? ""}\nOpen another folder`}
+    onclick={() => openFirstRun({ path: app.ws?.root ?? "" })}
+  >
+    <span class="name"><Icon name="folder" size="sm" /><span>{app.ws?.name ?? ""}</span></span>
+    <span class="path mono">{app.ws?.root ?? ""}</span>
+  </button>
+  <button class="new-task" id="new-task" type="button" title="New task (n)" onclick={() => openNewTask()}>
+    <Icon name="plus" /><span class="label">New task</span><kbd>n</kbd>
+  </button>
+  <nav class="nav" aria-label="Views">
+    {#each Object.entries(VIEW_NAMES) as [view, name] (view)}
+      <button
+        type="button"
+        title="{name} (g {KEYS[view]})"
+        aria-current={app.view === view ? "page" : "false"}
+        onclick={() => go(view)}
+      >
+        <Icon name={view} /><span class="label">{name}</span>
+        {#if view === "agenda"}
+          <span class={["count", tally.overdue > 0 && "alert"]} data-count="agenda" title="{tally.overdue} overdue, {tally.today} today">{due || ""}</span>
+        {:else if view === "notes"}
+          <span class="count" data-count="notes">{notes ? notes.toLocaleString() : ""}</span>
+        {:else}
+          <span class="count"></span>
+        {/if}
+        <span class="keys"><kbd>g</kbd><kbd>{KEYS[view]}</kbd></span>
+      </button>
+    {/each}
+  </nav>
+  <div class="side-foot">
+    <div class="watch" title={unwatched ?? ""}>
+      <span class={["dot", unwatched && "off"]}></span><span class="txt">{watching}</span>
+    </div>
+    <div class="side-actions">
+      <button class="keys-btn" type="button" id="settings-open" title="Settings (,)" onclick={() => openSettings()}>
+        <Icon name="settings" size="sm" /><span class="txt">Settings</span><kbd class="txt">,</kbd>
+      </button>
+      <button class="keys-btn" type="button" id="keys-open" title="Keyboard shortcuts (?)" onclick={() => (app.keysOpen = true)}>
+        <Icon name="keyboard" size="sm" /><span class="txt">Shortcuts</span><kbd class="txt">?</kbd>
+      </button>
+    </div>
+  </div>
+</aside>
+
+<style>
+  .count:empty { display: none; }
+</style>

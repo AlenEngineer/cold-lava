@@ -1,17 +1,29 @@
 // The app's commands (crates/app/src/main.rs), each by name. Payloads are lode-engine's types
-// as JSON: crates/engine/src/model.rs.
+// as JSON: crates/engine/src/model.rs. Tauri is reached through its global (`withGlobalTauri`),
+// read at call time so importing this module never needs it.
 
-const { invoke } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
+const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+const listen = (event, handler) => window.__TAURI__.event.listen(event, handler);
 
 export const startup = () => invoke("startup");
 export const openWorkspace = (path) => invoke("open_workspace", { path });
+export const createMine = (path) => invoke("create_mine", { path });
+export const pickFolder = (title = null, start = null) => invoke("pick_folder", { title, start });
+export const appSettings = () => invoke("app_settings");
+export const saveAppSettings = (settings) => invoke("save_app_settings", { settings });
+export const mineSettings = () => invoke("mine_settings");
+export const previewMineSettings = (inbox, date, today) => invoke("preview_mine_settings", { inbox, date, today });
+/** `was`: the `inbox` and `date` the person was shown, so a change another program made since is refused. */
+export const saveMineSettings = (was, settings) => invoke("save_mine_settings", { was, settings });
+export const openMineConfig = () => invoke("open_mine_config");
 export const summary = () => invoke("summary");
 export const notes = (search) => invoke("notes", { search: search || null });
 export const links = () => invoke("links");
 export const ambiguous = () => invoke("ambiguous");
 export const search = (text) => invoke("search", { text });
 export const note = (path) => invoke("note", { path });
+/** The day a task with no dates of its own, added under the task `item`, starts (query.rs `starts_under`), or null. */
+export const startsUnder = (path, item) => invoke("starts_under", { path, item });
 export const render = (path) => invoke("render", { path });
 export const image = (path) => invoke("image", { path });
 export const query = (q) => invoke("query", { q });

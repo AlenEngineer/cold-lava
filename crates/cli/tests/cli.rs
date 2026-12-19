@@ -133,12 +133,14 @@ fn an_obsidian_vault_is_refused_and_nothing_is_written_into_it() {
             }
         }
         let root = vault.to_str().unwrap();
+        let child = vault.join("Child");
         for args in [
             &["query", root][..],
             &["toggle", root, "0000000000000000"],
             &["add", root, "Call Ana"],
             &["history", root, "--backfill"],
             &["init", root],
+            &["init", child.to_str().unwrap()],
         ] {
             let out = lode_on(today, args);
             assert_eq!(out.status.code(), Some(1), "{args:?}");
@@ -191,9 +193,19 @@ fn lode_init_makes_a_mine_only_where_lode_finds_nothing() {
     assert_eq!(json(&made)["mine"], root);
     let lode_toml = std::fs::read_to_string(dir.join(".lode.toml")).unwrap();
     assert_eq!(lode_toml, "format = 1\n");
+    // A folder that isn't there yet is made, with the folders above it.
+    let fresh = dir.parent().unwrap().join("cli-init-fresh/Nested");
+    let _ = std::fs::remove_dir_all(fresh.parent().unwrap());
+    let made = lode(&["init", fresh.to_str().unwrap()]);
+    assert_eq!(made.status.code(), Some(0), "{made:?}");
+    let lode_toml = std::fs::read_to_string(fresh.join(".lode.toml")).unwrap();
+    assert_eq!(lode_toml, "format = 1\n");
+    std::fs::remove_dir_all(fresh.parent().unwrap()).unwrap();
+    let missing = sub.join("Child");
     for (folder, found) in [
         (root, "is a mine already"),
         (sub.to_str().unwrap(), "is in the mine at"),
+        (missing.to_str().unwrap(), "is in the mine at"),
     ] {
         let out = lode(&["init", folder]);
         let said = String::from_utf8_lossy(&out.stderr);
@@ -201,6 +213,7 @@ fn lode_init_makes_a_mine_only_where_lode_finds_nothing() {
         assert!(said.contains(found), "{folder}: {said}");
     }
     assert!(!sub.join(".lode.toml").exists(), "no mine inside another");
+    assert!(!missing.exists(), "nothing made where it's refused");
     let from_sub = lode(&["query", sub.to_str().unwrap()]);
     assert_eq!(
         from_sub.status.code(),

@@ -3,7 +3,7 @@
   "productName": "lode",
   "identifier": "org.lode.desktop",
   "build": {
-    "frontendDist": "ui"
+    "frontendDist": "dist"
   },
   "app": {
     "withGlobalTauri": true,
@@ -18,7 +18,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' data:"
+      "csp": "default-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
     }
   },
   "bundle": {
