@@ -129,12 +129,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
         "help" => usage(),
         "init" => {
             // The folder goes to `mine::init` as typed, as it makes one that isn't there yet.
-            no_flags(words)?;
-            let folder = match words {
-                [] => ".",
-                [folder] => folder.as_str(),
-                _ => bail!("wrong number of arguments; see `lode help`"),
-            };
+            let (folder, _) = rooted(words, 0)?;
             let made = mine::init(Path::new(folder)).map_err(|why| anyhow!(why))?;
             print(&json!({ "mine": made }))
         }
@@ -233,15 +228,20 @@ fn no_flags(words: &[String]) -> Result<()> {
     }
 }
 
-/// The workspace root and the command's own words: the root is the first word when there is
-/// one more word than the command takes, else `.`.
-fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
+/// The root as typed and the command's own words: the root is the first word when there is one
+/// more word than the command takes, else `.`.
+fn rooted(words: &[String], takes: usize) -> Result<(&str, &[String])> {
     no_flags(words)?;
-    let (root, rest) = match words.split_first() {
-        Some((root, rest)) if words.len() == takes + 1 => (root.as_str(), rest),
-        _ if words.len() == takes => (".", words),
+    match words.split_first() {
+        Some((root, rest)) if words.len() == takes + 1 => Ok((root.as_str(), rest)),
+        _ if words.len() == takes => Ok((".", words)),
         _ => bail!("wrong number of arguments; see `lode help`"),
-    };
+    }
+}
+
+/// `rooted`, with the root as the folder it names.
+fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
+    let (root, rest) = rooted(words, takes)?;
     let root = std::fs::canonicalize(root).with_context(|| format!("no folder at {root}"))?;
     Ok((root, rest))
 }
