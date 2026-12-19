@@ -493,34 +493,28 @@ impl Seen {
                 _ => {}
             }
         }
+        // Words joined by spaces, or "none".
+        let listed = |words: Vec<String>| {
+            if words.is_empty() {
+                "none".to_string()
+            } else {
+                words.join(" ")
+            }
+        };
         if problems != want_problems {
-            let listed = |p: &[FieldProblem]| match p {
-                [] => "none".to_string(),
-                p => p
-                    .iter()
-                    .map(|p| p.word.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            };
+            let words = |p: &[FieldProblem]| listed(p.iter().map(|p| p.word.clone()).collect());
             said.push(format!(
                 "its field words lode can't trust would be {}, not {}",
-                listed(problems),
-                listed(want_problems)
+                words(problems),
+                words(want_problems)
             ));
         }
         if tags != want_tags {
-            let listed = |t: &[String]| match t {
-                [] => "none".to_string(),
-                t => t
-                    .iter()
-                    .map(|t| format!("#{t}"))
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            };
+            let tagged = |t: &[String]| listed(t.iter().map(|t| format!("#{t}")).collect());
             said.push(format!(
                 "its tags would be {}, not {}",
-                listed(tags),
-                listed(want_tags)
+                tagged(tags),
+                tagged(want_tags)
             ));
         }
         if block_id != want_block_id {
@@ -655,12 +649,17 @@ fn typed(item: &Item, had: &[FieldProblem]) -> Result<(), EditError> {
     Ok(())
 }
 
-/// Why lode won't change the status or fields of `item`, unless `setting` is a field one of its
-/// problems names: that is the fix. `None` when it will.
-fn untrusted(item: &Item, setting: Option<&str>) -> Option<EditError> {
+/// Whether a change to field `name` fixes `item`: one of its problems names that field.
+pub(crate) fn fixes(item: &Item, name: &str) -> bool {
+    item.problems.iter().any(|p| p.field == name)
+}
+
+/// Refuses a change to the status or fields of `item` while it has a problem, unless `setting`
+/// is a field that `fixes` it.
+fn untrusted(item: &Item, setting: Option<&str>) -> Result<(), EditError> {
     let problems = &item.problems;
-    if problems.is_empty() || problems.iter().any(|p| Some(p.field.as_str()) == setting) {
-        return None;
+    if problems.is_empty() || setting.is_some_and(|name| fixes(item, name)) {
+        return Ok(());
     }
     let mut names: Vec<&str> = Vec::new();
     for p in problems {
@@ -670,7 +669,7 @@ fn untrusted(item: &Item, setting: Option<&str>) -> Option<EditError> {
     }
     let words: Vec<&str> = problems.iter().map(|p| p.word.as_str()).collect();
     let whys: Vec<&str> = problems.iter().map(|p| p.why.as_str()).collect();
-    Some(refused(format!(
+    Err(refused(format!(
         "fix {} first, by setting or removing {}: {}",
         joined(&words),
         joined(&names),
@@ -736,9 +735,7 @@ fn plan(item: &Item, mark: &Mark, today: Day) -> Result<Plan, EditError> {
         Mark::Field(name, _) => Some(name.as_str()),
         Mark::Status(_) => None,
     };
-    if let Some(refusal) = untrusted(item, setting) {
-        return Err(refusal);
-    }
+    untrusted(item, setting)?;
     let to = match mark {
         Mark::Field(name, value) => {
             item.state
