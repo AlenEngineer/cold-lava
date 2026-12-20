@@ -127,7 +127,7 @@
             <h2>{bucket.name}</h2>
             <span class="n">{n[bucket.key]}</span>
             {#if later}<span class="n">+ {later} not started</span>{/if}
-            <span class="range">{bucket.range(now)}</span>
+            <span class="range">{bucket.range(now, app.agenda)}</span>
           </div>
           <ul class="rows" role="listbox" aria-label={bucket.name}>
             {#each someOf(key, tasks) as item (item.id)}

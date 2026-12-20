@@ -44,6 +44,8 @@ pub const GROUPS: [Group; 6] = [
 pub struct Agenda {
     /// The day it was counted from.
     pub today: Day,
+    /// How many days an undated inbox task waits before it is `Unplanned` (`UNPLANNED_AFTER`).
+    pub unplanned_after: u64,
     /// Every group, in `GROUPS` order, empty ones too, each with its tasks in the order shown.
     pub groups: Vec<Grouped>,
     /// The tasks among `groups` that start after today (`query::starts`): they wait out of sight
@@ -51,6 +53,10 @@ pub struct Agenda {
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub waiting: Vec<Waiting>,
     pub tally: Tally,
+    /// Why some inbox tasks couldn't be dated, so stay under `Undated`: the history log can't be
+    /// read.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub problems: Vec<String>,
 }
 
 /// A task that starts after today, and the day it starts: its own `start:` or that of a task it is
@@ -106,12 +112,13 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
         // Every item `query::run` finds is in one of the workspace's notes.
         let starts = ws
             .note(&item.path)
-            .and_then(|note| query::starts(note, &item))
-            .filter(|starts| *starts > today);
-        let group = match group(&item, today) {
+            .and_then(|note| query::starts(note, &item));
+        let group = match by_day(&item, today) {
+            // No date of any kind: no planned day, and no start of its own or above it.
             Group::Undated if starts.is_none() && inbox.unplanned(&item) => Group::Unplanned,
             group => group,
         };
+        let starts = starts.filter(|starts| *starts > today);
         if let Some(starts) = starts {
             tally.waiting += 1;
             waiting.push(Waiting {
@@ -156,14 +163,16 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
     waiting.retain(shown);
     Agenda {
         today,
+        unplanned_after: UNPLANNED_AFTER,
         groups,
         waiting,
         tally,
+        problems: inbox.unread.into_iter().collect(),
     }
 }
 
-/// The group `item` falls in on `today`.
-pub fn group(item: &Item, today: Day) -> Group {
+/// The group `item` falls in on `today` by its planned day alone: `Unplanned` is the loop's.
+fn by_day(item: &Item, today: Day) -> Group {
     let Some(planned) = item.day.as_deref().and_then(Day::starting) else {
         return Group::Undated;
     };
@@ -181,8 +190,10 @@ struct Inbox<'a> {
     today: Day,
     /// The inbox's notes, with each daily note's day (`Settings::inbox_notes`).
     notes: Option<HashMap<RelPath, Option<Day>>>,
-    /// The day the history first saw each task added (`history::first_added`).
+    /// The day the history last saw each task added (`history::last_added`).
     added: Option<HashMap<(RelPath, String), Day>>,
+    /// Why the history couldn't be read, when it couldn't.
+    unread: Option<String>,
 }
 
 impl<'a> Inbox<'a> {
@@ -192,17 +203,15 @@ impl<'a> Inbox<'a> {
             today,
             notes: None,
             added: None,
+            unread: None,
         }
     }
 
-    /// Whether `item`, an open task with no planned day that has started, is in the inbox with
-    /// no start date either, since `UNPLANNED_AFTER` days ago or before: since its `created`
-    /// date, else its daily inbox note's day, else the day the history first saw it added. A
-    /// task none of them dates stays where it was.
+    /// Whether `item`, an open task with no date of any kind, has been in the inbox since
+    /// `UNPLANNED_AFTER` days ago or before: since its `created` date, else its daily inbox
+    /// note's day, else the day the history last saw it added. A task none of them dates stays
+    /// where it was.
     fn unplanned(&mut self, item: &Item) -> bool {
-        if item.fields.contains_key(fields::START) {
-            return false;
-        }
         let (ws, today) = (self.ws, self.today);
         let notes = self
             .notes
@@ -215,11 +224,13 @@ impl<'a> Inbox<'a> {
             .and_then(|c| Day::starting(c))
             .or(note_day)
             .or_else(|| {
-                // A log lode can't read leaves these tasks under Undated: the History view and
-                // every change made in lode already say why the log isn't kept.
-                let added = self
-                    .added
-                    .get_or_insert_with(|| history::first_added(ws).unwrap_or_default());
+                let unread = &mut self.unread;
+                let added = self.added.get_or_insert_with(|| {
+                    history::last_added(ws).unwrap_or_else(|why| {
+                        *unread = Some(format!("inbox tasks can't be dated by the history: {why}"));
+                        HashMap::new()
+                    })
+                });
                 added.get(&(item.path.clone(), item.text.clone())).copied()
             });
         let due = today.back(UNPLANNED_AFTER);
@@ -371,16 +382,19 @@ mod tests {
             "- [ ] Two days created:2026-12-08",
             "- [ ] Dated created:2026-12-01 due:2026-12-20",
             "- [ ] Started created:2026-12-01 start:2026-12-05",
+            "  - [ ] Under a start created:2026-12-01",
             "- [ ] Logged",
             "- [ ] Logged late",
+            "- [ ] Again",
             "- [ ] Never seen",
         ];
         let history = log("2026-12-01T12:00:00+00:00", "Logged")
-            + &log("2026-12-09T12:00:00+00:00", "Logged late");
-        type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str]);
-        let cases: [Case; 2] = [
+            + &log("2026-12-09T12:00:00+00:00", "Logged late")
+            + &log("2026-11-01T12:00:00+00:00", "Again")
+            + &log("2026-12-09T12:00:00+00:00", "Again");
+        type Case<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str]);
+        let cases: [Case; 3] = [
             (
-                "format = 1\n",
                 &[
                     ("Inbox.md", &(inbox.join("\n") + "\n")),
                     ("Other.md", "- [ ] Elsewhere created:2026-12-01\n"),
@@ -389,28 +403,40 @@ mod tests {
                 &["Three days", "Logged"],
             ),
             (
-                "format = 1\ninbox = \"Journal/{date}\"\n",
                 &[
+                    (".lode.toml", "format = 1\ninbox = \"Journal/{date}\"\n"),
                     ("Journal/2026-12-01.md", "- [ ] Old day\n"),
                     ("Journal/2026-12-09.md", "- [ ] Yesterday\n"),
                 ],
                 &["Old day"],
             ),
+            (
+                // Every day of a month names this note, so its name dates nothing.
+                &[
+                    (
+                        ".lode.toml",
+                        "format = 1\ninbox = \"Month/{date}\"\ndate = \"YYYY-MM\"\n",
+                    ),
+                    ("Month/2026-12.md", "- [ ] This month\n"),
+                ],
+                &[],
+            ),
         ];
-        for (n, (toml, files, unplanned)) in cases.into_iter().enumerate() {
-            let dir = crate::write::tests::mine(&format!("unplanned{n}"));
-            fs::write(dir.join(".lode.toml"), toml).unwrap();
-            for (path, text) in files {
-                fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
-                fs::write(dir.join(path), text).unwrap();
+        let today = Day::parse("2026-12-10").unwrap();
+        for (n, (files, unplanned)) in cases.into_iter().enumerate() {
+            let mut ws = crate::write::tests::workspace(&format!("unplanned{n}"), files);
+            // As the CLI reads the history from the logs, then as the app holds it, recording.
+            for recording in [false, true] {
+                if recording {
+                    history::start(&mut ws);
+                }
+                let agenda = agenda(&ws, &Query::default(), today);
+                let group = &agenda.groups[2];
+                assert_eq!(group.group, Group::Unplanned);
+                let texts: Vec<&str> = group.items.iter().map(|i| i.text.as_str()).collect();
+                assert_eq!(texts, *unplanned, "{files:?}, recording: {recording}");
+                assert_eq!(agenda.tally.unplanned, unplanned.len());
             }
-            let ws = Workspace::open(&dir).unwrap();
-            let agenda = agenda(&ws, &Query::default(), Day::parse("2026-12-10").unwrap());
-            let group = &agenda.groups[2];
-            assert_eq!(group.group, Group::Unplanned);
-            let texts: Vec<&str> = group.items.iter().map(|i| i.text.as_str()).collect();
-            assert_eq!(texts, *unplanned, "{toml}");
-            assert_eq!(agenda.tally.unplanned, unplanned.len());
         }
     }
 }

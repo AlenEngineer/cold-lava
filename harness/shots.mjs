@@ -218,26 +218,6 @@ const told = (page, task) => page.waitForFunction((task) => document.querySelect
 const toastActs = (page) => page.evaluate(() => [...document.querySelectorAll(".toast .acts .btn")].map((b) => b.textContent));
 const checkOf = (page, text) => page.locator("#note .page li.task > .own", { hasText: text }).locator(".check");
 
-/** The agenda in `theme`, with an unplanned task in the inbox. */
-async function agendaShots(theme) {
-  const page = await open(theme);
-  await page.waitForSelector(".agenda .row");
-  const g = await groups(page);
-  if (theme === "light") console.log(JSON.stringify(g, null, 1));
-  assert.deepEqual(
-    g.map(([name]) => name),
-    ["Overdue", "Today", "Unplanned", "Next 7 days", "Later", "No date"],
-  );
-  assert.equal(await page.textContent('[data-count="agenda"]'), "16", "4 overdue, 12 planned for today");
-  await shot(page, "agenda", theme);
-  await page.click('.pill:has-text("need a date")');
-  await page.waitForFunction(() => document.querySelector("#g-unplanned")?.getBoundingClientRect().top < 300);
-  assert.equal(await page.textContent("#g-unplanned .row .text"), "Sort the field photos");
-  await shot(page, "agenda-unplanned", theme);
-  await page.setViewportSize({ width: 900, height: 800 });
-  await shot(page, "agenda-900", theme);
-}
-
 const SCENARIOS = {
   async agenda(theme) {
     // A week in the inbox with no date: the Unplanned group. Only here, since the new-task
@@ -245,7 +225,22 @@ const SCENARIOS = {
     const inbox = `${EX}/Inbox.md`;
     writeFileSync(inbox, "- [ ] Sort the field photos created:2026-12-02\n");
     try {
-      await agendaShots(theme);
+      const page = await open(theme);
+      await page.waitForSelector(".agenda .row");
+      const g = await groups(page);
+      if (theme === "light") console.log(JSON.stringify(g, null, 1));
+      assert.deepEqual(
+        g.map(([name]) => name),
+        ["Overdue", "Today", "Unplanned", "Next 7 days", "Later", "No date"],
+      );
+      assert.equal(await page.textContent('[data-count="agenda"]'), "16", "4 overdue, 12 planned for today");
+      await shot(page, "agenda", theme);
+      await page.click('.pill:has-text("need a date")');
+      await page.waitForFunction(() => document.querySelector("#g-unplanned")?.getBoundingClientRect().top < 300);
+      assert.equal(await page.textContent("#g-unplanned .row .text"), "Sort the field photos");
+      await shot(page, "agenda-unplanned", theme);
+      await page.setViewportSize({ width: 900, height: 800 });
+      await shot(page, "agenda-900", theme);
     } finally {
       rmSync(inbox);
     }

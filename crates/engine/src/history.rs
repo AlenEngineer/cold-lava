@@ -73,10 +73,11 @@ pub fn unkept(ws: &Workspace) -> Option<&str> {
     }
 }
 
-/// The day the log first saw each task added, by the note it is in now and its text; a task
-/// whose words changed since is a new one. Read from the recording's own state, else from the
+/// The day the log last saw each task added, by the note it is in now and its text: a task
+/// whose words changed since is a new one, and so is one written again with words an earlier
+/// task had. Read from the recording's own state, else from the
 /// logs. `Err` says why when a log can't be read, since every day it gave would be a guess.
-pub fn first_added(ws: &Workspace) -> Result<HashMap<(RelPath, String), crate::Day>, String> {
+pub fn last_added(ws: &Workspace) -> Result<HashMap<(RelPath, String), crate::Day>, String> {
     let read;
     let state = match &ws.history {
         Some(History::Recording(log)) => &log.state,
@@ -98,8 +99,8 @@ pub fn first_added(ws: &Workspace) -> Result<HashMap<(RelPath, String), crate::D
                 continue;
             };
             let day = crate::Day::from(local(*secs).date_naive());
-            let first = days.entry((path, text.clone())).or_insert(day);
-            *first = (*first).min(day);
+            let last = days.entry((path, text.clone())).or_insert(day);
+            *last = (*last).max(day);
         }
     }
     Ok(days)
@@ -512,8 +513,8 @@ struct State {
     alive: HashMap<RelPath, NoteKey>,
     /// This machine's file ids, with the key last logged with each.
     files: HashMap<String, NoteKey>,
-    /// Each task text the log saw added, with the key it was logged under and when, the
-    /// earliest for each key.
+    /// Each task text the log saw added, with the key it was logged under and when, the latest
+    /// for each key: a task written again with the same words, after the last was done, is new.
     added: HashMap<String, HashMap<NoteKey, i64>>,
 }
 
@@ -553,9 +554,9 @@ impl State {
             self.chains.insert(key.clone(), Chain::default());
         }
         if let Happened::TaskAdded { text, .. } = &moment.what {
-            let first = self.added.entry(text.clone()).or_default();
-            let first = first.entry(key.clone()).or_insert(secs);
-            *first = (*first).min(secs);
+            let last = self.added.entry(text.clone()).or_default();
+            let last = last.entry(key.clone()).or_insert(secs);
+            *last = (*last).max(secs);
         }
         let note = self.find(key);
         match &moment.what {

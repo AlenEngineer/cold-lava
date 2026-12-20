@@ -76,26 +76,30 @@ impl Settings {
         }
     }
 
-    /// The inbox's notes, each with its day when the inbox is a note a day: the one note, or each
-    /// day's from `today` back `DAILY_BACK` days. None while lode can't follow `inbox` or `date`.
+    /// The inbox's notes, each with the one day it is the note of: the one note, with none, or
+    /// each day's from `today` back `DAILY_BACK` days. A note several days name, as a `date` of
+    /// a month, a week or no year makes, is no one day's. None while lode can't follow `inbox`
+    /// or `date`.
     pub fn inbox_notes(&self, today: Day) -> HashMap<RelPath, Option<Day>> {
         let Ok(inbox) = &self.inbox else {
             return HashMap::new();
         };
-        let days = (0..=DAILY_BACK).map_while(|n| today.back(n));
-        let days = days.take(if matches!(inbox, Inbox::Note(_)) {
-            1
-        } else {
-            usize::MAX
-        });
-        // `on` can't fail once `load` named the path (see `inbox_on`).
-        days.filter_map(|day| {
-            inbox
-                .on(day)
-                .ok()
-                .map(|note| (note.path, note.daily.then_some(day)))
-        })
-        .collect()
+        let back = match inbox {
+            Inbox::Note(_) => 0,
+            Inbox::Daily { .. } => DAILY_BACK,
+        };
+        let mut notes = HashMap::new();
+        for day in (0..=back).map_while(|n| today.back(n)) {
+            // `on` can't fail once `load` named the path (see `inbox_on`).
+            if let Ok(note) = inbox.on(day) {
+                let named = note.daily.then_some(day);
+                notes
+                    .entry(note.path)
+                    .and_modify(|d| *d = None)
+                    .or_insert(named);
+            }
+        }
+        notes
     }
 
     /// What `inbox_on` refuses with on every day while lode can't follow `inbox` or `date`, for a
