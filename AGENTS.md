@@ -5,13 +5,6 @@ answers queries, and makes small safe edits ([README.md](README.md)). How a chan
 merged, how findings are filed and how releases are made is [CONTRIBUTING.md](CONTRIBUTING.md);
 the `ship` skill runs its merge steps.
 
-Never run the desktop app (`lode-app`) in the environment you were given: it opens on the
-person's display, reads and writes their settings in
-`$XDG_CONFIG_HOME/org.lode.desktop/settings.json`, puts new mines in their Documents folder,
-and opens files in their terminal editor. No script runs it off the desktop yet. `cargo test`
-and the harness (`harness/shots.mjs`: a headless browser on a stub of the app, and the `lode`
-CLI on fixtures) stay off it.
-
 ## What to do next
 
 Asked "what should we do", "what's next" or "where are we", run the `whats-next` skill: it reads
