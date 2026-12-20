@@ -153,8 +153,12 @@ aren't fixed on their PR are collected, and fixed at the cause several of them s
    findings, then to the older issue. Roots with no scored finding (usually `cause:process`,
    found from how the work went) rank after every scored root, the one seen in more PRs
    first, then the older issue.
-4. **A root's fix** is an ordinary PR. Before its issue is closed, the fixer checks each
-   finding on its checklist against `main`.
+4. **A root's fix** is an ordinary PR. It writes the rule that keeps the class away as one
+   line in `LESSONS.md`, the design document the design review reads, and where a check can
+   express the rule (a compiler or linter rule, a type, a test or a CI grep that fails the
+   next time the cause appears) it adds that check to CI in the same PR and marks the line
+   **(check)**. Until a line's root is fixed, the line covers only what a PR adds. Before its
+   issue is closed, the fixer checks each finding on its checklist against `main`.
 5. **Working a finding on its own.** Nobody fixes a finding issue directly unless it has the
    worst severity, `sev:data`, and `reach:normal`. Every other finding waits for its root.
 
