@@ -7,25 +7,16 @@ use serde::{Deserialize, Serialize};
 /// The settings a mine's `.lode.toml` holds; its `format`, which decides whether the folder is a
 /// mine, is `mine.rs`'s. Each is held as any TOML value and checked where it's read, so a wrong
 /// one refuses what it sets and nothing else (docs/mine.md).
+#[derive(Deserialize)]
 pub(crate) struct Lode {
     inbox: Option<toml::Value>,
     date: Option<toml::Value>,
 }
 
-impl From<toml::Table> for Lode {
-    /// The settings in `table`, a mine's `.lode.toml`; the keys lode doesn't read are left.
-    fn from(mut table: toml::Table) -> Lode {
-        Lode {
-            inbox: table.remove("inbox"),
-            date: table.remove("date"),
-        }
-    }
-}
-
 /// A new mine's `.lode.toml` as `new_mine` writes it: `format = 1`, then the settings it sets.
 #[derive(Serialize)]
 struct Written<'a> {
-    format: u8,
+    format: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     inbox: Option<&'a toml::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -223,7 +214,7 @@ pub(crate) fn new_mine(
     let lode = Lode { inbox, date };
     self::inbox(&lode)?;
     let written = Written {
-        format: 1,
+        format: crate::mine::FORMAT,
         inbox: lode.inbox.as_ref(),
         date: lode.date.as_ref(),
     };

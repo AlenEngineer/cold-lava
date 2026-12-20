@@ -248,8 +248,8 @@ fn fill(
         if let Err(e) = write::keep_folder_as_of(target, *folder, source) {
             let what = |taken| {
                 format!(
-                    "couldn't take {taken} ({e}), so its owner can still read, write \
-                     and pass it"
+                    "couldn't take {taken} ({e}), so its owner can still read, write and pass \
+                     it"
                 )
             };
             // The mine's own folder has no path from the vault's root: it is the vault's.

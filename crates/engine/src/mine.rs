@@ -10,6 +10,9 @@ use std::{fmt, fs, io};
 /// The file that makes a folder a mine when it says `format = 1`.
 pub const LODE_TOML: &str = ".lode.toml";
 
+/// The `format` a mine's `.lode.toml` says, the one lode reads and writes.
+pub(crate) const FORMAT: i64 = 1;
+
 /// Obsidian's settings folder, which makes the folder holding it a vault.
 pub(crate) const OBSIDIAN: &str = ".obsidian";
 
@@ -125,7 +128,7 @@ const UNFORMATTED: &str = "a lode workspace from before the mine: its .lode.toml
 fn put_back(folder: &Path, unformatted: bool) -> String {
     if unformatted {
         format!(
-            " If {} was a mine, put back format = 1 in its .lode.toml.",
+            " If {} was a mine, put back format = {FORMAT} in its .lode.toml.",
             folder.display()
         )
     } else {
@@ -438,25 +441,28 @@ fn read(dir: &Path) -> Result<Option<Format>, Unopened> {
             format!("isn't valid TOML: {}", e.message()),
         )
     };
-    // Parsed once: `format`'s span says where a wrong one is, and the table what the file says.
+    // Parsed once. A mine's file is read for `format` and the settings only, so a key lode
+    // doesn't read can hold any value the parse takes; one from before the mine, read whole.
     let doc = toml::de::DeTable::parse(&text).map_err(invalid)?;
     let format = doc
         .get_ref()
         .iter()
         .find(|(key, _)| key.get_ref() == "format");
-    let span = format.map(|(_, value)| value.span());
-    let table = toml::Table::deserialize(toml::de::Deserializer::from(doc)).map_err(invalid)?;
-    let Some(span) = span else {
-        return Ok(Some(Format::Missing(table)));
+    let Some(format) = format.map(|(_, value)| value.clone()) else {
+        let old = toml::Table::deserialize(toml::de::Deserializer::from(doc)).map_err(invalid)?;
+        return Ok(Some(Format::Missing(old)));
     };
-    if table.get("format") == Some(&toml::Value::Integer(1)) {
-        return Ok(Some(Format::One(Lode::from(table))));
+    let span = format.span();
+    let value = toml::Value::deserialize(toml::de::ValueDeserializer::from(format));
+    if value.map_err(invalid)? == toml::Value::Integer(FORMAT) {
+        let lode = Lode::deserialize(toml::de::Deserializer::from(doc)).map_err(invalid)?;
+        return Ok(Some(Format::One(lode)));
     }
     // As written, on one line.
     let written = text[span.clone()].lines().next().unwrap_or_default();
     Err(broken(
         Some(line(text.as_bytes(), span.start)),
-        format!("says format = {written}, and lode reads only format = 1"),
+        format!("says format = {written}, and lode reads only format = {FORMAT}"),
     ))
 }
 
