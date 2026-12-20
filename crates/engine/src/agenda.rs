@@ -209,8 +209,8 @@ impl<'a> Inbox<'a> {
 
     /// Whether `item`, an open task with no date of any kind, has been in the inbox since
     /// `UNPLANNED_AFTER` days ago or before: since its `created` date, else its daily inbox
-    /// note's day, else the day the history saw it added (`history::added`). A task none of them dates stays
-    /// where it was.
+    /// note's day, else the day the history saw it added (`history::added`). A task none of
+    /// them dates stays where it was.
     fn unplanned(&mut self, item: &Item) -> bool {
         let (ws, today) = (self.ws, self.today);
         let notes = self
@@ -380,6 +380,8 @@ mod tests {
             "- [ ] Logged",
             "- [ ] Logged late",
             "- [ ] Again",
+            "- [ ] Taken back",
+            "- [ ] Same second",
             "- [ ] Never seen",
         ];
         let added = |at, text| log(at, "task-added", text);
@@ -387,7 +389,14 @@ mod tests {
             + &added("2026-12-09T12:00:00+00:00", "Logged late")
             + &added("2026-11-01T12:00:00+00:00", "Again")
             + &log("2026-11-02T12:00:00+00:00", "task-done", "Again")
-            + &added("2026-12-09T12:00:00+00:00", "Again");
+            + &added("2026-12-09T12:00:00+00:00", "Again")
+            // Ticked, then unticked: an untick logs nothing.
+            + &added("2026-12-01T12:00:00+00:00", "Taken back")
+            + &log("2026-12-02T12:00:00+00:00", "task-done", "Taken back")
+            // Ticked and written again in one change.
+            + &added("2026-11-01T12:00:00+00:00", "Same second")
+            + &log("2026-12-01T12:00:00+00:00", "task-done", "Same second")
+            + &added("2026-12-01T12:00:00+00:00", "Same second");
         // Another machine met "Logged" when the note synced to it, later.
         let synced = added("2026-12-09T12:00:00+00:00", "Logged");
         type Case<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str]);
@@ -399,7 +408,7 @@ mod tests {
                     (".lode/history/m.jsonl", &history),
                     (".lode/history/other.jsonl", &synced),
                 ],
-                &["Three days", "Logged"],
+                &["Three days", "Logged", "Taken back", "Same second"],
             ),
             (
                 &[

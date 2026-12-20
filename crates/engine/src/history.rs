@@ -74,7 +74,8 @@ pub fn unkept(ws: &Workspace) -> Option<&str> {
 }
 
 /// The day each task was added, by the note it is in now and its text: the first add any log
-/// saw since a task with those words was last done there, so a task written again after one was
+/// saw since a task with those words was last done there (a done no later add follows doesn't
+/// count: a tick taken back logs nothing), so a task written again after one was
 /// done is new, and a machine that met the task later, by a sync, doesn't make it younger. A task
 /// whose words changed since it was added has no day. Read from the recording's own state, else
 /// from the logs. `Err` says why when a log can't be read, since every day it gave would be a
@@ -93,30 +94,25 @@ pub fn added(ws: &Workspace) -> Result<HashMap<(RelPath, String), crate::Day>, S
             &read
         }
     };
-    // Each (path, text)'s last done, then its first add after that.
-    let mut seen: HashMap<(RelPath, &String), Vec<(i64, bool)>> = HashMap::new();
+    let mut seen: HashMap<(RelPath, &String), Vec<(i64, Seen)>> = HashMap::new();
     for (text, moments) in &state.tasks {
-        for (key, secs, done) in moments {
+        for (key, secs, what) in moments {
             let note = state.find(key);
             if let Some(path) = state.chains.get(&note).and_then(|chain| chain.path.clone()) {
-                seen.entry((path, text)).or_default().push((*secs, *done));
+                seen.entry((path, text)).or_default().push((*secs, *what));
             }
         }
     }
+    // The latest add, the last done at or before it (a done no add follows was taken back), and
+    // the first add from that done on.
     let days = seen.into_iter().filter_map(|((path, text), moments)| {
-        let done = moments
-            .iter()
-            .filter(|(_, done)| *done)
-            .map(|(secs, _)| *secs)
-            .max();
-        let added = moments
-            .iter()
-            .filter(|(secs, d)| !d && done.is_none_or(|done| *secs > done));
-        let first = added.map(|(secs, _)| *secs).min()?;
-        Some((
-            (path, text.clone()),
-            crate::Day::from(local(first).date_naive()),
-        ))
+        let when = |seen: Seen| moments.iter().filter(move |m| m.1 == seen).map(|m| m.0);
+        let latest = when(Seen::Added).max()?;
+        let done = when(Seen::Done).filter(|secs| *secs <= latest).max();
+        let first = when(Seen::Added).filter(|secs| done.is_none_or(|done| *secs >= done));
+        let first = first.min()?;
+        let day = crate::Day::from(local(first).date_naive());
+        Some(((path, text.clone()), day))
     });
     Ok(days.collect())
 }
@@ -528,9 +524,15 @@ struct State {
     alive: HashMap<RelPath, NoteKey>,
     /// This machine's file ids, with the key last logged with each.
     files: HashMap<String, NoteKey>,
-    /// Each task text the logs saw added or done: the key it was logged under, when, and
-    /// whether it was done.
-    tasks: HashMap<String, Vec<(NoteKey, i64, bool)>>,
+    /// Each task text the logs saw added or done: the key it was logged under, when, and which.
+    tasks: HashMap<String, Vec<(NoteKey, i64, Seen)>>,
+}
+
+/// What the logs saw happen to a task, for `added`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Seen {
+    Added,
+    Done,
 }
 
 #[derive(Default)]
@@ -569,9 +571,12 @@ impl State {
             self.chains.insert(key.clone(), Chain::default());
         }
         if let Happened::TaskAdded { text, .. } | Happened::TaskDone { text, .. } = &moment.what {
-            let done = matches!(moment.what, Happened::TaskDone { .. });
+            let what = match moment.what {
+                Happened::TaskDone { .. } => Seen::Done,
+                _ => Seen::Added,
+            };
             let seen = self.tasks.entry(text.clone()).or_default();
-            seen.push((key.clone(), secs, done));
+            seen.push((key.clone(), secs, what));
         }
         let note = self.find(key);
         match &moment.what {
