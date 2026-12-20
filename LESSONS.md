@@ -66,6 +66,11 @@ it still reads as Obsidian does, until the mine's own rules for it land.
   U+2028/2029 before printing to a terminal: `model::shown`.
 - Search folds both sides (lowercase, accents, ʻokina): `model::search_key`.
 
+## Rules from root causes
+
+One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fix"), with its
+`type:root` issue; **(check)** marks a line a CI check enforces.
+
 ## How the old project went wrong
 
 - Seven refactor tracks gated every feature; every review spawned a "what X left" issue. The
