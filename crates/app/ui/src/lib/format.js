@@ -122,10 +122,11 @@ export function planned(item) {
 /** A time of day as people read it: `09:00–10:15`. */
 export const slotText = (slot) => (slot.end ? `${slot.start}–${slot.end}` : slot.start);
 
-/** The agenda's groups (agenda.rs), in its order, as people read them: a name and the days it spans. */
+/** The agenda's groups (agenda.rs), in its order, as people read them: a name and the days it spans, from today and the agenda. */
 export const GROUPS = [
   { key: "overdue", name: "Overdue", range: () => "oldest first" },
   { key: "today", name: "Today", range: (t) => shortDate(t) },
+  { key: "unplanned", name: "Unplanned", range: (t, agenda) => `in the inbox ${agenda.unplanned_after} days or more, no date yet` },
   { key: "week", name: "Next 7 days", range: (t) => `to ${shortDate(addDays(t, 7))}` },
   { key: "later", name: "Later", range: () => "" },
   { key: "undated", name: "No date", range: () => "" },

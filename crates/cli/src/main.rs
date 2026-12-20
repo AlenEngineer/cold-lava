@@ -57,8 +57,9 @@ mine's root, wherever ROOT is.
                                    changes the task's status and fields only to set or remove it
       --text-output                one line per item, for people
   lode agenda [ROOT] [QUERY]      the open tasks a query finds (all when left out), as the
-                                  agenda groups them as of today: overdue, today, the next 7
-                                  days, later, undated, each in its order, with the tasks that
+                                  agenda groups them as of today: overdue, today, unplanned (in
+                                  the inbox `unplanned_after` days with no date), the next 7 days,
+                                  later, undated, each in its order, with the tasks that
                                   start after today and the counts; takes the query's flags, and
                                   with --limit N keeps the first N in that order, counting all
   lode when [ROOT] WHEN           what saving a When (a task's days, times and repeat, as an
@@ -341,6 +342,9 @@ fn query_items(args: &[String]) -> Result<ExitCode> {
 fn agenda_items(args: &[String], today: Day) -> Result<ExitCode> {
     let (root, q, text_output) = parsed_query(args)?;
     let agenda = agenda::agenda(&open(&root)?, &q, today);
+    for problem in &agenda.problems {
+        eprintln!("lode: {}", shown(problem));
+    }
     if !text_output {
         return print(&json!(agenda));
     }

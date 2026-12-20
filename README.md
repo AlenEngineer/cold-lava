@@ -104,6 +104,13 @@ day's note `Journal/12.12.2026.md`, and `YYYY-MM-DD` is the date without one;
 why and adds nothing to the inbox until they're fixed. `--to PATH` and `--under ID` put the task
 elsewhere, and `lode create` takes a whole `CreateRequest`.
 
+A task left in the inbox for 3 days or more with no date (no `start`, `scheduled` or `due`) is
+unplanned: the agenda (`lode agenda`, and the app's Agenda) shows it under Unplanned, after
+Today, until it gets a date or leaves the inbox. Its age is its `created` date, else its daily
+inbox note's day (when its name is one day's), else the day lode's history first saw it written
+since a task with its words was last done there; a task none of them dates, or whose words
+changed since, stays under No date.
+
 ## A task's fields
 
 A field is a `name:value` word on a task's first line, plain text in any editor:
