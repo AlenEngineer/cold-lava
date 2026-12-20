@@ -73,11 +73,13 @@ pub fn unkept(ws: &Workspace) -> Option<&str> {
     }
 }
 
-/// The day the log last saw each task added, by the note it is in now and its text: a task
-/// whose words changed since is a new one, and so is one written again with words an earlier
-/// task had. Read from the recording's own state, else from the
-/// logs. `Err` says why when a log can't be read, since every day it gave would be a guess.
-pub fn last_added(ws: &Workspace) -> Result<HashMap<(RelPath, String), crate::Day>, String> {
+/// The day each task was added, by the note it is in now and its text: the first add any log
+/// saw since a task with those words was last done there, so a task written again after one was
+/// done is new, and a machine that met the task later, by a sync, doesn't make it younger. A task
+/// whose words changed since it was added has no day. Read from the recording's own state, else
+/// from the logs. `Err` says why when a log can't be read, since every day it gave would be a
+/// guess.
+pub fn added(ws: &Workspace) -> Result<HashMap<(RelPath, String), crate::Day>, String> {
     let read;
     let state = match &ws.history {
         Some(History::Recording(log)) => &log.state,
@@ -91,19 +93,32 @@ pub fn last_added(ws: &Workspace) -> Result<HashMap<(RelPath, String), crate::Da
             &read
         }
     };
-    let mut days = HashMap::new();
-    for (text, keys) in &state.added {
-        for (key, secs) in keys {
+    // Each (path, text)'s last done, then its first add after that.
+    let mut seen: HashMap<(RelPath, &String), Vec<(i64, bool)>> = HashMap::new();
+    for (text, moments) in &state.tasks {
+        for (key, secs, done) in moments {
             let note = state.find(key);
-            let Some(path) = state.chains.get(&note).and_then(|chain| chain.path.clone()) else {
-                continue;
-            };
-            let day = crate::Day::from(local(*secs).date_naive());
-            let last = days.entry((path, text.clone())).or_insert(day);
-            *last = (*last).max(day);
+            if let Some(path) = state.chains.get(&note).and_then(|chain| chain.path.clone()) {
+                seen.entry((path, text)).or_default().push((*secs, *done));
+            }
         }
     }
-    Ok(days)
+    let days = seen.into_iter().filter_map(|((path, text), moments)| {
+        let done = moments
+            .iter()
+            .filter(|(_, done)| *done)
+            .map(|(secs, _)| *secs)
+            .max();
+        let added = moments
+            .iter()
+            .filter(|(secs, d)| !d && done.is_none_or(|done| *secs > done));
+        let first = added.map(|(secs, _)| *secs).min()?;
+        Some((
+            (path, text.clone()),
+            crate::Day::from(local(first).date_naive()),
+        ))
+    });
+    Ok(days.collect())
 }
 
 /// Logs that the note at `path` was opened in lode; when the workspace isn't recording, nothing
@@ -513,9 +528,9 @@ struct State {
     alive: HashMap<RelPath, NoteKey>,
     /// This machine's file ids, with the key last logged with each.
     files: HashMap<String, NoteKey>,
-    /// Each task text the log saw added, with the key it was logged under and when, the latest
-    /// for each key: a task written again with the same words, after the last was done, is new.
-    added: HashMap<String, HashMap<NoteKey, i64>>,
+    /// Each task text the logs saw added or done: the key it was logged under, when, and
+    /// whether it was done.
+    tasks: HashMap<String, Vec<(NoteKey, i64, bool)>>,
 }
 
 #[derive(Default)]
@@ -553,10 +568,10 @@ impl State {
         if !self.chains.contains_key(key) && !self.parent.contains_key(key) {
             self.chains.insert(key.clone(), Chain::default());
         }
-        if let Happened::TaskAdded { text, .. } = &moment.what {
-            let last = self.added.entry(text.clone()).or_default();
-            let last = last.entry(key.clone()).or_insert(secs);
-            *last = (*last).max(secs);
+        if let Happened::TaskAdded { text, .. } | Happened::TaskDone { text, .. } = &moment.what {
+            let done = matches!(moment.what, Happened::TaskDone { .. });
+            let seen = self.tasks.entry(text.clone()).or_default();
+            seen.push((key.clone(), secs, done));
         }
         let note = self.find(key);
         match &moment.what {

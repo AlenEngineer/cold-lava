@@ -190,7 +190,7 @@ struct Inbox<'a> {
     today: Day,
     /// The inbox's notes, with each daily note's day (`Settings::inbox_notes`).
     notes: Option<HashMap<RelPath, Option<Day>>>,
-    /// The day the history last saw each task added (`history::last_added`).
+    /// The day each task was added, by the history (`history::added`).
     added: Option<HashMap<(RelPath, String), Day>>,
     /// Why the history couldn't be read, when it couldn't.
     unread: Option<String>,
@@ -209,7 +209,7 @@ impl<'a> Inbox<'a> {
 
     /// Whether `item`, an open task with no date of any kind, has been in the inbox since
     /// `UNPLANNED_AFTER` days ago or before: since its `created` date, else its daily inbox
-    /// note's day, else the day the history last saw it added. A task none of them dates stays
+    /// note's day, else the day the history saw it added (`history::added`). A task none of them dates stays
     /// where it was.
     fn unplanned(&mut self, item: &Item) -> bool {
         let (ws, today) = (self.ws, self.today);
@@ -226,7 +226,7 @@ impl<'a> Inbox<'a> {
             .or_else(|| {
                 let unread = &mut self.unread;
                 let added = self.added.get_or_insert_with(|| {
-                    history::last_added(ws).unwrap_or_else(|why| {
+                    history::added(ws).unwrap_or_else(|why| {
                         *unread = Some(format!("inbox tasks can't be dated by the history: {why}"));
                         HashMap::new()
                     })
@@ -364,18 +364,12 @@ mod tests {
     #[test]
     fn inbox_tasks_with_no_date_for_three_days_are_unplanned() {
         // Each mine's settings and files, and the tasks the agenda calls unplanned on 2026-12-10.
-        let log = |at: &str, text: &str| {
-            let moment = |what: &str| {
-                format!(
-                    r#"{{"at":"{at}","note":"k","source":"live","what":"{what}","path":"Inbox.md"{text}}}"#,
-                    text = if what == "task-added" {
-                        format!(r#","text":"{text}""#)
-                    } else {
-                        String::new()
-                    }
-                )
-            };
-            format!("{}\n{}\n", moment("created"), moment("task-added"))
+        // A line of a history log: the note made, then `what` happened to the task `text`.
+        let log = |at: &str, what: &str, text: &str| {
+            let head = format!(r#"{{"at":"{at}","note":"k","source":"live","path":"Inbox.md""#);
+            format!(
+                "{head},\"what\":\"created\"}}\n{head},\"what\":\"{what}\",\"text\":\"{text}\"}}\n"
+            )
         };
         let inbox = [
             "- [ ] Three days created:2026-12-07",
@@ -388,10 +382,14 @@ mod tests {
             "- [ ] Again",
             "- [ ] Never seen",
         ];
-        let history = log("2026-12-01T12:00:00+00:00", "Logged")
-            + &log("2026-12-09T12:00:00+00:00", "Logged late")
-            + &log("2026-11-01T12:00:00+00:00", "Again")
-            + &log("2026-12-09T12:00:00+00:00", "Again");
+        let added = |at, text| log(at, "task-added", text);
+        let history = added("2026-12-01T12:00:00+00:00", "Logged")
+            + &added("2026-12-09T12:00:00+00:00", "Logged late")
+            + &added("2026-11-01T12:00:00+00:00", "Again")
+            + &log("2026-11-02T12:00:00+00:00", "task-done", "Again")
+            + &added("2026-12-09T12:00:00+00:00", "Again");
+        // Another machine met "Logged" when the note synced to it, later.
+        let synced = added("2026-12-09T12:00:00+00:00", "Logged");
         type Case<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str]);
         let cases: [Case; 3] = [
             (
@@ -399,6 +397,7 @@ mod tests {
                     ("Inbox.md", &(inbox.join("\n") + "\n")),
                     ("Other.md", "- [ ] Elsewhere created:2026-12-01\n"),
                     (".lode/history/m.jsonl", &history),
+                    (".lode/history/other.jsonl", &synced),
                 ],
                 &["Three days", "Logged"],
             ),
