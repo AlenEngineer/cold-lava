@@ -71,6 +71,10 @@ it still reads as Obsidian does, until the mine's own rules for it land.
 One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fix"), with its
 `type:root` issue; **(check)** marks a line a CI check enforces.
 
+- A rule or constant has one owner, and every other site imports it or asks it; a copy a PR
+  adds is handled as CONTRIBUTING.md's "How a change gets merged" step 4 says. No check: rustc
+  and clippy can't see a copy that means the same, so the design review looks for it (#551).
+
 ## How the old project went wrong
 
 - Seven refactor tracks gated every feature; every review spawned a "what X left" issue. The
