@@ -452,6 +452,17 @@ impl Day {
     pub fn date(self) -> chrono::NaiveDate {
         self.0
     }
+
+    /// The day `n` days before this one; `None` before the calendar's first day.
+    pub fn back(self, n: u64) -> Option<Day> {
+        self.0.checked_sub_days(chrono::Days::new(n)).map(Day)
+    }
+}
+
+impl From<chrono::NaiveDate> for Day {
+    fn from(date: chrono::NaiveDate) -> Day {
+        Day(date)
+    }
 }
 
 impl TryFrom<String> for Day {

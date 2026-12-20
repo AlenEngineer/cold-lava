@@ -126,6 +126,7 @@ export const slotText = (slot) => (slot.end ? `${slot.start}–${slot.end}` : sl
 export const GROUPS = [
   { key: "overdue", name: "Overdue", range: () => "oldest first" },
   { key: "today", name: "Today", range: (t) => shortDate(t) },
+  { key: "unplanned", name: "Unplanned", range: () => "in the inbox 3 days or more, no date yet" },
   { key: "week", name: "Next 7 days", range: (t) => `to ${shortDate(addDays(t, 7))}` },
   { key: "later", name: "Later", range: () => "" },
   { key: "undated", name: "No date", range: () => "" },

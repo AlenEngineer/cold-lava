@@ -3,6 +3,11 @@
 
 use crate::model::{Day, InboxNote, RelPath};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+/// How many days back `Settings::inbox_notes` names a daily inbox's notes: ten years. A task
+/// left in an older one is past what a reminder can help with.
+const DAILY_BACK: u64 = 3660;
 
 /// The settings a mine's `.lode.toml` holds; its `format`, which decides whether the folder is a
 /// mine, is `mine.rs`'s. Each is held as any TOML value and checked where it's read, so a wrong
@@ -69,6 +74,28 @@ impl Settings {
             Ok(inbox) => inbox.on(day).map_err(|why| refusal(&why)),
             Err(refusing) => Err(refusing.clone()),
         }
+    }
+
+    /// The inbox's notes, each with its day when the inbox is a note a day: the one note, or each
+    /// day's from `today` back `DAILY_BACK` days. None while lode can't follow `inbox` or `date`.
+    pub fn inbox_notes(&self, today: Day) -> HashMap<RelPath, Option<Day>> {
+        let Ok(inbox) = &self.inbox else {
+            return HashMap::new();
+        };
+        let days = (0..=DAILY_BACK).map_while(|n| today.back(n));
+        let days = days.take(if matches!(inbox, Inbox::Note(_)) {
+            1
+        } else {
+            usize::MAX
+        });
+        // `on` can't fail once `load` named the path (see `inbox_on`).
+        days.filter_map(|day| {
+            inbox
+                .on(day)
+                .ok()
+                .map(|note| (note.path, note.daily.then_some(day)))
+        })
+        .collect()
     }
 
     /// What `inbox_on` refuses with on every day while lode can't follow `inbox` or `date`, for a

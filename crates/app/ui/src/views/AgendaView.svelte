@@ -22,7 +22,7 @@
   let body = $state(null);
 
   const now = $derived(app.agenda?.today);
-  const n = $derived(app.agenda?.tally ?? { overdue: 0, today: 0, week: 0, open: 0, waiting: 0 });
+  const n = $derived(app.agenda?.tally ?? { overdue: 0, today: 0, unplanned: 0, week: 0, open: 0, waiting: 0 });
   /** The day each task waiting to start starts (agenda.rs `Waiting`), by id. */
   const waiting = $derived(new Map((app.agenda?.waiting ?? []).map((w) => [w.id, w.starts])));
   const waits = (task) => waiting.get(task.id) ?? null;
@@ -77,6 +77,7 @@
       <div class="summary">
         {#if n.overdue}{@render pill(n.overdue, "overdue", "overdue", "overdue")}{/if}
         {@render pill(n.today, "today", "today")}
+        {#if n.unplanned}{@render pill(n.unplanned, "need a date", "unplanned", "unplanned")}{/if}
         {@render pill(n.week, "in the next 7 days", "week")}
         <span class="pill flat" title="Every open task that has started: the groups below add up to it"><b>{n.open}</b>open</span>
         {#if n.waiting}

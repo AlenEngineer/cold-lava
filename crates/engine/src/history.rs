@@ -73,6 +73,38 @@ pub fn unkept(ws: &Workspace) -> Option<&str> {
     }
 }
 
+/// The day the log first saw each task added, by the note it is in now and its text; a task
+/// whose words changed since is a new one. Read from the recording's own state, else from the
+/// logs. `Err` says why when a log can't be read, since every day it gave would be a guess.
+pub fn first_added(ws: &Workspace) -> Result<HashMap<(RelPath, String), crate::Day>, String> {
+    let read;
+    let state = match &ws.history {
+        Some(History::Recording(log)) => &log.state,
+        Some(History::Stopped { why }) => return Err(why.clone()),
+        None => {
+            let (state, _, problems) = replay(ws.root(), &machine());
+            if let Some(unread) = problems.unread {
+                return Err(unread);
+            }
+            read = state;
+            &read
+        }
+    };
+    let mut days = HashMap::new();
+    for (text, keys) in &state.added {
+        for (key, secs) in keys {
+            let note = state.find(key);
+            let Some(path) = state.chains.get(&note).and_then(|chain| chain.path.clone()) else {
+                continue;
+            };
+            let day = crate::Day::from(local(*secs).date_naive());
+            let first = days.entry((path, text.clone())).or_insert(day);
+            *first = (*first).min(day);
+        }
+    }
+    Ok(days)
+}
+
 /// Logs that the note at `path` was opened in lode; when the workspace isn't recording, nothing
 /// is, and `unkept` says why. `Err` when there is no note at `path`.
 pub fn opened(ws: &mut Workspace, path: &RelPath) -> Result<(), String> {
@@ -480,6 +512,9 @@ struct State {
     alive: HashMap<RelPath, NoteKey>,
     /// This machine's file ids, with the key last logged with each.
     files: HashMap<String, NoteKey>,
+    /// Each task text the log saw added, with the key it was logged under and when, the
+    /// earliest for each key.
+    added: HashMap<String, HashMap<NoteKey, i64>>,
 }
 
 #[derive(Default)]
@@ -516,6 +551,11 @@ impl State {
         let key = &moment.note;
         if !self.chains.contains_key(key) && !self.parent.contains_key(key) {
             self.chains.insert(key.clone(), Chain::default());
+        }
+        if let Happened::TaskAdded { text, .. } = &moment.what {
+            let first = self.added.entry(text.clone()).or_default();
+            let first = first.entry(key.clone()).or_insert(secs);
+            *first = (*first).min(secs);
         }
         let note = self.find(key);
         match &moment.what {
