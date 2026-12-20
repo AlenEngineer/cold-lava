@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Checks that the issue forms' dropdowns copy scripts/labels.sh, the one list
-# of labels: GitHub can't read that file, so the forms write the options out.
+# Checks that the issue forms load as YAML, and that their dropdowns copy
+# scripts/labels.sh, the one list of labels: GitHub can't read that file, so the
+# forms write the options out.
 # The finding form's severities ("sev:<level>: <its meaning>"), reaches
 # ("reach:<level>: <its meaning>", all but reach:contrived, as labels.sh says)
 # and areas, and the root form's causes and areas, must be labels.sh's sev:,
@@ -15,6 +16,29 @@ cd "$(dirname "$0")/.."
 
 forms=.github/ISSUE_TEMPLATE
 fails=0
+
+# Each form loads as YAML. GitHub drops a form it can't parse without a word,
+# and the awk below reads lines, so it can't tell (mayordomo #77). It needs
+# python3 with PyYAML, or uv to fetch it.
+if python3 -c 'import yaml' 2>/dev/null; then
+    python=(python3)
+elif command -v uv >/dev/null; then
+    python=(uv run -q --with pyyaml python)
+else
+    echo "checking the issue forms needs python3 with PyYAML, or uv: install one" >&2
+    exit 1
+fi
+"${python[@]}" -c '
+import sys, yaml
+bad = 0
+for form in sys.argv[1:]:
+    try:
+        yaml.safe_load(open(form))
+    except yaml.YAMLError as e:
+        print(f"{form} is not valid YAML, so GitHub drops the form: {e}", file=sys.stderr)
+        bad = 1
+sys.exit(bad)
+' "$forms"/*.yml || fails=1
 
 # The label lines of one prefix, as name|description, in labels.sh's order.
 labels() { sed -n "s/^\($1:[^|]*\)|[^|]*|\([^|]*\).*/\1|\2/p" scripts/labels.sh; }
