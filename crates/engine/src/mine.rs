@@ -3,6 +3,7 @@
 
 use crate::settings::{self, Lode};
 use crate::write;
+use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
@@ -437,15 +438,20 @@ fn read(dir: &Path) -> Result<Option<Format>, Unopened> {
             format!("isn't valid TOML: {}", e.message()),
         )
     };
-    let lode = toml::from_str::<Lode>(&text).map_err(invalid)?;
-    let Some(format) = &lode.format else {
-        let old = toml::from_str::<toml::Table>(&text).map_err(invalid)?;
-        return Ok(Some(Format::Missing(old)));
+    // Parsed once: `format`'s span says where a wrong one is, and the table what the file says.
+    let doc = toml::de::DeTable::parse(&text).map_err(invalid)?;
+    let format = doc
+        .get_ref()
+        .iter()
+        .find(|(key, _)| key.get_ref() == "format");
+    let span = format.map(|(_, value)| value.span());
+    let table = toml::Table::deserialize(toml::de::Deserializer::from(doc)).map_err(invalid)?;
+    let Some(span) = span else {
+        return Ok(Some(Format::Missing(table)));
     };
-    if *format.get_ref() == toml::Value::Integer(1) {
-        return Ok(Some(Format::One(lode)));
+    if table.get("format") == Some(&toml::Value::Integer(1)) {
+        return Ok(Some(Format::One(Lode::from(table))));
     }
-    let span = format.span();
     // As written, on one line.
     let written = text[span.clone()].lines().next().unwrap_or_default();
     Err(broken(

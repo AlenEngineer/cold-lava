@@ -4,17 +4,32 @@
 use crate::model::{Day, InboxNote, RelPath};
 use serde::{Deserialize, Serialize};
 
-/// `.lode.toml` as written. `format` decides whether the folder is a mine (`mine.rs`), so it is
-/// kept where it was written; every setting is held as any TOML value and checked where it's
-/// read, so a wrong one refuses what it sets and nothing else (docs/mine.md). A new mine's is
-/// written from it, leaving out what it doesn't set.
-#[derive(Deserialize, Serialize)]
+/// The settings a mine's `.lode.toml` holds; its `format`, which decides whether the folder is a
+/// mine, is `mine.rs`'s. Each is held as any TOML value and checked where it's read, so a wrong
+/// one refuses what it sets and nothing else (docs/mine.md).
 pub(crate) struct Lode {
-    pub(crate) format: Option<toml::Spanned<toml::Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     inbox: Option<toml::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     date: Option<toml::Value>,
+}
+
+impl From<toml::Table> for Lode {
+    /// The settings in `table`, a mine's `.lode.toml`; the keys lode doesn't read are left.
+    fn from(mut table: toml::Table) -> Lode {
+        Lode {
+            inbox: table.remove("inbox"),
+            date: table.remove("date"),
+        }
+    }
+}
+
+/// A new mine's `.lode.toml` as `new_mine` writes it: `format = 1`, then the settings it sets.
+#[derive(Serialize)]
+struct Written<'a> {
+    format: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inbox: Option<&'a toml::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    date: Option<&'a toml::Value>,
 }
 
 /// The inbox when `.lode.toml` sets none.
@@ -154,7 +169,6 @@ pub(crate) fn from_mine_settings(settings: &MineSettings) -> Lode {
         s.map(|s| toml::Value::String(s.to_owned()))
     };
     Lode {
-        format: Some(toml::Spanned::new(0..0, toml::Value::Integer(1))),
         inbox: clean(&settings.inbox, INBOX),
         date: clean(&settings.date, DATE),
     }
@@ -206,13 +220,14 @@ pub(crate) fn new_mine(
     inbox: Option<toml::Value>,
     date: Option<toml::Value>,
 ) -> Result<String, String> {
-    let lode = Lode {
-        format: Some(toml::Spanned::new(0..0, toml::Value::Integer(1))),
-        inbox,
-        date,
-    };
+    let lode = Lode { inbox, date };
     self::inbox(&lode)?;
-    toml::to_string(&lode).map_err(|e| format!("can't write the settings: {e}"))
+    let written = Written {
+        format: 1,
+        inbox: lode.inbox.as_ref(),
+        date: lode.date.as_ref(),
+    };
+    toml::to_string(&written).map_err(|e| format!("can't write the settings: {e}"))
 }
 
 /// The inbox `.lode.toml` sets: `inbox = "Inbox.md"` is one note, `inbox = "Journal/{date}.md"`

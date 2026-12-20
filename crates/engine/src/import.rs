@@ -246,13 +246,19 @@ fn fill(
     // ones in it. One that fails doesn't stop the others.
     for (folder, source) in folders.iter().rev() {
         if let Err(e) = write::keep_folder_as_of(target, *folder, source) {
-            let what = format!(
-                "couldn't take its permissions in the vault ({e}), so its owner can still read, \
-                 write and pass it"
-            );
+            let what = |taken| {
+                format!(
+                    "couldn't take {taken} ({e}), so its owner can still read, write \
+                     and pass it"
+                )
+            };
+            // The mine's own folder has no path from the vault's root: it is the vault's.
             reported.push(match folder.path() {
-                Some(path) => Reported::entry(path, true, what),
-                None => Reported::vault(format!("{}: {what}", target.display())),
+                Some(path) => Reported::entry(path, true, what("its permissions in the vault")),
+                None => Reported::vault(format!(
+                    "the mine's own folder {}",
+                    what("the vault's permissions")
+                )),
             });
         }
     }
