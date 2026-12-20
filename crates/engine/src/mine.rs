@@ -454,8 +454,17 @@ fn read(dir: &Path) -> Result<Option<Format>, Unopened> {
     };
     let span = format.span();
     let value = toml::Value::deserialize(toml::de::ValueDeserializer::from(format));
-    if value.map_err(invalid)? == toml::Value::Integer(FORMAT) {
-        let lode = Lode::deserialize(toml::de::Deserializer::from(doc)).map_err(invalid)?;
+    let lode = Lode::deserialize(toml::de::Deserializer::from(doc));
+    // Of `format` and the settings, the first one in the file lode can't read is named.
+    let (value, lode) = match (value, lode) {
+        (Ok(value), Ok(lode)) => (value, lode),
+        (Err(e), Ok(_)) | (Ok(_), Err(e)) => return Err(invalid(e)),
+        (Err(a), Err(b)) => {
+            let start = |e: &toml::de::Error| e.span().map(|span| span.start);
+            return Err(invalid(if start(&b) < start(&a) { b } else { a }));
+        }
+    };
+    if value == toml::Value::Integer(FORMAT) {
         return Ok(Some(Format::One(lode)));
     }
     // As written, on one line.
