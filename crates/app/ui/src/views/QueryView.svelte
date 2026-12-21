@@ -1,13 +1,15 @@
 <!--
   Query: items found by the conditions of the engine's `Query` (model.rs), counted, and listed.
   Presets start from a common query; the builder sets each condition, its pickers Bits UI Selects
-  (never a native <select>, which ignores lode's theme); the bar under it shows the query as JSON
-  and copies it, or as the `lode query` line that runs it. The cards count what was found, each bar
+  (never a native <select>, which ignores lode's theme), a day typed in Between only once the
+  engine reads it as one (`api.readDay`), else its box says why; the bar under it shows the query
+  as JSON and copies it, or as the `lode query` line that runs it. The cards count what was found, each bar
   a filter; the table lists it, sorted, its rows in the "query" zone the keys move through.
 -->
 <script>
   import { CANCELLED, FIRST_QUERY, app, cutShort, flashOf, openContextMenu, openFirstRun, openNote, refresh, selectRow, settleRewrite, showAllRows, someOf, tickTask, toast, followLink, queryTag } from "../lib/store.svelte.js";
   import { GROUPS, STATUS, addDays, dateCellOf, dateOf, folderOf, leftOut, partsOf, plain, plural, priorityOf, priorityRank, titleOf, today, weekStart, wireQuery } from "../lib/format.js";
+  import * as api from "../lib/api.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
   import Select from "../lib/ui/Select.svelte";
@@ -44,9 +46,14 @@
     ["created", "Created"],
   ];
 
+  /** The ends of a date range (`DateRange`), each with how its box says it. */
+  const ENDS = [
+    ["after", "on or after"],
+    ["before", "on or before"],
+  ];
+
   const NO_TAG = "(no tag)";
   const TOP = "(top level)";
-  const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
   // ---------- the conditions ----------
 
@@ -56,6 +63,12 @@
     app.allRows.delete("query");
     app.sel.query = undefined;
     refresh();
+  }
+
+  /** Starts again from `q`: a day the engine refused goes with the query it was typed into. */
+  function startFrom(q) {
+    refused = {};
+    replace(q);
   }
 
   /** Sets conditions; `undefined` or "" takes one off. */
@@ -107,14 +120,22 @@
 
   const setPriority = (v) => set({ fields: { ...$state.snapshot(app.q.fields), priority: v || undefined } });
 
-  let invalid = $state({ after: false, before: false });
+  /** By end, a day typed that the engine refused: the text, kept in its box, and why. The query never holds it. */
+  let refused = $state({});
 
-  function setDay(end, typed) {
-    const v = typed.trim();
-    invalid[end] = Boolean(v) && !DAY.test(v);
-    if (invalid[end]) return;
+  /** Puts the day typed at `end` of the range in the query, once the engine reads it as one. */
+  async function setDay(end, typed) {
+    const text = typed.trim();
+    let day;
+    try {
+      day = text ? await api.readDay(text) : undefined;
+    } catch (error) {
+      refused[end] = { text: typed, why: api.problem(error) };
+      return;
+    }
+    refused[end] = null;
     const dates = $state.snapshot(app.q.dates) ?? {};
-    set({ dates: { ...dates, [dateField]: { ...dates[dateField], [end]: v } } });
+    set({ dates: { ...dates, [dateField]: { ...dates[dateField], [end]: day } } });
   }
 
   let typing = 0;
@@ -255,7 +276,7 @@
       <div class="presets">
         Start from:
         {#each presets as [label, q] (label)}
-          <button type="button" onclick={() => replace({ ...q })}>{label}</button>
+          <button type="button" onclick={() => startFrom({ ...q })}>{label}</button>
         {/each}
       </div>
 
@@ -303,16 +324,17 @@
         <div class="cell wide">
           Between
           <span class="pair">
-            {#each [["after", "on or after"], ["before", "on or before"]] as [end, words] (end)}
+            {#each ENDS as [end, words] (end)}
               {@const label = `${DATE_FIELDS.find(([f]) => f === dateField)?.[1] ?? dateField} ${words}`}
               <input
                 id="q-{dateField}-{end}"
                 class="mono"
                 type="text"
-                value={app.q.dates?.[dateField]?.[end] ?? ""}
+                value={refused[end]?.text ?? app.q.dates?.[dateField]?.[end] ?? ""}
                 aria-label={label}
                 title={label}
-                aria-invalid={invalid[end]}
+                aria-invalid={Boolean(refused[end])}
+                aria-describedby={refused[end] ? `q-why-${end}` : undefined}
                 placeholder="YYYY-MM-DD"
                 maxlength="10"
                 spellcheck="false"
@@ -320,6 +342,9 @@
               />
             {/each}
           </span>
+          {#each ENDS as [end] (end)}
+            {#if refused[end]}<span class="why" id="q-why-{end}">{refused[end].why}</span>{/if}
+          {/each}
         </div>
         <div class="qfoot">
           <span class="qjson mono" title={cli}>
@@ -331,7 +356,7 @@
           <button class="btn ghost" type="button" title="Copy the lode query line that runs this query" onclick={() => copy(cli, "a command")}>
             <Icon name="copy" size="sm" />Copy CLI
           </button>
-          <button class="btn ghost" type="button" onclick={() => replace(FIRST_QUERY)}>Reset</button>
+          <button class="btn ghost" type="button" onclick={() => startFrom(FIRST_QUERY)}>Reset</button>
         </div>
       </div>
 
@@ -501,7 +526,7 @@
                   <button class="chip" type="button" title="Take this condition off" onclick={() => set(off)}>{label} ×</button>
                 {/each}
               </div>
-              <button class="btn" type="button" onclick={() => replace({ kind: app.q.kind ?? "task" })}>Clear every condition</button>
+              <button class="btn" type="button" onclick={() => startFrom({ kind: app.q.kind ?? "task" })}>Clear every condition</button>
             </div>
           </div>
         </div>

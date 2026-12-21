@@ -307,6 +307,25 @@ const SCENARIOS = {
     await page.keyboard.type("zzqx");
     await page.waitForSelector(".table-wrap .empty");
     await shot(page, "query-no-results", theme);
+    await page.fill("#q-due-after", "2026-02-30");
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.querySelector("#q-due-after").getAttribute("aria-invalid") === "true" || document.querySelector(".toast .t"));
+    await shot(page, "query-bad-day", theme);
+    assert.deepEqual(await toastTitles(page), [], "the box says why a day isn't one, not a toast");
+    assert.equal(await page.textContent("#q-why-after"), "\"2026-02-30\" isn't a day, YYYY-MM-DD");
+    assert.ok((await calls()).some(([command, args]) => command === "read_day" && args.text === "2026-02-30"), "the engine reads the day typed");
+    assert.doesNotMatch(await page.textContent(".qjson"), /2026-02-30/, "the query never holds a day the engine refused");
+    await page.fill("#q-due-after", "2026-02-28");
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.querySelector(".qjson").textContent.includes('"after":"2026-02-28"'));
+    assert.equal(await page.$("#q-why-after"), null, "a day the engine reads takes the reason away");
+    await page.fill("#q-due-before", "2026-13-01");
+    await keys(page, "Enter");
+    await page.waitForSelector("#q-why-before");
+    await page.click("button:text-is('Reset')");
+    await page.waitForSelector(".results tbody tr");
+    assert.equal(await page.inputValue("#q-due-before"), "", "starting again takes a refused day with it");
+    assert.equal(await page.$("#q-why-before"), null);
   },
 
   async keyboard(theme) {
