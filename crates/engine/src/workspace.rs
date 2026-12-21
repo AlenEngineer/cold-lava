@@ -192,6 +192,7 @@ impl Workspace {
             Err(refusing) => (None, vec![refusing]),
         };
         Summary {
+            root: self.root.clone(),
             notes: self.notes.len(),
             tasks: tasks.len(),
             open_tasks: tasks.iter().filter(|t| t.done == Some(false)).count(),
@@ -199,9 +200,27 @@ impl Workspace {
             tags,
             folders: folders.into_iter().map(String::from).collect(),
             left_out: self.left_out.iter().cloned().collect(),
+            left_out_why: self.left_out_why(),
             inbox,
             refusing,
         }
+    }
+
+    /// The folders left out, and why, as a clause: `Vault has its own .lode.toml or .obsidian/,
+    /// so it's left out`. None when none is.
+    fn left_out_why(&self) -> Option<String> {
+        let (has, is) = match self.left_out.len() {
+            0 => return None,
+            1 => ("has its", "it's"),
+            _ => ("have their", "they're"),
+        };
+        let folders: Vec<&str> = self.left_out.iter().map(RelPath::as_str).collect();
+        let folders = folders.join(", ");
+        Some(format!(
+            "{folders} {has} own {} or {}/, so {is} left out",
+            mine::LODE_TOML,
+            mine::OBSIDIAN
+        ))
     }
 
     /// The lines of notes that hold `text`, both folded by `search_key`, by path then line: at

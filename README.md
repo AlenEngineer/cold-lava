@@ -63,9 +63,10 @@ refuses one of them: `[{"op": "set-field", "name": "due", "value": "2026-12-24"}
 "set-field", "name": "every", "value": "every week"}]` dates a task and makes it repeat.
 `lode toggle ITEM_ID` does the same without that check, and `lode cancel ITEM_ID` and
 `lode delete ITEM_ID` cancel or take out an item that way. `lode watch` prints one JSON line
-per change, for a program that keeps running. `lode summary` counts the notes, tasks and tags
-and lists the folders; `lode search TEXT` finds the lines of notes that hold TEXT, case and
-accents aside.
+per change, for a program that keeps running. `lode summary` names the mine's root, even when
+run from a folder in it, counts the notes, tasks and tags, and lists the folders, and the ones
+left out with why; `lode search TEXT` finds the lines of notes that hold TEXT, case and accents
+aside.
 
 An item matches a query when it meets every condition the query sets. A date condition names a
 field and includes both end days, so `{"dates": {"due": {"after": "2026-12-01", "before":

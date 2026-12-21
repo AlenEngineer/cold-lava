@@ -121,6 +121,8 @@ fn an_obsidian_vault_is_refused_and_nothing_is_written_into_it() {
             assert_eq!(init.status.code(), Some(0), "{init:?}");
             let summary = json(&lode_on(today, &["summary", mine]));
             assert_eq!(summary["left_out"], serde_json::json!(["Vault"]));
+            let why = "Vault has its own .lode.toml or .obsidian/, so it's left out";
+            assert_eq!(summary["left_out_why"], why);
             let tasks = json(&lode(&["query", mine, "--tasks"]));
             assert_eq!(
                 tasks,
@@ -214,12 +216,8 @@ fn lode_init_makes_a_mine_only_where_lode_finds_nothing() {
     }
     assert!(!sub.join(".lode.toml").exists(), "no mine inside another");
     assert!(!missing.exists(), "nothing made where it's refused");
-    let from_sub = lode(&["query", sub.to_str().unwrap()]);
-    assert_eq!(
-        from_sub.status.code(),
-        Some(0),
-        "a folder in a mine opens it"
-    );
+    let from_sub = json(&lode(&["summary", sub.to_str().unwrap()]));
+    assert_eq!(from_sub["root"], root, "a folder in a mine opens it");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
