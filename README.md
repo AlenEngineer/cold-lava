@@ -39,7 +39,8 @@ where a new mine goes. A new mine can be made from the first screen.
 An extension is any program that runs `lode` and reads its JSON. `lode help` lists the
 commands. Errors go to stderr with exit code 1; a refused edit prints its JSON and exits with 2.
 Every day lode is given is `YYYY-MM-DD` and a day the calendar has: `lode day TEXT` prints TEXT
-as one, or says why it isn't, as the app does when a day typed in it isn't one.
+as one, or says why it isn't. The app reads a day typed in it as `YYYY-MM-DD` the same way, and
+its Query view says why under one that isn't a day.
 This script, run in your notes folder, lists the open tasks due by Sunday and ticks the first:
 
 ```python

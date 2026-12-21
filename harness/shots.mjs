@@ -714,6 +714,7 @@ const SCENARIOS = {
       await typeDay(page, typed);
       assert.equal(await said(page), day, typed);
     }
+    assert.ok((await calls()).some(([command, args]) => command === "read_day" && args.text === "2026-12-24"), "the engine reads a day typed as YYYY-MM-DD");
     await keys(page, "Enter");
     await page.waitForSelector("#new-text:focus");
     assert.equal(await pillShows(page, "Deadline", ".compose"), "Fri 11 Dec");
