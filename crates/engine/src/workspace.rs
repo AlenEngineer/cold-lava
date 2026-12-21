@@ -99,13 +99,13 @@ impl Workspace {
         if settings::held(&doc) != *was {
             return Err(changed());
         }
-        let (lode, text) = settings::edited(doc, &next)?;
+        let (written, text) = settings::edited(doc, &next)?;
         crate::write::replace_own(&self.root, mine::LODE_TOML, &expected, text.as_bytes())
             .map_err(|e| match e {
                 crate::write::WriteError::Changed => changed(),
                 e => format!("can't write {}: {e}", file.display()),
             })?;
-        self.settings = settings::load(&lode);
+        self.settings = written;
         Ok(())
     }
 

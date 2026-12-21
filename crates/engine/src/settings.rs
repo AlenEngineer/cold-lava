@@ -50,9 +50,16 @@ pub struct MineSettingsView {
     #[serde(flatten)]
     pub set: MineSettings,
     /// What lode uses for a key `.lode.toml` leaves out: `Inbox.md` and `YYYY-MM-DD`.
-    pub defaults: MineSettings,
+    pub defaults: Defaults,
     /// The mine's `.lode.toml`.
     pub file_path: PathBuf,
+}
+
+/// What lode uses for `inbox` and `date` when `.lode.toml` leaves them out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Defaults {
+    pub inbox: &'static str,
+    pub date: &'static str,
 }
 
 /// What a client's `inbox` and `date` would make of a day, shown before they're saved: the inbox
@@ -85,11 +92,6 @@ enum Inbox {
 }
 
 impl Settings {
-    /// What `.lode.toml` holds for `inbox` and `date` (`None` when default or unreadable).
-    pub fn raw(&self) -> &MineSettings {
-        &self.raw
-    }
-
     /// The inbox note on `day`; else what lode refuses and why, while it can't follow `inbox` or
     /// `date`.
     pub fn inbox_on(&self, day: Day) -> Result<InboxNote, String> {
@@ -136,9 +138,9 @@ impl Settings {
     pub(crate) fn view(&self, file: PathBuf) -> MineSettingsView {
         MineSettingsView {
             set: self.raw.clone(),
-            defaults: MineSettings {
-                inbox: Some(INBOX.into()),
-                date: Some(DATE.into()),
+            defaults: Defaults {
+                inbox: INBOX,
+                date: DATE,
             },
             file_path: file,
         }
@@ -242,13 +244,13 @@ fn typed(s: &Option<String>) -> Option<&str> {
 
 /// `doc`, a mine's `.lode.toml`, with its `inbox` and `date` set to `next`'s: each key changed
 /// where it is, added, or taken out at its default, and every other byte (comments, other keys)
-/// kept. Else why lode can't follow `next`.
+/// kept; and the settings that text holds. Else why lode can't follow `next`.
 pub(crate) fn edited(
     mut doc: toml_edit::DocumentMut,
     next: &MineSettings,
-) -> Result<(Lode, String), String> {
+) -> Result<(Settings, String), String> {
     let lode = from_mine_settings(next);
-    self::inbox(&lode)?;
+    let inbox = self::inbox(&lode)?;
     for (key, wanted, value) in [
         ("inbox", typed(&next.inbox), &lode.inbox),
         ("date", typed(&next.date), &lode.date),
@@ -272,7 +274,14 @@ pub(crate) fn edited(
             }
         }
     }
-    Ok((lode, doc.to_string()))
+    // The strings as the written document holds them, a default kept as written included. The
+    // inbox is `next`'s: a key the document keeps at its default is the same inbox as one it
+    // leaves out.
+    let settings = Settings {
+        raw: held(&doc),
+        inbox: Ok(inbox),
+    };
+    Ok((settings, doc.to_string()))
 }
 
 /// The text of a new mine's `.lode.toml`, which `lode init` and `lode import` write: `format = 1`,
@@ -604,7 +613,7 @@ mod tests {
         };
         ws.save_settings(&super::MineSettings::default(), daily.clone())
             .unwrap();
-        assert_eq!(ws.settings().raw(), &daily);
+        assert_eq!(ws.settings_view().set, daily);
         assert_eq!(
             ws.settings().inbox_on(day).unwrap().path.as_str(),
             "Journal/16.12.2026.md"

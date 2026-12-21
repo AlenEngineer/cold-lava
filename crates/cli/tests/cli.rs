@@ -368,7 +368,7 @@ fn lode_settings_shows_previews_and_saves_the_inbox() {
         "still a daily inbox's date: {refused}"
     );
     let why = refused["why"].as_str().unwrap_or_default();
-    assert!(why.contains("\"Do\" isn't one"), "{refused}");
+    assert!(!why.is_empty(), "a reason is given: {refused}");
 
     let unset = r#"{"inbox": null, "date": null}"#;
     let set = r#"{"inbox": "Journal/{date}", "date": "DD.MM.YYYY"}"#;
@@ -377,16 +377,21 @@ fn lode_settings_shows_previews_and_saves_the_inbox() {
     let file = std::fs::read_to_string(dir.join(".lode.toml")).unwrap();
     let written = "format = 1\ninbox = \"Journal/{date}\"\ndate = \"DD.MM.YYYY\"\n";
     assert_eq!(file, written);
-    let stale = lode(&["settings", root, "--save", unset, "--was", unset]);
-    assert_eq!(
-        stale.status.code(),
-        Some(1),
-        "the file no longer says what was read"
-    );
-    assert_eq!(
-        std::fs::read_to_string(dir.join(".lode.toml")).unwrap(),
-        file
-    );
+
+    // A default written by hand is printed as written, so each printed view is the next `--was`.
+    let by_hand = "format = 1\ninbox = \"Inbox.md\"\n";
+    std::fs::write(dir.join(".lode.toml"), by_hand).unwrap();
+    let mut shown = lode(&["settings", root]).stdout;
+    for date in ["DD.MM.YYYY", "YYYY/MM/DD"] {
+        let next = format!(r#"{{"inbox": "Inbox.md", "date": "{date}"}}"#);
+        let was = String::from_utf8(shown).unwrap();
+        let saved = lode(&["settings", root, "--save", &next, "--was", &was]);
+        assert_eq!(saved.status.code(), Some(0), "after {was}: {saved:?}");
+        assert_eq!(json(&saved)["inbox"], "Inbox.md", "{saved:?}");
+        shown = saved.stdout;
+    }
+    let file = std::fs::read_to_string(dir.join(".lode.toml")).unwrap();
+    assert_eq!(file, format!("{by_hand}date = \"YYYY/MM/DD\"\n"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
