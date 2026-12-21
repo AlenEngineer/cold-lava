@@ -5,8 +5,9 @@
   while the engine is answering acts on its answer.
 -->
 <script>
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import * as api from "../lib/api.js";
+  import { answerTo } from "../lib/answer.svelte.js";
   import { app, closePlacePicker, failed } from "../lib/store.svelte.js";
   import { folderOf } from "../lib/format.js";
   import Dialog from "../lib/ui/Dialog.svelte";
@@ -15,33 +16,33 @@
 
   const { title, request, listed } = app.placePicker;
 
-  let answer = $state(listed);
+  let words = $state("");
   let at = $state(0);
   let list = $state(null);
-  // Each ask's number, and the last one until its answer is in.
-  let asked = 0;
-  let pending = null;
 
-  const shown = $derived(answer.places);
+  // The engine's places for the words typed, first those it listed before the picker opened.
+  const asked = answerTo(() => ({ ...request, words }), api.places, { to: request, value: listed });
+  // The list drawn: the answer to the words typed, or, while that is out, the last one drawn, which
+  // the keys never act on (they wait for `settled`).
+  let drawn = $state(listed);
+  $effect(() => {
+    const now = asked.now;
+    if (now?.value) {
+      drawn = now.value;
+      at = 0;
+    }
+    // Told once per failed ask: the toast is state this effect mustn't follow.
+    if (now?.error) untrack(() => failed(now.error));
+  });
+  const shown = $derived(drawn.places);
 
-  function ask(words) {
-    const n = ++asked;
-    pending = api
-      .places({ ...request, words })
-      .then((got) => {
-        if (n !== asked) return;
-        answer = got;
-        at = 0;
-      })
-      .catch(failed)
-      .finally(() => {
-        if (n === asked) pending = null;
-      });
-  }
-
-  /** Once the engine has answered the words typed last. */
+  /** Whether the engine's answer to the words typed last is the one drawn; false when its ask failed. */
   async function answered() {
-    while (pending) await pending;
+    let now;
+    // Undefined: more was typed while the engine answered; wait for the answer to that.
+    while ((now = await asked.settled()) === undefined);
+    await tick();
+    return Boolean(now.value);
   }
 
   async function moveBy(n) {
@@ -54,12 +55,10 @@
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const by = e.key === "ArrowDown" ? 1 : -1;
-      await answered();
-      moveBy(by);
+      if (await answered()) moveBy(by);
     } else if (e.key === "Enter" && !e.isComposing) {
       e.preventDefault();
-      await answered();
-      if (shown[at]) closePlacePicker(shown[at]);
+      if ((await answered()) && shown[at]) closePlacePicker(shown[at]);
     }
   }
 </script>
@@ -70,7 +69,7 @@
     <input
       class="input"
       id="pick-filter"
-      oninput={(e) => ask(e.currentTarget.value)}
+      oninput={(e) => (words = e.currentTarget.value)}
       onkeydown={keys}
       placeholder="Find a note or heading"
       aria-label="Find a note or heading"
@@ -102,7 +101,7 @@
       </li>
     {/each}
   </ul>
-  {#if answer.more}
+  {#if drawn.more}
     <p class="more">There are more: type to narrow them down.</p>
   {:else if !shown.length}
     <p class="more">No note or heading holds those words.</p>
