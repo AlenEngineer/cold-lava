@@ -12,6 +12,7 @@ export const pickFolder = (title = null, start = null) => invoke("pick_folder", 
 export const appSettings = () => invoke("app_settings");
 export const saveAppSettings = (settings) => invoke("save_app_settings", { settings });
 export const mineSettings = () => invoke("mine_settings");
+/** What `inbox` and `date` would make of `today` if saved (settings.rs `Preview`): `{ path, daily }`, or `{ daily, why }`. */
 export const previewMineSettings = (inbox, date, today) => invoke("preview_mine_settings", { inbox, date, today });
 /** `was`: the `inbox` and `date` the person was shown, so a change another program made since is refused. */
 export const saveMineSettings = (was, settings) => invoke("save_mine_settings", { was, settings });

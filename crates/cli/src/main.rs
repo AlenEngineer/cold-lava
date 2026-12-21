@@ -1,11 +1,12 @@
 //! `lode`: a workspace's notes and items as JSON, for scripts and extensions.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use lode_engine::settings::MineSettings;
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
     Link, Note, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit,
-    fields, history, import, mine, query, recur, render, shown, when,
+    fields, history, import, mine, query, recur, render, settings, shown, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -39,6 +40,16 @@ mine's root, wherever ROOT is.
   lode render [ROOT] PATH         one note as HTML for reading
   lode summary [ROOT]             counts, tags, folders, the folders left out and today's inbox
                                   note, or what lode refuses while it can't follow a setting
+  lode settings [ROOT]            the mine's `inbox` and `date` as its .lode.toml sets them (null
+                                  when left out), lode's `defaults` for them, and the file
+      --save SETTINGS --was SHOWN  instead, write SETTINGS ({\"inbox\": ..., \"date\": ...}) to
+                                   .lode.toml, keeping every other line, and print them read
+                                   back; nothing is written while lode can't follow them, or when
+                                   the file no longer says SHOWN, what was read before the change
+  lode settings --preview SETTINGS
+                                  what SETTINGS would make of today if saved, reading no mine:
+                                  the inbox note's `path`, or `why` lode can't follow them, and
+                                  whether it is `daily` either way
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
   lode query [ROOT] [QUERY]       items matching a Query, as JSON; a DAY is YYYY-MM-DD
       --tasks  --open  --tag T  --path P  --text T  --limit N
@@ -107,7 +118,8 @@ Commands that change notes, `watch` and `history` log what happened in `.lode/hi
 Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
 LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
 anything else, the commands that use today fail (summary, agenda, edit, toggle, cancel,
-delete, add, create, and repeat without --from) and the others, help among them, still work.
+delete, add, create, repeat without --from, and settings --preview) and the others, help among
+them, still work.
 ";
 
 fn main() -> ExitCode {
@@ -161,6 +173,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
             print(&json!(page))
         }
         "summary" => print(&json!(open(&split(words, 0)?.0)?.summary(today()?))),
+        "settings" => settings_of(words, today),
         "search" => {
             let (root, rest) = split(words, 1)?;
             print(&json!(open(&root)?.search(&rest[0])))
@@ -596,6 +609,46 @@ fn history_of(args: &[String]) -> Result<ExitCode> {
             print(&json!({ "opened": path }))
         }
         (false, None) => print(&json!(recorded(&root, |ws| history::activity(ws))?)),
+    }
+}
+
+/// `[ROOT] [--save SETTINGS --was SHOWN]`, or `--preview SETTINGS` alone: the mine's settings,
+/// saved first with `--save`, or what SETTINGS would make of `today`. Today is read only then.
+fn settings_of(args: &[String], today: impl Fn() -> Result<Day>) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let (mut preview, mut save, mut was) = (None, None, None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || -> Result<MineSettings> {
+            let given = args
+                .next()
+                .with_context(|| format!("{arg} needs SETTINGS"))?;
+            serde_json::from_str(given).with_context(|| {
+                format!("{arg} {given}: SETTINGS are {{\"inbox\": ..., \"date\": ...}}")
+            })
+        };
+        match arg.as_str() {
+            "--preview" => preview = Some(value()?),
+            "--save" => save = Some(value()?),
+            "--was" => was = Some(value()?),
+            _ => words.push(arg.clone()),
+        }
+    }
+    match (preview, save, was) {
+        (Some(settings), None, None) => {
+            ensure!(
+                words.is_empty(),
+                "--preview reads no mine, so it takes no ROOT"
+            );
+            print(&json!(settings::preview(&settings, today()?)))
+        }
+        (None, Some(next), Some(was)) => {
+            let mut ws = open(&split(&words, 0)?.0)?;
+            ws.save_settings(&was, next).map_err(|why| anyhow!(why))?;
+            print(&json!(ws.settings_view()))
+        }
+        (None, None, None) => print(&json!(open(&split(&words, 0)?.0)?.settings_view())),
+        _ => bail!("lode settings takes --preview alone, or --save with --was; see `lode help`"),
     }
 }
 
