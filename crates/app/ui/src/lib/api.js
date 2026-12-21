@@ -23,8 +23,8 @@ export const links = () => invoke("links");
 export const ambiguous = () => invoke("ambiguous");
 export const search = (text) => invoke("search", { text });
 export const note = (path) => invoke("note", { path });
-/** The day a task with no dates of its own, added under the task `item`, starts (query.rs `starts_under`), or null. */
-export const startsUnder = (path, item) => invoke("starts_under", { path, item });
+/** The day a new task with the days of `when`, added under the task `item`, waits until for the tasks above it (query.rs `starts_under`), or null. */
+export const startsUnder = (path, item, when) => invoke("starts_under", { path, item, when });
 export const render = (path) => invoke("render", { path });
 export const image = (path) => invoke("image", { path });
 export const query = (q) => invoke("query", { q });

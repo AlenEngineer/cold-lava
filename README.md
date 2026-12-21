@@ -77,7 +77,10 @@ date in that field match too. Any field that holds a date works. The field `day`
 task is planned for, which is its scheduled date, or its due date when it has none.
 `"started": "2026-12-09"` keeps the tasks that have started by that day: their start date, and
 that of an open task they are under, but never past their own due or scheduled day
-([docs/mine.md](docs/mine.md)).
+([docs/mine.md](docs/mine.md)). Before adding a task under another, `lode starts-under ITEM_ID
+'{"scheduled": "2026-12-10"}'` gives the day the new task, with those days, would wait until for
+the tasks above it, or `null` when nothing above holds it back past its own start; the app's
+Subtasks dialog shows it.
 `"state"` is a task's status (`todo`, `doing`, `done` or `cancelled`). On the command line,
 these are `--date due:2026-12-01..2026-12-31` (either end may be left out), `--missing FIELD`,
 `--on DAY` for `--date day:DAY`, `--started DAY` and `--state STATUS`.
@@ -121,7 +124,9 @@ A field is a `name:value` word on a task's first line, plain text in any editor:
 `start`, `created`, `done`, `cancelled`, `priority`, `every`, `until`, `time` and `next`;
 [docs/mine.md](docs/mine.md) says what each holds. lode changes a field where it is and writes a
 new one at the end of the line, before a `^block-id`. An item's `fields` hold `every` as
-`lode repeat` takes it: `every:week-on-tuesday,friday` is `every week on tuesday, friday`.
+`lode repeat` takes it: `every:week-on-tuesday,friday` is `every week on tuesday, friday`. Its
+`when` words the rule for showing, `"repeats": "every week on Tuesday, Friday"`: the words the
+app's rows and its Repeat pill show.
 
 A word whose value lode can't read, like `due:friday`, and a field name written a second time are
 listed in the task's `problems`, each with the reason. `--problems` (`"problems": true`) finds those

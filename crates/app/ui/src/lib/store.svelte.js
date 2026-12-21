@@ -806,7 +806,7 @@ export async function openNewTask({ parent = null } = {}) {
   // Only the engine saying there's no note there makes it new: a failed read is said, not guessed.
   const fresh = !parent && inbox !== null && (await api.note(inbox).catch(failed)) === null;
   // A start the engine couldn't give is said; the dialog then shows none.
-  const parentStart = parent ? await api.startsUnder(parent.path, parent.id).catch(failed) ?? null : null;
+  const parentStart = parent ? await api.startsUnder(parent.path, parent.id, NONE).catch(failed) ?? null : null;
   if (dialogOpen()) return;
   app.newTask = { parent: parent && snap(parent), parentStart, inbox, daily: Boolean(todays?.daily), refusing: [...refused], fresh, near: hereNote() ?? null };
 }
