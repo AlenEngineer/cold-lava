@@ -838,6 +838,16 @@ const SCENARIOS = {
     assert.equal(await page.textContent(`${POP} .month-name`), "January 2027");
     await page.click(`${POP} button[aria-label='Friday 15 January 2027']`);
     assert.equal(await pillShows(page, "Deadline", ".compose"), "Fri 15 Jan 2027");
+    // Enter while the engine still reads the day typed puts that day once it is read.
+    await openPill(page, "Deadline", ".compose");
+    let read;
+    const reading = new Promise((done) => (read = done));
+    await page.route("**/invoke/read_day", (route) => reading.then(() => route.continue()), { times: 1 });
+    await typeDay(page, "2026-12-24");
+    await keys(page, "Enter");
+    read();
+    await page.waitForSelector("#new-text:focus", { timeout: 2000 }).catch(() => {});
+    assert.equal(await pillShows(page, "Deadline", ".compose"), "Thu 24 Dec", "Enter waits for the engine's reading of the latest text");
     await openPill(page, "Deadline", ".compose");
     for (const [typed, day] of [
       ["tod", "Wed 9 Dec"],
