@@ -158,46 +158,12 @@ export const STATUS = {
   cancelled: { name: "Cancelled", check: "cancelled", split: "s-canc" },
 };
 
-// Code spans, wikilinks, Markdown links and tags in an item's text, so they can be shown as such.
-const SPANS = /(`+)(.+?)\1|!?\[\[(.+?)\]\]|!?\[([^\]]*)\]\(([^)\s]*)\)|#([\p{L}\p{N}_/-]+)/gu;
-
-function wikiParts(inside) {
-  const [ref, display] = inside.split(/\\?\|/);
-  const [target, sub] = ref.split("#");
-  return [target, display ?? (sub ? `${target} › ${sub}` : target)];
-}
-
-function decode(s) {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    // Not percent-encoded as a URL would be: the link is meant as written.
-    return s;
-  }
-}
-
 /**
- * An item's words in parts: `{ text }`, `{ code }`, `{ tag }` (only the tags the engine read in
- * it) and `{ link, shown }` (a wikilink's or Markdown link's target and the words it shows).
+ * An item's words in the parts the engine read them in (model.rs `Item::parts`): `{ text }`,
+ * `{ code }`, `{ tag }`, `{ link, shown }` (a link in the mine: its target and the words it shows)
+ * and `{ url, shown }` (a link out of it). An item with none is words alone.
  */
-export function partsOf(item) {
-  const out = [];
-  let at = 0;
-  for (const m of item.text.matchAll(SPANS)) {
-    const [whole, , code, wiki, label, href, tag] = m;
-    if (tag !== undefined && !(item.tags ?? []).includes(tag)) continue;
-    if (m.index > at) out.push({ text: item.text.slice(at, m.index) });
-    at = m.index + whole.length;
-    if (code !== undefined) out.push({ code });
-    else if (tag !== undefined) out.push({ tag });
-    else {
-      const [link, shown] = wiki !== undefined ? wikiParts(wiki) : [decode(href.split("#")[0]), label || href];
-      out.push({ link, shown });
-    }
-  }
-  if (at < item.text.length) out.push({ text: item.text.slice(at) });
-  return out;
-}
+export const partsOf = (item) => item.parts ?? [{ text: item.text }];
 
 /** An item's words as they read on screen. */
 export const plain = (item) =>

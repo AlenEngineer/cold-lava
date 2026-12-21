@@ -156,6 +156,11 @@ mine's top folder, with or without `.md` (`[[Projects/Assay Log]]`); then, when 
 attachment has (`[[Assay Log]]`). A Markdown link goes by a path only, percent-decoded:
 `[the log](../Projects/Assay%20Log.md)`. `[[#Heading]]` is a heading in the same note.
 
+An item's `parts` are its words as lode reads them, in order: words, inline code, tags, and
+links, each `{"link": TARGET, "shown": WORDS}` into the mine or `{"url": URL, "shown": WORDS}` out
+of it (`https:`, `mailto:`). They are left out when the words are only words. The app draws a
+task from them, so a link out of the mine opens in the browser or the mail app.
+
 A name two or more files share leads to none of them until you write a path. `lode links
 --ambiguous` lists those links, each with the note it is in and the files it could mean, and the
 app lists them at the top of Notes as links to fix. A link never goes by a note's `aliases`,

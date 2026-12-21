@@ -120,6 +120,7 @@ mod tests {
             line: 3,
             end_line: 4,
             text: text.into(),
+            parts: Default::default(),
             level: (kind == ItemKind::Heading).then_some(2),
             status: task.then_some(' '),
             done: task.then_some(false),

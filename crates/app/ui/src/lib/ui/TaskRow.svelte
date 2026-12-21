@@ -1,7 +1,7 @@
 <!--
   A task as a row, the same in the Agenda, Day, a note and Query: its checkbox (todo, doing, done,
-  cancelled), its words with #tags as chips that query them and [[links]] that follow them, what
-  it says besides (status, time, repeat, other fields, the field words the engine can't trust),
+  cancelled), its words as the engine read them (Words.svelte: #tags as chips that query them,
+  links that open their note or the browser), what it says besides (status, time, repeat, other fields, the field words the engine can't trust),
   its note when `where`, its priority and its date. Its words turn into a field while they are
   being edited (`app.rewrite`). A click picks it, a double click opens its note, a right click
   opens the row menu.
@@ -11,10 +11,11 @@
   `group`: the agenda group it is in, or the Day view's (`day`). `unstarted`: the day it starts, after today, or null.
 -->
 <script>
-  import { FLASH_MS, app, followLink, openContextMenu, openNote, queryTag, selectRow, settleRewrite, tickTask } from "../store.svelte.js";
-  import { STATUS, chipsOf, dateCellOf, partsOf, plain, priorityOf, titleOf } from "../format.js";
+  import { FLASH_MS, app, openContextMenu, openNote, selectRow, settleRewrite, tickTask } from "../store.svelte.js";
+  import { STATUS, chipsOf, dateCellOf, plain, priorityOf, titleOf } from "../format.js";
   import Icon from "./Icon.svelte";
   import Kbd from "./Kbd.svelte";
+  import Words from "./Words.svelte";
 
   let { item, zone = "agenda", where = false, group = null, unstarted = null } = $props();
 
@@ -23,7 +24,6 @@
   const status = $derived(STATUS[item.state] ?? STATUS.todo);
   const words = $derived(plain(item));
   const label = $derived(item.state === "todo" || item.state === "done" ? words : `${words} (${status.name})`);
-  const parts = $derived(partsOf(item));
   const chips = $derived(chipsOf(item, { where, group, unstarted }));
   const date = $derived(dateCellOf(item, group));
   const prio = $derived(priorityOf(item));
@@ -113,12 +113,7 @@
         />
         <div class="rewrite-keys"><Kbd keys="Enter" />save<Kbd keys="Esc" />leave it as it was</div>
       {:else}
-        {#each parts as part, i (i)}{#if part.text != null}{part.text}{:else if part.code != null}<code>{part.code}</code>{:else if part.tag != null}<button
-              class="chip"
-              type="button"
-              title="Query #{part.tag}"
-              onclick={stop(() => queryTag(part.tag))}>#{part.tag}</button
-            >{:else}<button class="wikilink" type="button" title={part.link} onclick={stop(() => followLink(item, part.link))}>{part.shown}</button>{/if}{/each}
+        <Words {item} />
       {/if}
     </div>
     {#if where || item.problems?.length || chips.length}

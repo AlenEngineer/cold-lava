@@ -1,10 +1,12 @@
 //! The contract. Every type a client sees, serialized as JSON exactly as derived here.
 //! Changing a field's name or meaning changes the wire for every client.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// A path as the workspace names it: relative to the root, `/` between parts,
 /// no empty, `.` or `..` part, no part starting with `.` (hidden).
@@ -180,6 +182,10 @@ pub struct Item {
     /// taken out; tags and links stay as written. A change to a task's words keeps its field
     /// words, and its id goes by these words, so fixing a field keeps the id.
     pub text: String,
+    /// `text` as a reader tells it apart, in order: words, inline code, tags and links, each as
+    /// the note was read. Empty when `text` is words alone.
+    #[serde(skip_serializing_if = "Parts::is_empty", default)]
+    pub parts: Parts,
     /// Headings only: 1 to 6.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<u8>,
@@ -231,6 +237,158 @@ pub struct Item {
     /// The nearest heading above, at any level.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<ItemId>,
+}
+
+/// A stretch of an item's words (`Item::parts`), each of its words an `S`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Part<S> {
+    /// Words, as `Item::text` holds them.
+    Text { text: S },
+    /// Inline code, without its backticks: nothing in it is read.
+    Code { code: S },
+    /// One of the item's `tags`, without `#`.
+    Tag { tag: S },
+    /// A link to a file in the mine: its target, as the note's `links` hold it, and the words it
+    /// shows: its own, else its target and heading or block (`Note › Heading`).
+    Link { link: S, shown: S },
+    /// A link out of the mine (`https:`, `mailto:`), and the words it shows: its own, else `url`.
+    Url { url: S, shown: S },
+}
+
+impl<S> Part<S> {
+    /// The same part, with `f` of each of its words.
+    pub fn map<'a, T>(&'a self, mut f: impl FnMut(&'a S) -> T) -> Part<T> {
+        match self {
+            Part::Text { text } => Part::Text { text: f(text) },
+            Part::Code { code } => Part::Code { code: f(code) },
+            Part::Tag { tag } => Part::Tag { tag: f(tag) },
+            Part::Link { link, shown } => Part::Link {
+                link: f(link),
+                shown: f(shown),
+            },
+            Part::Url { url, shown } => Part::Url {
+                url: f(url),
+                shown: f(shown),
+            },
+        }
+    }
+}
+
+/// An item's words in parts (`Item::parts`): where they are among the parts of its note's items,
+/// which are kept once and shared, so a copy of the item copies none of them.
+#[derive(Clone, Default)]
+pub struct Parts(Option<(Arc<Kept>, Range<usize>)>);
+
+/// The words of every part one after another, and each part with its words as where they are.
+#[derive(Default)]
+pub(crate) struct Kept {
+    words: String,
+    parts: Vec<Part<Range<usize>>>,
+}
+
+impl Parts {
+    /// The parts at `at` among those kept.
+    pub(crate) fn of(kept: &Arc<Kept>, at: Range<usize>) -> Parts {
+        Parts((!at.is_empty()).then(|| (kept.clone(), at)))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// The parts, in order.
+    pub fn iter(&self) -> impl Iterator<Item = Part<&str>> {
+        let (words, parts) = match &self.0 {
+            Some((kept, at)) => (kept.words.as_str(), &kept.parts[at.clone()]),
+            None => ("", &[][..]),
+        };
+        parts
+            .iter()
+            .map(move |part| part.map(|at| &words[at.clone()]))
+    }
+}
+
+/// Parts are the same when they read the same, wherever they are kept.
+impl PartialEq for Parts {
+    fn eq(&self, other: &Parts) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for Parts {}
+
+impl fmt::Debug for Parts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl Serialize for Parts {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter())
+    }
+}
+
+impl<'de> Deserialize<'de> for Parts {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Parts, D::Error> {
+        let mut parts = PartsMaker::default();
+        for part in &Vec::<Part<String>>::deserialize(deserializer)? {
+            parts.push(part.map(String::as_str));
+        }
+        let at = parts.item();
+        Ok(Parts::of(&parts.made(), at))
+    }
+}
+
+/// The parts of a note's items being made, one item's after another's.
+#[derive(Default)]
+pub(crate) struct PartsMaker {
+    kept: Kept,
+    /// Where the parts of the item being made start.
+    start: usize,
+}
+
+impl PartsMaker {
+    /// Room for `words` more bytes of words and `parts` more parts.
+    pub(crate) fn reserve(&mut self, words: usize, parts: usize) {
+        self.kept.words.reserve(words);
+        self.kept.parts.reserve(parts);
+    }
+
+    /// Adds `part` to the item's: words next to words are one part, and no words are none.
+    pub(crate) fn push(&mut self, part: Part<&str>) {
+        let Kept { words, parts } = &mut self.kept;
+        if let Part::Text { text } = part {
+            if text.is_empty() {
+                return;
+            }
+            if parts.len() > self.start
+                && let Some(Part::Text { text: last }) = parts.last_mut()
+                && last.end == words.len()
+            {
+                words.push_str(text);
+                last.end = words.len();
+                return;
+            }
+        }
+        parts.push(part.map(|s| {
+            let start = words.len();
+            words.push_str(s);
+            start..words.len()
+        }));
+    }
+
+    /// Ends the item's parts: where they are, for `Parts::of`.
+    pub(crate) fn item(&mut self) -> Range<usize> {
+        let at = self.start..self.kept.parts.len();
+        self.start = at.end;
+        at
+    }
+
+    pub(crate) fn made(self) -> Arc<Kept> {
+        Arc::new(self.kept)
+    }
 }
 
 /// A field word on a task's first line that lode doesn't read as the field: its value isn't one

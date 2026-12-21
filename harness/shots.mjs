@@ -1336,6 +1336,38 @@ const SCENARIOS = {
     }
   },
 
+  async rowLinks(theme) {
+    // A row draws the parts the engine read in the task's words: a link out of the mine opens in
+    // the browser, a link into it opens its note, and code holds no link.
+    const ROWS = `${EX}/Inbox/Row links.md`;
+    const ALERTS = "https://www.usgs.gov/programs/VHP";
+    writeFileSync(ROWS, `- [ ] Check [the alert levels](${ALERTS}) for [[Kīlauea]] #trip \`[[not a link]]\`\n`);
+    try {
+      const page = await open(theme);
+      await page.waitForSelector(".agenda .row");
+      await keys(page, "g", "q");
+      await page.waitForSelector(".results tbody tr");
+      await keys(page, "/");
+      await page.keyboard.type("alert levels");
+      await page.waitForFunction(() => document.querySelectorAll(".results tbody tr").length === 1);
+      const words = ".results tbody tr .t-text";
+      assert.equal(await page.textContent(words), "Check the alert levels for Kīlauea #trip [[not a link]]");
+      assert.equal(await page.textContent(`${words} code`), "[[not a link]]");
+      const out = page.locator(`${words} .wikilink`, { hasText: "the alert levels" });
+      assert.equal(await out.getAttribute("title"), ALERTS);
+      await shot(page, "row-links", theme);
+      await out.click();
+      const opened = async () => (await calls()).filter(([command]) => command === "open_url").map(([, args]) => args.url);
+      for (let i = 0; i < 40 && !(await opened()).length; i++) await sleep(50);
+      assert.deepEqual(await opened(), [ALERTS], "a link out of the mine opens in the browser");
+      assert.deepEqual(await toastTitles(page), [], "and no toast says the link isn't in the note");
+      await page.locator(`${words} .wikilink`, { hasText: "Kīlauea" }).click();
+      await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Kīlauea");
+    } finally {
+      rmSync(ROWS);
+    }
+  },
+
   async rawHtml(theme) {
     const page = await open(theme);
     await page.waitForSelector(".agenda .row");
