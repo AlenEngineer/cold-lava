@@ -74,6 +74,10 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
 - A rule or constant has one owner, and every other site imports it or asks it; a copy a PR
   adds is handled as CONTRIBUTING.md's "How a change gets merged" step 4 says. No check: rustc
   and clippy can't see a copy that means the same, so the design review looks for it (#551).
+- A fact the engine decides and a client shows travels in the contract, and the client draws it
+  and holds no copy: a new one a PR adds goes into the engine's result first. No check: the
+  copy is in JavaScript or Python, which nothing compares with the engine, so the design review
+  looks for it. Intermediate: the copies already in the app and `server.py` go one by one (#556).
 
 ## How the old project went wrong
 

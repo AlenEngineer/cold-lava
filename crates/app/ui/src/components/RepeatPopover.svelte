@@ -2,9 +2,10 @@
   How a task repeats as a pill that opens a small picker. `rule` (format.js's When rule, null when
   it doesn't), `whenDone` and `until` are bindable; `anchorDay` is the day it repeats from, whose
   weekday a weekly rule falls on when it names none; `times` go into the preview. While a rule is
-  set, the engine words it (`api.whenWrites`) and gives the next days (`api.previewRepeat`), cut
-  at `until`. A monthly rule falls on the anchor's day of the month, or its weekday in the month
-  (the 2nd Wednesday, the last Wednesday); a rule the picker can't build is kept as written.
+  set, the engine words it (`api.whenWrites`) and gives the next days up to `until`, and whether
+  the repeat ends after them (`api.previewRepeat`). A monthly rule falls on the anchor's day of
+  the month, or its weekday in the month (the 2nd Wednesday, the last Wednesday); a rule the
+  picker can't build is kept as written.
 -->
 <script>
   import * as api from "../lib/api.js";
@@ -93,7 +94,7 @@
   // The engine words the rule, then says the next days from the anchor. Only the latest ask is drawn.
   let asked = 0;
   $effect(() => {
-    const ask = rule && JSON.stringify([rule, times, from]);
+    const ask = rule && JSON.stringify([rule, times, from, until]);
     const mine = ++asked;
     next = null;
     cannot = null;
@@ -102,8 +103,8 @@
     const timer = setTimeout(async () => {
       try {
         const { when } = await api.whenWrites(null, sent);
-        const days = when.rule?.text ? await api.previewRepeat(when.rule.text, sent.times, from, 4) : [];
-        if (mine === asked) next = days;
+        const shown = when.rule?.text ? await api.previewRepeat(when.rule.text, sent.times, from, until, 3) : { next: [], ends: false };
+        if (mine === asked) next = shown;
       } catch (error) {
         if (mine === asked) cannot = api.problem(error);
       }
@@ -111,10 +112,8 @@
     return () => clearTimeout(timer);
   });
 
-  const within = $derived((next ?? []).filter((d) => !until || d.slice(0, 10) <= until));
-  const kept = $derived(within.slice(0, 3));
-  /** The repeat ends among the days the engine gave. */
-  const ends = $derived(within.length < (next ?? []).length);
+  const kept = $derived(next?.next ?? []);
+  const ends = $derived(next?.ends ?? false);
 </script>
 
 <Pill bind:open icon="repeat" label="Repeat" shown={summary} onclear={clear}>

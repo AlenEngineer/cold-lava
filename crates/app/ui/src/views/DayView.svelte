@@ -25,7 +25,6 @@
     plain,
     plural,
     priorityOf,
-    repeats,
     slotText,
     titleOf,
     today,
@@ -243,7 +242,7 @@
   {@const selected = app.sel.day?.key === b.key}
   {@const editing = app.rewrite?.id === item.id && selected}
   {@const prio = priorityOf(item)}
-  {@const rule = repeats(item)}
+  {@const rule = item.when?.repeats}
   <!-- svelte-ignore a11y_click_events_have_key_events (the window's keys act on the picked block: DayView's own and App's) -->
   <div
     class={["block", item.done && "done", b.end - b.start < 45 && "short", editing && "editing", dragged?.by && "dragging", selected && "selected"]}

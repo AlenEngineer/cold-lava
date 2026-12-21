@@ -32,7 +32,7 @@ export const agenda = (q, today) => invoke("agenda", { q, today });
 export const edit = (req) => invoke("edit", { req });
 export const create = (req) => invoke("create", { req });
 export const undo = (undo) => invoke("undo", { undo });
-export const previewRepeat = (rule, times, from, count) => invoke("preview_repeat", { rule, times, from, count });
+export const previewRepeat = (rule, times, from, until, count) => invoke("preview_repeat", { rule, times, from, until, count });
 export const openInObsidian = (path) => invoke("open_in_obsidian", { path });
 export const openInEditor = (path) => invoke("open_in_editor", { path });
 export const openUrl = (url) => invoke("open_url", { url });

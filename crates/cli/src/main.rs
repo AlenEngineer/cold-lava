@@ -81,10 +81,12 @@ mine's root, wherever ROOT is.
   lode delete [ROOT] ITEM_ID      take out an item and everything nested under it
   lode undo [ROOT] UNDO           put back the files an edit wrote (its result's `undo`)
   lode repeat RULE                the next days a task repeating by RULE (`every week on Monday`)
-                                  is on, as ticking it would write them; a rule lode can't follow
-                                  prints its refusal and exits with 2
+                                  is on, as ticking it would write them, as `next`, and `ends`
+                                  when none follows them; a rule lode can't follow prints its
+                                  refusal and exits with 2
       --times \"09:00, 21:00\"       at these times of day
       --from YYYY-MM-DD            the day the task is on now, today when left out
+      --until YYYY-MM-DD           the last day it comes back
       -n N                         how many, 5 when left out
   lode watch [ROOT]               one JSON line per change, until stopped
   lode history [ROOT]             what happened to the notes: each day's counts, and when each
@@ -588,11 +590,11 @@ fn history_of(args: &[String]) -> Result<ExitCode> {
     }
 }
 
-/// `RULE [--times T] [--from DAY] [-n N]`: the rule's words may come unquoted. Without `--from`,
-/// the task is on `today`, which is read only then.
+/// `RULE [--times T] [--from DAY] [--until DAY] [-n N]`: the rule's words may come unquoted.
+/// Without `--from`, the task is on `today`, which is read only then.
 fn repeat(args: &[String], today: impl Fn() -> Result<Day>) -> Result<ExitCode> {
     let mut rule = Vec::new();
-    let (mut times, mut from, mut count) = (Vec::new(), None, 5);
+    let (mut times, mut from, mut until, mut count) = (Vec::new(), None, None, 5);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
@@ -606,6 +608,7 @@ fn repeat(args: &[String], today: impl Fn() -> Result<Day>) -> Result<ExitCode> 
                 })?;
             }
             "--from" => from = Some(Day::parse(value()?).map_err(|e| anyhow!("--from {e}"))?),
+            "--until" => until = Some(Day::parse(value()?).map_err(|e| anyhow!("--until {e}"))?),
             "-n" => {
                 let n = value()?;
                 count = n.parse().with_context(|| format!("-n {n}"))?;
@@ -622,8 +625,8 @@ fn repeat(args: &[String], today: impl Fn() -> Result<Day>) -> Result<ExitCode> 
         Some(day) => day,
         None => today()?,
     };
-    match recur::preview(&rule.join(" "), &times, from, count) {
-        Ok(days) => print(&json!(days)),
+    match recur::preview(&rule.join(" "), &times, from, until, count) {
+        Ok(preview) => print(&json!(preview)),
         Err(why) => print(&json!(EditError::Refused { why })).map(|_| ExitCode::from(2)),
     }
 }

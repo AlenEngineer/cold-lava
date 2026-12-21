@@ -158,9 +158,6 @@ export const STATUS = {
   cancelled: { name: "Cancelled", check: "cancelled", split: "s-canc" },
 };
 
-/** How the task repeats, as the date picker words it, when its fields say it does. */
-export const repeats = ({ fields, when }) => (fields?.every && when?.rule ? `${when.rule.text}${when.when_done ? " when done" : ""}` : null);
-
 // Code spans, wikilinks, Markdown links and tags in an item's text, so they can be shown as such.
 const SPANS = /(`+)(.+?)\1|!?\[\[(.+?)\]\]|!?\[([^\]]*)\]\(([^)\s]*)\)|#([\p{L}\p{N}_/-]+)/gu;
 
@@ -245,7 +242,7 @@ export function chipsOf(item, { where = false, group = null, unstarted = null } 
   if (item.times?.length) sub.push({ title: "Time of day", glyph: "clock", text: item.times.map(slotText).join(", ") });
   const due = group && isoDate(item.fields?.due);
   if (due && due !== planned(item)?.iso) sub.push({ title: `Due ${due}`, k: "due", text: shortDate(due), late: due < today() && !item.done });
-  const rule = repeats(item);
+  const rule = item.when?.repeats;
   if (rule) sub.push({ title: "Repeats", glyph: "repeat", text: rule });
   for (const [k, v] of Object.entries(item.fields ?? {})) {
     const dated = (k === "done" || k === "cancelled") && isoDate(v);
@@ -289,6 +286,7 @@ export const weekdayOf = (iso) => (dayOf(iso).getDay() + 6) % 7;
  *   `{ nth, weekday }` (`nth` -1 for the last), and null means its date's own day. The engine
  *   adds `text`, the rule as written; a rule the picker can't build is `{ text }` alone.
  * - `when_done` and `until` (YYYY-MM-DD or null) count only with a rule.
+ * - `repeats`, added by the engine, is the rule worded for showing, "when done" included.
  */
 export const NONE = Object.freeze({ due: null, scheduled: null, start: null, times: [], rule: null, when_done: false, until: null });
 
@@ -392,7 +390,7 @@ export function whenSummary(when) {
     .map((field) => `${DAY_WORDS[field]} ${shortDate(when[field])}`);
   const times = when.times.length ? [spans(when.times).replaceAll("-", "–")] : [];
   const until = when.until ? ` until ${shortDate(when.until)}` : "";
-  const repeat = when.rule?.text ? [`${when.rule.text}${when.when_done ? " when done" : ""}${until}`] : [];
+  const repeat = when.repeats ? [`${when.repeats}${until}`] : [];
   return [...days, ...times, ...repeat].join(" · ");
 }
 

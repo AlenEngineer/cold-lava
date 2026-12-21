@@ -8,24 +8,72 @@ use crate::{edit, fields};
 use serde::{Deserialize, Serialize};
 
 /// When a task happens. Days are YYYY-MM-DD; `when_done` and `until` count only with a `rule`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Sent with `repeats` as well, its rule worded for showing (see its `Serialize`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct When {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub due: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub scheduled: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub times: Vec<Slot>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Always worded: by `Rule::read` from a task's field, and as it arrives from a client.
+    #[serde(deserialize_with = "worded")]
     pub rule: Option<Rule>,
     /// The next occurrence counts from the day the task is done, not from its dates.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub when_done: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
+}
+
+/// A rule a client sends, its text filled in as it arrives.
+fn worded<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Rule>, D::Error> {
+    Ok(Option::<Rule>::deserialize(d)?.map(Rule::worded))
+}
+
+/// Its fields, each left out when empty, then `repeats`: how it repeats, worded for showing, as
+/// its `every` field holds it (`every week on Monday when done`). Built only when sent, so
+/// reading a mine doesn't pay for it; a client's `repeats` is not read.
+impl Serialize for When {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        // Every field named, so a new one doesn't compile until it is sent here.
+        let When {
+            due,
+            scheduled,
+            start,
+            times,
+            rule,
+            when_done,
+            until,
+        } = self;
+        let mut out = s.serialize_struct("When", 8)?;
+        let days = [("due", due), ("scheduled", scheduled), ("start", start)];
+        for (name, day) in days {
+            match day {
+                Some(day) => out.serialize_field(name, day)?,
+                None => out.skip_field(name)?,
+            }
+        }
+        match times.is_empty() {
+            true => out.skip_field("times")?,
+            false => out.serialize_field("times", times)?,
+        }
+        match rule {
+            Some(rule) => out.serialize_field("rule", rule)?,
+            None => out.skip_field("rule")?,
+        }
+        match when_done {
+            true => out.serialize_field("when_done", &true)?,
+            false => out.skip_field("when_done")?,
+        }
+        let words = [("until", until), ("repeats", &self.repeats())];
+        for (name, word) in words {
+            match word {
+                Some(word) => out.serialize_field(name, word)?,
+                None => out.skip_field(name)?,
+            }
+        }
+        out.end()
+    }
 }
 
 /// How a task repeats: in parts a client can offer as choices, or, for a rule those parts can't
@@ -218,22 +266,26 @@ impl When {
         (when != When::default()).then_some(when)
     }
 
+    /// How it repeats, as its `every` field holds it; `None` when it doesn't.
+    fn repeats(&self) -> Option<String> {
+        let words = match self.rule.as_ref()? {
+            Rule::Built { text, .. } | Rule::Written { text } => text,
+        };
+        Some(match self.when_done {
+            true => format!("{words} when done"),
+            false => words.clone(),
+        })
+    }
+
     /// Every field it writes, with its value or `None` for none, in the order they are written:
     /// a new field goes at the end of the line, so a task's times and how it repeats come before
     /// its days.
     fn fields(&self) -> [(&'static str, Option<String>); 6] {
         let times: Vec<String> = self.times.iter().map(Slot::to_string).collect();
-        let rule = self.rule.as_ref();
         [
             (fields::TIME, (!times.is_empty()).then(|| times.join(","))),
-            (
-                fields::EVERY,
-                rule.map(|r| match self.when_done {
-                    true => format!("{} when done", r.text()),
-                    false => r.text(),
-                }),
-            ),
-            (fields::UNTIL, rule.and(self.until.clone())),
+            (fields::EVERY, self.repeats()),
+            (fields::UNTIL, self.rule.as_ref().and(self.until.clone())),
             (fields::START, self.start.clone()),
             (fields::SCHEDULED, self.scheduled.clone()),
             (fields::DUE, self.due.clone()),
@@ -266,8 +318,7 @@ pub struct Writes {
 /// What saving `now` writes to `item`, or to a new task when `None`; refused, as the edit that
 /// saves it would be, when a field it changes holds what lode doesn't write there (a day that
 /// isn't one, a rule lode can't follow).
-pub fn writes(item: Option<&Item>, mut now: When) -> Result<Writes, EditError> {
-    now.rule = now.rule.map(Rule::worded);
+pub fn writes(item: Option<&Item>, now: When) -> Result<Writes, EditError> {
     let was = item.and_then(When::of).unwrap_or_default().fields();
     let mut changes: Vec<FieldChange> = (now.fields().into_iter().zip(was))
         .filter(|((_, value), (_, was))| value != was)
@@ -362,6 +413,8 @@ mod tests {
         };
         let was = item.when.clone().unwrap();
         assert_eq!(was.rule, Some(Rule::built(Unit::Week, 1, vec![], None)));
+        let repeats = |when: &When| serde_json::to_value(when).unwrap()["repeats"].clone();
+        assert_eq!(repeats(&was), "every week");
 
         let now = When {
             due: None,
@@ -374,6 +427,7 @@ mod tests {
             ..was.clone()
         };
         let w = writes(Some(item), now).unwrap();
+        assert_eq!(repeats(&w.when), "every 2 weeks on Monday, Thursday");
         let names: Vec<&str> = w.changes.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["time", "every", "scheduled", "due"]);
         assert_eq!(
@@ -402,6 +456,13 @@ mod tests {
 
         let new = writes(None, was.clone()).unwrap();
         assert_eq!(new.set, ["every:week", "due:2026-12-10"]);
+        let sent = r#"{"rule": {"unit": "week", "every": 1, "text": "every day"}}"#;
+        let sent = writes(None, serde_json::from_str(sent).unwrap()).unwrap();
+        assert_eq!(
+            sent.set,
+            ["every:week"],
+            "a rule's text a client sends is not read"
+        );
         assert!(writes(Some(item), was.clone()).unwrap().changes.is_empty());
 
         let rule = |unit, every, days: Vec<u8>, on| Some(Rule::built(unit, every, days, on));

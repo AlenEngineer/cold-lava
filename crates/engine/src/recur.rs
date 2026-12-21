@@ -7,6 +7,7 @@ use crate::fields;
 use crate::model::{Day, Slot};
 use crate::when::{MonthOn, Rule, Unit};
 use chrono::{Datelike, Days, Month, Months, NaiveDate, Weekday};
+use serde::Serialize;
 use std::collections::BTreeMap;
 
 /// How a task repeats: a rule of the Tasks plugin's, read.
@@ -424,32 +425,51 @@ impl Occurrence {
     }
 }
 
+/// What a task repeating by a rule does next: the occurrences shown, and whether `until` ends
+/// the repeat right after them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Preview {
+    /// Each `YYYY-MM-DD`, or `YYYY-MM-DD HH:MM` when the task has times.
+    pub next: Vec<String>,
+    /// No occurrence follows the last one in `next` (or, with `next` empty, the task itself).
+    pub ends: bool,
+}
+
 /// The next `count` occurrences of a task repeating by `rule` with `times`, after `from`
-/// (YYYY-MM-DD): each `YYYY-MM-DD`, or `YYYY-MM-DD HH:MM` when the task has times. `Err` says
-/// why lode can't follow the rule. For a client to show before it writes a rule.
+/// (YYYY-MM-DD), up to `until`. `Err` says why lode can't follow the rule. For a client to show
+/// before it writes a rule.
 ///
 /// A task written for `from` is at its first time; the occurrences after it are the ones that
 /// completing it, each time on its own day, writes one after another.
-pub fn preview(rule: &str, times: &[Slot], from: Day, count: usize) -> Result<Vec<String>, String> {
+pub fn preview(
+    rule: &str,
+    times: &[Slot],
+    from: Day,
+    until: Option<Day>,
+    count: usize,
+) -> Result<Preview, String> {
     let rule = Recurrence::parse(rule)?;
+    let until = until.map(|day| day.date());
     let from = from.date();
     let mut at = Occurrence {
         dates: vec![(fields::DUE, from)],
         slot: 0,
     };
-    let mut shown = Vec::new();
-    while shown.len() < count {
-        let Some(next) = at.next(&rule, times.len(), None, at.dates[0].1)? else {
-            break;
+    let mut next = Vec::new();
+    loop {
+        let Some(then) = at.next(&rule, times.len(), until, at.dates[0].1)? else {
+            return Ok(Preview { next, ends: true });
         };
-        let day = next.dates[0].1;
-        shown.push(match times.get(next.slot) {
+        if next.len() == count {
+            return Ok(Preview { next, ends: false });
+        }
+        let day = then.dates[0].1;
+        next.push(match times.get(then.slot) {
             Some(time) => format!("{day} {}", time.start),
             None => day.to_string(),
         });
-        at = next;
+        at = then;
     }
-    Ok(shown)
 }
 
 #[cfg(test)]
@@ -549,27 +569,49 @@ mod tests {
     #[test]
     fn a_task_at_several_times_recurs_at_each_until_its_last_day() {
         let twice = Slot::list("09:00, 21:00").unwrap();
-        assert_eq!(
-            preview("every day", &twice, Day::parse("2026-12-09").unwrap(), 3).unwrap(),
-            ["2026-12-09 21:00", "2026-12-10 09:00", "2026-12-10 21:00"]
-        );
-        assert_eq!(
-            preview("every month", &[], Day::parse("2027-01-31").unwrap(), 3).unwrap(),
-            ["2027-02-28", "2027-03-28", "2027-04-28"],
-            "each occurrence counts from the one before, as ticking them would"
-        );
-
-        let rule = Recurrence::parse("every day").unwrap();
-        let fields = [("due".to_string(), "2026-12-09".to_string())].into();
-        let evening = Occurrence::of(&fields, 1).unwrap();
-        let until = Some(day("2026-12-09"));
-        assert_eq!(evening.next(&rule, 2, until, day("2026-12-09")), Ok(None));
-        let morning = Occurrence::of(&fields, 0).unwrap();
-        assert_eq!(
-            morning.next(&rule, 2, until, day("2026-12-09")),
-            Ok(Some(evening)),
-            "the evening is on the last day"
-        );
+        let on = |s| Day::parse(s).unwrap();
+        let three = ["2026-12-09 21:00", "2026-12-10 09:00", "2026-12-10 21:00"];
+        // (rule, times, from, until, count, next, ends)
+        let cases: [(_, &[Slot], _, _, _, &[&str], _); 4] = [
+            ("every day", &twice, "2026-12-09", None, 3, &three, false),
+            // Each occurrence counts from the one before, as ticking them would.
+            (
+                "every month",
+                &[],
+                "2027-01-31",
+                None,
+                3,
+                &["2027-02-28", "2027-03-28", "2027-04-28"],
+                false,
+            ),
+            // The evening on the last day comes, and nothing after it.
+            (
+                "every day",
+                &twice,
+                "2026-12-09",
+                Some("2026-12-10"),
+                3,
+                &three,
+                true,
+            ),
+            (
+                "every day",
+                &twice,
+                "2026-12-09",
+                Some("2026-12-10"),
+                2,
+                &three[..2],
+                false,
+            ),
+        ];
+        for (rule, times, from, until, count, next, ends) in cases {
+            let next = next.iter().map(|d| d.to_string()).collect();
+            assert_eq!(
+                preview(rule, times, on(from), until.map(on), count),
+                Ok(Preview { next, ends }),
+                "{rule} from {from} until {until:?}, {count} shown"
+            );
+        }
     }
 
     #[test]
