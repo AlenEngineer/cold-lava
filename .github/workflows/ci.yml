@@ -20,4 +20,5 @@ jobs:
       - run: cargo test --workspace
       - run: cargo check -p lode-engine -p lode --all-targets
       - run: scripts/check-labels.sh
+      - run: scripts/check-harness.sh
       - run: shellcheck scripts/*.sh

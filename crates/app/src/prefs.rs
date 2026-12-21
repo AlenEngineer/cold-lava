@@ -13,8 +13,8 @@ use tauri::{AppHandle, Manager};
 const SETTINGS_FILE: &str = "settings.json";
 const MAX_RECENT: usize = 8;
 
-const THEMES: [&str; 3] = ["system", "light", "dark"];
-const VIEWS: [&str; 6] = ["agenda", "day", "notes", "query", "history", "map"];
+const THEMES: &[&str] = &["system", "light", "dark"];
+const VIEWS: &[&str] = &["agenda", "day", "notes", "query", "history", "map"];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -47,6 +47,10 @@ impl Default for AppSettings {
 #[derive(Serialize)]
 pub struct AppSettingsView {
     pub settings: AppSettings,
+    /// The themes `settings.theme` can be, for Settings to offer.
+    pub themes: &'static [&'static str],
+    /// The views `settings.start_view` can be, for Settings to offer.
+    pub views: &'static [&'static str],
     /// XDG Documents directory (e.g. `~/Documents`), used when `settings.mines_dir` is unset.
     pub xdg_mines_dir: String,
     /// Where app settings are saved on disk, shortened with `~` when under `$HOME`.
@@ -56,13 +60,17 @@ pub struct AppSettingsView {
     pub unreadable: Option<String>,
 }
 
-pub fn load(app: &AppHandle) -> Result<AppSettingsView, String> {
-    let file = settings_file(app)?;
-    let (settings, unreadable) = match read(&file) {
+/// The app's settings, or the defaults and why when they can't be read: settings that can't be
+/// read never keep the window from opening.
+pub fn load(app: &AppHandle) -> AppSettingsView {
+    let file = settings_file(app);
+    let (settings, unreadable) = match file.as_deref().map_err(String::from).and_then(read) {
         Ok(settings) => (settings, None),
         Err(why) => (AppSettings::default(), Some(why)),
     };
-    Ok(view(app, settings, &file, unreadable))
+    // No settings folder, which only a machine with no home has, leaves no path to show.
+    let config_path = file.map(|file| tilde(app, &file)).unwrap_or_default();
+    view(app, settings, config_path, unreadable)
 }
 
 /// The settings in `file`, the defaults when there is none yet; else why it can't be read.
@@ -99,7 +107,7 @@ pub fn save(app: &AppHandle, mut next: AppSettings) -> Result<AppSettingsView, S
         next.recent = existing.recent;
     }
     write_file(&file, &next)?;
-    Ok(view(app, next, &file, None))
+    Ok(view(app, next, tilde(app, &file), None))
 }
 
 /// The mine opened last, to open at start: the first of the recent mines, when the settings can
@@ -166,12 +174,15 @@ pub fn expand_tilde(app: &AppHandle, typed: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// Puts back the default for a theme or start view lode doesn't have, as a hand-edited file may
+/// name.
 fn normalize(settings: &mut AppSettings) {
+    let defaults = AppSettings::default();
     if !THEMES.contains(&settings.theme.as_str()) {
-        settings.theme = "system".into();
+        settings.theme = defaults.theme;
     }
     if !VIEWS.contains(&settings.start_view.as_str()) {
-        settings.start_view = "agenda".into();
+        settings.start_view = defaults.start_view;
     }
 }
 
@@ -199,13 +210,43 @@ fn write_file(file: &Path, settings: &AppSettings) -> Result<(), String> {
 fn view(
     app: &AppHandle,
     settings: AppSettings,
-    file: &Path,
+    config_path: String,
     unreadable: Option<String>,
 ) -> AppSettingsView {
     AppSettingsView {
         settings,
+        themes: THEMES,
+        views: VIEWS,
         xdg_mines_dir: xdg_mines_dir(app),
-        config_path: tilde(app, file),
+        config_path,
         unreadable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The harness answers `app_settings` with harness/app-settings.json, a first start's view, so
+    /// the UI it drives must get from it the settings, themes and views this file gives.
+    #[test]
+    fn the_harness_answers_app_settings_as_a_first_start() {
+        let harness: serde_json::Value =
+            serde_json::from_str(include_str!("../../../harness/app-settings.json"))
+                .expect("harness/app-settings.json is JSON");
+        // Where the folders are is the machine's to say, so the harness's own stand.
+        let folder = |key: &str| harness[key].as_str().unwrap_or_default().to_owned();
+        let first = AppSettingsView {
+            settings: AppSettings::default(),
+            themes: THEMES,
+            views: VIEWS,
+            xdg_mines_dir: folder("xdg_mines_dir"),
+            config_path: folder("config_path"),
+            unreadable: None,
+        };
+        assert_eq!(
+            serde_json::to_value(first).expect("a view is JSON"),
+            harness
+        );
     }
 }
