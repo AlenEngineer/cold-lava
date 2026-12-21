@@ -69,6 +69,11 @@ impl Workspace {
         &self.settings
     }
 
+    /// The mine's `inbox` and `date` as a client shows them to be changed.
+    pub fn settings_view(&self) -> settings::MineSettingsView {
+        self.settings.view(self.root.join(mine::LODE_TOML))
+    }
+
     /// Saves `next` as `.lode.toml`'s `inbox` and `date` through `write::replace_own`, and reads
     /// them at once, keeping the rest of the file as it is on disk, with whatever else another
     /// program changed in it. `was` is the `inbox` and `date` the person was shown: when the file
@@ -94,13 +99,13 @@ impl Workspace {
         if settings::held(&doc) != *was {
             return Err(changed());
         }
-        let (lode, text) = settings::edited(doc, &next)?;
+        let (written, text) = settings::edited(doc, &next)?;
         crate::write::replace_own(&self.root, mine::LODE_TOML, &expected, text.as_bytes())
             .map_err(|e| match e {
                 crate::write::WriteError::Changed => changed(),
                 e => format!("can't write {}: {e}", file.display()),
             })?;
-        self.settings = settings::load(&lode);
+        self.settings = written;
         Ok(())
     }
 

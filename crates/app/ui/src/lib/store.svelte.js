@@ -52,20 +52,14 @@ export const SOME_ROWS = 200;
 /** Notes the map draws at most: those last changed or opened most recently. */
 export const MAX_NOTES = 2000;
 
-const DEFAULT_PREFS = {
-  settings: { theme: "system", start_view: "agenda", show_unstarted: false, mines_dir: null, recent: [] },
-  xdg_mines_dir: "~/Documents",
-  config_path: "~/.config/org.lode.desktop/settings.json",
-};
-
 /** A copy of `value` with no proxies in it, to hand to the engine or keep as a place. */
 const snap = (value) => $state.snapshot(value);
 
-/** What a freshly opened mine starts from, by the app's settings. */
+/** What a freshly opened mine starts from, by the app's settings (null until they're read). */
 function start(prefs) {
   const settings = prefs?.settings;
   return {
-    view: VIEW_NAMES[settings?.start_view] ? settings.start_view : "agenda",
+    view: settings?.start_view,
     back: null,
     /** Each heading's words by its id: what a row says of the section its task is in. */
     sections: new Map(),
@@ -115,7 +109,8 @@ function start(prefs) {
 export const app = $state({
   ws: null,
   summary: null,
-  prefs: DEFAULT_PREFS,
+  /** The app's settings (`AppSettingsView`, prefs.rs), read before a mine opens. */
+  prefs: null,
   /** The folder being opened at startup, while it opens. */
   opening: null,
   /** Files are being dragged over the window. */
@@ -134,7 +129,7 @@ export const app = $state({
   whenPicker: null,
   /** The row menu: `{ x, y, item }`. */
   contextMenu: null,
-  ...start(DEFAULT_PREFS),
+  ...start(null),
 });
 
 /** The notices at the foot of the window: `{ id, kind, glyph, title, detail, actions, out }`. */
@@ -198,23 +193,15 @@ function warn(now) {
 
 // ---------- app settings ----------
 
-/** Puts the app's settings (`AppSettingsView`, prefs.rs) in place, and their theme on `<html>`. */
+/** Puts the app's settings (`AppSettingsView`, prefs.rs) in place, and their theme on `<html>` for style.css. */
 export function applyPrefs(view) {
-  app.prefs = view ?? DEFAULT_PREFS;
-  const theme = app.prefs.settings?.theme;
-  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-  else delete document.documentElement.dataset.theme;
+  app.prefs = view;
+  document.documentElement.dataset.theme = view.settings.theme;
 }
 
-/** Reads the app's settings from disk. One that can't be read leaves the defaults, as a first start has. */
+/** Reads the app's settings from disk: the defaults when they can't be read, and `unreadable` says why. */
 export async function loadPrefs() {
-  try {
-    applyPrefs(await api.appSettings());
-  } catch (error) {
-    // Settings that can't be read must not keep the window from opening: the defaults stand in,
-    // and the Settings panel says why.
-    applyPrefs({ ...DEFAULT_PREFS, unreadable: api.problem(error) });
-  }
+  applyPrefs(await api.appSettings());
   return app.prefs;
 }
 
@@ -676,7 +663,7 @@ export function external(where) {
 // ---------- opening a mine ----------
 
 /** Where a new mine goes when the person names no folder. */
-export const defaultMinesDir = () => app.prefs.settings?.mines_dir || app.prefs.xdg_mines_dir || "~/Documents";
+export const defaultMinesDir = () => app.prefs.settings.mines_dir || app.prefs.xdg_mines_dir;
 
 /** `name` inside `dir`, as a path. */
 export function joinFolder(dir, name) {

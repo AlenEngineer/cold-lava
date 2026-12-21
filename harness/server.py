@@ -23,10 +23,13 @@ CSP = json.loads((REPO / "crates/app/tauri.conf.json").read_text())["app"]["secu
 IMAGES = {"avif": "image/avif", "bmp": "image/bmp", "gif": "image/gif", "jpeg": "image/jpeg", "jpg": "image/jpeg",
           "png": "image/png", "svg": "image/svg+xml", "webp": "image/webp"}
 
+# The app's settings as a first start reads them; prefs.rs's test keeps the file to the app's.
+FIRST_START = json.loads((HERE / "app-settings.json").read_text())
+
 state = {
     "root": None,
     "calls": [],
-    "prefs": {"theme": "system", "start_view": "agenda", "show_unstarted": False, "mines_dir": None, "recent": []},
+    "prefs": FIRST_START["settings"],
 }
 
 
@@ -148,11 +151,7 @@ def create_mine(path):
 
 
 def app_settings():
-    return {
-        "settings": state["prefs"],
-        "xdg_mines_dir": "~/Documents",
-        "config_path": "~/.config/org.lode.desktop/settings.json",
-    }
+    return {**FIRST_START, "settings": state["prefs"]}
 
 
 def save_app_settings(settings):
@@ -160,15 +159,12 @@ def save_app_settings(settings):
     return app_settings()
 
 
-def mine_settings():
-    s = lode("summary", root())
-    return {
-        "inbox": None,
-        "date": None,
-        "resolved_inbox": s.get("inbox"),
-        "refusing": s["refusing"][0] if s.get("refusing") else None,
-        "file_path": f"{root()}/.lode.toml",
-    }
+def preview_mine_settings(inbox, date, today):
+    return lode("settings", "--preview", json.dumps({"inbox": inbox, "date": date}), today=today)
+
+
+def save_mine_settings(was, settings):
+    return lode("settings", root(), "--save", json.dumps(settings), "--was", json.dumps(was))
 
 
 def open_url(url):
@@ -184,9 +180,9 @@ COMMANDS = {
     "pick_folder": lambda title=None, start=None: None,
     "app_settings": app_settings,
     "save_app_settings": save_app_settings,
-    "mine_settings": mine_settings,
-    "preview_mine_settings": lambda inbox=None, date=None, today=TODAY: {"path": inbox or "Inbox.md", "daily": "{date}" in (inbox or "")},
-    "save_mine_settings": lambda was, settings: mine_settings(),
+    "mine_settings": lambda: lode("settings", root()),
+    "preview_mine_settings": preview_mine_settings,
+    "save_mine_settings": save_mine_settings,
     "open_mine_config": lambda: None,
     "summary": lambda: lode("summary", root()),
     "notes": notes,
