@@ -1083,8 +1083,11 @@ const SCENARIOS = {
   },
 
   async leftOut(theme) {
-    const page = await open(theme, { startup: NESTED });
+    // Opened from a folder in the mine, it is the mine that opens, as in the app.
+    const page = await open(theme, { startup: `${NESTED}/Plans` });
     await page.waitForSelector(".agenda .row");
+    const opened = await page.evaluate(() => ["#ws .name", "#ws .path"].map((s) => document.querySelector(s).textContent));
+    assert.deepEqual(opened, ["nested", NESTED]);
     await keys(page, "g", "n");
     await page.waitForSelector(".nrow");
     const sub = "2 notes in 1 folder · Their notes, Their vault have their own .lode.toml or .obsidian/, so they're left out";

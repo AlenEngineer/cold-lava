@@ -57,16 +57,12 @@ def root():
 
 
 def open_workspace(path):
-    typed = path.strip()
-    p = Path(os.path.expanduser(typed))
-    if not p.exists():
-        raise Refused(f"There's no folder at {typed}.")
-    if not p.is_dir():
-        raise Refused(f"{typed} is a file. Pick the folder your notes are in.")
-    p = p.resolve()
-    lode("summary", str(p))
-    state["root"] = str(p)
-    return {"root": str(p), "name": p.name, "unwatched": None}
+    """As main.rs's open_workspace: the mine the folder `path` is in, whose root `lode summary`
+    names, or why lode opens nothing there, in the CLI's words. `~` and the trim are main.rs's
+    `folder`, which the CLI leaves to the shell."""
+    root = lode("summary", os.path.expanduser(path.strip()))["root"]
+    state["root"] = root
+    return {"root": root, "name": Path(root).name, "unwatched": None}
 
 
 def history():
@@ -139,12 +135,8 @@ def preview_repeat(rule, times, count, **args):
 
 
 def create_mine(path):
-    typed = path.strip()
-    p = Path(os.path.expanduser(typed))
-    out = lode("init", str(p))
-    made = Path(out["mine"])
-    state["root"] = str(made)
-    return {"root": str(made), "name": made.name, "unwatched": None}
+    """As main.rs's create_mine: `lode init`, then the mine it made opened."""
+    return open_workspace(lode("init", os.path.expanduser(path.strip()))["mine"])
 
 
 def app_settings():

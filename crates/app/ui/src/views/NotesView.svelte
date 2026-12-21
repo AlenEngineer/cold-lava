@@ -11,7 +11,7 @@
   import { tick, untrack } from "svelte";
   import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
   import * as api from "../lib/api.js";
-  import { STATUS, could, fold, leftOut, pageChipsOf, plain, plural, priorityOf, titleOf } from "../lib/format.js";
+  import { STATUS, could, fold, pageChipsOf, plain, plural, priorityOf, titleOf } from "../lib/format.js";
   import {
     FLASH_MS,
     app,
@@ -48,7 +48,7 @@
   const sub = $derived.by(() => {
     const { notes = 0, folders = [] } = app.summary ?? {};
     const counted = notes ? `${plural(notes, "note")} in ${plural(folders.length, "folder")}` : "No notes";
-    return [counted, leftOut(app.summary)].filter(Boolean).join(" · ");
+    return [counted, app.summary?.left_out_why].filter(Boolean).join(" · ");
   });
 
   /** The list's rows, each with the label of the group it starts, if it starts one. */

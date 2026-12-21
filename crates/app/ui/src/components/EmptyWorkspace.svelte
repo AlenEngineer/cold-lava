@@ -1,10 +1,9 @@
 <!-- What a view shows when the mine holds no notes yet: what lode reads, what it leaves out, and a way to another folder. -->
 <script>
   import { app, openFirstRun } from "../lib/store.svelte.js";
-  import { leftOut } from "../lib/format.js";
   import Icon from "../lib/ui/Icon.svelte";
 
-  const left = $derived(leftOut(app.summary));
+  const left = $derived(app.summary?.left_out_why);
 </script>
 
 <div class="empty">

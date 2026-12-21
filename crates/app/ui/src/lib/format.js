@@ -33,14 +33,6 @@ export const keysOf = (key) => key.split("+").map((part) => CAPS[part] ?? part);
 
 export const titleOf = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]*$/, "");
 
-/** The folders the mine leaves out (`Summary::left_out`), as a clause: "" when none. */
-export function leftOut(summary) {
-  const folders = summary?.left_out ?? [];
-  if (!folders.length) return "";
-  const one = folders.length === 1;
-  return `${folders.join(", ")} ${one ? "has its" : "have their"} own .lode.toml or .obsidian/, so ${one ? "it's" : "they're"} left out`;
-}
-
 /** Which files a link by `name`, a name two or more files have, could mean: `files`, by path. */
 export const could = (name, files) => `“${name}” could be ${either(files)}`;
 

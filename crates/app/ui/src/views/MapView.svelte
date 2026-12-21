@@ -28,7 +28,7 @@
   import { BANDS, ago, bandOf, lastTouch } from "../lib/activity.js";
   import { REST, simulation, tick } from "../lib/force.js";
   import { app, dialogOpen, openFirstRun, openNote } from "../lib/store.svelte.js";
-  import { leftOut, plural, titleOf } from "../lib/format.js";
+  import { plural, titleOf } from "../lib/format.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
 
@@ -61,7 +61,7 @@
     const notes = n < total ? `${n.toLocaleString()} of ${plural(total, "note")}, the latest touched` : plural(n, "note");
     return `${notes}, ${plural(edgeCount, "link")}`;
   });
-  const left = $derived(leftOut(app.summary));
+  const left = $derived(app.summary?.left_out_why);
 
   /** The status line's note: the one under the pointer, else the one picked. */
   const focused = $derived.by(() => {
