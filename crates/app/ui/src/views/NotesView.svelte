@@ -11,7 +11,7 @@
   import { tick, untrack } from "svelte";
   import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
   import * as api from "../lib/api.js";
-  import { STATUS, could, fold, leftOut, pageChipsOf, plain, plural, priorityOf, titleOf } from "../lib/format.js";
+  import { STATUS, could, leftOut, pageChipsOf, plain, plural, priorityOf, titleOf } from "../lib/format.js";
   import {
     FLASH_MS,
     app,
@@ -84,26 +84,6 @@
   function clearSearch() {
     app.search = "";
     refresh();
-  }
-
-  /** `text` with the first word searched for marked, both folded as the engine's search_key folds them: `[before, marked, after]`, or null. */
-  function highlight(text) {
-    const word = fold(words.split(/\s+/)[0] ?? "");
-    if (!word) return null;
-    let folded = "";
-    const from = [];
-    let at = 0;
-    for (const ch of text) {
-      const f = fold(ch);
-      folded += f;
-      from.push(...Array(f.length).fill(at));
-      at += ch.length;
-    }
-    from.push(at);
-    const hit = folded.indexOf(word);
-    if (hit < 0) return null;
-    const [start, end] = [from[hit], from[hit + word.length]];
-    return [text.slice(0, start), text.slice(start, end), text.slice(end)];
   }
 
   // ---------- the page ----------
@@ -439,9 +419,9 @@
   <button class="btn" type="button" onclick={clearSearch}>Clear the search</button>
 {/snippet}
 
-{#snippet marked(text)}
-  {@const parts = highlight(text)}
-  {#if parts}{parts[0]}<mark>{parts[1]}</mark>{parts[2]}{:else}{text}{/if}
+<!-- `text`, with what the search found in it marked: `found`, the engine's stretches of it. -->
+{#snippet marked(text, found)}
+  {#if found?.length}{#each found as stretch, i (i)}{#if stretch.found != null}<mark>{stretch.found}</mark>{:else}{stretch.text}{/if}{/each}{:else}{text}{/if}
 {/snippet}
 
 {#snippet sect(title, glyph, n, body)}
@@ -599,7 +579,7 @@
             onclick={() => select("notes", row.key)}
           >
             {#if row.note}
-              <span class="title">{@render marked(row.note.title)}</span>
+              <span class="title">{@render marked(row.note.title, row.note.found)}</span>
               <span class="open" title={plural(row.note.open, "open task")}>{row.note.open ? `${row.note.open} open` : ""}</span>
               <span class="where">
                 {#if words && row.note.folder}<span class="mono">{row.note.folder}/</span>{/if}
@@ -613,7 +593,7 @@
             {:else}
               <span class="title">{titleOf(row.path)}</span>
               <span class="open">line {row.hit.line + 1}</span>
-              <span class="where"><span class="tags">{@render marked(row.hit.text)}</span></span>
+              <span class="where"><span class="tags">{@render marked(row.hit.text, row.hit.found)}</span></span>
             {/if}
           </li>
         {:else}

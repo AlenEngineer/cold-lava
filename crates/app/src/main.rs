@@ -12,8 +12,8 @@ use lode_engine::settings::MineSettings;
 use lode_engine::when::{When, Writes};
 use lode_engine::{
     Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, InboxNote, Item, ItemId,
-    Link, Note, Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, mine,
-    search_key,
+    Link, Note, NoteRow, Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill,
+    history, mine,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use prefs::{AppSettings, AppSettingsView};
@@ -219,23 +219,10 @@ async fn summary(live: State<'_, Live>) -> Result<Summary, String> {
     live.with(|ws| Ok(ws.summary(Day::today()?)))?
 }
 
-/// One line of the notes list.
-#[derive(Serialize)]
-struct NoteRow {
-    path: RelPath,
-    title: String,
-    folder: Option<String>,
-    tags: Vec<String>,
-    /// Tasks not done yet.
-    open: usize,
-}
-
-/// Every note, or those whose path and tags hold each word of `search`, folded.
+/// The notes list: every note, or those whose path and tags hold each word of `search`.
 #[tauri::command]
 async fn notes(live: State<'_, Live>, search: Option<String>) -> Result<Vec<NoteRow>, String> {
-    let words = search_key(search.as_deref().unwrap_or_default());
-    let words: Vec<&str> = words.split_whitespace().collect();
-    live.with(|ws| note_rows(ws, &words))
+    live.with(|ws| ws.note_rows(search.as_deref().unwrap_or_default()))
 }
 
 /// Each note's links, as the files they lead to, by note: the Map's lines.
@@ -464,26 +451,6 @@ fn open_file_in_editor(app: &AppHandle, file: &Path) -> Result<(), String> {
     app.opener()
         .open_path(file.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
-}
-
-fn note_rows(ws: &Workspace, words: &[&str]) -> Vec<NoteRow> {
-    ws.notes()
-        .filter(|note| {
-            let key = search_key(&format!("{}\n{}", note.path, note.tags.join("\n")));
-            words.iter().all(|word| key.contains(word))
-        })
-        .map(|note| NoteRow {
-            path: note.path.clone(),
-            title: note.title.clone(),
-            folder: note.path.parent().map(str::to_owned),
-            tags: note.tags.clone(),
-            open: note
-                .items
-                .iter()
-                .filter(|item| item.done == Some(false))
-                .count(),
-        })
-        .collect()
 }
 
 fn note_page(ws: &Workspace, path: &RelPath) -> Option<NotePage> {

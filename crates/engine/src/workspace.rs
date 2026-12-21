@@ -3,8 +3,8 @@
 use crate::history::History;
 use crate::mine::{self, Unopened};
 use crate::model::{
-    Day, Event, Hit, Item, ItemId, ItemKind, Link, Note, RelPath, Resolution, Summary, TagCount,
-    search_key,
+    Day, Event, Hit, Item, ItemId, ItemKind, Link, Note, NoteRow, RelPath, Resolution, Summary,
+    TagCount, found_in, search_key,
 };
 use crate::parse;
 use crate::resolve::Resolver;
@@ -204,10 +204,33 @@ impl Workspace {
         }
     }
 
+    /// The notes list: every note, or those whose path and tags hold each word of `search`, both
+    /// folded by `search_key`, by path. Each title has the words it holds found.
+    pub fn note_rows(&self, search: &str) -> Vec<NoteRow> {
+        let words = search_key(search);
+        let words: Vec<&str> = words.split_whitespace().collect();
+        let holds = |note: &Note| {
+            let key = search_key(&format!("{}\n{}", note.path, note.tags.join("\n")));
+            words.iter().all(|word| key.contains(word))
+        };
+        (self.notes().filter(|note| holds(note)))
+            .map(|note| NoteRow {
+                path: note.path.clone(),
+                title: note.title.clone(),
+                found: found_in(&note.title, &words),
+                folder: note.path.parent().map(str::to_owned),
+                tags: note.tags.clone(),
+                open: (note.items.iter())
+                    .filter(|item| item.done == Some(false))
+                    .count(),
+            })
+            .collect()
+    }
+
     /// The lines of notes that hold `text`, both folded by `search_key`, by path then line: at
-    /// most 200, and none for blank `text`. Each note is read from disk now, as the scan reads
-    /// it, since the workspace keeps no note's text; one that is gone or no longer a note is
-    /// passed over.
+    /// most 200, and none for blank `text`, each with `text` found in it. Each note is read from
+    /// disk now, as the scan reads it, since the workspace keeps no note's text; one that is gone
+    /// or no longer a note is passed over.
     pub fn search(&self, text: &str) -> Vec<Hit> {
         let key = search_key(text.trim());
         let mut hits = Vec::new();
@@ -217,16 +240,20 @@ impl Workspace {
         let paths: Vec<&RelPath> = self.notes.keys().collect();
         let shut = shut(&self.root, self.notes.keys());
         // Some notes at a time, on several threads, so that a common word stops early.
-        for some in paths.chunks(1024) {
+        'notes: for some in paths.chunks(1024) {
             for hit in par_map(some, |path| self.hits(path, &key, &shut))
                 .into_iter()
                 .flatten()
             {
                 hits.push(hit);
                 if hits.len() == 200 {
-                    return hits;
+                    break 'notes;
                 }
             }
+        }
+        // Only in the lines kept, not in every line the notes read hold: a common word is in many.
+        for hit in &mut hits {
+            hit.found = found_in(&hit.text, &[&key]);
         }
         hits
     }
@@ -247,6 +274,7 @@ impl Workspace {
                 path: path.clone(),
                 line: n as u32,
                 text: line.trim().chars().take(200).collect(),
+                found: Vec::new(),
             })
             .collect()
     }
@@ -555,6 +583,7 @@ fn walk(root: &Path, start: &Path) -> Walked {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Stretch;
     use crate::write::tests::workspace;
 
     fn rel(path: &str) -> RelPath {
@@ -766,7 +795,7 @@ mod tests {
     }
 
     #[test]
-    fn search_finds_lines_with_case_and_accents_folded() {
+    fn search_finds_lines_and_notes_with_case_and_accents_folded() {
         let long = format!("kilauea {}", "x".repeat(300));
         let ws = workspace(
             "workspace-search",
@@ -776,28 +805,62 @@ mod tests {
                     "# Kīlauea\n\n  Lava from KILAUEA reached the sea. \r\nAsh.\n",
                 ),
                 ("a.md", &long),
-                ("c.md", "Dvořák in Tromsø\n"),
+                ("Trips/Tromsø.md", "- [ ] Dvořák in Tromsø\n"),
                 ("pic.png", "kilauea"),
             ],
         );
+        // Words in {braces} are those found.
+        let marked = |text: &str| {
+            let stretches = text.split(['{', '}']).enumerate();
+            let stretch = |(n, s): (usize, &str)| match n % 2 {
+                0 => Stretch::Text { text: s.into() },
+                _ => Stretch::Found { found: s.into() },
+            };
+            stretches
+                .filter(|(_, s)| !s.is_empty())
+                .map(stretch)
+                .collect()
+        };
         let hit = |path: &str, line, text: &str| Hit {
             path: rel(path),
             line,
-            text: text.into(),
+            text: text.replace(['{', '}'], ""),
+            found: marked(text),
         };
         assert_eq!(
             ws.search("Kilauea"),
             [
-                hit("a.md", 0, &long[..200]),
-                hit("b.md", 0, "# Kīlauea"),
-                hit("b.md", 2, "Lava from KILAUEA reached the sea."),
+                hit("a.md", 0, &format!("{{kilauea}}{}", &long[7..200])),
+                hit("b.md", 0, "# {Kīlauea}"),
+                hit("b.md", 2, "Lava from {KILAUEA} reached the sea."),
             ]
         );
         assert_eq!(ws.search("Kīlauea").len(), 3);
-        let c = [hit("c.md", 0, "Dvořák in Tromsø")];
-        for typed in ["dvorak", "DVOŘÁK", "tromsø", "tromso", "Dvořák in Tromso"] {
-            assert_eq!(ws.search(typed), c, "{typed}");
+        for (typed, line) in [
+            ("dvorak", "- [ ] {Dvořák} in Tromsø"),
+            ("DVOŘÁK", "- [ ] {Dvořák} in Tromsø"),
+            ("tromso", "- [ ] Dvořák in {Tromsø}"),
+            ("Dvořák in Tromso", "- [ ] {Dvořák in Tromsø}"),
+        ] {
+            assert_eq!(
+                ws.search(typed),
+                [hit("Trips/Tromsø.md", 0, line)],
+                "{typed}"
+            );
         }
         assert!(ws.search(" ").is_empty());
+        assert_eq!(
+            ws.note_rows("TROMSO trips"),
+            [NoteRow {
+                path: rel("Trips/Tromsø.md"),
+                title: "Tromsø".into(),
+                found: marked("{Tromsø}"),
+                folder: Some("Trips".into()),
+                tags: Vec::new(),
+                open: 1,
+            }],
+            "each word in the path, the title's found"
+        );
+        assert_eq!(ws.note_rows("").len(), 3);
     }
 }

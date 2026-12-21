@@ -1,10 +1,10 @@
 <!--
   A task as a row, the same in the Agenda, Day, a note and Query: its checkbox (todo, doing, done,
   cancelled), its words as the engine read them (Words.svelte: #tags as chips that query them,
-  links that open their note or the browser), what it says besides (status, time, repeat, other fields, the field words the engine can't trust),
-  its note when `where`, its priority and its date. Its words turn into a field while they are
-  being edited (`app.rewrite`). A click picks it, a double click opens its note, a right click
-  opens the row menu.
+  links that open their note or the browser), what it says besides (status, time, repeat, other
+  fields, the field words the engine can't trust), its note when `where`, its priority and its
+  date. Its words turn into a field while they are being edited (`app.rewrite`). A click picks it,
+  a double click opens its note, a right click opens the row menu.
 
   The row is an option of the list it is in, which has role="listbox"; the window's keys act on
   the picked one. `zone`: the list it is in (store.svelte.js ZONES). `where`: show the note and section it is in.

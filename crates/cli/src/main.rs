@@ -4,8 +4,8 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
-    Link, Note, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit,
-    fields, history, import, mine, query, recur, render, shown, when,
+    Link, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit, fields,
+    history, import, mine, query, recur, render, shown, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -30,7 +30,10 @@ mine's root, wherever ROOT is.
                                   docs/mine.md says; never writes to VAULT. Prints the mine, how
                                   many notes and attachments it copied, and `reported`: each
                                   thing it couldn't translate or didn't copy, by file and line
-  lode notes [ROOT]               every note, without its items and links
+  lode notes [ROOT]               the notes list: each note's path, title, folder, tags and
+                                  open tasks
+      --search WORDS               only the notes whose path and tags hold each word, case
+                                   and accents aside, `found` marking those in the title
   lode links [ROOT]               each note's links, as the files they lead to, by note
       --ambiguous                  instead, each link that leads to no file because two or more
                                    have the name it gives, with the note it is in; the link's
@@ -145,7 +148,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
                 import::import(Path::new(vault), Path::new(mine)).map_err(|why| anyhow!(why))?;
             print(&json!(imported))
         }
-        "notes" => notes(&split(words, 0)?.0),
+        "notes" => notes(words),
         "links" => links(words),
         "note" => {
             let (root, rest) = split(words, 1)?;
@@ -282,17 +285,18 @@ fn kept(ws: &Workspace, said: &mut Option<String>) {
     }
 }
 
-fn notes(root: &Path) -> Result<ExitCode> {
-    let ws = open(root)?;
-    let notes: Vec<Note> = ws
-        .notes()
-        .map(|n| Note {
-            items: Vec::new(),
-            links: Vec::new(),
-            ..n.clone()
-        })
-        .collect();
-    print(&json!(notes))
+/// `[ROOT] [--search WORDS]`: the notes list, or the notes whose path and tags hold each word.
+fn notes(args: &[String]) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let mut search = String::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--search" => search = args.next().context("--search needs the WORDS")?.clone(),
+            _ => words.push(arg.clone()),
+        }
+    }
+    print(&json!(open(&split(&words, 0)?.0)?.note_rows(&search)))
 }
 
 /// `[ROOT] [--ambiguous]`: each note's links as the files they lead to, or instead the links that
