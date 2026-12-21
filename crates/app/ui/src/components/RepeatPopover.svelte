@@ -5,7 +5,8 @@
   set, the engine words it (`api.whenWrites`) and gives the next days up to `until`, and whether
   the repeat ends after them (`api.previewRepeat`). A monthly rule falls on the anchor's day of
   the month, or its weekday in the month (the 2nd Wednesday, the last Wednesday); a rule the
-  picker can't build is kept as written.
+  picker can't build is kept as written. The until box reads a day typed in `dayFrom`'s words
+  (`+3m`) or as the engine reads one (`2027-06-30`, `api.readDay`).
 -->
 <script>
   import * as api from "../lib/api.js";
@@ -31,7 +32,22 @@
   const unit = $derived(rule?.unit ?? null);
   const unitWord = $derived(UNITS.find(([u]) => u === unit)?.[2]);
   const shownDays = $derived(unit === "week" ? (rule.days.length ? rule.days : [own]) : []);
-  const untilRead = $derived(untilTyped.trim() ? dayFrom(untilTyped, today()) : "");
+  /** The until day typed: YYYY-MM-DD, "" for none, null when it isn't one, undefined while the engine reads it. */
+  let untilRead = $state("");
+  /** Settles once `untilRead` says what the box holds now. */
+  let untilReading = Promise.resolve();
+  let untilAsked = 0;
+
+  // Words `dayFrom` reads here; any other day the engine does. Only the latest answer is drawn.
+  $effect(() => {
+    const text = untilTyped.trim();
+    const mine = ++untilAsked;
+    untilRead = undefined;
+    untilReading = Promise.resolve(dayFrom(text, today()) ?? api.readDay(text)).then(
+      (day) => mine === untilAsked && (untilRead = day),
+      () => mine === untilAsked && (untilRead = null),
+    );
+  });
 
   /** The days of the month a monthly rule can fall on: the anchor's own, then its weekday in the month, and the one the rule has. */
   const ownDay = $derived({ day: dayOf(from).getDate() });
@@ -81,8 +97,10 @@
     rule = { ...rule, on: sameOn(o, ownDay) ? null : o };
   }
 
-  function settleUntil() {
-    if (untilRead !== null) until = untilRead || null;
+  async function settleUntil() {
+    await untilReading;
+    // Null: it isn't a day. Undefined: more was typed since, and the engine is reading that.
+    if (untilRead != null) until = untilRead || null;
   }
 
   function clear() {

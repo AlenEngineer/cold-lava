@@ -1,12 +1,14 @@
 <!--
   One day of a task (`value`, YYYY-MM-DD or null) as a pill that opens a small picker: what the day
-  means, a box that reads typed days as `dayFrom` does (`tom`, `fri`, `+3`, `2026-12-24`), three
-  quick picks, and a month to click a day in, or to move through with the arrow keys (PageUp and
-  PageDown for a month; ↓ from the box goes into it). `otherDates`: the task's other days, dotted in
-  the month. `onclear`: called after the × clears it. `onput`: see Pill.svelte.
+  means, a box that reads a day typed in `dayFrom`'s words (`tom`, `fri`, `+3`) or as the engine
+  reads one (`2026-12-24`, `api.readDay`), three quick picks, and a month to click a day in, or to
+  move through with the arrow keys (PageUp and PageDown for a month; ↓ from the box goes into it).
+  `otherDates`: the task's other days, dotted in the month. `onclear`: called after the × clears
+  it. `onput`: see Pill.svelte.
 -->
 <script>
   import { tick, untrack } from "svelte";
+  import * as api from "../lib/api.js";
   import { WEEKDAYS, addDays, addMonths, dayFrom, following, isoDate, longDate, monthOf, shortDate, today, weekdayOf } from "../lib/format.js";
   import Pill from "./Pill.svelte";
 
@@ -33,8 +35,23 @@
   let picked = false;
 
   const now = $derived(today());
-  const read = $derived(typed.trim() ? dayFrom(typed, now) : "");
+  /** The day typed: YYYY-MM-DD, "" for none, null when it isn't one, undefined while the engine reads it. */
+  let read = $state("");
+  /** Settles once `read` says what the box holds now. */
+  let reading = Promise.resolve();
+  let asked = 0;
   const others = $derived(new Set(otherDates.map(isoDate).filter(Boolean)));
+
+  // Words `dayFrom` reads here; any other day the engine does. Only the latest answer is drawn.
+  $effect(() => {
+    const text = typed.trim();
+    const mine = ++asked;
+    read = undefined;
+    reading = Promise.resolve(dayFrom(text, now) ?? api.readDay(text)).then(
+      (day) => mine === asked && (read = day),
+      () => mine === asked && (read = null),
+    );
+  });
 
   /** The month's days, Monday first, padded to whole weeks with the days around it. */
   const days = $derived.by(() => {
@@ -103,19 +120,21 @@
     onclear?.();
   }
 
-  function keys(e) {
+  async function keys(e) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
       return focusCursor();
     }
     if (e.key !== "Enter") return;
     e.preventDefault();
+    await reading;
     if (read === null) {
       wrong = false;
       requestAnimationFrame(() => (wrong = true));
       return;
     }
-    pick(read);
+    // Undefined: more was typed since Enter, and the engine is reading that.
+    if (read !== undefined) pick(read);
   }
 
   const QUICK = [

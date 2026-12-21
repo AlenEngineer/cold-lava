@@ -363,13 +363,13 @@ export function timesSaid(times) {
 export const following = (iso, weekday) => addDays(iso, ((weekday - weekdayOf(iso) + 6) % 7) + 1);
 
 /**
- * A day typed as `tod`, `tom`, a weekday (`fri`, the next one), `wknd`, `next week`, `+3`, `+2w`,
- * `+1m` or `2026-12-24`, counted from `now`, as YYYY-MM-DD; "" for no day, null when it isn't one.
+ * A day typed in words, `tod`, `tom`, a weekday (`fri`, the next one), `wknd`, `next week`, `+3`,
+ * `+2w` or `+1m`, counted from `now`, as YYYY-MM-DD; "" for no day, null when it is none of them.
+ * Any other day typed, such as `2026-12-24`, is the engine's to read (`api.readDay`).
  */
 export function dayFrom(typed, now) {
   const t = typed.trim().toLowerCase().replace(/\s+/g, " ");
   if (!t) return "";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return isoOf(dayOf(t)) === t ? t : null;
   const ahead = /^\+(\d{1,3}) ?([dwmy]?)$/.exec(t);
   if (ahead) {
     const [n, unit] = [Number(ahead[1]), ahead[2] || "d"];

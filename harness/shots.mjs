@@ -146,8 +146,10 @@ async function nextOnes(page, want) {
 /** Types a day into the open date popover, replacing what was there. */
 const typeDay = (page, typed) => page.fill(`${POP} .typed input`, typed);
 const typeTime = (page, typed) => page.fill(`${POP} input[aria-label="Time"]`, typed);
+/** Types a day into the Repeat popover's until box, then puts it with Enter once the box shows the day it reads. */
 const typeUntil = async (page, typed) => {
   await page.fill(`${POP} input[aria-label="Repeats until"]`, typed);
+  await page.waitForSelector(`${POP} .row .read`);
   await keys(page, "Enter");
 };
 /** Whether the dates picker's Save button holds the focus. */
