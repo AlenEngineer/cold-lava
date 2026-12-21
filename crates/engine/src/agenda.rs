@@ -3,7 +3,7 @@
 
 use crate::fields;
 use crate::history;
-use crate::model::{Day, Item, ItemId, ItemKind, Query, RelPath};
+use crate::model::{Day, Item, ItemId, ItemKind, Query, RefusedDay, RelPath};
 use crate::query;
 use crate::workspace::Workspace;
 use serde::{Deserialize, Serialize};
@@ -87,10 +87,10 @@ pub struct Tally {
     pub waiting: usize,
 }
 
-/// The open tasks `q` finds, grouped and ordered as of `today`. Whatever `q` says of `done` or
-/// `kind`, only open tasks are in an agenda. Its `limit` keeps the first tasks in the agenda's
-/// order; the tally still counts them all.
-pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
+/// The open tasks `q` finds, grouped and ordered as of `today`, or `q` refused as `query::run`
+/// refuses it. Whatever `q` says of `done` or `kind`, only open tasks are in an agenda. Its
+/// `limit` keeps the first tasks in the agenda's order; the tally still counts them all.
+pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Result<Agenda, Vec<RefusedDay>> {
     let limit = q.limit;
     let q = Query {
         kind: Some(ItemKind::Task),
@@ -108,7 +108,7 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
     let mut tally = Tally::default();
     let mut waiting = Vec::new();
     let mut inbox = Inbox::new(ws, today);
-    for item in query::run(ws, &q) {
+    for item in query::run(ws, &q)? {
         // Every item `query::run` finds is in one of the workspace's notes.
         let starts = ws
             .note(&item.path)
@@ -161,14 +161,14 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Agenda {
     }
     let shown = |w: &Waiting| groups.iter().flat_map(|g| &g.items).any(|i| i.id == w.id);
     waiting.retain(shown);
-    Agenda {
+    Ok(Agenda {
         today,
         unplanned_after: UNPLANNED_AFTER,
         groups,
         waiting,
         tally,
         problems: inbox.unread.into_iter().collect(),
-    }
+    })
 }
 
 /// The group `item` falls in on `today` by its planned day alone: `Unplanned` is the loop's.
@@ -276,7 +276,7 @@ mod tests {
         fs::write(dir.join("n.md"), tasks.join("\n") + "\n").unwrap();
         let ws = Workspace::open(&dir).unwrap();
         let today = Day::parse("2026-12-10").unwrap();
-        let agenda = agenda(&ws, &Query::default(), today);
+        let agenda = agenda(&ws, &Query::default(), today).unwrap();
         let shown = |agenda: &Agenda| -> Vec<(Group, Vec<String>)> {
             (agenda.groups.iter())
                 .map(|g| (g.group, g.items.iter().map(|i| i.text.clone()).collect()))
@@ -321,7 +321,7 @@ mod tests {
             started: Some(today),
             ..Query::default()
         };
-        let started = crate::query::run(&ws, &started);
+        let started = crate::query::run(&ws, &started).unwrap();
         assert!(
             started.iter().all(|i| i.id != subtask.id),
             "nor has it started"
@@ -344,7 +344,7 @@ mod tests {
             limit: Some(3),
             ..Query::default()
         };
-        let first = super::agenda(&ws, &first, today);
+        let first = super::agenda(&ws, &first, today).unwrap();
         assert_eq!(
             shown(&first),
             [
@@ -438,7 +438,7 @@ mod tests {
                 if recording {
                     history::start(&mut ws);
                 }
-                let agenda = agenda(&ws, &Query::default(), today);
+                let agenda = agenda(&ws, &Query::default(), today).unwrap();
                 let group = &agenda.groups[2];
                 assert_eq!(group.group, Group::Unplanned);
                 let texts: Vec<&str> = group.items.iter().map(|i| i.text.as_str()).collect();

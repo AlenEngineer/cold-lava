@@ -81,7 +81,12 @@ fn main() -> Result<()> {
     ];
     for (name, v) in queries {
         let query: Query = serde_json::from_value(v)?;
-        put(name, answered(runs, || query::run(&ws, &query))?);
+        // Each query's days are days, so it is never refused: a refusal is a mistake in this file.
+        query::run(&ws, &query).map_err(|refused| format!("{name}: {refused:?}"))?;
+        put(
+            name,
+            answered(runs, || query::run(&ws, &query).unwrap_or_default())?,
+        );
     }
     let today = lode_engine::Day::parse(TODAY)?;
     put("summary", answered(runs, || ws.summary(today))?);
@@ -109,7 +114,8 @@ fn main() -> Result<()> {
     put("links", answered(runs, || ws.links())?);
 
     let first = json!({"kind": "task", "done": false, "path": "Projects", "limit": 1});
-    let target = (query::run(&ws, &serde_json::from_value(first)?).into_iter())
+    let open = query::run(&ws, &serde_json::from_value(first)?);
+    let target = (open.map_err(|refused| format!("{refused:?}"))?.into_iter())
         .next()
         .ok_or("no open task under Projects/")?;
     let mut edits = Vec::new();

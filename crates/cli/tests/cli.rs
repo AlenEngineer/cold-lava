@@ -1,3 +1,4 @@
+use lode_engine::{End, RefusedDay};
 use serde_json::Value;
 use std::process::{Command, Output};
 
@@ -32,13 +33,9 @@ fn mine(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn a_mistake_exits_1_with_its_reason_on_stderr_only() {
-    let mistakes: [(Option<&str>, &[&str]); 18] = [
+    let mistakes: [(Option<&str>, &[&str]); 14] = [
         (None, &["frobnicate"]),
         (None, &["query", "no-such-workspace"]),
-        (None, &["query", EXAMPLE, "--due-before", "12/10/2026"]),
-        (None, &["query", EXAMPLE, "--done-after", "Dec 9"]),
-        (None, &["query", EXAMPLE, "--due-after", "2026-1-5"]),
-        (None, &["query", EXAMPLE, "--on", "2026-02-30"]),
         (None, &["agenda", EXAMPLE, "--started", "+2026-12-10"]),
         (None, &["query", EXAMPLE, "--date", "due"]),
         (None, &["query", EXAMPLE, "--state", "later"]),
@@ -95,6 +92,16 @@ fn queries_and_refusals_come_back_as_json() {
         "FIELD:DAY is that day"
     );
     assert_eq!(json(&lode(&["day", "2026-02-28"])), "2026-02-28");
+    for command in ["query", "agenda"] {
+        let refused = lode(&[command, EXAMPLE, "--on", "2026-02-30"]);
+        assert_eq!(refused.status.code(), Some(2), "{command}");
+        let ends: Vec<RefusedDay> = serde_json::from_slice(&refused.stdout).expect("ends refused");
+        let ends: Vec<_> = (ends.iter())
+            .map(|e| (e.field.as_str(), e.end, e.text.as_str()))
+            .collect();
+        let day = |end| ("day", end, "2026-02-30");
+        assert_eq!(ends, [day(End::After), day(End::Before)], "{command}");
+    }
 
     let unknown = lode(&["toggle", EXAMPLE, "0000000000000000"]);
     assert_eq!(unknown.status.code(), Some(2));
