@@ -320,14 +320,14 @@ const SCENARIOS = {
     await page.fill("#q-due-after", "2026-02-28");
     await keys(page, "Enter");
     await page.waitForFunction(() => document.querySelector(".qjson").textContent.includes('"after":"2026-02-28"'));
-    assert.equal(await page.$("#q-why-after"), null, "a day the engine reads takes the reason away");
+    assert.equal(await page.locator("#q-why-after").count(), 0, "a day the engine reads takes the reason away");
     await page.fill("#q-due-before", "2026-13-01");
     await keys(page, "Enter");
     await page.waitForSelector("#q-why-before");
     await page.click("button:text-is('Reset')");
     await page.waitForSelector(".results tbody tr");
     assert.equal(await page.inputValue("#q-due-before"), "", "starting again takes a refused day with it");
-    assert.equal(await page.$("#q-why-before"), null);
+    assert.equal(await page.locator("#q-why-before").count(), 0, "starting again takes the reason away");
   },
 
   async keyboard(theme) {
