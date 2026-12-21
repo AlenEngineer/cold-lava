@@ -69,9 +69,9 @@
     refresh();
   }
 
-  /** Starts again from `q`: a day the engine refused goes with the query it was typed into. */
+  /** Starts again from `q`: the days typed into the query before go with it. */
   function startFrom(q) {
-    refused = {};
+    forget();
     replace(q);
   }
 
@@ -127,13 +127,20 @@
   /** By end, a day typed that the engine refused: the text, kept in its box, and why. The query never holds it. */
   let refused = $state({});
 
-  // A refused day goes with the query it was typed into, so a query put in from elsewhere takes it away.
-  $effect(() => {
-    if (app.q !== own) refused = {};
-  });
-
   /** By end, how many days were typed: only the answer for the last is drawn or put in the query. */
   const asked = { after: 0, before: 0 };
+
+  /** A day typed belongs to the query it was typed into: a new query drops its refusal and any answer still on its way. */
+  function forget() {
+    refused = {};
+    asked.after++;
+    asked.before++;
+  }
+
+  // A query put in from elsewhere (a #tag, Back, "Show cancelled") takes the days typed with it.
+  $effect(() => {
+    if (app.q !== own) forget();
+  });
 
   /** Puts the day typed at `end` of the range in the query, once the engine reads it as one. */
   async function setDay(end, typed) {

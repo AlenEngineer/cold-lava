@@ -7,8 +7,8 @@ import { dayFrom } from "./format.js";
  * counts. Made while a component starts, as its `$effect` asks.
  *
  * `read` is YYYY-MM-DD, "" for none, null when it isn't a day, and undefined while the engine
- * reads it. `settled()` gives `read` once it says what the box held when asked: still undefined
- * when more was typed since, and the engine is reading that.
+ * reads it. `settled()` gives the answer for the latest text, or undefined while that is still
+ * read.
  */
 export function typedDay(text, now) {
   let read = $state("");

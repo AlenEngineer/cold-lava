@@ -340,7 +340,13 @@ const SCENARIOS = {
       if (late.includes(route.request().postDataJSON().text)) await held;
       await route.continue();
     });
-    const answered = late.map((text) => page.waitForResponse((r) => r.url().endsWith("/read_day") && r.request().postDataJSON().text === text));
+    const answer = (text) => page.waitForResponse((r) => r.url().endsWith("/read_day") && r.request().postDataJSON().text === text);
+    // A late answer that is rightly dropped changes nothing to wait for: wait for the page's own work on it.
+    const settle = async (answers) => {
+      await Promise.all((await Promise.all(answers)).map((r) => r.finished()));
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+    };
+    const answered = late.map(answer);
     for (const [end, first, last] of [["after", late[0], "2026-02-28"], ["before", late[1], "2026-13-01"]]) {
       for (const day of [first, last]) {
         await page.fill(`#q-due-${end}`, day);
@@ -349,13 +355,28 @@ const SCENARIOS = {
     }
     await page.waitForFunction(() => document.querySelector(".qjson").textContent.includes('"after":"2026-02-28"') && document.querySelector("#q-why-before"));
     release();
-    await Promise.all(answered);
-    await sleep(300); // a late answer that is rightly dropped changes nothing to wait for
-    assert.deepEqual(
-      [await page.inputValue("#q-due-after"), await page.locator("#q-why-after").count(), await page.inputValue("#q-due-before"), await page.locator("#q-why-before").count()],
-      ["2026-02-28", 0, "2026-13-01", 1],
-      "a late answer neither marks, clears nor sets a day",
-    );
+    await settle(answered);
+    const boxes = async () => [await page.inputValue("#q-due-after"), await page.locator("#q-why-after").count(), await page.inputValue("#q-due-before"), await page.locator("#q-why-before").count()];
+    assert.deepEqual(await boxes(), ["2026-02-28", 0, "2026-13-01", 1], "a late answer neither marks, clears nor sets a day");
+    // Answers still on their way when Reset is pressed belong to the query they were typed into.
+    await page.unroute("**/invoke/read_day");
+    let letGo;
+    const holding = new Promise((done) => (letGo = done));
+    await page.route("**/invoke/read_day", async (route) => {
+      await holding;
+      await route.continue();
+    });
+    const stale = [["after", "2026-02-01"], ["before", "2026-02-30"]];
+    const pending = stale.map(([, day]) => answer(day));
+    for (const [end, day] of stale) {
+      await page.fill(`#q-due-${end}`, day);
+      await keys(page, "Enter");
+    }
+    await page.click("button:text-is('Reset')");
+    await page.waitForFunction(() => !document.querySelector(".qjson").textContent.includes("dates"));
+    letGo();
+    await settle(pending);
+    assert.deepEqual([...(await boxes()), (await page.textContent(".qjson")).includes("dates")], ["", 0, "", 0, false], "an answer to a day typed before Reset neither sets a day nor marks a box");
   },
 
   async keyboard(theme) {
