@@ -2,6 +2,7 @@
 
 use crate::fields;
 use crate::model::{Day, End, Item, ItemKind, Note, Query, RefusedDay, search_key};
+use crate::when::When;
 use crate::workspace::Workspace;
 
 /// Matching items, by note path then line; refused with every end of `q`'s date ranges that
@@ -108,26 +109,30 @@ fn matches(q: &Query, ranges: &[Range], note: &Note, item: &Item) -> bool {
 }
 
 /// The day `item`, in `note`, starts (docs/mine.md): its own start date (`start:`), or later
-/// while a task it is under that isn't done or cancelled starts later, but never past its own
-/// `due` or `scheduled` day; `None` when nothing holds it back.
+/// while it waits for a task it is under (`waits`); `None` when nothing holds it back.
 pub fn starts(note: &Note, item: &Item) -> Option<Day> {
-    let day = |it: &Item, name| it.fields.get(name).and_then(|s| Day::starting(s));
-    let above = parent(note, item).and_then(|parent| starts_under(note, parent));
-    let own_day = [fields::DUE, fields::SCHEDULED]
-        .into_iter()
-        .filter_map(|name| day(item, name))
-        .min();
-    let held = match (above, own_day) {
-        (Some(above), Some(own)) => Some(above.min(own)),
-        (above, _) => above,
-    };
-    day(item, fields::START).max(held)
+    let day = |name| item.fields.get(name).and_then(|s| Day::starting(s));
+    let above = parent(note, item).and_then(|parent| holds(note, parent));
+    day(fields::START).max(waits(above, [day(fields::DUE), day(fields::SCHEDULED)]))
 }
 
-/// The day a task with no dates of its own, put under `item` in `note`, starts (`starts`): the
-/// latest start date of `item` and the items above it, each counted while it isn't done or
-/// cancelled; `None` when none holds it back.
-pub fn starts_under(note: &Note, item: &Item) -> Option<Day> {
+/// The day a new task with `when`'s days, added under `item` in `note`, waits until for the
+/// tasks above it (`starts`), when that is later than its own start; `None` when it isn't.
+pub fn starts_under(note: &Note, item: &Item, when: &When) -> Option<Day> {
+    let day = |day: &Option<String>| day.as_deref().and_then(Day::starting);
+    let waits = waits(holds(note, item), [day(&when.due), day(&when.scheduled)]);
+    waits.filter(|waits| day(&when.start).is_none_or(|start| *waits > start))
+}
+
+/// How long a task waits for the tasks above it, which hold it back until `above`: never past
+/// its own due or scheduled day, `own`.
+fn waits(above: Option<Day>, own: [Option<Day>; 2]) -> Option<Day> {
+    above.map(|above| own.into_iter().flatten().fold(above, Day::min))
+}
+
+/// The latest start date of `item` and the items above it, each counted while it isn't done or
+/// cancelled: how long they hold back a task under `item`.
+fn holds(note: &Note, item: &Item) -> Option<Day> {
     // A parse makes each item's parent an item before it, so the walk ends.
     std::iter::successors(Some(item), |it| parent(note, it))
         .filter(|it| it.done != Some(true))

@@ -85,7 +85,7 @@
     <DatePopover bind:value={due} label="Deadline" means={DAY_MEANS.due} iconName="alert" tone="danger" otherDates={[scheduled, start]} onput={toSave} />
     <DatePopover bind:value={start} label="Hide until" means={DAY_MEANS.start} iconName="start" tone="warn" otherDates={[scheduled, due]} onput={toSave} />
     <TimePopover bind:times onput={toSave} />
-    <RepeatPopover bind:rule bind:whenDone bind:until anchorDay={due ?? scheduled ?? start ?? today()} {times} />
+    <RepeatPopover bind:rule bind:whenDone bind:until repeats={was.repeats} anchorDay={due ?? scheduled ?? start ?? today()} {times} />
   </div>
 
   <div class="writes" aria-live="polite" aria-busy={busy || undefined}>

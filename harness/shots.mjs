@@ -112,7 +112,8 @@ const focused = (page) => page.evaluate(() => document.activeElement.getAttribut
  * The dates picker (`d` on a task) and the new-task dialog set a task's days, time and repeat with
  * pills, each opening a popover of its own. `scope` is the dialog: ".dialog.when" or ".compose".
  */
-const pill = (page, name, scope = ".dialog.when") => page.locator(`${scope} [data-pill="${name}"] .pill-main`);
+const pillAt = (name, scope = ".dialog.when") => `${scope} [data-pill="${name}"] .pill-main`;
+const pill = (page, name, scope) => page.locator(pillAt(name, scope));
 /** What a pill shows: its value, or its name while unset. */
 const pillShows = (page, name, scope) => pill(page, name, scope).textContent().then((t) => t.trim());
 /** The popover open: one closing may still be on screen beside it. */
@@ -142,6 +143,32 @@ async function nextOnes(page, want) {
   const same = (want) => JSON.stringify([...document.querySelectorAll('.ui-popover[data-state="open"] .next > span:not(.lead)')].map((s) => s.textContent)) === want;
   await page.waitForFunction(same, JSON.stringify(want), { timeout: 2000 }).catch(() => {});
   return page.evaluate(shown);
+}
+/** Checks the text at `selector` is `want` (null: nothing there), giving the engine two seconds to answer. */
+async function shows(page, selector, want, message) {
+  const text = (selector) => document.querySelector(selector)?.textContent.trim() ?? null;
+  await page.waitForFunction(([selector, want]) => (document.querySelector(selector)?.textContent.trim() ?? null) === want, [selector, want], { timeout: 2000 }).catch(() => {});
+  assert.equal(await page.evaluate(text, selector), want, message);
+}
+/**
+ * Holds the app's asks of `cmd` whose arguments `match`, until the function it gives lets them go;
+ * with `fail`, answers them at once with that error instead.
+ */
+async function hold(page, cmd, match, fail = null) {
+  const url = `**/invoke/${cmd}`;
+  let release;
+  const gate = new Promise((done) => (release = done));
+  const held = [];
+  await page.route(url, (route) => {
+    if (!match(route.request().postDataJSON())) return route.continue();
+    if (fail) return route.fulfill({ json: { err: fail } });
+    held.push(gate.then(() => route.continue()));
+  });
+  return async () => {
+    release();
+    await Promise.all(held);
+    await page.unroute(url);
+  };
 }
 /** Types a day into the open date popover, replacing what was there. */
 const typeDay = (page, typed) => page.fill(`${POP} .typed input`, typed);
@@ -500,6 +527,35 @@ const SCENARIOS = {
     await keys(page, "Escape");
     await page.waitForFunction(() => !document.querySelector(".compose"));
     assert.equal(await page.evaluate(() => document.getElementById("app").inert), false);
+
+    await page.click(".pill.quiet");
+    await page.waitForSelector(".agenda .row.unstarted");
+    await pickRow(page, "Walk the old Ophir workings");
+    await keys(page, "a");
+    await page.waitForSelector("#new-text:focus");
+    await shows(page, ".compose .inherits", "Inherits Hide until Tue 15 Dec");
+    await openPill(page, "Do on", ".compose");
+    await page.keyboard.type("tom");
+    await keys(page, "Enter");
+    await shows(page, ".compose .inherits", "Inherits Hide until Thu 10 Dec", "never past its own Do on day");
+    await shot(page, "new-task-subtask", theme);
+    const release = await hold(page, "starts_under", () => true);
+    await page.keyboard.type("Sub one");
+    await keys(page, "Shift+Enter");
+    await page.waitForFunction(() => document.querySelector(".compose .parent strong")?.textContent === "Sub one");
+    await shows(page, ".compose .inherits", null, "a level down, no day until the engine answers for it");
+    await release();
+    await shows(page, ".compose .inherits", "Inherits Hide until Tue 15 Dec");
+    const failing = await hold(page, "starts_under", () => true, { error: "io", why: "No mine is open" });
+    await openPill(page, "Do on", ".compose");
+    await page.keyboard.type("tom");
+    await keys(page, "Enter");
+    await toast(page, "No mine is open");
+    await shows(page, ".compose .inherits", null, "no day when lode can't say");
+    assert.equal((await toastTitles(page)).filter((t) => t === "No mine is open").length, 1, "said once");
+    await failing();
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".compose"));
   },
 
   async refusedInbox(theme) {
@@ -661,7 +717,7 @@ const SCENARIOS = {
     await shot(page, "dates-picker-640", theme);
     await page.setViewportSize({ width: 1280, height: 800 });
     await closePop(page);
-    assert.equal(await pillShows(page, "Repeat"), "Weekly · Mon Thu");
+    assert.equal(await pillShows(page, "Repeat"), "every week on Monday, Thursday", "the rule in lode's words");
     await saveWhen(page);
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent.startsWith("Deadline Thu 10 Dec"));
     assert.equal(await page.textContent(".toast .t"), "Deadline Thu 10 Dec · 09:00–10:15 · every week on Monday, Thursday until Sun 31 Jan 2027");
@@ -685,7 +741,7 @@ const SCENARIOS = {
     await keys(page, "d");
     await page.waitForSelector(".dialog.when");
     assert.equal(await pillShows(page, "Do on"), "Wed 9 Dec");
-    assert.equal(await pillShows(page, "Repeat"), "Weekly");
+    assert.equal(await pillShows(page, "Repeat"), "every week", "the task's rule in lode's words");
     await openPill(page, "Repeat");
     assert.equal(await unitPicked(page), "Weekly");
     assert.deepEqual(await pressed(page), ["Wednesday"]);
@@ -701,6 +757,17 @@ const SCENARIOS = {
       assert.deepEqual(await tokens(page), [rule], unit);
       assert.deepEqual(await nextOnes(page, next), next, unit);
     }
+    // The pill's words answer the rule on screen: none while the engine's answer is out, nor once it can't.
+    const release = await hold(page, "when_writes", (asked) => asked.item === null);
+    await page.click(`${POP} .units button:text-is("Monthly")`);
+    assert.deepEqual(await tokens(page), ["every:month"]);
+    await shows(page, pillAt("Repeat"), "…", "no words of the rule before while lode words this one");
+    await release();
+    await shows(page, pillAt("Repeat"), "every month");
+    const failing = await hold(page, "when_writes", (asked) => asked.item === null, { error: "io", why: "No mine is open" });
+    await page.click(`${POP} .units button:text-is("Yearly")`);
+    await shows(page, pillAt("Repeat"), "No mine is open", "the pill says lode couldn't word it");
+    await failing();
     await page.click(`${POP} .units button:text-is("Monthly")`);
     const on = await page.evaluate(() => [...document.querySelectorAll('.ui-popover[data-state="open"] .months button')].map((b) => b.textContent));
     assert.deepEqual(on, ["the 9th", "the 2nd Wednesday"], "a monthly repeat falls on its day's date, or its weekday in the month");
@@ -713,6 +780,9 @@ const SCENARIOS = {
     assert.deepEqual(await tokens(page), ["every:2-weeks"]);
     const fortnightly = ["Wed 23 Dec", "Wed 6 Jan 2027", "Wed 20 Jan 2027"];
     assert.deepEqual(await nextOnes(page, fortnightly), fortnightly);
+    await page.check(`${POP} .toggle input`);
+    assert.deepEqual(await tokens(page), ["every:2-weeks-when-done"]);
+    await shows(page, pillAt("Repeat"), "every 2 weeks when done", "when done in lode's words too");
     await closePop(page);
     await openPill(page, "Time");
     for (const [typed, line] of [
@@ -801,11 +871,11 @@ const SCENARIOS = {
     await shot(page, "dates-new-task", theme);
     await closePop(page);
     const pills = () => Promise.all(["Deadline", "Time", "Repeat"].map((name) => pillShows(page, name, ".compose")));
-    assert.deepEqual(await pills(), ["Fri 11 Dec", "09:00, 21:00", "Daily"]);
+    assert.deepEqual(await pills(), ["Fri 11 Dec", "09:00, 21:00", "every day"]);
     await openPill(page, "Time", ".compose");
     await page.keyboard.type("10");
     await closePop(page);
-    assert.deepEqual(await pills(), ["Fri 11 Dec", "09:00, 21:00", "Daily"], "Esc keeps what was picked before");
+    assert.deepEqual(await pills(), ["Fri 11 Dec", "09:00, 21:00", "every day"], "Esc keeps what was picked before");
     await page.focus("#new-text");
     await shot(page, "dates-new-task-compose", theme);
     await keys(page, "Enter");
