@@ -1165,7 +1165,7 @@ const SCENARIOS = {
       window.__harnessEmit("workspace-closed", why);
     }, why);
     await page.waitForSelector("#firstrun:not([hidden])");
-    await sleep(300); // a late answer that is rightly dropped changes nothing to wait for
+    await sleep(300);
     assert.deepEqual(await toastTitles(page), [], "no toast over the closed mine's words");
     assert.equal(await page.inputValue("#fr-path"), EX, "the folder is there to open again once it's fixed");
     assert.equal(await page.textContent("#fr-err"), why);
