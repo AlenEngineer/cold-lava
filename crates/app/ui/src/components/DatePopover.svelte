@@ -8,8 +8,8 @@
 -->
 <script>
   import { tick, untrack } from "svelte";
-  import * as api from "../lib/api.js";
-  import { WEEKDAYS, addDays, addMonths, dayFrom, following, longDate, monthOf, shortDate, today, weekdayOf } from "../lib/format.js";
+  import { typedDay } from "../lib/day.svelte.js";
+  import { WEEKDAYS, addDays, addMonths, following, longDate, monthOf, shortDate, today, weekdayOf } from "../lib/format.js";
   import Pill from "./Pill.svelte";
 
   let {
@@ -35,23 +35,8 @@
   let picked = false;
 
   const now = $derived(today());
-  /** The day typed: YYYY-MM-DD, "" for none, null when it isn't one, undefined while the engine reads it. */
-  let read = $state("");
-  /** Settles once `read` says what the box holds now. */
-  let reading = Promise.resolve();
-  let asked = 0;
+  const day = typedDay(() => typed, () => now);
   const others = $derived(new Set(otherDates.filter(Boolean)));
-
-  // Words `dayFrom` reads here; any other day the engine does. Only the latest answer is drawn.
-  $effect(() => {
-    const text = typed.trim();
-    const mine = ++asked;
-    read = undefined;
-    reading = Promise.resolve(dayFrom(text, now) ?? api.readDay(text)).then(
-      (day) => mine === asked && (read = day),
-      () => mine === asked && (read = null),
-    );
-  });
 
   /** The month's days, Monday first, padded to whole weeks with the days around it. */
   const days = $derived.by(() => {
@@ -72,7 +57,7 @@
 
   // A day typed is shown in the month.
   $effect(() => {
-    if (read) untrack(() => show(read));
+    if (day.read) untrack(() => show(day.read));
   });
 
   /** Puts the arrow keys on `iso`, in its month. */
@@ -127,14 +112,12 @@
     }
     if (e.key !== "Enter") return;
     e.preventDefault();
-    await reading;
-    if (read === null) {
-      wrong = false;
-      requestAnimationFrame(() => (wrong = true));
-      return;
-    }
+    const read = await day.settled();
     // Undefined: more was typed since Enter, and the engine is reading that.
-    if (read !== undefined) pick(read);
+    if (read === undefined) return;
+    if (read !== null) return pick(read);
+    wrong = false;
+    requestAnimationFrame(() => (wrong = true));
   }
 
   const QUICK = [
@@ -153,15 +136,15 @@
         bind:value={typed}
         onkeydown={keys}
         oninput={() => (wrong = false)}
-        aria-invalid={read === null}
+        aria-invalid={day.read === null}
         aria-label={label}
         placeholder="tom, fri, +3, 2026-12-24"
         spellcheck="false"
         autocomplete="off"
       />
-      {#if read}<span class="read">{shortDate(read)}</span>{/if}
+      {#if day.read}<span class="read">{shortDate(day.read)}</span>{/if}
     </div>
-    {#if read === null}<p class="bad">Try tod, tom, fri, +3 or 2026-12-24</p>{/if}
+    {#if day.read === null}<p class="bad">Try tod, tom, fri, +3 or 2026-12-24</p>{/if}
     <div class="quick">
       {#each QUICK as [name, day] (name)}
         <button type="button" class={["chip-btn", value === day() && "on"]} onclick={() => pick(day())}>{name}</button>
