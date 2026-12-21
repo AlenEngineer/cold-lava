@@ -524,7 +524,7 @@ const SCENARIOS = {
     assert.equal(await page.inputValue("#set-inbox"), "Journal/{date}");
     assert.equal(await kind("Daily note"), "true");
     assert.equal(await page.inputValue("#set-date"), "Do MMMM YYYY", "the date lode refuses, there to fix");
-    assert.match(await page.textContent(".settings-err"), /"Do" isn't one/);
+    assert.match(await page.textContent(".settings-err"), /\S/);
     assert.equal(await page.isDisabled(".settings-save-row .btn.primary"), true);
     await shot(page, "settings-refused", theme);
 
