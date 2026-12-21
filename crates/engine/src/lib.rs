@@ -12,6 +12,7 @@ pub mod import;
 pub mod mine;
 pub mod model;
 pub mod parse;
+pub mod places;
 pub mod query;
 pub mod recur;
 pub mod render;

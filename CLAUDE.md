@@ -35,7 +35,8 @@ notice.
   in, or why none opens, and `lode init`), `import` (`lode import`: a vault copied into a new
   mine, translated as docs/mine.md says), `workspace` (scan, backlinks, reload, summary,
   full-text search), `watch`, `settings` (`.lode.toml`), `write` (the only write),
-  `edit` (one change to one item, read back), `query`. No UI dependencies.
+  `edit` (one change to one item, read back), `query`, `places` (where a task can go, as the
+  place picker lists it). No UI dependencies.
 - `crates/cli` (`lode`): JSON in and out, for scripts and extensions.
 - `crates/app` (`lode-app`): the Tauri desktop app, a client of the engine.
 

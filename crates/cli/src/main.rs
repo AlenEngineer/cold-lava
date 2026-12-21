@@ -5,8 +5,8 @@ use lode_engine::settings::MineSettings;
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
-    Link, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit, fields,
-    history, import, mine, query, recur, render, settings, shown, when,
+    Link, Place, PlacesRequest, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill,
+    edit, fields, history, import, mine, places, query, recur, render, settings, shown, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -54,6 +54,11 @@ mine's root, wherever ROOT is.
                                   the inbox note's `path`, or `why` lode can't follow them, and
                                   whether it is `daily` either way
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
+  lode places [ROOT] REQUEST      where a task can go, as the app's place picker lists them:
+                                  REQUEST's `inbox` note, then its `near` note, then every
+                                  note by path, each followed by its sections; only those
+                                  holding each of its `words`, case and accents aside, at
+                                  most its `limit`, with `more` when there are others
   lode query [ROOT] [QUERY]       items matching a Query, as JSON; a DAY is YYYY-MM-DD
       --tasks  --open  --tag T  --path P  --text T  --limit N
       --date FIELD:AFTER..BEFORE   a date in FIELD from AFTER to BEFORE, both in; leave either
@@ -178,6 +183,12 @@ fn run(args: &[String]) -> Result<ExitCode> {
         "search" => {
             let (root, rest) = split(words, 1)?;
             print(&json!(open(&root)?.search(&rest[0])))
+        }
+        "places" => {
+            let (root, rest) = split(words, 1)?;
+            let req: PlacesRequest =
+                serde_json::from_str(&rest[0]).context("REQUEST isn't a PlacesRequest")?;
+            print(&json!(places::places(&open(&root)?, &req)))
         }
         "query" => query_items(words),
         "agenda" => agenda_items(words, today()?),

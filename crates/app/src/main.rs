@@ -12,8 +12,8 @@ use lode_engine::settings::{self, MineSettings, MineSettingsView, Preview};
 use lode_engine::when::{When, Writes};
 use lode_engine::{
     Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, Item, ItemId, Link,
-    Note, NoteRow, Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history,
-    mine,
+    Note, NoteRow, Places, PlacesRequest, Query, RelPath, Rendered, Slot, Summary, Undo, Workspace,
+    backfill, history, mine, places,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use prefs::{AppSettings, AppSettingsView};
@@ -47,6 +47,7 @@ fn main() {
             links,
             ambiguous,
             search,
+            places,
             note,
             starts_under,
             render,
@@ -228,6 +229,12 @@ async fn ambiguous(live: State<'_, Live>) -> Result<Vec<(RelPath, Link)>, String
 #[tauri::command]
 async fn search(live: State<'_, Live>, text: String) -> Result<Vec<Hit>, String> {
     live.with(|ws| ws.search(&text))
+}
+
+/// Where a task can go, as the place picker lists them (places.rs).
+#[tauri::command]
+async fn places(live: State<'_, Live>, request: PlacesRequest) -> Result<Places, String> {
+    live.with(|ws| places::places(ws, &request))
 }
 
 #[derive(Serialize)]

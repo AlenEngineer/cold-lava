@@ -809,6 +809,55 @@ pub enum At {
     Under { item: ItemId },
 }
 
+/// What the place picker asks for (`places::places`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlacesRequest {
+    /// The note listed first: the one the task is in, or the one open.
+    #[serde(default)]
+    pub near: Option<RelPath>,
+    /// Today's inbox note, listed before it, when the task can go there.
+    #[serde(default)]
+    pub inbox: Option<RelPath>,
+    /// The words typed: only the places that hold each one, case and accents aside.
+    #[serde(default)]
+    pub words: String,
+    /// At most this many places; none for all.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Where a task can go, as the place picker lists them (`places::places`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Places {
+    pub places: Vec<PlaceRow>,
+    /// Others hold the words too, past the limit.
+    pub more: bool,
+}
+
+/// One place a task can go: a note's end, last in one of its sections, or today's inbox.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceRow {
+    /// None for today's inbox, where a new task goes when it names no place.
+    pub to: Option<Place>,
+    /// How it is named once picked: the note's title, the title › the heading, or "the inbox".
+    pub label: String,
+    /// The note's path, or the inbox note's.
+    pub path: RelPath,
+    /// The heading of the section, when it is one.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub heading: Option<PlaceHeading>,
+}
+
+/// The heading of a section a task can go to, as the place picker draws it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceHeading {
+    /// 1 to 6.
+    pub level: u8,
+    pub text: String,
+    /// How far in it is drawn: its level below the note's highest heading listed, at most 3.
+    pub depth: u8,
+}
+
 /// Changes to one item, made in order and written as one: the note is saved once, with one
 /// `Undo`, and when any change is refused nothing is written. `Delete` and `Move` come alone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1156,8 +1205,18 @@ pub struct NoteActivity {
 /// user-facing search folds both sides with it, one character at a time.
 pub(crate) fn search_key(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        fold(c, &mut out);
+    let mut rest = s;
+    while !rest.is_empty() {
+        // ASCII only lowercases: a stretch of it is copied and lowercased at once.
+        let ascii = (rest.bytes().position(|b| !b.is_ascii())).unwrap_or(rest.len());
+        let start = out.len();
+        out.push_str(&rest[..ascii]);
+        out[start..].make_ascii_lowercase();
+        let mut chars = rest[ascii..].chars();
+        if let Some(c) = chars.next() {
+            fold_wide(c, &mut out);
+        }
+        rest = chars.as_str();
     }
     out
 }
@@ -1227,9 +1286,7 @@ pub(crate) fn found_in(text: &str, keys: &[&str]) -> Vec<Stretch> {
     stretches
 }
 
-/// `c` folded as `search_key` folds it, onto `out`. Inlined in both its callers: most of what is
-/// searched is ASCII, and calling it for each character made a search half again as slow.
-#[inline]
+/// `c` folded as `search_key` folds it, onto `out`.
 fn fold(c: char, out: &mut String) {
     if c.is_ascii() {
         out.push(c.to_ascii_lowercase());

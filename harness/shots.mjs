@@ -914,6 +914,21 @@ const SCENARIOS = {
     await keys(page, "Escape");
     await page.waitForFunction(() => !document.querySelector(".picker"));
     assert.equal(file("Inbox/Field Season.md"), season, "closing the picker writes nothing");
+
+    // Words typed without their accents find a place as the search does: tromso, Tromsø.
+    const TROMSO = `${EX}/Inbox/Tromsø.md`;
+    writeFileSync(TROMSO, "# Packing\n");
+    try {
+      await keys(page, "m");
+      await page.waitForSelector("#pick-filter:focus");
+      await page.keyboard.type("tromso pack");
+      const rows = () => page.evaluate(() => [...document.querySelectorAll(".places li")].map((li) => li.textContent.trim()));
+      for (let i = 0; i < 40 && (await rows()).length !== 2; i++) await sleep(50);
+      assert.deepEqual(await rows(), ["Tromsø Inbox/", "H1 Packing"], "the note and the section that hold the words");
+      await keys(page, "Escape");
+    } finally {
+      rmSync(TROMSO);
+    }
   },
 
   async reorder(theme) {

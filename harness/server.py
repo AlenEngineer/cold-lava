@@ -180,6 +180,7 @@ COMMANDS = {
     "links": lambda: lode("links", root()),
     "ambiguous": lambda: [[f["from"], f["link"]] for f in lode("links", root(), "--ambiguous")],
     "search": lambda text: lode("search", root(), text),
+    "places": lambda request: lode("places", root(), json.dumps(request)),
     "note": note,
     "starts_under": lambda path, item: unfaked("starts_under"),
     "render": render,
