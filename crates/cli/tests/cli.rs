@@ -32,7 +32,7 @@ fn mine(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn a_mistake_exits_1_with_its_reason_on_stderr_only() {
-    let mistakes: [(Option<&str>, &[&str]); 17] = [
+    let mistakes: [(Option<&str>, &[&str]); 18] = [
         (None, &["frobnicate"]),
         (None, &["query", "no-such-workspace"]),
         (None, &["query", EXAMPLE, "--due-before", "12/10/2026"]),
@@ -51,6 +51,7 @@ fn a_mistake_exits_1_with_its_reason_on_stderr_only() {
             &["history", EXAMPLE, "--backfill", "--opened", "Inbox.md"],
         ),
         (None, &["repeat", "every", "day", "--from", "2026-13-01"]),
+        (None, &["day", "2026-02-30"]),
         (Some("garbage"), &["agenda", EXAMPLE]),
         (Some("2026-13-01"), &["summary", EXAMPLE]),
     ];
@@ -93,6 +94,7 @@ fn queries_and_refusals_come_back_as_json() {
         1,
         "FIELD:DAY is that day"
     );
+    assert_eq!(json(&lode(&["day", "2026-02-28"])), "2026-02-28");
 
     let unknown = lode(&["toggle", EXAMPLE, "0000000000000000"]);
     assert_eq!(unknown.status.code(), Some(2));

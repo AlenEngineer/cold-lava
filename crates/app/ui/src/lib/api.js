@@ -33,6 +33,8 @@ export const edit = (req) => invoke("edit", { req });
 export const create = (req) => invoke("create", { req });
 export const undo = (undo) => invoke("undo", { undo });
 export const previewRepeat = (rule, times, from, until, count) => invoke("preview_repeat", { rule, times, from, until, count });
+/** `text` as a day, read as the engine reads every day it is given (model.rs `Day::parse`); rejects with why it isn't one. */
+export const readDay = (text) => invoke("read_day", { text });
 export const openInObsidian = (path) => invoke("open_in_obsidian", { path });
 export const openInEditor = (path) => invoke("open_in_editor", { path });
 export const openUrl = (url) => invoke("open_url", { url });

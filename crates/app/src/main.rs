@@ -61,6 +61,7 @@ fn main() {
             history_backfill,
             opened,
             preview_repeat,
+            read_day,
             open_in_obsidian,
             open_in_editor,
             open_url,
@@ -412,6 +413,13 @@ async fn preview_repeat(
     count: usize,
 ) -> Result<lode_engine::recur::Preview, String> {
     lode_engine::recur::preview(&rule, &times, from, until, count)
+}
+
+/// `text` as a day, read as lode reads every day it is given (`Day::parse`); `Err` says why it
+/// isn't one.
+#[tauri::command]
+async fn read_day(text: String) -> Result<Day, String> {
+    Day::parse(&text)
 }
 
 #[tauri::command]

@@ -88,6 +88,8 @@ mine's root, wherever ROOT is.
       --from YYYY-MM-DD            the day the task is on now, today when left out
       --until YYYY-MM-DD           the last day it comes back
       -n N                         how many, 5 when left out
+  lode day TEXT                   TEXT as a day, read as lode reads every day it is given:
+                                  YYYY-MM-DD, a day the calendar has (2026-02-30 isn't one)
   lode watch [ROOT]               one JSON line per change, until stopped
   lode history [ROOT]             what happened to the notes: each day's counts, and when each
                                   note was first seen, last changed and last opened in lode
@@ -214,6 +216,13 @@ fn run(args: &[String]) -> Result<ExitCode> {
         "watch" => watch(&split(words, 0)?.0),
         "history" => history_of(words),
         "repeat" => repeat(words, today),
+        "day" => {
+            no_flags(words)?;
+            let [text] = words else {
+                bail!("lode day takes TEXT; see `lode help`");
+            };
+            print(&json!(Day::parse(text).map_err(|why| anyhow!(why))?))
+        }
         other => bail!("no command {other:?}; see `lode help`"),
     }
 }
