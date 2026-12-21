@@ -8,12 +8,12 @@ mod prefs;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use live::{Live, Opened, folder_name};
 use lode_engine::agenda::Agenda;
-use lode_engine::settings::MineSettings;
+use lode_engine::settings::{self, MineSettings, MineSettingsView, Preview};
 use lode_engine::when::{When, Writes};
 use lode_engine::{
-    Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, InboxNote, Item, ItemId,
-    Link, Note, NoteRow, Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill,
-    history, mine,
+    Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, Item, ItemId, Link,
+    Note, NoteRow, Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history,
+    mine,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use prefs::{AppSettings, AppSettingsView};
@@ -144,7 +144,7 @@ async fn pick_folder(
 }
 
 #[tauri::command]
-async fn app_settings(app: AppHandle) -> Result<AppSettingsView, String> {
+async fn app_settings(app: AppHandle) -> AppSettingsView {
     prefs::load(&app)
 }
 
@@ -156,44 +156,20 @@ async fn save_app_settings(
     prefs::save(&app, settings)
 }
 
-/// The open mine's `.lode.toml` settings, together with what today's inbox resolves to (or why
-/// lode refuses it) and the file's path on disk.
-#[derive(Serialize)]
-struct MineSettingsView {
-    inbox: Option<String>,
-    date: Option<String>,
-    resolved_inbox: Option<InboxNote>,
-    refusing: Option<String>,
-    file_path: String,
-}
-
-fn read_mine_settings(app: &AppHandle, ws: &Workspace) -> Result<MineSettingsView, String> {
-    let today = Day::today()?;
-    let raw = ws.settings().raw();
-    let resolved_inbox = ws.settings().inbox_on(today).ok();
-    Ok(MineSettingsView {
-        inbox: raw.inbox.clone(),
-        date: raw.date.clone(),
-        resolved_inbox,
-        refusing: ws.settings().refusing().map(str::to_owned),
-        file_path: prefs::tilde(app, &ws.root().join(mine::LODE_TOML)),
-    })
-}
-
+/// The open mine's `inbox` and `date` as Settings shows them (`lode settings`).
 #[tauri::command]
 async fn mine_settings(app: AppHandle, live: State<'_, Live>) -> Result<MineSettingsView, String> {
-    live.with(|ws| read_mine_settings(&app, ws))?
+    live.with(|ws| shown(&app, ws.settings_view()))
 }
 
+/// What `inbox` and `date` would make of `today` if saved (`lode settings --preview`).
 #[tauri::command]
-async fn preview_mine_settings(
-    inbox: Option<String>,
-    date: Option<String>,
-    today: Day,
-) -> Result<InboxNote, String> {
-    lode_engine::settings::preview(inbox.as_deref(), date.as_deref(), today)
+async fn preview_mine_settings(inbox: Option<String>, date: Option<String>, today: Day) -> Preview {
+    settings::preview(&MineSettings { inbox, date }, today)
 }
 
+/// Saves `settings` to the open mine's `.lode.toml` and reads them back (`lode settings --save`);
+/// `was` is what the person was shown, so another program's change since is refused.
 #[tauri::command]
 async fn save_mine_settings(
     app: AppHandle,
@@ -203,8 +179,14 @@ async fn save_mine_settings(
 ) -> Result<MineSettingsView, String> {
     live.with(|ws| {
         ws.save_settings(&was, settings)?;
-        read_mine_settings(&app, ws)
+        Ok(shown(&app, ws.settings_view()))
     })?
+}
+
+/// `view` with its file shortened with `~`, as the app shows every path in the person's home.
+fn shown(app: &AppHandle, mut view: MineSettingsView) -> MineSettingsView {
+    view.file_path = prefs::tilde(app, &view.file_path).into();
+    view
 }
 
 /// Opens the open mine's `.lode.toml` in the system's editor.

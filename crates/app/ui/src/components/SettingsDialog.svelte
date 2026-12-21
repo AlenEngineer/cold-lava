@@ -1,8 +1,9 @@
 <!--
   The settings panel, while `app.settings` is set: a floating frosted-glass dialog with the open
   mine's settings (its .lode.toml, shared with the lode CLI: where new tasks go, and the daily
-  inbox's date format, each checked by the engine as it is typed) and the app's (this device
-  only: theme, the view a mine opens on, whether Agenda shows unstarted tasks, where new mines go).
+  inbox's date format, each read by the engine as it is typed, which says whether the inbox is a
+  daily one) and the app's (this device only: theme, the view a mine opens on, whether Agenda
+  shows unstarted tasks, where new mines go).
 -->
 <script>
   import { Switch, Tabs } from "bits-ui";
@@ -15,43 +16,40 @@
   import Icon from "../lib/ui/Icon.svelte";
   import Select from "../lib/ui/Select.svelte";
 
-  const DEFAULT_INBOX = "Inbox.md";
   const DAILY_INBOX = "Journal/{date}.md";
-  const DEFAULT_DATE = "YYYY-MM-DD";
   const DATE_PRESETS = ["YYYY-MM-DD", "DD.MM.YYYY", "YYYY/MM/DD", "YYYY-MM-DD ddd"];
-  const THEMES = [
-    ["system", "System"],
-    ["light", "Light"],
-    ["dark", "Dark"],
-  ];
-  const VIEWS = Object.entries(VIEW_NAMES).map(([value, label]) => ({ value, label }));
 
   /** The tab shown: the one asked for, else the mine's while one is open. */
   let tab = $derived(app.ws ? (app.settings?.tab ?? "mine") : "app");
 
   // ---------- this mine ----------
 
-  /** The mine's settings as read (`MineSettingsView`): null while reading, or `{ error }`. */
+  /** The mine's settings as read (`MineSettingsView`, settings.rs): null while reading, or `{ error }`. */
   let mine = $state(null);
-  let inbox = $state(DEFAULT_INBOX);
-  let date = $state(DEFAULT_DATE);
-  let saved = $state({ inbox: DEFAULT_INBOX, date: DEFAULT_DATE });
+  let inbox = $state("");
+  let date = $state("");
+  let saved = $state({ inbox: "", date: "" });
   /** What `.lode.toml` said when read, as the engine gave it, so a save refuses another program's change since. */
   let shown = { inbox: null, date: null };
-  /** What the engine says of `inbox` and `date`: `{ note }`, where today's new tasks would go, or `{ error }`. */
+  /**
+   * What the engine makes of `inbox` and `date` (`Preview`, settings.rs): `{ path, daily }`, where
+   * today's new tasks would go, or `{ daily, why }`; null until it first answers.
+   */
   let check = $state(null);
   let saveError = $state("");
 
-  const daily = $derived(inbox.includes("{date}"));
-  const dirty = $derived(
-    inbox.trim() !== saved.inbox.trim() ||
-      (daily && date.trim() !== saved.date.trim()),
-  );
+  /** The inbox is a note a day, as the engine reads what is typed. */
+  const daily = $derived(Boolean(check?.daily));
+  /** The date format counts for a daily inbox, and is shown too while lode can't follow what is typed. */
+  const dated = $derived(daily || Boolean(check?.why));
+  const dirty = $derived(inbox.trim() !== saved.inbox.trim() || date.trim() !== saved.date.trim());
 
   // ---------- the app ----------
 
   /** The app's settings being changed; each change is saved at once. */
   let draft = $state(null);
+  /** The views a mine can open on (`AppSettingsView`, prefs.rs), by the sidebar's names for them. */
+  const views = $derived(app.prefs.views.map((value) => ({ value, label: VIEW_NAMES[value] })));
 
   // Each time the panel opens, both are read again.
   $effect(() => {
@@ -60,35 +58,39 @@
 
   async function load() {
     mine = null;
+    check = null;
     saveError = "";
     const [prefs, view] = await Promise.all([
       loadPrefs(),
       app.ws ? api.mineSettings().catch((e) => ({ error: api.problem(e) })) : null,
     ]);
     draft = structuredClone($state.snapshot(prefs.settings));
+    if (view && !view.error) put(view);
     mine = view;
-    if (view && !view.error) {
-      shown = { inbox: view.inbox, date: view.date };
-      inbox = view.inbox ?? DEFAULT_INBOX;
-      date = view.date ?? DEFAULT_DATE;
-      saved = { inbox, date };
-    }
+  }
+
+  /** Fills the fields with what `.lode.toml` sets, and lode's own where it sets nothing. */
+  function put(view) {
+    shown = { inbox: view.inbox, date: view.date };
+    inbox = view.inbox ?? view.defaults.inbox;
+    date = view.date ?? view.defaults.date;
+    saved = { inbox, date };
   }
 
   // The engine reads every change to the inbox or the date format; only the last answer counts.
+  // What it reads is what a save would write.
   let asked = 0;
   $effect(() => {
     if (!mine || mine.error) return;
     const seq = ++asked;
-    const args = [inbox.trim() || null, daily ? date.trim() || null : null, today()];
-    api.previewMineSettings(...args).then(
-      (note) => seq === asked && (check = { note }),
-      (e) => seq === asked && (check = { error: sentence(api.problem(e)) }),
+    api.previewMineSettings(inbox, date, today()).then(
+      (answer) => seq === asked && (check = answer),
+      (e) => seq === asked && (check = { daily, why: api.problem(e) }),
     );
   });
 
   function single() {
-    if (daily) inbox = DEFAULT_INBOX;
+    if (daily) inbox = mine.defaults.inbox;
   }
 
   function makeDaily() {
@@ -96,21 +98,18 @@
   }
 
   function defaults() {
-    inbox = DEFAULT_INBOX;
-    date = DEFAULT_DATE;
+    inbox = mine.defaults.inbox;
+    date = mine.defaults.date;
   }
 
   async function saveMine(e) {
     e.preventDefault();
-    if (check?.error || !dirty) return;
+    if (check?.why || !dirty) return;
     try {
-      const now = await api.saveMineSettings(shown, { inbox: inbox.trim() || null, date: daily ? date.trim() || null : shown.date });
-      shown = { inbox: now.inbox, date: now.date };
-      inbox = now.inbox ?? DEFAULT_INBOX;
-      date = now.date ?? DEFAULT_DATE;
-      saved = { inbox, date };
+      const now = await api.saveMineSettings(shown, { inbox, date });
+      put(now);
+      mine = now;
       saveError = "";
-      if (now.file_path) mine = { ...mine, file_path: now.file_path };
       toast({ glyph: "check", title: "Mine settings saved", detail: [{ mono: now.file_path }], timeout: 3000 });
       mineSaved();
     } catch (error) {
@@ -161,7 +160,7 @@
           <div in:fade={{ duration: 120 }}>
             {#if mine?.error}
               <p class="settings-err"><Icon name="alert" size="sm" /><span>{mine.error}</span></p>
-            {:else if mine}
+            {:else if mine && check}
               <form class="settings-form" autocomplete="off" onsubmit={saveMine}>
                 <div class="settings-card">
                   <div class="settings-mine-head">
@@ -187,16 +186,16 @@
                   <input
                     class="input mono"
                     id="set-inbox"
-                    placeholder={daily ? DAILY_INBOX : DEFAULT_INBOX}
+                    placeholder={daily ? DAILY_INBOX : mine.defaults.inbox}
                     spellcheck="false"
                     bind:value={inbox}
                   />
                 </div>
 
-                {#if daily}
+                {#if dated}
                   <div class="settings-row" transition:fade={{ duration: 120 }}>
                     <label for="set-date">Date format</label>
-                    <input class="input mono" id="set-date" placeholder={DEFAULT_DATE} spellcheck="false" bind:value={date} />
+                    <input class="input mono" id="set-date" placeholder={mine.defaults.date} spellcheck="false" bind:value={date} />
                     <div class="settings-presets">
                       {#each DATE_PRESETS as preset (preset)}
                         <button type="button" class="chip mono" aria-pressed={date === preset} onclick={() => (date = preset)}>{preset}</button>
@@ -206,18 +205,18 @@
                 {/if}
 
                 <div class="settings-preview">
-                  {#if check?.note}
-                    <span class="muted">{check.note.daily ? "Today's daily inbox:" : "New tasks go to:"}</span>
-                    <span class="mono">{check.note.path}</span>
+                  {#if check.path}
+                    <span class="muted">{check.daily ? "Today's daily inbox:" : "New tasks go to:"}</span>
+                    <span class="mono">{check.path}</span>
                   {/if}
                 </div>
-                {#if check?.error || saveError}
-                  <div class="settings-err" role="alert"><Icon name="alert" size="sm" /><span>{check?.error || saveError}</span></div>
+                {#if check.why || saveError}
+                  <div class="settings-err" role="alert"><Icon name="alert" size="sm" /><span>{check.why ? sentence(check.why) : saveError}</span></div>
                 {/if}
 
                 <div class="settings-save-row">
                   <button class="btn ghost" type="button" onclick={defaults}>Defaults</button>
-                  <button class="btn primary" type="submit" disabled={!dirty || Boolean(check?.error)}>Save mine settings</button>
+                  <button class="btn primary" type="submit" disabled={!dirty || Boolean(check.why)}>Save mine settings</button>
                 </div>
               </form>
               <div class="settings-foot mono" title="Stored in {mine.file_path} · shared with the lode CLI">
@@ -235,15 +234,15 @@
               <div class="settings-row">
                 <span class="row-label" id="set-theme">Appearance</span>
                 <div class="seg settings-mode" role="group" aria-labelledby="set-theme">
-                  {#each THEMES as [value, label] (value)}
-                    <button type="button" aria-pressed={draft.theme === value} onclick={() => setTheme(value)}>{label}</button>
+                  {#each app.prefs.themes as value (value)}
+                    <button type="button" aria-pressed={draft.theme === value} onclick={() => setTheme(value)}>{value.charAt(0).toUpperCase() + value.slice(1)}</button>
                   {/each}
                 </div>
               </div>
 
               <div class="settings-row">
                 <label for="set-start-view">Open on view</label>
-                <Select id="set-start-view" options={VIEWS} bind:value={draft.start_view} onchange={() => persist()} ariaLabel="Open on view" />
+                <Select id="set-start-view" options={views} bind:value={draft.start_view} onchange={() => persist()} ariaLabel="Open on view" />
               </div>
 
               <div class="settings-row">

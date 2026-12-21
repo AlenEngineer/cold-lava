@@ -69,7 +69,10 @@ accents aside: `dvorak` finds Dvořák, and `tromso` Tromsø. Each line comes wi
 words cut into `{"text": …}` and `{"found": …}` pieces, so a program can mark what matched.
 `lode notes` lists every note with its title, folder, tags and open tasks, and
 `lode notes --search WORDS` only the notes whose path or tags hold every word, their titles
-marked the same way.
+marked the same way. `lode settings` prints the mine's inbox and date format as its
+`.lode.toml` sets them, with lode's defaults: `--preview '{"inbox": "Journal/{date}", "date":
+"DD.MM.YYYY"}'` says where today's new tasks would go with those, or why lode can't follow
+them, and `--save` writes them, as the app's Settings does.
 
 An item matches a query when it meets every condition the query sets. A date condition names a
 field and includes both end days, so `{"dates": {"due": {"after": "2026-12-01", "before":

@@ -523,6 +523,48 @@ const SCENARIOS = {
     assert.equal(file("Journal/9 December 2026.md"), "- [ ] Ask about the permit fee\n");
   },
 
+  async settings(theme) {
+    fixtures();
+    // A daily inbox named by a date lode can't write: Settings, asking lode, still offers the date.
+    writeFileSync(`${EX}/.lode.toml`, '# by hand\nformat = 1\ninbox = "Journal/{date}"\ndate = "Do MMMM YYYY"\n');
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await toast(page, "Can't follow a setting");
+    await keys(page, ",");
+    await page.waitForSelector(".settings-form");
+    const kind = (name) => page.getAttribute(`[aria-label="Inbox kind"] button:has-text("${name}")`, "aria-pressed");
+    assert.equal(await page.inputValue("#set-inbox"), "Journal/{date}");
+    assert.equal(await kind("Daily note"), "true");
+    assert.equal(await page.inputValue("#set-date"), "Do MMMM YYYY", "the date lode refuses, there to fix");
+    assert.match(await page.textContent(".settings-err"), /\S/);
+    assert.equal(await page.isDisabled(".settings-save-row .btn.primary"), true);
+    await shot(page, "settings-refused", theme);
+
+    await page.fill("#set-date", "D MMMM YYYY");
+    const preview = (path) => page.waitForFunction((path) => document.querySelector(".settings-preview .mono")?.textContent === path, path);
+    await preview("Journal/9 December 2026.md");
+    await page.click(".settings-save-row .btn.primary");
+    await page.waitForFunction(() => [...document.querySelectorAll(".toast .t")].some((t) => t.textContent === "Mine settings saved"));
+    assert.equal(file(".lode.toml"), '# by hand\nformat = 1\ninbox = "Journal/{date}"\ndate = "D MMMM YYYY"\n');
+    await page.waitForFunction(() => !document.querySelector(".toast.warn"), null, { timeout: 2000 });
+
+    // A single note: lode's own inbox, and no date to set.
+    await page.click('[aria-label="Inbox kind"] button:has-text("Single note")');
+    await preview("Inbox.md");
+    assert.equal(await page.inputValue("#set-inbox"), "Inbox.md");
+    assert.equal(await kind("Single note"), "true");
+    await page.waitForFunction(() => !document.querySelector("#set-date"));
+    await shot(page, "settings", theme);
+
+    // The app's tab offers the themes and views the app has, from its answer.
+    await page.click("[role=tab]:text-is('App')");
+    const themes = page.locator("[aria-labelledby=set-theme] button");
+    assert.deepEqual(await themes.allTextContents(), ["System", "Light", "Dark"]);
+    assert.equal(await themes.first().getAttribute("aria-pressed"), "true");
+    assert.equal(await page.textContent("#set-start-view .ui-select-value"), "Agenda");
+    await shot(page, "settings-app", theme);
+  },
+
   async dates(theme) {
     fixtures();
     const SEASON = "Inbox/Field Season.md";
