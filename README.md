@@ -144,7 +144,8 @@ it inside inline code to keep it as text.
 lode follows these rules: `every:3-days`, `every:weekday`, `every:week-on-tuesday,friday`,
 `every:2-weeks`, `every:month-on-the-last-friday`, `every:january-on-the-15th`, `every:year`,
 each with or without `-when-done`. `lode repeat "every month on the 1st" --times 09:00` prints
-the next days a rule lands on, or why lode can't follow it.
+the next days a rule lands on, or why lode can't follow it; with `--until 2027-03-01` it stops
+there and says whether the repeat ends.
 
 ## Links
 

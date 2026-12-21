@@ -26,6 +26,10 @@ pub struct When {
     pub when_done: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
+    /// How it repeats, worded for showing: `every week on Monday when done`. Filled in by lode;
+    /// what a client sends here is not read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repeats: Option<String>,
 }
 
 /// How a task repeats: in parts a client can offer as choices, or, for a rule those parts can't
@@ -214,26 +218,30 @@ impl When {
             rule,
             when_done,
             until: day(fields::UNTIL),
+            repeats: None,
         };
-        (when != When::default()).then_some(when)
+        (when != When::default()).then(|| when.worded())
+    }
+
+    /// With its rule's text and `repeats` filled in.
+    fn worded(mut self) -> When {
+        self.rule = self.rule.map(Rule::worded);
+        self.repeats = self.rule.as_ref().map(|r| match self.when_done {
+            true => format!("{} when done", r.text()),
+            false => r.text(),
+        });
+        self
     }
 
     /// Every field it writes, with its value or `None` for none, in the order they are written:
     /// a new field goes at the end of the line, so a task's times and how it repeats come before
-    /// its days.
+    /// its days. Of a worded When, whose `repeats` is its `every` field.
     fn fields(&self) -> [(&'static str, Option<String>); 6] {
         let times: Vec<String> = self.times.iter().map(Slot::to_string).collect();
-        let rule = self.rule.as_ref();
         [
             (fields::TIME, (!times.is_empty()).then(|| times.join(","))),
-            (
-                fields::EVERY,
-                rule.map(|r| match self.when_done {
-                    true => format!("{} when done", r.text()),
-                    false => r.text(),
-                }),
-            ),
-            (fields::UNTIL, rule.and(self.until.clone())),
+            (fields::EVERY, self.repeats.clone()),
+            (fields::UNTIL, self.rule.as_ref().and(self.until.clone())),
             (fields::START, self.start.clone()),
             (fields::SCHEDULED, self.scheduled.clone()),
             (fields::DUE, self.due.clone()),
@@ -253,7 +261,7 @@ pub struct FieldChange {
 /// What saving a When over a task's, or onto a new task, writes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Writes {
-    /// The When saved, its rule's text filled in.
+    /// The When saved, its rule's text and `repeats` filled in.
     pub when: When,
     /// Each field whose text changes, in the order to send them as `set-field` changes: one that
     /// fixes a field lode can't trust goes first, since until then lode refuses the others.
@@ -266,8 +274,8 @@ pub struct Writes {
 /// What saving `now` writes to `item`, or to a new task when `None`; refused, as the edit that
 /// saves it would be, when a field it changes holds what lode doesn't write there (a day that
 /// isn't one, a rule lode can't follow).
-pub fn writes(item: Option<&Item>, mut now: When) -> Result<Writes, EditError> {
-    now.rule = now.rule.map(Rule::worded);
+pub fn writes(item: Option<&Item>, now: When) -> Result<Writes, EditError> {
+    let now = now.worded();
     let was = item.and_then(When::of).unwrap_or_default().fields();
     let mut changes: Vec<FieldChange> = (now.fields().into_iter().zip(was))
         .filter(|((_, value), (_, was))| value != was)
@@ -362,6 +370,7 @@ mod tests {
         };
         let was = item.when.clone().unwrap();
         assert_eq!(was.rule, Some(Rule::built(Unit::Week, 1, vec![], None)));
+        assert_eq!(was.repeats.as_deref(), Some("every week"));
 
         let now = When {
             due: None,
@@ -374,6 +383,8 @@ mod tests {
             ..was.clone()
         };
         let w = writes(Some(item), now).unwrap();
+        let worded = w.when.repeats.as_deref();
+        assert_eq!(worded, Some("every 2 weeks on Monday, Thursday"));
         let names: Vec<&str> = w.changes.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["time", "every", "scheduled", "due"]);
         assert_eq!(

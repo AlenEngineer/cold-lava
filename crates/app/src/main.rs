@@ -402,15 +402,16 @@ async fn opened(live: State<'_, Live>, path: RelPath) -> Result<(), String> {
 }
 
 /// The next `count` days, with their times, a task repeating by `rule` at `times` happens on
-/// after `from`; `Err` says why lode can't follow the rule.
+/// after `from`, up to `until`; `Err` says why lode can't follow the rule.
 #[tauri::command]
 async fn preview_repeat(
     rule: String,
     times: Vec<Slot>,
     from: Day,
+    until: Option<Day>,
     count: usize,
-) -> Result<Vec<String>, String> {
-    lode_engine::recur::preview(&rule, &times, from, count)
+) -> Result<lode_engine::recur::Preview, String> {
+    lode_engine::recur::preview(&rule, &times, from, until, count)
 }
 
 #[tauri::command]

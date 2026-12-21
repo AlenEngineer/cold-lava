@@ -132,7 +132,8 @@ def preview_repeat(rule, times, count, **args):
     reason alone, as main.rs's `Err(String)` does."""
     spans = ", ".join(t["start"] + (f"-{t['end']}" if t.get("end") else "") for t in times)
     try:
-        return lode("repeat", rule, *(["--times", spans] if spans else []), "--from", args["from"], "-n", str(count))
+        until = ["--until", args["until"]] if args.get("until") else []
+        return lode("repeat", rule, *(["--times", spans] if spans else []), "--from", args["from"], *until, "-n", str(count))
     except Refused as e:
         raise Refused(e.error["why"] if isinstance(e.error, dict) else e.error) from None
 
