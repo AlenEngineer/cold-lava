@@ -1,21 +1,26 @@
 <!--
   How a task repeats as a pill that opens a small picker. `rule` (format.js's When rule, null when
-  it doesn't), `whenDone` and `until` are bindable; `anchorDay` is the day it repeats from, whose
-  weekday a weekly rule falls on when it names none; `times` go into the preview. While a rule is
-  set, the engine words it (`api.whenWrites`) and gives the next days up to `until`, and whether
-  the repeat ends after them (`api.previewRepeat`). A monthly rule falls on the anchor's day of
-  the month, or its weekday in the month (the 2nd Wednesday, the last Wednesday); a rule the
-  picker can't build is kept as written.
+  it doesn't), `whenDone` and `until` are bindable; `repeats` is the rule it opens with as the
+  engine words it (its When's `repeats`); `anchorDay` is the day it repeats from, whose weekday a
+  weekly rule falls on when it names none; `times` go into the preview. The pill shows the rule in
+  the engine's words, "when done" included: `repeats`, then the engine's for each change
+  (`api.whenWrites`). While open, it gives the next days up to `until`, and whether the repeat
+  ends after them (`api.previewRepeat`). A monthly rule falls on the anchor's day of the month, or
+  its weekday in the month (the 2nd Wednesday, the last Wednesday); a rule the picker can't build
+  is kept as written.
 -->
 <script>
+  import { untrack } from "svelte";
   import * as api from "../lib/api.js";
   import { NONE, WEEKDAYS, dayFrom, dayOf, monthDay, sameOn, shortDate, today, weekdayOf, writtenRule } from "../lib/format.js";
   import Pill from "./Pill.svelte";
 
-  let { rule = $bindable(null), whenDone = $bindable(false), until = $bindable(null), anchorDay = null, times = [] } = $props();
+  let { rule = $bindable(null), whenDone = $bindable(false), until = $bindable(null), repeats = null, anchorDay = null, times = [] } = $props();
 
   let open = $state(false);
   let untilTyped = $state("");
+  /** The pill's words: how the rule repeats as the engine last worded it (when.rs `When.repeats`), first those it opens with. */
+  let words = $state(untrack(() => repeats));
   let next = $state(null);
   let cannot = $state(null);
 
@@ -47,17 +52,6 @@
     return options;
   });
   const onPicked = (o) => sameOn(o, rule.on ?? ownDay);
-
-  /** The rule in a few words, for the pill. */
-  const summary = $derived.by(() => {
-    if (!rule) return null;
-    if (writtenRule(rule)) return rule.text;
-    const [, name, word] = UNITS.find(([u]) => u === rule.unit);
-    const every = rule.every > 1 && word ? `Every ${rule.every} ${word}s` : name;
-    const days = rule.unit === "week" && rule.days.length ? ` · ${rule.days.map((d) => WEEKDAYS[d].slice(0, 3)).join(" ")}` : "";
-    const on = rule.unit === "month" && rule.on ? ` · the ${monthDay(rule.on)}` : "";
-    return `${every}${days}${on}${whenDone ? " · after done" : ""}`;
-  });
 
   $effect(() => {
     if (open) untilTyped = until ?? "";
@@ -91,32 +85,49 @@
     until = null;
   }
 
-  // The engine words the rule, then says the next days from the anchor. Only the latest ask is drawn.
+  // The engine words the rule as it changes, for the pill, then, while open, says the next days
+  // from the anchor. Only the latest ask is drawn. The pill keeps its words until the engine
+  // answers, and when it can't (the mine closed, say): the popover says why.
   let asked = 0;
   $effect(() => {
-    const ask = rule && JSON.stringify([rule, times, from, until]);
+    const ask = rule && JSON.stringify([rule, whenDone, times, from, until, open]);
     const mine = ++asked;
     next = null;
     cannot = null;
-    if (!ask || !open) return;
-    const sent = { ...NONE, scheduled: from, times: [...times], rule: $state.snapshot(rule) };
-    const timer = setTimeout(async () => {
-      try {
-        const { when } = await api.whenWrites(null, sent);
-        const shown = when.rule?.text ? await api.previewRepeat(when.rule.text, sent.times, from, until, 3) : { next: [], ends: false };
-        if (mine === asked) next = shown;
-      } catch (error) {
+    if (!ask) {
+      words = null;
+      return;
+    }
+    const [sent, showing] = [{ ...NONE, rule: $state.snapshot(rule), when_done: whenDone }, open];
+    let timer;
+    api.whenWrites(null, sent).then(
+      ({ when }) => {
+        if (mine !== asked) return;
+        words = when.repeats;
+        if (showing) timer = setTimeout(() => preview(when.rule.text, mine), 120);
+      },
+      (error) => {
         if (mine === asked) cannot = api.problem(error);
-      }
-    }, 120);
+      },
+    );
     return () => clearTimeout(timer);
   });
+
+  /** The next days the rule the engine worded `text` lands on from the anchor, up to `until`, and whether it ends there. */
+  async function preview(text, mine) {
+    try {
+      const shown = await api.previewRepeat(text, [...times], from, until, 3);
+      if (mine === asked) next = shown;
+    } catch (error) {
+      if (mine === asked) cannot = api.problem(error);
+    }
+  }
 
   const kept = $derived(next?.next ?? []);
   const ends = $derived(next?.ends ?? false);
 </script>
 
-<Pill bind:open icon="repeat" label="Repeat" shown={summary} onclear={clear}>
+<Pill bind:open icon="repeat" label="Repeat" shown={rule ? words : null} onclear={clear}>
   <div class="repeat-pop">
     {#if writtenRule(rule)}<p class="written">Repeats “{rule.text}”, as written. Pick how it repeats to change it.</p>{/if}
     <div class="units">

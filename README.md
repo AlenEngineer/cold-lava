@@ -121,7 +121,9 @@ A field is a `name:value` word on a task's first line, plain text in any editor:
 `start`, `created`, `done`, `cancelled`, `priority`, `every`, `until`, `time` and `next`;
 [docs/mine.md](docs/mine.md) says what each holds. lode changes a field where it is and writes a
 new one at the end of the line, before a `^block-id`. An item's `fields` hold `every` as
-`lode repeat` takes it: `every:week-on-tuesday,friday` is `every week on tuesday, friday`.
+`lode repeat` takes it: `every:week-on-tuesday,friday` is `every week on tuesday, friday`. Its
+`when` words the rule for showing, `"repeats": "every week on Tuesday, Friday"`: the words the
+app's rows and its Repeat pill show.
 
 A word whose value lode can't read, like `due:friday`, and a field name written a second time are
 listed in the task's `problems`, each with the reason. `--problems` (`"problems": true`) finds those

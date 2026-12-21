@@ -143,11 +143,11 @@ async function nextOnes(page, want) {
   await page.waitForFunction(same, JSON.stringify(want), { timeout: 2000 }).catch(() => {});
   return page.evaluate(shown);
 }
-/** What the Subtasks dialog says the next subtask inherits, once it is `want` or the engine has had two seconds. */
-async function inherits(page, want) {
-  const line = () => document.querySelector(".compose .inherits")?.textContent ?? null;
-  await page.waitForFunction((want) => document.querySelector(".compose .inherits")?.textContent === want, want, { timeout: 2000 }).catch(() => {});
-  return page.evaluate(line);
+/** The text at `selector`, once it is `want` or the engine has had two seconds to answer. */
+async function shows(page, selector, want) {
+  const text = (selector) => document.querySelector(selector)?.textContent.trim() ?? null;
+  await page.waitForFunction(([selector, want]) => document.querySelector(selector)?.textContent.trim() === want, [selector, want], { timeout: 2000 }).catch(() => {});
+  return page.evaluate(text, selector);
 }
 /** Types a day into the open date popover, replacing what was there. */
 const typeDay = (page, typed) => page.fill(`${POP} .typed input`, typed);
@@ -463,11 +463,11 @@ const SCENARIOS = {
     await pickRow(page, "Walk the old Ophir workings");
     await keys(page, "a");
     await page.waitForSelector("#new-text:focus");
-    assert.equal(await inherits(page, "Inherits Hide until Tue 15 Dec"), "Inherits Hide until Tue 15 Dec");
+    assert.equal(await shows(page, ".compose .inherits", "Inherits Hide until Tue 15 Dec"), "Inherits Hide until Tue 15 Dec");
     await openPill(page, "Do on", ".compose");
     await page.keyboard.type("tom");
     await keys(page, "Enter");
-    assert.equal(await inherits(page, "Inherits Hide until Thu 10 Dec"), "Inherits Hide until Thu 10 Dec", "never past its own Do on day");
+    assert.equal(await shows(page, ".compose .inherits", "Inherits Hide until Thu 10 Dec"), "Inherits Hide until Thu 10 Dec", "never past its own Do on day");
     await shot(page, "new-task-subtask", theme);
     await keys(page, "Escape");
     await page.waitForFunction(() => !document.querySelector(".compose"));
@@ -590,7 +590,7 @@ const SCENARIOS = {
     await shot(page, "dates-picker-640", theme);
     await page.setViewportSize({ width: 1280, height: 800 });
     await closePop(page);
-    assert.equal(await pillShows(page, "Repeat"), "Weekly · Mon Thu");
+    assert.equal(await pillShows(page, "Repeat"), "every week on Monday, Thursday", "the rule in lode's words");
     await saveWhen(page);
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent.startsWith("Deadline Thu 10 Dec"));
     assert.equal(await page.textContent(".toast .t"), "Deadline Thu 10 Dec · 09:00–10:15 · every week on Monday, Thursday until Sun 31 Jan 2027");
@@ -614,7 +614,7 @@ const SCENARIOS = {
     await keys(page, "d");
     await page.waitForSelector(".dialog.when");
     assert.equal(await pillShows(page, "Do on"), "Wed 9 Dec");
-    assert.equal(await pillShows(page, "Repeat"), "Weekly");
+    assert.equal(await pillShows(page, "Repeat"), "every week", "the task's rule in lode's words");
     await openPill(page, "Repeat");
     assert.equal(await unitPicked(page), "Weekly");
     assert.deepEqual(await pressed(page), ["Wednesday"]);
@@ -642,6 +642,10 @@ const SCENARIOS = {
     assert.deepEqual(await tokens(page), ["every:2-weeks"]);
     const fortnightly = ["Wed 23 Dec", "Wed 6 Jan 2027", "Wed 20 Jan 2027"];
     assert.deepEqual(await nextOnes(page, fortnightly), fortnightly);
+    await page.check(`${POP} .toggle input`);
+    assert.deepEqual(await tokens(page), ["every:2-weeks-when-done"]);
+    const repeat = '.dialog.when [data-pill="Repeat"] .pill-main';
+    assert.equal(await shows(page, repeat, "every 2 weeks when done"), "every 2 weeks when done", "when done in lode's words too");
     await closePop(page);
     await openPill(page, "Time");
     for (const [typed, line] of [
@@ -729,11 +733,11 @@ const SCENARIOS = {
     await shot(page, "dates-new-task", theme);
     await closePop(page);
     const pills = () => Promise.all(["Deadline", "Time", "Repeat"].map((name) => pillShows(page, name, ".compose")));
-    assert.deepEqual(await pills(), ["Fri 11 Dec", "09:00, 21:00", "Daily"]);
+    assert.deepEqual(await pills(), ["Fri 11 Dec", "09:00, 21:00", "every day"]);
     await openPill(page, "Time", ".compose");
     await page.keyboard.type("10");
     await closePop(page);
-    assert.deepEqual(await pills(), ["Fri 11 Dec", "09:00, 21:00", "Daily"], "Esc keeps what was picked before");
+    assert.deepEqual(await pills(), ["Fri 11 Dec", "09:00, 21:00", "every day"], "Esc keeps what was picked before");
     await page.focus("#new-text");
     await shot(page, "dates-new-task-compose", theme);
     await keys(page, "Enter");
