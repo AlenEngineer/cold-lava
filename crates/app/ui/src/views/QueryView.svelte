@@ -57,9 +57,13 @@
 
   // ---------- the conditions ----------
 
+  /** The query the builder put in last; any other in `app.q` came from elsewhere (a #tag, Back). */
+  let own;
+
   /** Puts in a new query: the table starts again at its top, with its first rows. */
   function replace(q) {
     app.q = { ...q };
+    own = app.q;
     app.allRows.delete("query");
     app.sel.query = undefined;
     refresh();
@@ -123,16 +127,26 @@
   /** By end, a day typed that the engine refused: the text, kept in its box, and why. The query never holds it. */
   let refused = $state({});
 
+  // A refused day goes with the query it was typed into, so a query put in from elsewhere takes it away.
+  $effect(() => {
+    if (app.q !== own) refused = {};
+  });
+
+  /** By end, how many days were typed: only the answer for the last is drawn or put in the query. */
+  const asked = { after: 0, before: 0 };
+
   /** Puts the day typed at `end` of the range in the query, once the engine reads it as one. */
   async function setDay(end, typed) {
     const text = typed.trim();
+    const mine = ++asked[end];
     let day;
     try {
       day = text ? await api.readDay(text) : undefined;
     } catch (error) {
-      refused[end] = { text: typed, why: api.problem(error) };
+      if (mine === asked[end]) refused[end] = { text: typed, why: api.problem(error) };
       return;
     }
+    if (mine !== asked[end]) return;
     refused[end] = null;
     const dates = $state.snapshot(app.q.dates) ?? {};
     set({ dates: { ...dates, [dateField]: { ...dates[dateField], [end]: day } } });

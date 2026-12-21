@@ -315,7 +315,6 @@ const SCENARIOS = {
     await shot(page, "query-bad-day", theme);
     assert.deepEqual(await toastTitles(page), [], "the box says why a day isn't one, not a toast");
     assert.equal(await page.textContent("#q-why-after"), "\"2026-02-30\" isn't a day, YYYY-MM-DD");
-    assert.ok((await calls()).some(([command, args]) => command === "read_day" && args.text === "2026-02-30"), "the engine reads the day typed");
     assert.doesNotMatch(await page.textContent(".qjson"), /2026-02-30/, "the query never holds a day the engine refused");
     await page.fill("#q-due-after", "2026-02-28");
     await keys(page, "Enter");
@@ -327,7 +326,36 @@ const SCENARIOS = {
     await page.click("button:text-is('Reset')");
     await page.waitForSelector(".results tbody tr");
     assert.equal(await page.inputValue("#q-due-before"), "", "starting again takes a refused day with it");
-    assert.equal(await page.locator("#q-why-before").count(), 0, "starting again takes the reason away");
+    await page.fill("#q-due-before", "2026-13-01");
+    await keys(page, "Enter");
+    await page.waitForSelector("#q-why-before");
+    await page.click(".results tbody button.chip >> nth=0");
+    await page.waitForFunction(() => document.querySelector(".qjson").textContent.includes("tag"));
+    assert.equal(await page.inputValue("#q-due-before"), "", "a query from a #tag in a row takes a refused day with it");
+    // The engine answers each box's first day after its second: the box ends on the day typed last.
+    let release;
+    const held = new Promise((done) => (release = done));
+    const late = ["2026-02-30", "2026-02-01"];
+    await page.route("**/invoke/read_day", async (route) => {
+      if (late.includes(route.request().postDataJSON().text)) await held;
+      await route.continue();
+    });
+    const answered = late.map((text) => page.waitForResponse((r) => r.url().endsWith("/read_day") && r.request().postDataJSON().text === text));
+    for (const [end, first, last] of [["after", late[0], "2026-02-28"], ["before", late[1], "2026-13-01"]]) {
+      for (const day of [first, last]) {
+        await page.fill(`#q-due-${end}`, day);
+        await keys(page, "Enter");
+      }
+    }
+    await page.waitForFunction(() => document.querySelector(".qjson").textContent.includes('"after":"2026-02-28"') && document.querySelector("#q-why-before"));
+    release();
+    await Promise.all(answered);
+    await sleep(300); // a late answer that is rightly dropped changes nothing to wait for
+    assert.deepEqual(
+      [await page.inputValue("#q-due-after"), await page.locator("#q-why-after").count(), await page.inputValue("#q-due-before"), await page.locator("#q-why-before").count()],
+      ["2026-02-28", 0, "2026-13-01", 1],
+      "a late answer neither marks, clears nor sets a day",
+    );
   },
 
   async keyboard(theme) {
@@ -1137,7 +1165,7 @@ const SCENARIOS = {
       window.__harnessEmit("workspace-closed", why);
     }, why);
     await page.waitForSelector("#firstrun:not([hidden])");
-    await sleep(300);
+    await sleep(300); // a late answer that is rightly dropped changes nothing to wait for
     assert.deepEqual(await toastTitles(page), [], "no toast over the closed mine's words");
     assert.equal(await page.inputValue("#fr-path"), EX, "the folder is there to open again once it's fixed");
     assert.equal(await page.textContent("#fr-err"), why);
