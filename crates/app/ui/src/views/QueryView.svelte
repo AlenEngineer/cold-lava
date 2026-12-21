@@ -1,16 +1,14 @@
 <!--
   Query: items found by the conditions of the engine's `Query` (model.rs), counted, and listed.
   Presets start from a common query; the builder sets each condition, its pickers Bits UI Selects
-  (never a native <select>, which ignores lode's theme), a day typed in Between only once the
-  engine reads it as one (`api.readDay`), else its box says why; the bar under it shows the query
-  as JSON and copies it, or as the `lode query` line that runs it. The cards count what was found, each bar
+  (never a native <select>, which ignores lode's theme), a day typed in Between as typed, its box
+  marked with why when the engine refuses the query for it; the bar under it shows the query as
+  JSON and copies it, or as the `lode query` line that runs it. The cards count what was found, each bar
   a filter; the table lists it, sorted, its rows in the "query" zone the keys move through.
 -->
 <script>
-  import { onDestroy } from "svelte";
   import { CANCELLED, FIRST_QUERY, app, cutShort, flashOf, openContextMenu, openFirstRun, openNote, refresh, selectRow, settleRewrite, showAllRows, someOf, tickTask, toast, followLink, queryTag } from "../lib/store.svelte.js";
   import { GROUPS, STATUS, addDays, dateCellOf, dateOf, folderOf, leftOut, partsOf, plain, plural, priorityOf, priorityRank, titleOf, today, weekStart, wireQuery } from "../lib/format.js";
-  import * as api from "../lib/api.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
   import Select from "../lib/ui/Select.svelte";
@@ -58,22 +56,12 @@
 
   // ---------- the conditions ----------
 
-  /** The query the builder put in last; any other in `app.q` came from elsewhere (a #tag, Back). */
-  let own;
-
   /** Puts in a new query: the table starts again at its top, with its first rows. */
   function replace(q) {
     app.q = { ...q };
-    own = app.q;
     app.allRows.delete("query");
     app.sel.query = undefined;
     refresh();
-  }
-
-  /** Starts again from `q`: the days typed into the query before go with it. */
-  function startFrom(q) {
-    replace(q);
-    begin();
   }
 
   /** Sets conditions; `undefined` or "" takes one off. */
@@ -125,51 +113,10 @@
 
   const setPriority = (v) => set({ fields: { ...$state.snapshot(app.q.fields), priority: v || undefined } });
 
-  /** By end, the text typed in its box: shown there until the engine reads it as a day or the query is replaced. */
-  let drafts = $state({});
-
-  /** By end, why the engine refused the day typed. The query never holds it. */
-  let refused = $state({});
-
-  /** By end, how many days were typed: only the answer for the last is drawn or put in the query. */
-  const asked = { after: 0, before: 0 };
-
-  /** The query the builder's own changes start from: one a preset or Reset put in, or one from elsewhere (a #tag, Back). */
-  let base;
-
-  /** Starts the builder's changes from the query in `app.q`: what was typed into the one before goes with it. */
-  function begin() {
-    base = app.q;
-    drafts = {};
-    refused = {};
-  }
-
-  // A query put in from elsewhere (a #tag, Back, "Show cancelled") starts the builder again.
-  $effect(() => {
-    if (app.q !== own) begin();
-  });
-
-  let mounted = true;
-  onDestroy(() => (mounted = false));
-
-  /** Puts the day typed at `end` of the range in the query, once the engine reads it as one. The answer applies only
-   * while it is the last asked at its end, in the query it was typed into, and the view is still there; else it is dropped. */
-  async function setDay(end, typed) {
-    const mine = ++asked[end];
-    const from = base;
-    const current = () => mounted && mine === asked[end] && from === base;
-    let day;
-    try {
-      day = typed.trim() ? await api.readDay(typed.trim()) : undefined;
-    } catch (error) {
-      if (current()) refused[end] = api.problem(error);
-      return;
-    }
-    if (!current()) return;
-    drafts[end] = undefined;
-    refused[end] = undefined;
+  /** Puts the day typed at `end` of the range in the query as typed: the engine says whether it is one when it runs the query. */
+  function setDay(end, typed) {
     const dates = $state.snapshot(app.q.dates) ?? {};
-    set({ dates: { ...dates, [dateField]: { ...dates[dateField], [end]: day } } });
+    set({ dates: { ...dates, [dateField]: { ...dates[dateField], [end]: typed.trim() } } });
   }
 
   let typing = 0;
@@ -188,6 +135,11 @@
   /** Single-quoted for a POSIX shell. */
   const quote = (s) => `'${s.replaceAll("'", `'\\''`)}'`;
   const cli = $derived(`lode query ${quote(app.ws?.root ?? ".")} ${quote(json)}`);
+
+  /** By end, why the engine refused the day at that end of the range shown, while the query still holds that day there. */
+  const refused = $derived(
+    Object.fromEntries(ENDS.map(([end]) => [end, app.refusedDays.find((r) => r.field === dateField && r.end === end && r.text === wire.dates?.[dateField]?.[end])?.why])),
+  );
 
   async function copy(text, what) {
     try {
@@ -310,7 +262,7 @@
       <div class="presets">
         Start from:
         {#each presets as [label, q] (label)}
-          <button type="button" onclick={() => startFrom({ ...q })}>{label}</button>
+          <button type="button" onclick={() => replace({ ...q })}>{label}</button>
         {/each}
       </div>
 
@@ -364,7 +316,7 @@
                 id="q-{dateField}-{end}"
                 class="mono"
                 type="text"
-                value={drafts[end] ?? app.q.dates?.[dateField]?.[end] ?? ""}
+                value={app.q.dates?.[dateField]?.[end] ?? ""}
                 aria-label={label}
                 title={label}
                 aria-invalid={Boolean(refused[end])}
@@ -372,7 +324,6 @@
                 placeholder="YYYY-MM-DD"
                 maxlength="10"
                 spellcheck="false"
-                oninput={(e) => (drafts[end] = e.currentTarget.value)}
                 onchange={(e) => setDay(end, e.currentTarget.value)}
               />
             {/each}
@@ -391,7 +342,7 @@
           <button class="btn ghost" type="button" title="Copy the lode query line that runs this query" onclick={() => copy(cli, "a command")}>
             <Icon name="copy" size="sm" />Copy CLI
           </button>
-          <button class="btn ghost" type="button" onclick={() => startFrom(FIRST_QUERY)}>Reset</button>
+          <button class="btn ghost" type="button" onclick={() => replace(FIRST_QUERY)}>Reset</button>
         </div>
       </div>
 
@@ -561,7 +512,7 @@
                   <button class="chip" type="button" title="Take this condition off" onclick={() => set(off)}>{label} ×</button>
                 {/each}
               </div>
-              <button class="btn" type="button" onclick={() => startFrom({ kind: app.q.kind ?? "task" })}>Clear every condition</button>
+              <button class="btn" type="button" onclick={() => replace({ kind: app.q.kind ?? "task" })}>Clear every condition</button>
             </div>
           </div>
         </div>

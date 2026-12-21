@@ -37,10 +37,10 @@ where a new mine goes. A new mine can be made from the first screen.
 ## Writing an extension
 
 An extension is any program that runs `lode` and reads its JSON. `lode help` lists the
-commands. Errors go to stderr with exit code 1; a refused edit prints its JSON and exits with 2.
-Every day lode is given is `YYYY-MM-DD` and a day the calendar has: `lode day TEXT` prints TEXT
-as one, or says why it isn't. The app reads a day typed in it as `YYYY-MM-DD` the same way, and
-its Query view says why under one that isn't a day.
+commands. Errors go to stderr with exit code 1; a refused edit or query prints its JSON and
+exits with 2. Every day lode is given is `YYYY-MM-DD` and a day the calendar has: `lode day TEXT`
+prints TEXT as one, or says why it isn't. The app reads a day typed in it the same way, and its
+Query view says why under a box whose day the query was refused for.
 This script, run in your notes folder, lists the open tasks due by Sunday and ticks the first:
 
 ```python
@@ -75,9 +75,11 @@ writes them, as the app's Settings does.
 
 An item matches a query when it meets every condition the query sets. A date condition names a
 field and includes both end days, so `{"dates": {"due": {"after": "2026-12-01", "before":
-"2026-12-31"}}}` finds the items due in December. Add `"missing": true` to let items with no
-date in that field match too. Any field that holds a date works. The field `day` is the day a
-task is planned for, which is its scheduled date, or its due date when it has none.
+"2026-12-31"}}}` finds the items due in December. lode refuses a query with an end that isn't a
+day: it prints each such end, as `[{"end": "after", "field": "due", "text": "2026-02-30", "why":
+"\"2026-02-30\" isn't a day, YYYY-MM-DD"}]`, and exits with 2. Add `"missing": true` to let
+items with no date in that field match too. Any field that holds a date works. The field `day` is
+the day a task is planned for, which is its scheduled date, or its due date when it has none.
 `"started": "2026-12-09"` keeps the tasks that have started by that day: their start date, and
 that of an open task they are under, but never past their own due or scheduled day
 ([docs/mine.md](docs/mine.md)).

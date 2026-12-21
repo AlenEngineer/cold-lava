@@ -309,93 +309,53 @@ const SCENARIOS = {
     await page.keyboard.type("zzqx");
     await page.waitForSelector(".table-wrap .empty");
     await shot(page, "query-no-results", theme);
+    // A day goes into the query as typed: the engine refuses a query that holds one that isn't a day, and the box says why.
+    await page.click(".presets button:text-is('Open tasks')");
+    await page.waitForSelector(".results tbody tr");
     await page.fill("#q-due-after", "2026-02-30");
     await keys(page, "Enter");
-    await page.waitForFunction(() => document.querySelector("#q-due-after").getAttribute("aria-invalid") === "true" || document.querySelector(".toast .t"));
+    await page.waitForFunction(() => document.querySelector("#q-why-after") || document.querySelector(".toast .t"));
     await shot(page, "query-bad-day", theme);
     assert.deepEqual(await toastTitles(page), [], "the box says why a day isn't one, not a toast");
     assert.equal(await page.textContent("#q-why-after"), "\"2026-02-30\" isn't a day, YYYY-MM-DD");
-    assert.doesNotMatch(await page.textContent(".qjson"), /2026-02-30/, "the query never holds a day the engine refused");
+    assert.equal(await page.locator(".results tbody tr").count(), 0, "a query the engine refused finds nothing");
     await page.fill("#q-due-after", "2026-02-28");
     await keys(page, "Enter");
-    await page.waitForFunction(() => document.querySelector(".qjson").textContent.includes('"after":"2026-02-28"'));
-    assert.equal(await page.locator("#q-why-after").count(), 0, "a day the engine reads takes the reason away");
-    await page.fill("#q-due-before", "2026-13-01");
-    await keys(page, "Enter");
-    await page.waitForSelector("#q-why-before");
-    await page.click("button:text-is('Reset')");
     await page.waitForSelector(".results tbody tr");
-    assert.equal(await page.inputValue("#q-due-before"), "", "starting again takes a refused day with it");
-    await page.fill("#q-due-before", "2026-13-01");
-    await keys(page, "Enter");
-    await page.waitForSelector("#q-why-before");
+    assert.equal(await page.locator("#q-why-after").count(), 0, "a day the engine reads takes the mark away");
+    // A mark is about the day its box holds: while the engine answers the query Reset, Back or a #tag put in, none is left from the one before.
+    const refuse = async () => {
+      await page.fill("#q-due-before", "2026-13-01");
+      await keys(page, "Enter");
+      await page.waitForSelector("#q-why-before");
+    };
+    const unmarked = async (put) => {
+      let letGo;
+      const held = new Promise((done) => (letGo = done));
+      // Holds the next query only: the route goes once its handler is done, as an unroute would answer the held query itself.
+      const hold = async (route) => {
+        await held;
+        await route.continue();
+      };
+      await page.route("**/invoke/query", hold, { times: 1 });
+      const was = await page.evaluate(() => document.querySelector(".qjson")?.textContent);
+      await put();
+      await page.waitForFunction((was) => (document.querySelector(".qjson")?.textContent ?? was) !== was, was);
+      const seen = [await page.inputValue("#q-due-before"), await page.locator("#q-why-before").count()];
+      letGo();
+      await page.waitForSelector(".results tbody tr");
+      return seen;
+    };
+    await refuse();
+    assert.deepEqual(await unmarked(() => page.click("button:text-is('Reset')")), ["", 0], "Reset leaves no mark from the query before it");
     await page.click(".results tbody button.chip >> nth=0");
     await page.waitForFunction(() => document.querySelector(".qjson").textContent.includes("tag"));
-    assert.equal(await page.inputValue("#q-due-before"), "", "a query from a #tag in a row takes a refused day with it");
-    // The engine answers each box's first day after its second: the box ends on the day typed last.
-    let release;
-    const held = new Promise((done) => (release = done));
-    const late = ["2026-02-30", "2026-02-01"];
-    await page.route("**/invoke/read_day", async (route) => {
-      if (late.includes(route.request().postDataJSON().text)) await held;
-      await route.continue();
-    });
-    const answer = (text) => page.waitForResponse((r) => r.url().endsWith("/read_day") && r.request().postDataJSON().text === text);
-    // A late answer that is rightly dropped changes nothing to wait for: wait for the page's own work on it.
-    const settle = async (answers) => {
-      await Promise.all((await Promise.all(answers)).map((r) => r.finished()));
-      await page.evaluate(() => new Promise(requestAnimationFrame));
-    };
-    const answered = late.map(answer);
-    for (const [end, first, last] of [["after", late[0], "2026-02-28"], ["before", late[1], "2026-13-01"]]) {
-      for (const day of [first, last]) {
-        await page.fill(`#q-due-${end}`, day);
-        await keys(page, "Enter");
-      }
-    }
-    await page.waitForFunction(() => document.querySelector(".qjson").textContent.includes('"after":"2026-02-28"') && document.querySelector("#q-why-before"));
-    release();
-    await settle(answered);
-    const boxes = async () => [await page.inputValue("#q-due-after"), await page.locator("#q-why-after").count(), await page.inputValue("#q-due-before"), await page.locator("#q-why-before").count()];
-    assert.deepEqual(await boxes(), ["2026-02-28", 0, "2026-13-01", 1], "a late answer neither marks, clears nor sets a day");
-    // Answers still on their way when Reset is pressed belong to the query they were typed into.
-    await page.unroute("**/invoke/read_day");
-    let letGo, holding;
-    const hold = () => (holding = new Promise((done) => (letGo = done)));
-    hold();
-    await page.route("**/invoke/read_day", async (route) => {
-      await holding;
-      await route.continue();
-    });
-    // From empty boxes, so the boxes show only what Reset put there, not what was typed before it.
-    await page.click("button:text-is('Reset')");
-    await page.waitForFunction(() => !document.querySelector(".qjson").textContent.includes("dates") && !document.querySelector("#q-due-before").value);
-    const stale = [["after", "2026-02-01"], ["before", "2026-02-30"]];
-    const pending = stale.map(([, day]) => answer(day));
-    for (const [end, day] of stale) {
-      await page.fill(`#q-due-${end}`, day);
-      await keys(page, "Enter");
-    }
-    await page.click("button:text-is('Reset')");
-    letGo();
-    await settle(pending);
-    assert.deepEqual([...(await boxes()), (await page.textContent(".qjson")).includes("dates")], ["", 0, "", 0, false], "an answer to a day typed before Reset neither sets a day nor marks a box, and the boxes show the reset query");
-    // An answer that comes once Back has left the Query view belongs to the query Back left.
-    const warned = problems.length;
+    await refuse();
+    assert.deepEqual(await unmarked(() => keys(page, "Escape", "Alt+ArrowLeft")), ["", 0], "Back leaves no mark from the query it left");
+    await refuse();
     await keys(page, "Escape", "g", "a");
-    await page.waitForSelector(".agenda .row");
-    await keys(page, "g", "q");
-    await page.waitForSelector("#q-due-after");
-    hold();
-    const leftBehind = answer("2026-11-11");
-    await page.fill("#q-due-after", "2026-11-11");
-    await keys(page, "Enter", "Escape", "Alt+ArrowLeft");
-    await page.waitForSelector(".agenda .row");
-    letGo();
-    await settle([leftBehind]);
-    await keys(page, "g", "q");
-    await page.waitForFunction(() => !window.__harnessReads);
-    assert.deepEqual([await page.inputValue("#q-due-after"), (await page.textContent(".qjson")).includes("dates"), problems.slice(warned)], ["", false, []], "an answer after Back to the Agenda sets no day and warns of nothing");
+    await page.waitForSelector(".agenda .row button.chip");
+    assert.deepEqual(await unmarked(() => page.click(".agenda .row button.chip >> nth=0")), ["", 0], "a #tag leaves no mark from the query before it");
   },
 
   async keyboard(theme) {
