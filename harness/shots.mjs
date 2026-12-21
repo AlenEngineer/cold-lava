@@ -360,12 +360,16 @@ const SCENARIOS = {
     assert.deepEqual(await boxes(), ["2026-02-28", 0, "2026-13-01", 1], "a late answer neither marks, clears nor sets a day");
     // Answers still on their way when Reset is pressed belong to the query they were typed into.
     await page.unroute("**/invoke/read_day");
-    let letGo;
-    const holding = new Promise((done) => (letGo = done));
+    let letGo, holding;
+    const hold = () => (holding = new Promise((done) => (letGo = done)));
+    hold();
     await page.route("**/invoke/read_day", async (route) => {
       await holding;
       await route.continue();
     });
+    // From empty boxes, so the boxes show only what Reset put there, not what was typed before it.
+    await page.click("button:text-is('Reset')");
+    await page.waitForFunction(() => !document.querySelector(".qjson").textContent.includes("dates") && !document.querySelector("#q-due-before").value);
     const stale = [["after", "2026-02-01"], ["before", "2026-02-30"]];
     const pending = stale.map(([, day]) => answer(day));
     for (const [end, day] of stale) {
@@ -373,10 +377,25 @@ const SCENARIOS = {
       await keys(page, "Enter");
     }
     await page.click("button:text-is('Reset')");
-    await page.waitForFunction(() => !document.querySelector(".qjson").textContent.includes("dates"));
     letGo();
     await settle(pending);
-    assert.deepEqual([...(await boxes()), (await page.textContent(".qjson")).includes("dates")], ["", 0, "", 0, false], "an answer to a day typed before Reset neither sets a day nor marks a box");
+    assert.deepEqual([...(await boxes()), (await page.textContent(".qjson")).includes("dates")], ["", 0, "", 0, false], "an answer to a day typed before Reset neither sets a day nor marks a box, and the boxes show the reset query");
+    // An answer that comes once Back has left the Query view belongs to the query Back left.
+    const warned = problems.length;
+    await keys(page, "Escape", "g", "a");
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "g", "q");
+    await page.waitForSelector("#q-due-after");
+    hold();
+    const leftBehind = answer("2026-11-11");
+    await page.fill("#q-due-after", "2026-11-11");
+    await keys(page, "Enter", "Escape", "Alt+ArrowLeft");
+    await page.waitForSelector(".agenda .row");
+    letGo();
+    await settle([leftBehind]);
+    await keys(page, "g", "q");
+    await page.waitForFunction(() => !window.__harnessReads);
+    assert.deepEqual([await page.inputValue("#q-due-after"), (await page.textContent(".qjson")).includes("dates"), problems.slice(warned)], ["", false, []], "an answer after Back to the Agenda sets no day and warns of nothing");
   },
 
   async keyboard(theme) {

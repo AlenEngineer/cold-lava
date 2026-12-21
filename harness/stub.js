@@ -5,10 +5,16 @@
     core: {
       async invoke(cmd, args = {}) {
         if (cmd === "startup") return window.__HARNESS?.startup ?? null;
-        const res = await fetch(`/invoke/${cmd}`, { method: "POST", body: JSON.stringify(args) });
-        const body = await res.json();
-        if ("err" in body) throw body.err;
-        return body.ok;
+        // How many calls are on their way, for a scenario to wait until the page has read every answer.
+        window.__harnessReads = (window.__harnessReads ?? 0) + 1;
+        try {
+          const res = await fetch(`/invoke/${cmd}`, { method: "POST", body: JSON.stringify(args) });
+          const body = await res.json();
+          if ("err" in body) throw body.err;
+          return body.ok;
+        } finally {
+          window.__harnessReads--;
+        }
       },
     },
     event: {
