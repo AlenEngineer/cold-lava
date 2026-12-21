@@ -1,8 +1,9 @@
 <!--
   Query: items found by the conditions of the engine's `Query` (model.rs), counted, and listed.
   Presets start from a common query; the builder sets each condition, its pickers Bits UI Selects
-  (never a native <select>, which ignores lode's theme); the bar under it shows the query as JSON
-  and copies it, or as the `lode query` line that runs it. The cards count what was found, each bar
+  (never a native <select>, which ignores lode's theme), a day typed in Between as typed, its box
+  marked with why when the engine refuses the query for it; the bar under it shows the query as
+  JSON and copies it, or as the `lode query` line that runs it. The cards count what was found, each bar
   a filter; the table lists it, sorted, its rows in the "query" zone the keys move through.
 -->
 <script>
@@ -44,9 +45,14 @@
     ["created", "Created"],
   ];
 
+  /** The ends of a date range (`DateRange`), each with how its box says it. */
+  const ENDS = [
+    ["after", "on or after"],
+    ["before", "on or before"],
+  ];
+
   const NO_TAG = "(no tag)";
   const TOP = "(top level)";
-  const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
   // ---------- the conditions ----------
 
@@ -107,14 +113,10 @@
 
   const setPriority = (v) => set({ fields: { ...$state.snapshot(app.q.fields), priority: v || undefined } });
 
-  let invalid = $state({ after: false, before: false });
-
+  /** Puts the day typed at `end` of the range in the query as typed: the engine says whether it is one when it runs the query. */
   function setDay(end, typed) {
-    const v = typed.trim();
-    invalid[end] = Boolean(v) && !DAY.test(v);
-    if (invalid[end]) return;
     const dates = $state.snapshot(app.q.dates) ?? {};
-    set({ dates: { ...dates, [dateField]: { ...dates[dateField], [end]: v } } });
+    set({ dates: { ...dates, [dateField]: { ...dates[dateField], [end]: typed.trim() } } });
   }
 
   let typing = 0;
@@ -133,6 +135,11 @@
   /** Single-quoted for a POSIX shell. */
   const quote = (s) => `'${s.replaceAll("'", `'\\''`)}'`;
   const cli = $derived(`lode query ${quote(app.ws?.root ?? ".")} ${quote(json)}`);
+
+  /** By end, why the engine refused the day at that end of the range shown, while the query still holds that day there. */
+  const refused = $derived(
+    Object.fromEntries(ENDS.map(([end]) => [end, app.refusedDays.find((r) => r.field === dateField && r.end === end && r.text === wire.dates?.[dateField]?.[end])?.why])),
+  );
 
   async function copy(text, what) {
     try {
@@ -303,7 +310,7 @@
         <div class="cell wide">
           Between
           <span class="pair">
-            {#each [["after", "on or after"], ["before", "on or before"]] as [end, words] (end)}
+            {#each ENDS as [end, words] (end)}
               {@const label = `${DATE_FIELDS.find(([f]) => f === dateField)?.[1] ?? dateField} ${words}`}
               <input
                 id="q-{dateField}-{end}"
@@ -312,7 +319,8 @@
                 value={app.q.dates?.[dateField]?.[end] ?? ""}
                 aria-label={label}
                 title={label}
-                aria-invalid={invalid[end]}
+                aria-invalid={Boolean(refused[end])}
+                aria-describedby={refused[end] ? `q-why-${end}` : undefined}
                 placeholder="YYYY-MM-DD"
                 maxlength="10"
                 spellcheck="false"
@@ -320,6 +328,9 @@
               />
             {/each}
           </span>
+          {#each ENDS as [end] (end)}
+            {#if refused[end]}<span class="why" id="q-why-{end}">{refused[end]}</span>{/if}
+          {/each}
         </div>
         <div class="qfoot">
           <span class="qjson mono" title={cli}>

@@ -51,7 +51,9 @@ mine's root, wherever ROOT is.
                                   the inbox note's `path`, or `why` lode can't follow them, and
                                   whether it is `daily` either way
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
-  lode query [ROOT] [QUERY]       items matching a Query, as JSON; a DAY is YYYY-MM-DD
+  lode query [ROOT] [QUERY]       items matching a Query, as JSON; a DAY is YYYY-MM-DD. A query
+                                  with an end of a date range that isn't a day is refused: lode
+                                  prints each such end, as {field, end, text, why}, and exits 2
       --tasks  --open  --tag T  --path P  --text T  --limit N
       --date FIELD:AFTER..BEFORE   a date in FIELD from AFTER to BEFORE, both in; leave either
                                    out for no bound, or give FIELD:DAY for one day. FIELD `day`
@@ -104,6 +106,8 @@ mine's root, wherever ROOT is.
       --from YYYY-MM-DD            the day the task is on now, today when left out
       --until YYYY-MM-DD           the last day it comes back
       -n N                         how many, 5 when left out
+  lode day TEXT                   TEXT as a day, read as lode reads every day it is given:
+                                  YYYY-MM-DD, a day the calendar has (2026-02-30 isn't one)
   lode watch [ROOT]               one JSON line per change, until stopped
   lode history [ROOT]             what happened to the notes: each day's counts, and when each
                                   note was first seen, last changed and last opened in lode
@@ -118,7 +122,7 @@ A mine's .lode.toml holds format = 1 and may set the inbox: `inbox = \"Inbox.md\
 says why on stderr, and lode refuses new tasks in the inbox. A folder with its own .lode.toml
 or .obsidian/ is left out of the mine around it, and `lode summary` lists it in `left_out`.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
-Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
+Errors go to stderr with exit code 1. A refused edit or query prints its JSON and exits with 2.
 LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
 anything else, the commands that use today fail (summary, agenda, edit, toggle, cancel,
 delete, add, create, repeat without --from, and settings --preview) and the others, help among
@@ -233,6 +237,13 @@ fn run(args: &[String]) -> Result<ExitCode> {
         "watch" => watch(&split(words, 0)?.0),
         "history" => history_of(words),
         "repeat" => repeat(words, today),
+        "day" => {
+            no_flags(words)?;
+            let [text] = words else {
+                bail!("lode day takes TEXT; see `lode help`");
+            };
+            print(&json!(Day::parse(text).map_err(|why| anyhow!(why))?))
+        }
         other => bail!("no command {other:?}; see `lode help`"),
     }
 }
@@ -348,7 +359,10 @@ fn in_notes(links: Vec<(RelPath, Link)>) -> Value {
 /// before it, a date range's ends one by one.
 fn query_items(args: &[String]) -> Result<ExitCode> {
     let (root, q, text_output) = parsed_query(args)?;
-    let items = query::run(&open(&root)?, &q);
+    let items = match query::run(&open(&root)?, &q) {
+        Ok(items) => items,
+        Err(refused) => return print(&json!(refused)).map(|_| ExitCode::from(2)),
+    };
     if !text_output {
         return print(&json!(items));
     }
@@ -362,7 +376,10 @@ fn query_items(args: &[String]) -> Result<ExitCode> {
 /// The open tasks a query finds, in the agenda's groups as of `today`.
 fn agenda_items(args: &[String], today: Day) -> Result<ExitCode> {
     let (root, q, text_output) = parsed_query(args)?;
-    let agenda = agenda::agenda(&open(&root)?, &q, today);
+    let agenda = match agenda::agenda(&open(&root)?, &q, today) {
+        Ok(agenda) => agenda,
+        Err(refused) => return print(&json!(refused)).map(|_| ExitCode::from(2)),
+    };
     for problem in &agenda.problems {
         eprintln!("lode: {}", shown(problem));
     }

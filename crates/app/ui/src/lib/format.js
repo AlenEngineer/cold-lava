@@ -45,7 +45,8 @@ export function leftOut(summary) {
 export const could = (name, files) => `“${name}” could be ${either(files)}`;
 
 // ---------- dates ----------
-// Dates are the YYYY-MM-DD strings notes hold, read in the computer's own time zone.
+// Dates are the YYYY-MM-DD strings notes hold, read in the computer's own time zone. An item's are
+// days the engine read (`Item::fields`, model.rs), so none is checked here.
 
 export const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export const MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -79,9 +80,6 @@ export function addMonths(iso, n) {
 export const weekStart = (iso) => addDays(iso, -((dayOf(iso).getDay() + 6) % 7));
 export const daysFrom = (a, b) => Math.round((dayOf(b) - dayOf(a)) / 864e5);
 
-/** The day a field starts with, as the engine's date conditions read it. */
-export const isoDate = (value) => (/^\d{4}-\d{2}-\d{2}/.test(value ?? "") ? value.slice(0, 10) : null);
-
 export function shortDate(iso, now = today()) {
   const d = dayOf(iso);
   const day = `${WD[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()]}`;
@@ -106,7 +104,7 @@ const DAYS = [
 /** The day a task happens on: its due date, else its scheduled one, else its start. */
 export function dateOf(item) {
   for (const [field, word] of DAYS) {
-    const iso = isoDate(item.fields?.[field]);
+    const iso = item.fields?.[field];
     if (iso) return { iso, field, word };
   }
   return null;
@@ -114,9 +112,8 @@ export function dateOf(item) {
 
 /** The day a task is planned for, which the agenda and the Day view go by: `Item::day`, its scheduled date, else its due one. */
 export function planned(item) {
-  const iso = isoDate(item.day);
   const [field, word] = DAYS[item.fields?.scheduled ? 1 : 0];
-  return iso && { iso, field, word };
+  return item.day ? { iso: item.day, field, word } : null;
 }
 
 /** A time of day as people read it: `09:00–10:15`. */
@@ -240,12 +237,12 @@ export function chipsOf(item, { where = false, group = null, unstarted = null } 
   const start = unstarted;
   if (start) sub.push({ title: `Starts ${start}`, glyph: "start", text: `Starts ${shortDate(start)}` });
   if (item.times?.length) sub.push({ title: "Time of day", glyph: "clock", text: item.times.map(slotText).join(", ") });
-  const due = group && isoDate(item.fields?.due);
+  const due = group && item.fields?.due;
   if (due && due !== planned(item)?.iso) sub.push({ title: `Due ${due}`, k: "due", text: shortDate(due), late: due < today() && !item.done });
   const rule = item.when?.repeats;
   if (rule) sub.push({ title: "Repeats", glyph: "repeat", text: rule });
   for (const [k, v] of Object.entries(item.fields ?? {})) {
-    const dated = (k === "done" || k === "cancelled") && isoDate(v);
+    const dated = (k === "done" || k === "cancelled") && v;
     if (SHOWN.has(k) || (dated && where)) continue;
     sub.push({ title: dated ? `${k} ${v}` : null, k, text: dated ? shortDate(dated) : v });
   }
@@ -258,7 +255,7 @@ export function chipsOf(item, { where = false, group = null, unstarted = null } 
  */
 export function pageChipsOf(item) {
   const days = [...DAYS, ["created", "Created"]].flatMap(([field, word]) => {
-    const iso = isoDate(item.fields?.[field]);
+    const iso = item.fields?.[field];
     if (!iso) return [];
     const late = field === "due" && iso < today() && !item.done;
     const n = daysFrom(today(), iso);
@@ -363,13 +360,13 @@ export function timesSaid(times) {
 export const following = (iso, weekday) => addDays(iso, ((weekday - weekdayOf(iso) + 6) % 7) + 1);
 
 /**
- * A day typed as `tod`, `tom`, a weekday (`fri`, the next one), `wknd`, `next week`, `+3`, `+2w`,
- * `+1m` or `2026-12-24`, counted from `now`, as YYYY-MM-DD; "" for no day, null when it isn't one.
+ * A day typed in words, `tod`, `tom`, a weekday (`fri`, the next one), `wknd`, `next week`, `+3`,
+ * `+2w` or `+1m`, counted from `now`, as YYYY-MM-DD; "" for no day, null when it is none of them.
+ * Any other day typed, such as `2026-12-24`, is the engine's to read (`api.readDay`).
  */
 export function dayFrom(typed, now) {
   const t = typed.trim().toLowerCase().replace(/\s+/g, " ");
   if (!t) return "";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return isoOf(dayOf(t)) === t ? t : null;
   const ahead = /^\+(\d{1,3}) ?([dwmy]?)$/.exec(t);
   if (ahead) {
     const [n, unit] = [Number(ahead[1]), ahead[2] || "d"];

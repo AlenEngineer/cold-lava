@@ -79,10 +79,14 @@ function start(prefs) {
     ambiguous: [],
     page: null,
     inNote: false,
-    /** Query: the builder's values, the items found, and the open ones among them as an agenda. */
+    /**
+     * Query: the builder's values, the items found, and the open ones among them as an agenda; or,
+     * when the engine refused the query, each end of its date ranges that isn't a day (`RefusedDay`).
+     */
     q: { ...FIRST_QUERY },
     found: [],
     foundAgenda: null,
+    refusedDays: [],
     sort: { key: "due", dir: 1 },
     /** The long lists shown whole, by `someOf` key. */
     allRows: new SvelteSet(),
@@ -321,8 +325,14 @@ const LOADERS = {
   },
   async query() {
     const q = wireQuery(snap(app.q));
-    const [found, foundAgenda] = await Promise.all([api.query(q), api.agenda(q, today())]);
-    return { found, foundAgenda };
+    try {
+      const [found, foundAgenda] = await Promise.all([api.query(q), api.agenda(q, today())]);
+      return { found, foundAgenda, refusedDays: [] };
+    } catch (error) {
+      // The engine refuses a query that holds a day that isn't one with each such end: that is its answer.
+      if (!Array.isArray(error)) throw error;
+      return { found: [], foundAgenda: null, refusedDays: error };
+    }
   },
   history: async () => ({ history: await api.history() }),
   async map() {

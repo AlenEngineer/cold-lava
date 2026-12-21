@@ -8,13 +8,15 @@
   open, it gives the next days up to `until`, and whether the repeat ends after them
   (`api.previewRepeat`). A monthly rule falls on the anchor's day of the month, or its weekday in
   the month (the 2nd Wednesday, the last Wednesday); a rule the picker can't build is kept as
-  written.
+  written. The until box reads a day typed in `dayFrom`'s words (`+3m`) or as the engine reads
+  one (`2027-06-30`, `api.readDay`).
 -->
 <script>
   import { untrack } from "svelte";
   import * as api from "../lib/api.js";
   import { answerTo } from "../lib/answer.svelte.js";
-  import { NONE, WEEKDAYS, dayFrom, dayOf, monthDay, sameOn, shortDate, today, weekdayOf, writtenRule } from "../lib/format.js";
+  import { typedDay } from "../lib/day.svelte.js";
+  import { NONE, WEEKDAYS, dayOf, monthDay, sameOn, shortDate, today, weekdayOf, writtenRule } from "../lib/format.js";
   import Pill from "./Pill.svelte";
 
   let { rule = $bindable(null), whenDone = $bindable(false), until = $bindable(null), repeats = null, anchorDay = null, times = [] } = $props();
@@ -34,7 +36,7 @@
   const unit = $derived(rule?.unit ?? null);
   const unitWord = $derived(UNITS.find(([u]) => u === unit)?.[2]);
   const shownDays = $derived(unit === "week" ? (rule.days.length ? rule.days : [own]) : []);
-  const untilRead = $derived(untilTyped.trim() ? dayFrom(untilTyped, today()) : "");
+  const untilDay = typedDay(() => untilTyped, today);
 
   /** The days of the month a monthly rule can fall on: the anchor's own, then its weekday in the month, and the one the rule has. */
   const ownDay = $derived({ day: dayOf(from).getDate() });
@@ -73,8 +75,11 @@
     rule = { ...rule, on: sameOn(o, ownDay) ? null : o };
   }
 
-  function settleUntil() {
-    if (untilRead !== null) until = untilRead || null;
+  async function settleUntil() {
+    const read = await untilDay.settled();
+    // Undefined: more was typed since, and the engine is reading that. Null: it isn't a day.
+    if (read === undefined || read === null) return;
+    until = read || null;
   }
 
   function clear() {
@@ -158,15 +163,15 @@
           bind:value={untilTyped}
           onblur={settleUntil}
           onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), settleUntil())}
-          aria-invalid={untilRead === null}
+          aria-invalid={untilDay.read === null}
           aria-label="Repeats until"
           placeholder="+3m, 2027-06-30"
           spellcheck="false"
           autocomplete="off"
         />
-        {#if untilRead}<span class="read">{shortDate(untilRead)}</span>{/if}
+        {#if untilDay.read}<span class="read">{shortDate(untilDay.read)}</span>{/if}
       </label>
-      {#if untilRead === null}<p class="bad">Try +4w, 2027-03-31 or a weekday</p>{/if}
+      {#if untilDay.read === null}<p class="bad">Try +4w, 2027-03-31 or a weekday</p>{/if}
       <div class="next" aria-live="polite">
         {#if cannot}
           <span class="bad">{cannot}</span>

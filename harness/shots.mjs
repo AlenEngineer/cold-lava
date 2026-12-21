@@ -173,8 +173,10 @@ async function hold(page, cmd, match, fail = null) {
 /** Types a day into the open date popover, replacing what was there. */
 const typeDay = (page, typed) => page.fill(`${POP} .typed input`, typed);
 const typeTime = (page, typed) => page.fill(`${POP} input[aria-label="Time"]`, typed);
+/** Types a day into the Repeat popover's until box, then puts it with Enter once the box shows the day it reads. */
 const typeUntil = async (page, typed) => {
   await page.fill(`${POP} input[aria-label="Repeats until"]`, typed);
+  await page.waitForSelector(`${POP} .row .read`);
   await keys(page, "Enter");
 };
 /** Whether the dates picker's Save button holds the focus. */
@@ -334,6 +336,53 @@ const SCENARIOS = {
     await page.keyboard.type("zzqx");
     await page.waitForSelector(".table-wrap .empty");
     await shot(page, "query-no-results", theme);
+    // A day goes into the query as typed: the engine refuses a query that holds one that isn't a day, and the box says why.
+    await page.click(".presets button:text-is('Open tasks')");
+    await page.waitForSelector(".results tbody tr");
+    await page.fill("#q-due-after", "2026-02-30");
+    await keys(page, "Enter");
+    await page.waitForFunction(() => document.querySelector("#q-why-after") || document.querySelector(".toast .t"));
+    await shot(page, "query-bad-day", theme);
+    assert.deepEqual(await toastTitles(page), [], "the box says why a day isn't one, not a toast");
+    assert.equal(await page.textContent("#q-why-after"), "\"2026-02-30\" isn't a day, YYYY-MM-DD");
+    assert.equal(await page.locator(".results tbody tr").count(), 0, "a query the engine refused finds nothing");
+    await page.fill("#q-due-after", "2026-02-28");
+    await keys(page, "Enter");
+    await page.waitForSelector(".results tbody tr");
+    assert.equal(await page.locator("#q-why-after").count(), 0, "a day the engine reads takes the mark away");
+    // A mark is about the day its box holds: while the engine answers the query Reset, Back or a #tag put in, none is left from the one before.
+    const refuse = async () => {
+      await page.fill("#q-due-before", "2026-13-01");
+      await keys(page, "Enter");
+      await page.waitForSelector("#q-why-before");
+    };
+    const unmarked = async (put) => {
+      let letGo;
+      const held = new Promise((done) => (letGo = done));
+      // Holds the next query only: the route goes once its handler is done, as an unroute would answer the held query itself.
+      const hold = async (route) => {
+        await held;
+        await route.continue();
+      };
+      await page.route("**/invoke/query", hold, { times: 1 });
+      const was = await page.evaluate(() => document.querySelector(".qjson")?.textContent);
+      await put();
+      await page.waitForFunction((was) => (document.querySelector(".qjson")?.textContent ?? was) !== was, was);
+      const seen = [await page.inputValue("#q-due-before"), await page.locator("#q-why-before").count()];
+      letGo();
+      await page.waitForSelector(".results tbody tr");
+      return seen;
+    };
+    await refuse();
+    assert.deepEqual(await unmarked(() => page.click("button:text-is('Reset')")), ["", 0], "Reset leaves no mark from the query before it");
+    await page.click(".results tbody button.chip >> nth=0");
+    await page.waitForFunction(() => document.querySelector(".qjson").textContent.includes("tag"));
+    await refuse();
+    assert.deepEqual(await unmarked(() => keys(page, "Escape", "Alt+ArrowLeft")), ["", 0], "Back leaves no mark from the query it left");
+    await refuse();
+    await keys(page, "Escape", "g", "a");
+    await page.waitForSelector(".agenda .row button.chip");
+    assert.deepEqual(await unmarked(() => page.click(".agenda .row button.chip >> nth=0")), ["", 0], "a #tag leaves no mark from the query before it");
   },
 
   async keyboard(theme) {
@@ -789,6 +838,16 @@ const SCENARIOS = {
     assert.equal(await page.textContent(`${POP} .month-name`), "January 2027");
     await page.click(`${POP} button[aria-label='Friday 15 January 2027']`);
     assert.equal(await pillShows(page, "Deadline", ".compose"), "Fri 15 Jan 2027");
+    // Enter while the engine still reads the day typed puts that day once it is read.
+    await openPill(page, "Deadline", ".compose");
+    let read;
+    const reading = new Promise((done) => (read = done));
+    await page.route("**/invoke/read_day", (route) => reading.then(() => route.continue()), { times: 1 });
+    await typeDay(page, "2026-12-24");
+    await keys(page, "Enter");
+    read();
+    await page.waitForSelector("#new-text:focus", { timeout: 2000 }).catch(() => {});
+    assert.equal(await pillShows(page, "Deadline", ".compose"), "Thu 24 Dec", "Enter waits for the engine's reading of the latest text");
     await openPill(page, "Deadline", ".compose");
     for (const [typed, day] of [
       ["tod", "Wed 9 Dec"],
@@ -805,6 +864,7 @@ const SCENARIOS = {
       await typeDay(page, typed);
       assert.equal(await said(page), day, typed);
     }
+    assert.ok((await calls()).some(([command, args]) => command === "read_day" && args.text === "2026-12-24"), "the engine reads a day typed as YYYY-MM-DD");
     await keys(page, "Enter");
     await page.waitForSelector("#new-text:focus");
     assert.equal(await pillShows(page, "Deadline", ".compose"), "Fri 11 Dec");

@@ -1,25 +1,71 @@
 //! Finding items.
 
 use crate::fields;
-use crate::model::{DateRange, Day, Item, ItemKind, Note, Query, search_key};
+use crate::model::{Day, End, Item, ItemKind, Note, Query, RefusedDay, search_key};
 use crate::when::When;
 use crate::workspace::Workspace;
 
-/// Matching items, by note path then line.
-pub fn run(ws: &Workspace, q: &Query) -> Vec<Item> {
+/// Matching items, by note path then line; refused with every end of `q`'s date ranges that
+/// isn't a day.
+pub fn run(ws: &Workspace, q: &Query) -> Result<Vec<Item>, Vec<RefusedDay>> {
+    let ranges = &ranges(q)?;
     let mut found: Vec<Item> = ws
         .notes()
-        .flat_map(|note| note.items.iter().filter(move |item| matches(q, note, item)))
+        .flat_map(|note| (note.items.iter()).filter(move |item| matches(q, ranges, note, item)))
         .cloned()
         .collect();
     found.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
     found.truncate(q.limit.unwrap_or(usize::MAX));
-    found
+    Ok(found)
 }
 
-/// Whether `item`, in `note`, holds every condition `q` sets. Tags compare without case and
-/// without a leading `#`; a path may end in `/`; a date is the day a value starts with.
-pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
+/// A date range of a query, its ends read as days.
+struct Range<'q> {
+    field: &'q str,
+    after: Option<Day>,
+    before: Option<Day>,
+    missing: bool,
+}
+
+/// `q`'s date ranges with their ends read as days, or every end that isn't one, by field, then
+/// `after` before `before`.
+fn ranges(q: &Query) -> Result<Vec<Range<'_>>, Vec<RefusedDay>> {
+    let mut refused = Vec::new();
+    let mut read = |field: &str, end, text: &Option<String>| {
+        let text = text.as_deref()?;
+        match Day::parse(text) {
+            Ok(day) => Some(day),
+            Err(why) => {
+                let (field, text) = (field.into(), text.into());
+                refused.push(RefusedDay {
+                    field,
+                    end,
+                    text,
+                    why,
+                });
+                None
+            }
+        }
+    };
+    let ranges: Vec<Range> = (q.dates.iter())
+        .map(|(field, range)| Range {
+            field,
+            after: read(field, End::After, &range.after),
+            before: read(field, End::Before, &range.before),
+            missing: range.missing,
+        })
+        .collect();
+    if refused.is_empty() {
+        Ok(ranges)
+    } else {
+        Err(refused)
+    }
+}
+
+/// Whether `item`, in `note`, holds every condition `q` sets, its date ranges as `ranges` read
+/// them. Tags compare without case and without a leading `#`; a path may end in `/`; a date is
+/// the day a value starts with.
+fn matches(q: &Query, ranges: &[Range], note: &Note, item: &Item) -> bool {
     let tagged = |tag: &str| {
         let tag = tag.trim_start_matches('#').to_lowercase();
         let under = |t: &String| {
@@ -36,8 +82,8 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
     };
     let says = |t: &str| search_key(&item.text).contains(&search_key(t));
     let holds = |(name, value): (&String, &String)| item.fields.get(name) == Some(value);
-    let dated = |(field, range): (&String, &DateRange)| {
-        let value = match field.as_str() {
+    let dated = |range: &Range| {
+        let value = match range.field {
             "day" => item.day.as_deref(),
             field => item.fields.get(field).map(String::as_str),
         };
@@ -56,7 +102,7 @@ pub fn matches(q: &Query, note: &Note, item: &Item) -> bool {
         && q.text.as_deref().is_none_or(says)
         && q.has.iter().all(|name| item.fields.contains_key(name))
         && q.fields.iter().all(holds)
-        && q.dates.iter().all(dated)
+        && ranges.iter().all(dated)
         && q.state.is_none_or(|state| item.state == Some(state))
         && q.started.is_none_or(|by| started_in(note, item, by))
         && (!q.problems || !item.problems.is_empty())
@@ -202,104 +248,105 @@ mod tests {
             ..item(&path, ItemKind::Task, "Pay", &[("done", "2026-12-08")], &[])
         };
         let heading = item(&path, ItemKind::Heading, "Flights", &[], &[]);
+        // Whether the query matches, or the ends it refuses.
+        const YES: Result<bool, Vec<RefusedDay>> = Ok(true);
+        const NO: Result<bool, Vec<RefusedDay>> = Ok(false);
+        let refused = |field: &str, end, text: &str| RefusedDay {
+            field: field.into(),
+            end,
+            text: text.into(),
+            why: Day::parse(text).unwrap_err(),
+        };
         let cases = [
-            (&flight, r#"{}"#, true),
-            (&flight, r#"{"kind":"task","done":false}"#, true),
-            (&flight, r#"{"done":true}"#, false),
-            (&flight, r#"{"kind":"heading"}"#, false),
-            (&flight, r#"{"tag":"travel"}"#, true),
-            (&flight, r##"{"tag":"#Travel/Iceland"}"##, true),
-            (&flight, r#"{"tag":"trav"}"#, false),
-            (&flight, r#"{"tag":"field-trip"}"#, true),
-            (&flight, r#"{"path":"Projects"}"#, true),
-            (&flight, r#"{"path":"Projects/"}"#, true),
-            (&flight, r#"{"path":"Projects/Lava lab.md"}"#, true),
-            (&flight, r#"{"path":"Proj"}"#, false),
-            (&flight, r#"{"text":"EYJAFJALLAJOKULL"}"#, true),
-            (&flight, r#"{"text":"ferry"}"#, false),
-            (&flight, r#"{"has":["due","priority"]}"#, true),
-            (&flight, r#"{"has":["start"]}"#, false),
-            (&flight, r#"{"fields":{"priority":"high"}}"#, true),
-            (&flight, r#"{"fields":{"priority":"low"}}"#, false),
-            (&heading, r#"{"done":false}"#, false),
+            (&flight, r#"{}"#, YES),
+            (&flight, r#"{"kind":"task","done":false}"#, YES),
+            (&flight, r#"{"done":true}"#, NO),
+            (&flight, r#"{"kind":"heading"}"#, NO),
+            (&flight, r#"{"tag":"travel"}"#, YES),
+            (&flight, r##"{"tag":"#Travel/Iceland"}"##, YES),
+            (&flight, r#"{"tag":"trav"}"#, NO),
+            (&flight, r#"{"tag":"field-trip"}"#, YES),
+            (&flight, r#"{"path":"Projects"}"#, YES),
+            (&flight, r#"{"path":"Projects/"}"#, YES),
+            (&flight, r#"{"path":"Projects/Lava lab.md"}"#, YES),
+            (&flight, r#"{"path":"Proj"}"#, NO),
+            (&flight, r#"{"text":"EYJAFJALLAJOKULL"}"#, YES),
+            (&flight, r#"{"text":"ferry"}"#, NO),
+            (&flight, r#"{"has":["due","priority"]}"#, YES),
+            (&flight, r#"{"has":["start"]}"#, NO),
+            (&flight, r#"{"fields":{"priority":"high"}}"#, YES),
+            (&flight, r#"{"fields":{"priority":"low"}}"#, NO),
+            (&heading, r#"{"done":false}"#, NO),
             (
                 &flight,
                 r#"{"dates":{"due":{"after":"2026-12-10","before":"2026-12-10"}}}"#,
-                true,
+                YES,
             ),
-            (
-                &flight,
-                r#"{"dates":{"due":{"before":"2026-12-09"}}}"#,
-                false,
-            ),
-            (
-                &flight,
-                r#"{"dates":{"due":{"after":"2026-12-11"}}}"#,
-                false,
-            ),
-            (&flight, r#"{"dates":{"due":{}}}"#, true),
-            (&flight, r#"{"dates":{"scheduled":{}}}"#, false),
-            (
-                &flight,
-                r#"{"dates":{"done":{"after":"2026-01-01"}}}"#,
-                false,
-            ),
+            (&flight, r#"{"dates":{"due":{"before":"2026-12-09"}}}"#, NO),
+            (&flight, r#"{"dates":{"due":{"after":"2026-12-11"}}}"#, NO),
+            (&flight, r#"{"dates":{"due":{}}}"#, YES),
+            (&flight, r#"{"dates":{"scheduled":{}}}"#, NO),
+            (&flight, r#"{"dates":{"done":{"after":"2026-01-01"}}}"#, NO),
             (
                 &flight,
                 r#"{"dates":{"done":{"after":"2026-01-01","missing":true}}}"#,
-                true,
+                YES,
             ),
-            (&pack, r#"{"dates":{"due":{"after":"2026-01-01"}}}"#, false),
+            (&pack, r#"{"dates":{"due":{"after":"2026-01-01"}}}"#, NO),
             (
                 &pack,
                 r#"{"dates":{"due":{"before":"2026-12-31","missing":true}}}"#,
-                true,
+                YES,
             ),
             (
                 &paid,
                 r#"{"dates":{"done":{"after":"2026-12-08","before":"2026-12-08"}}}"#,
-                true,
+                YES,
             ),
-            (&paid, r#"{"dates":{"done":{"after":"2026-12-09"}}}"#, false),
+            (&paid, r#"{"dates":{"done":{"after":"2026-12-09"}}}"#, NO),
             (
                 &paid,
                 r#"{"dates":{"done":{"before":"2026-12-07","missing":true}}}"#,
-                false,
+                NO,
             ),
             (
                 &hike,
                 r#"{"dates":{"day":{"after":"2026-12-12","before":"2026-12-12"}}}"#,
-                true,
+                YES,
             ),
-            (&hike, r#"{"dates":{"day":{"after":"2026-12-20"}}}"#, false),
-            (&hike, r#"{"dates":{"due":{"after":"2026-12-20"}}}"#, true),
-            (&heading, r#"{"dates":{"day":{"missing":true}}}"#, true),
-            (&flight, r#"{"state":"todo"}"#, true),
-            (&hike, r#"{"state":"todo"}"#, false),
-            (&hike, r#"{"state":"doing","done":false}"#, true),
-            (&paid, r#"{"state":"done"}"#, true),
-            (&heading, r#"{"state":"todo"}"#, false),
-            (&hike, r#"{"started":"2026-12-10"}"#, false),
-            (&hike, r#"{"started":"2026-12-11"}"#, true),
-            (&flight, r#"{"started":"2026-12-01"}"#, true),
-            (&heading, r#"{"started":"2026-12-01"}"#, false),
-            (&water, r#"{"problems":true}"#, true),
-            (&flight, r#"{"problems":true}"#, false),
-            (&flight, r#"{"problems":false}"#, true),
+            (&hike, r#"{"dates":{"day":{"after":"2026-12-20"}}}"#, NO),
+            (&hike, r#"{"dates":{"due":{"after":"2026-12-20"}}}"#, YES),
+            (&heading, r#"{"dates":{"day":{"missing":true}}}"#, YES),
+            (&flight, r#"{"state":"todo"}"#, YES),
+            (&hike, r#"{"state":"todo"}"#, NO),
+            (&hike, r#"{"state":"doing","done":false}"#, YES),
+            (&paid, r#"{"state":"done"}"#, YES),
+            (&heading, r#"{"state":"todo"}"#, NO),
+            (&hike, r#"{"started":"2026-12-10"}"#, NO),
+            (&hike, r#"{"started":"2026-12-11"}"#, YES),
+            (&flight, r#"{"started":"2026-12-01"}"#, YES),
+            (&heading, r#"{"started":"2026-12-01"}"#, NO),
+            (&water, r#"{"problems":true}"#, YES),
+            (&flight, r#"{"problems":true}"#, NO),
+            (&flight, r#"{"problems":false}"#, YES),
             (
                 &flight,
                 r#"{"kind":"task","tag":"travel","dates":{"due":{"before":"2026-12-31"}},"text":"flight"}"#,
-                true,
+                YES,
+            ),
+            (
+                &flight,
+                r#"{"dates":{"due":{"after":"2026-02-30","before":"2026-12-31"},"done":{"before":"12/10/2026"}}}"#,
+                Err(vec![
+                    refused("done", End::Before, "12/10/2026"),
+                    refused("due", End::After, "2026-02-30"),
+                ]),
             ),
         ];
         for (item, query, expected) in cases {
             let q: Query = serde_json::from_str(query).unwrap();
-            assert_eq!(
-                matches(&q, &in_note, item),
-                expected,
-                "{} {query}",
-                item.text
-            );
+            let found = ranges(&q).map(|ranges| matches(&q, &ranges, &in_note, item));
+            assert_eq!(found, expected, "{} {query}", item.text);
         }
     }
 }

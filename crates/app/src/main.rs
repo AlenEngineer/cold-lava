@@ -12,8 +12,8 @@ use lode_engine::settings::{self, MineSettings, MineSettingsView, Preview};
 use lode_engine::when::{When, Writes};
 use lode_engine::{
     Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, Item, ItemId, Link,
-    Note, Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, mine,
-    search_key,
+    Note, Query, RefusedDay, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history,
+    mine, search_key,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use prefs::{AppSettings, AppSettingsView};
@@ -61,6 +61,7 @@ fn main() {
             history_backfill,
             opened,
             preview_repeat,
+            read_day,
             open_in_obsidian,
             open_in_editor,
             open_url,
@@ -312,9 +313,26 @@ fn read_image(file: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Why a query has no answer: the ends of its date ranges that aren't days, as the engine
+/// refused it, or anything else, in words. The UI gets the refusal as a list and draws it at its
+/// boxes, as `lode query` prints it.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Unanswered {
+    Refused(Vec<RefusedDay>),
+    Failed(String),
+}
+
+impl From<String> for Unanswered {
+    fn from(why: String) -> Unanswered {
+        Unanswered::Failed(why)
+    }
+}
+
 #[tauri::command]
-async fn query(live: State<'_, Live>, q: Query) -> Result<Vec<Item>, String> {
-    live.with(|ws| lode_engine::query::run(ws, &q))
+async fn query(live: State<'_, Live>, q: Query) -> Result<Vec<Item>, Unanswered> {
+    live.with(|ws| lode_engine::query::run(ws, &q))?
+        .map_err(Unanswered::Refused)
 }
 
 /// What saving `when` writes to the task `item`, or to a new one; refused as saving it would be.
@@ -339,8 +357,9 @@ async fn when_writes(
 /// The open tasks `q` finds, in the agenda's groups as of `today`: the window's today, so the
 /// groups and the dates beside them agree.
 #[tauri::command]
-async fn agenda(live: State<'_, Live>, q: Query, today: Day) -> Result<Agenda, String> {
-    live.with(|ws| lode_engine::agenda::agenda(ws, &q, today))
+async fn agenda(live: State<'_, Live>, q: Query, today: Day) -> Result<Agenda, Unanswered> {
+    live.with(|ws| lode_engine::agenda::agenda(ws, &q, today))?
+        .map_err(Unanswered::Refused)
 }
 
 #[tauri::command]
@@ -395,6 +414,13 @@ async fn preview_repeat(
     count: usize,
 ) -> Result<lode_engine::recur::Preview, String> {
     lode_engine::recur::preview(&rule, &times, from, until, count)
+}
+
+/// `text` as a day, read as lode reads every day it is given (`Day::parse`); `Err` says why it
+/// isn't one.
+#[tauri::command]
+async fn read_day(text: String) -> Result<Day, String> {
+    Day::parse(&text)
 }
 
 #[tauri::command]
