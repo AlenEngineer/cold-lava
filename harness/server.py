@@ -23,10 +23,13 @@ CSP = json.loads((REPO / "crates/app/tauri.conf.json").read_text())["app"]["secu
 IMAGES = {"avif": "image/avif", "bmp": "image/bmp", "gif": "image/gif", "jpeg": "image/jpeg", "jpg": "image/jpeg",
           "png": "image/png", "svg": "image/svg+xml", "webp": "image/webp"}
 
+# The app's settings as a first start reads them; prefs.rs's test keeps the file to the app's.
+FIRST_START = json.loads((HERE / "app-settings.json").read_text())
+
 state = {
     "root": None,
     "calls": [],
-    "prefs": {"theme": "system", "start_view": "agenda", "show_unstarted": False, "mines_dir": None, "recent": []},
+    "prefs": FIRST_START["settings"],
 }
 
 
@@ -148,11 +151,7 @@ def create_mine(path):
 
 
 def app_settings():
-    return {
-        "settings": state["prefs"],
-        "xdg_mines_dir": "~/Documents",
-        "config_path": "~/.config/org.lode.desktop/settings.json",
-    }
+    return {**FIRST_START, "settings": state["prefs"]}
 
 
 def save_app_settings(settings):

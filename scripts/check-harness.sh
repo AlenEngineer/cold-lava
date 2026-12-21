@@ -22,14 +22,17 @@ import sys
 FAKED = {
     "startup": "stub.js answers it with the scenario's folder; server.py never hears it",
     "pick_folder": "the system's folder picker",
-    "app_settings": "the app's own settings file, which no lode command reads",
+    "app_settings": "the app's own settings file, which no lode command reads: the harness "
+    "answers with harness/app-settings.json, which prefs.rs's test keeps to a first start",
     "save_app_settings": "the app's own settings file, kept in the server's memory",
     "open_mine_config": "opens .lode.toml in the system's editor",
     "starts_under": "no lode command yet: it refuses, through unfaked",
-    "image": "no lode command reads an image as a data: URL yet",
+    "image": "no lode command reads an image as a data: URL yet, so it restates main.rs's image: "
+    "the types, the 16 MB and the files lode lists",
     "open_in_obsidian": "opens Obsidian",
     "open_in_editor": "opens the system's editor",
-    "open_url": "opens the browser or the mail app",
+    "open_url": "opens the browser or the mail app; it restates main.rs's web_or_mail to refuse "
+    "the rest",
 }
 
 MAIN, SERVER, CHECK = "crates/app/src/main.rs", "harness/server.py", "scripts/check-harness.sh"

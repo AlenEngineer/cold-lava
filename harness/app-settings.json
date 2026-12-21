@@ -1,0 +1,14 @@
+{
+  "settings": {
+    "theme": "system",
+    "start_view": "agenda",
+    "show_unstarted": false,
+    "mines_dir": null,
+    "recent": []
+  },
+  "themes": ["system", "light", "dark"],
+  "views": ["agenda", "day", "notes", "query", "history", "map"],
+  "xdg_mines_dir": "~/Documents",
+  "config_path": "~/.config/org.lode.desktop/settings.json",
+  "unreadable": null
+}

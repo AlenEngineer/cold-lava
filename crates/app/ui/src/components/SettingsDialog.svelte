@@ -18,12 +18,6 @@
 
   const DAILY_INBOX = "Journal/{date}.md";
   const DATE_PRESETS = ["YYYY-MM-DD", "DD.MM.YYYY", "YYYY/MM/DD", "YYYY-MM-DD ddd"];
-  const THEMES = [
-    ["system", "System"],
-    ["light", "Light"],
-    ["dark", "Dark"],
-  ];
-  const VIEWS = Object.entries(VIEW_NAMES).map(([value, label]) => ({ value, label }));
 
   /** The tab shown: the one asked for, else the mine's while one is open. */
   let tab = $derived(app.ws ? (app.settings?.tab ?? "mine") : "app");
@@ -54,6 +48,8 @@
 
   /** The app's settings being changed; each change is saved at once. */
   let draft = $state(null);
+  /** The views a mine can open on (`AppSettingsView`, prefs.rs), by the sidebar's names for them. */
+  const views = $derived(app.prefs.views.map((value) => ({ value, label: VIEW_NAMES[value] })));
 
   // Each time the panel opens, both are read again.
   $effect(() => {
@@ -238,15 +234,15 @@
               <div class="settings-row">
                 <span class="row-label" id="set-theme">Appearance</span>
                 <div class="seg settings-mode" role="group" aria-labelledby="set-theme">
-                  {#each THEMES as [value, label] (value)}
-                    <button type="button" aria-pressed={draft.theme === value} onclick={() => setTheme(value)}>{label}</button>
+                  {#each app.prefs.themes as value (value)}
+                    <button type="button" aria-pressed={draft.theme === value} onclick={() => setTheme(value)}>{value.charAt(0).toUpperCase() + value.slice(1)}</button>
                   {/each}
                 </div>
               </div>
 
               <div class="settings-row">
                 <label for="set-start-view">Open on view</label>
-                <Select id="set-start-view" options={VIEWS} bind:value={draft.start_view} onchange={() => persist()} ariaLabel="Open on view" />
+                <Select id="set-start-view" options={views} bind:value={draft.start_view} onchange={() => persist()} ariaLabel="Open on view" />
               </div>
 
               <div class="settings-row">

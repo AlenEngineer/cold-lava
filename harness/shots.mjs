@@ -543,6 +543,14 @@ const SCENARIOS = {
     assert.equal(await kind("Single note"), "true");
     await page.waitForFunction(() => !document.querySelector("#set-date"));
     await shot(page, "settings", theme);
+
+    // The app's tab offers the themes and views the app has, from its answer.
+    await page.click("[role=tab]:text-is('App')");
+    const themes = page.locator("[aria-labelledby=set-theme] button");
+    assert.deepEqual(await themes.allTextContents(), ["System", "Light", "Dark"]);
+    assert.equal(await themes.first().getAttribute("aria-pressed"), "true");
+    assert.equal(await page.textContent("#set-start-view .ui-select-value"), "Agenda");
+    await shot(page, "settings-app", theme);
   },
 
   async dates(theme) {

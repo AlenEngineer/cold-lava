@@ -144,7 +144,7 @@ async fn pick_folder(
 }
 
 #[tauri::command]
-async fn app_settings(app: AppHandle) -> Result<AppSettingsView, String> {
+async fn app_settings(app: AppHandle) -> AppSettingsView {
     prefs::load(&app)
 }
 
