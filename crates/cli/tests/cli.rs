@@ -1,3 +1,4 @@
+use lode_engine::{End, RefusedDay};
 use serde_json::Value;
 use std::process::{Command, Output};
 
@@ -32,13 +33,9 @@ fn mine(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn a_mistake_exits_1_with_its_reason_on_stderr_only() {
-    let mistakes: [(Option<&str>, &[&str]); 17] = [
+    let mistakes: [(Option<&str>, &[&str]); 14] = [
         (None, &["frobnicate"]),
         (None, &["query", "no-such-workspace"]),
-        (None, &["query", EXAMPLE, "--due-before", "12/10/2026"]),
-        (None, &["query", EXAMPLE, "--done-after", "Dec 9"]),
-        (None, &["query", EXAMPLE, "--due-after", "2026-1-5"]),
-        (None, &["query", EXAMPLE, "--on", "2026-02-30"]),
         (None, &["agenda", EXAMPLE, "--started", "+2026-12-10"]),
         (None, &["query", EXAMPLE, "--date", "due"]),
         (None, &["query", EXAMPLE, "--state", "later"]),
@@ -51,6 +48,7 @@ fn a_mistake_exits_1_with_its_reason_on_stderr_only() {
             &["history", EXAMPLE, "--backfill", "--opened", "Inbox.md"],
         ),
         (None, &["repeat", "every", "day", "--from", "2026-13-01"]),
+        (None, &["day", "2026-02-30"]),
         (Some("garbage"), &["agenda", EXAMPLE]),
         (Some("2026-13-01"), &["summary", EXAMPLE]),
     ];
@@ -93,6 +91,17 @@ fn queries_and_refusals_come_back_as_json() {
         1,
         "FIELD:DAY is that day"
     );
+    assert_eq!(json(&lode(&["day", "2026-02-28"])), "2026-02-28");
+    for command in ["query", "agenda"] {
+        let refused = lode(&[command, EXAMPLE, "--on", "2026-02-30"]);
+        assert_eq!(refused.status.code(), Some(2), "{command}");
+        let ends: Vec<RefusedDay> = serde_json::from_slice(&refused.stdout).expect("ends refused");
+        let ends: Vec<_> = (ends.iter())
+            .map(|e| (e.field.as_str(), e.end, e.text.as_str()))
+            .collect();
+        let day = |end| ("day", end, "2026-02-30");
+        assert_eq!(ends, [day(End::After), day(End::Before)], "{command}");
+    }
 
     let unknown = lode(&["toggle", EXAMPLE, "0000000000000000"]);
     assert_eq!(unknown.status.code(), Some(2));
@@ -340,6 +349,56 @@ fn lode_add_writes_to_todays_note_named_as_the_date_setting_says() {
     assert_eq!(json(&added)["created"]["path"], "Journal/12.12.2026.md");
     let note = std::fs::read_to_string(dir.join("Journal/12.12.2026.md")).unwrap();
     assert_eq!(note, "- [ ] Call Ana due:2026-12-24\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What the app's Settings reads, previews and saves, which the harness asks through `lode`.
+#[test]
+fn lode_settings_shows_previews_and_saves_the_inbox() {
+    let dir = mine("cli-settings");
+    let root = dir.to_str().unwrap();
+    let read = json(&lode(&["settings", root]));
+    assert_eq!(read["inbox"], Value::Null, "{read}");
+    assert_eq!(read["defaults"]["inbox"], "Inbox.md", "{read}");
+
+    let preview = |settings: &str| {
+        json(&lode_on(
+            Some("2026-12-12"),
+            &["settings", "--preview", settings],
+        ))
+    };
+    let daily = preview(r#"{"inbox": "Journal/{date}", "date": "DD.MM.YYYY"}"#);
+    assert_eq!(daily["path"], "Journal/12.12.2026.md", "{daily}");
+    let refused = preview(r#"{"inbox": "Journal/{date}", "date": "Do MMMM"}"#);
+    assert_eq!(
+        refused["daily"], true,
+        "still a daily inbox's date: {refused}"
+    );
+    let why = refused["why"].as_str().unwrap_or_default();
+    assert!(!why.is_empty(), "a reason is given: {refused}");
+
+    let unset = r#"{"inbox": null, "date": null}"#;
+    let set = r#"{"inbox": "Journal/{date}", "date": "DD.MM.YYYY"}"#;
+    let saved = lode(&["settings", root, "--save", set, "--was", unset]);
+    assert_eq!(json(&saved)["date"], "DD.MM.YYYY", "{saved:?}");
+    let file = std::fs::read_to_string(dir.join(".lode.toml")).unwrap();
+    let written = "format = 1\ninbox = \"Journal/{date}\"\ndate = \"DD.MM.YYYY\"\n";
+    assert_eq!(file, written);
+
+    // A default written by hand is printed as written, so each printed view is the next `--was`.
+    let by_hand = "format = 1\ninbox = \"Inbox.md\"\n";
+    std::fs::write(dir.join(".lode.toml"), by_hand).unwrap();
+    let mut shown = lode(&["settings", root]).stdout;
+    for date in ["DD.MM.YYYY", "YYYY/MM/DD"] {
+        let next = format!(r#"{{"inbox": "Inbox.md", "date": "{date}"}}"#);
+        let was = String::from_utf8(shown).unwrap();
+        let saved = lode(&["settings", root, "--save", &next, "--was", &was]);
+        assert_eq!(saved.status.code(), Some(0), "after {was}: {saved:?}");
+        assert_eq!(json(&saved)["inbox"], "Inbox.md", "{saved:?}");
+        shown = saved.stdout;
+    }
+    let file = std::fs::read_to_string(dir.join(".lode.toml")).unwrap();
+    assert_eq!(file, format!("{by_hand}date = \"YYYY/MM/DD\"\n"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

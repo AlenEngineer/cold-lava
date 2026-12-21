@@ -8,12 +8,12 @@ mod prefs;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use live::{Live, Opened, folder_name};
 use lode_engine::agenda::Agenda;
-use lode_engine::settings::MineSettings;
+use lode_engine::settings::{self, MineSettings, MineSettingsView, Preview};
 use lode_engine::when::{When, Writes};
 use lode_engine::{
-    Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, InboxNote, Item, ItemId,
-    Link, Note, Query, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, mine,
-    search_key,
+    Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, Item, ItemId, Link,
+    Note, Query, RefusedDay, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history,
+    mine, search_key,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use prefs::{AppSettings, AppSettingsView};
@@ -61,6 +61,7 @@ fn main() {
             history_backfill,
             opened,
             preview_repeat,
+            read_day,
             open_in_obsidian,
             open_in_editor,
             open_url,
@@ -144,7 +145,7 @@ async fn pick_folder(
 }
 
 #[tauri::command]
-async fn app_settings(app: AppHandle) -> Result<AppSettingsView, String> {
+async fn app_settings(app: AppHandle) -> AppSettingsView {
     prefs::load(&app)
 }
 
@@ -156,44 +157,20 @@ async fn save_app_settings(
     prefs::save(&app, settings)
 }
 
-/// The open mine's `.lode.toml` settings, together with what today's inbox resolves to (or why
-/// lode refuses it) and the file's path on disk.
-#[derive(Serialize)]
-struct MineSettingsView {
-    inbox: Option<String>,
-    date: Option<String>,
-    resolved_inbox: Option<InboxNote>,
-    refusing: Option<String>,
-    file_path: String,
-}
-
-fn read_mine_settings(app: &AppHandle, ws: &Workspace) -> Result<MineSettingsView, String> {
-    let today = Day::today()?;
-    let raw = ws.settings().raw();
-    let resolved_inbox = ws.settings().inbox_on(today).ok();
-    Ok(MineSettingsView {
-        inbox: raw.inbox.clone(),
-        date: raw.date.clone(),
-        resolved_inbox,
-        refusing: ws.settings().refusing().map(str::to_owned),
-        file_path: prefs::tilde(app, &ws.root().join(mine::LODE_TOML)),
-    })
-}
-
+/// The open mine's `inbox` and `date` as Settings shows them (`lode settings`).
 #[tauri::command]
 async fn mine_settings(app: AppHandle, live: State<'_, Live>) -> Result<MineSettingsView, String> {
-    live.with(|ws| read_mine_settings(&app, ws))?
+    live.with(|ws| shown(&app, ws.settings_view()))
 }
 
+/// What `inbox` and `date` would make of `today` if saved (`lode settings --preview`).
 #[tauri::command]
-async fn preview_mine_settings(
-    inbox: Option<String>,
-    date: Option<String>,
-    today: Day,
-) -> Result<InboxNote, String> {
-    lode_engine::settings::preview(inbox.as_deref(), date.as_deref(), today)
+async fn preview_mine_settings(inbox: Option<String>, date: Option<String>, today: Day) -> Preview {
+    settings::preview(&MineSettings { inbox, date }, today)
 }
 
+/// Saves `settings` to the open mine's `.lode.toml` and reads them back (`lode settings --save`);
+/// `was` is what the person was shown, so another program's change since is refused.
 #[tauri::command]
 async fn save_mine_settings(
     app: AppHandle,
@@ -203,8 +180,14 @@ async fn save_mine_settings(
 ) -> Result<MineSettingsView, String> {
     live.with(|ws| {
         ws.save_settings(&was, settings)?;
-        read_mine_settings(&app, ws)
+        Ok(shown(&app, ws.settings_view()))
     })?
+}
+
+/// `view` with its file shortened with `~`, as the app shows every path in the person's home.
+fn shown(app: &AppHandle, mut view: MineSettingsView) -> MineSettingsView {
+    view.file_path = prefs::tilde(app, &view.file_path).into();
+    view
 }
 
 /// Opens the open mine's `.lode.toml` in the system's editor.
@@ -268,19 +251,20 @@ struct NotePage {
     backlinks: Vec<(RelPath, Link)>,
 }
 
-/// The day a task with no dates of its own, added under the item `item` in the note at `path`,
-/// starts (`query::starts_under`). `None` when nothing holds it back, or when the item isn't
-/// there any more.
+/// The day a new task with `when`'s days, added under the item `item` in the note at `path`,
+/// waits until for the tasks above it (`query::starts_under`). `None` when it doesn't wait past
+/// its own start, or when the item isn't there any more.
 #[tauri::command]
 async fn starts_under(
     live: State<'_, Live>,
     path: RelPath,
     item: ItemId,
+    when: When,
 ) -> Result<Option<Day>, String> {
     live.with(|ws| {
         let note = ws.note(&path)?;
         let item = note.items.iter().find(|i| i.id == item)?;
-        lode_engine::query::starts_under(note, item)
+        lode_engine::query::starts_under(note, item, &when)
     })
 }
 
@@ -329,9 +313,26 @@ fn read_image(file: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Why a query has no answer: the ends of its date ranges that aren't days, as the engine
+/// refused it, or anything else, in words. The UI gets the refusal as a list and draws it at its
+/// boxes, as `lode query` prints it.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Unanswered {
+    Refused(Vec<RefusedDay>),
+    Failed(String),
+}
+
+impl From<String> for Unanswered {
+    fn from(why: String) -> Unanswered {
+        Unanswered::Failed(why)
+    }
+}
+
 #[tauri::command]
-async fn query(live: State<'_, Live>, q: Query) -> Result<Vec<Item>, String> {
-    live.with(|ws| lode_engine::query::run(ws, &q))
+async fn query(live: State<'_, Live>, q: Query) -> Result<Vec<Item>, Unanswered> {
+    live.with(|ws| lode_engine::query::run(ws, &q))?
+        .map_err(Unanswered::Refused)
 }
 
 /// What saving `when` writes to the task `item`, or to a new one; refused as saving it would be.
@@ -356,8 +357,9 @@ async fn when_writes(
 /// The open tasks `q` finds, in the agenda's groups as of `today`: the window's today, so the
 /// groups and the dates beside them agree.
 #[tauri::command]
-async fn agenda(live: State<'_, Live>, q: Query, today: Day) -> Result<Agenda, String> {
-    live.with(|ws| lode_engine::agenda::agenda(ws, &q, today))
+async fn agenda(live: State<'_, Live>, q: Query, today: Day) -> Result<Agenda, Unanswered> {
+    live.with(|ws| lode_engine::agenda::agenda(ws, &q, today))?
+        .map_err(Unanswered::Refused)
 }
 
 #[tauri::command]
@@ -412,6 +414,13 @@ async fn preview_repeat(
     count: usize,
 ) -> Result<lode_engine::recur::Preview, String> {
     lode_engine::recur::preview(&rule, &times, from, until, count)
+}
+
+/// `text` as a day, read as lode reads every day it is given (`Day::parse`); `Err` says why it
+/// isn't one.
+#[tauri::command]
+async fn read_day(text: String) -> Result<Day, String> {
+    Day::parse(&text)
 }
 
 #[tauri::command]

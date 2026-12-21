@@ -37,7 +37,10 @@ where a new mine goes. A new mine can be made from the first screen.
 ## Writing an extension
 
 An extension is any program that runs `lode` and reads its JSON. `lode help` lists the
-commands. Errors go to stderr with exit code 1; a refused edit prints its JSON and exits with 2.
+commands. Errors go to stderr with exit code 1; a refused edit or query prints its JSON and
+exits with 2. Every day lode is given is `YYYY-MM-DD` and a day the calendar has: `lode day TEXT`
+prints TEXT as one, or says why it isn't. The app reads a day typed in it the same way, and its
+Query view says why under a box whose day the query was refused for.
 This script, run in your notes folder, lists the open tasks due by Sunday and ticks the first:
 
 ```python
@@ -66,16 +69,24 @@ refuses one of them: `[{"op": "set-field", "name": "due", "value": "2026-12-24"}
 per change, for a program that keeps running. `lode summary` names the mine's root, even when
 run from a folder in it, counts the notes, tasks and tags, and lists the folders, and the ones
 left out with why; `lode search TEXT` finds the lines of notes that hold TEXT, case and accents
-aside.
+aside. `lode settings` prints the mine's inbox and date format as its `.lode.toml` sets
+them, with lode's defaults: `--preview '{"inbox": "Journal/{date}", "date": "DD.MM.YYYY"}'`
+says where today's new tasks would go with those, or why lode can't follow them, and `--save`
+writes them, as the app's Settings does.
 
 An item matches a query when it meets every condition the query sets. A date condition names a
 field and includes both end days, so `{"dates": {"due": {"after": "2026-12-01", "before":
-"2026-12-31"}}}` finds the items due in December. Add `"missing": true` to let items with no
-date in that field match too. Any field that holds a date works. The field `day` is the day a
-task is planned for, which is its scheduled date, or its due date when it has none.
+"2026-12-31"}}}` finds the items due in December. lode refuses a query with an end that isn't a
+day: it prints each such end, as `[{"end": "after", "field": "due", "text": "2026-02-30", "why":
+"\"2026-02-30\" isn't a day, YYYY-MM-DD"}]`, and exits with 2. Add `"missing": true` to let
+items with no date in that field match too. Any field that holds a date works. The field `day` is
+the day a task is planned for, which is its scheduled date, or its due date when it has none.
 `"started": "2026-12-09"` keeps the tasks that have started by that day: their start date, and
 that of an open task they are under, but never past their own due or scheduled day
-([docs/mine.md](docs/mine.md)).
+([docs/mine.md](docs/mine.md)). Before adding a task under another, `lode starts-under ITEM_ID
+'{"scheduled": "2026-12-10"}'` gives the day the new task, with those days, would wait until for
+the tasks above it, or `null` when nothing above holds it back past its own start; the app's
+Subtasks dialog shows it.
 `"state"` is a task's status (`todo`, `doing`, `done` or `cancelled`). On the command line,
 these are `--date due:2026-12-01..2026-12-31` (either end may be left out), `--missing FIELD`,
 `--on DAY` for `--date day:DAY`, `--started DAY` and `--state STATUS`.
@@ -119,7 +130,9 @@ A field is a `name:value` word on a task's first line, plain text in any editor:
 `start`, `created`, `done`, `cancelled`, `priority`, `every`, `until`, `time` and `next`;
 [docs/mine.md](docs/mine.md) says what each holds. lode changes a field where it is and writes a
 new one at the end of the line, before a `^block-id`. An item's `fields` hold `every` as
-`lode repeat` takes it: `every:week-on-tuesday,friday` is `every week on tuesday, friday`.
+`lode repeat` takes it: `every:week-on-tuesday,friday` is `every week on tuesday, friday`. Its
+`when` words the rule for showing, `"repeats": "every week on Tuesday, Friday"`: the words the
+app's rows and its Repeat pill show.
 
 A word whose value lode can't read, like `due:friday`, and a field name written a second time are
 listed in the task's `problems`, each with the reason. `--problems` (`"problems": true`) finds those

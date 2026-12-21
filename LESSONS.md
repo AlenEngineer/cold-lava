@@ -75,9 +75,13 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   adds is handled as CONTRIBUTING.md's "How a change gets merged" step 4 says. No check: rustc
   and clippy can't see a copy that means the same, so the design review looks for it (#551).
 - A fact the engine decides and a client shows travels in the contract, and the client draws it
-  and holds no copy: a new one a PR adds goes into the engine's result first. No check: the
-  copy is in JavaScript or Python, which nothing compares with the engine, so the design review
-  looks for it. Intermediate: the copies already in the app and `server.py` go one by one (#556).
+  and holds no copy: a new one a PR adds goes into the engine's result first, and the harness's
+  `server.py` gets every app command's answer from `lode`. **(check)** `scripts/check-harness.sh`
+  fails on an app command `server.py` has no route for, and on a route that answers without
+  `lode` unless the script lists it as a fake, with why. The script can't see a copy in
+  JavaScript, or one inside a route that also asks `lode`, so the design review looks for those.
+  Intermediate: the copies already in the app and the fakes left in `server.py` go one by one
+  (#556).
 
 ## How the old project went wrong
 

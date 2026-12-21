@@ -1,11 +1,12 @@
 //! `lode`: a workspace's notes and items as JSON, for scripts and extensions.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use lode_engine::settings::MineSettings;
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
     Link, Note, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit,
-    fields, history, import, mine, query, recur, render, shown, when,
+    fields, history, import, mine, query, recur, render, settings, shown, when,
 };
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -40,8 +41,20 @@ mine's root, wherever ROOT is.
   lode summary [ROOT]             the mine's root, counts, tags, folders, the folders left out
                                   and why, and today's inbox note, or what lode refuses while it
                                   can't follow a setting
+  lode settings [ROOT]            the mine's `inbox` and `date` as its .lode.toml sets them (null
+                                  when left out), lode's `defaults` for them, and the file
+      --save SETTINGS --was SHOWN  instead, write SETTINGS ({\"inbox\": ..., \"date\": ...}) to
+                                   .lode.toml, keeping every other line, and print them read
+                                   back; nothing is written while lode can't follow them, or when
+                                   the file no longer says SHOWN, what was read before the change
+  lode settings --preview SETTINGS
+                                  what SETTINGS would make of today if saved, reading no mine:
+                                  the inbox note's `path`, or `why` lode can't follow them, and
+                                  whether it is `daily` either way
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
-  lode query [ROOT] [QUERY]       items matching a Query, as JSON; a DAY is YYYY-MM-DD
+  lode query [ROOT] [QUERY]       items matching a Query, as JSON; a DAY is YYYY-MM-DD. A query
+                                  with an end of a date range that isn't a day is refused: lode
+                                  prints each such end, as {field, end, text, why}, and exits 2
       --tasks  --open  --tag T  --path P  --text T  --limit N
       --date FIELD:AFTER..BEFORE   a date in FIELD from AFTER to BEFORE, both in; leave either
                                    out for no bound, or give FIELD:DAY for one day. FIELD `day`
@@ -69,6 +82,11 @@ mine's root, wherever ROOT is.
                                   fields as the line will hold them; one that saving would refuse
                                   prints its refusal and exits with 2
       --item ID                    what it writes to that task instead
+  lode starts-under [ROOT] ITEM_ID WHEN
+                                  the day a new task with WHEN's days, added under the item
+                                  ITEM_ID, waits until for it and the tasks above it, as
+                                  --started counts it; null when it doesn't wait past its own
+                                  start
   lode add [ROOT] TEXT            a new task at the end of today's inbox note
       --to PATH                    at the end of the note at PATH instead, made when missing
       --under ID                   last in that heading's section, or nested under that item
@@ -89,6 +107,8 @@ mine's root, wherever ROOT is.
       --from YYYY-MM-DD            the day the task is on now, today when left out
       --until YYYY-MM-DD           the last day it comes back
       -n N                         how many, 5 when left out
+  lode day TEXT                   TEXT as a day, read as lode reads every day it is given:
+                                  YYYY-MM-DD, a day the calendar has (2026-02-30 isn't one)
   lode watch [ROOT]               one JSON line per change, until stopped
   lode history [ROOT]             what happened to the notes: each day's counts, and when each
                                   note was first seen, last changed and last opened in lode
@@ -104,10 +124,11 @@ says why on stderr, and lode refuses new tasks in the inbox. A folder with its o
 or .obsidian/ is left out of the mine around it, and `lode summary` lists it in `left_out` and
 says why in `left_out_why`.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
-Errors go to stderr with exit code 1. A refused edit prints its JSON and exits with 2.
+Errors go to stderr with exit code 1. A refused edit or query prints its JSON and exits with 2.
 LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
 anything else, the commands that use today fail (summary, agenda, edit, toggle, cancel,
-delete, add, create, and repeat without --from) and the others, help among them, still work.
+delete, add, create, repeat without --from, and settings --preview) and the others, help among
+them, still work.
 ";
 
 fn main() -> ExitCode {
@@ -161,6 +182,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
             print(&json!(page))
         }
         "summary" => print(&json!(open(&split(words, 0)?.0)?.summary(today()?))),
+        "settings" => settings_of(words, today),
         "search" => {
             let (root, rest) = split(words, 1)?;
             print(&json!(open(&root)?.search(&rest[0])))
@@ -168,6 +190,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
         "query" => query_items(words),
         "agenda" => agenda_items(words, today()?),
         "when" => when_writes(words),
+        "starts-under" => starts_under(words),
         "edit" => {
             let (root, rest) = split(words, 1)?;
             let req: EditRequest = serde_json::from_str(&rest[0]).with_context(|| {
@@ -216,6 +239,13 @@ fn run(args: &[String]) -> Result<ExitCode> {
         "watch" => watch(&split(words, 0)?.0),
         "history" => history_of(words),
         "repeat" => repeat(words, today),
+        "day" => {
+            no_flags(words)?;
+            let [text] = words else {
+                bail!("lode day takes TEXT; see `lode help`");
+            };
+            print(&json!(Day::parse(text).map_err(|why| anyhow!(why))?))
+        }
         other => bail!("no command {other:?}; see `lode help`"),
     }
 }
@@ -331,7 +361,10 @@ fn in_notes(links: Vec<(RelPath, Link)>) -> Value {
 /// before it, a date range's ends one by one.
 fn query_items(args: &[String]) -> Result<ExitCode> {
     let (root, q, text_output) = parsed_query(args)?;
-    let items = query::run(&open(&root)?, &q);
+    let items = match query::run(&open(&root)?, &q) {
+        Ok(items) => items,
+        Err(refused) => return print(&json!(refused)).map(|_| ExitCode::from(2)),
+    };
     if !text_output {
         return print(&json!(items));
     }
@@ -345,7 +378,10 @@ fn query_items(args: &[String]) -> Result<ExitCode> {
 /// The open tasks a query finds, in the agenda's groups as of `today`.
 fn agenda_items(args: &[String], today: Day) -> Result<ExitCode> {
     let (root, q, text_output) = parsed_query(args)?;
-    let agenda = agenda::agenda(&open(&root)?, &q, today);
+    let agenda = match agenda::agenda(&open(&root)?, &q, today) {
+        Ok(agenda) => agenda,
+        Err(refused) => return print(&json!(refused)).map(|_| ExitCode::from(2)),
+    };
     for problem in &agenda.problems {
         eprintln!("lode: {}", shown(problem));
     }
@@ -391,6 +427,25 @@ fn when_writes(args: &[String]) -> Result<ExitCode> {
     match found.and_then(|item| when::writes(item, now)) {
         Ok(writes) => print(&json!(writes)),
         Err(refused) => print(&json!(refused)).map(|_| ExitCode::from(2)),
+    }
+}
+
+/// `[ROOT] ITEM_ID WHEN`: the day a new task with the When's days, added under the item, waits
+/// until for the tasks above it.
+fn starts_under(args: &[String]) -> Result<ExitCode> {
+    let (root, rest) = split(args, 2)?;
+    let new: when::When = serde_json::from_str(&rest[1]).context("WHEN isn't a When")?;
+    let ws = open(&root)?;
+    let id = ItemId(rest[0].clone());
+    match ws
+        .item(&id)
+        .and_then(|item| Some((ws.note(&item.path)?, item)))
+    {
+        Some((note, item)) => print(&json!(query::starts_under(note, item, &new))),
+        None => print(&json!(EditError::NotFound {
+            what: format!("item {}", id.0),
+        }))
+        .map(|_| ExitCode::from(2)),
     }
 }
 
@@ -589,6 +644,46 @@ fn history_of(args: &[String]) -> Result<ExitCode> {
             print(&json!({ "opened": path }))
         }
         (false, None) => print(&json!(recorded(&root, |ws| history::activity(ws))?)),
+    }
+}
+
+/// `[ROOT] [--save SETTINGS --was SHOWN]`, or `--preview SETTINGS` alone: the mine's settings,
+/// saved first with `--save`, or what SETTINGS would make of `today`. Today is read only then.
+fn settings_of(args: &[String], today: impl Fn() -> Result<Day>) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let (mut preview, mut save, mut was) = (None, None, None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || -> Result<MineSettings> {
+            let given = args
+                .next()
+                .with_context(|| format!("{arg} needs SETTINGS"))?;
+            serde_json::from_str(given).with_context(|| {
+                format!("{arg} {given}: SETTINGS are {{\"inbox\": ..., \"date\": ...}}")
+            })
+        };
+        match arg.as_str() {
+            "--preview" => preview = Some(value()?),
+            "--save" => save = Some(value()?),
+            "--was" => was = Some(value()?),
+            _ => words.push(arg.clone()),
+        }
+    }
+    match (preview, save, was) {
+        (Some(settings), None, None) => {
+            ensure!(
+                words.is_empty(),
+                "--preview reads no mine, so it takes no ROOT"
+            );
+            print(&json!(settings::preview(&settings, today()?)))
+        }
+        (None, Some(next), Some(was)) => {
+            let mut ws = open(&split(&words, 0)?.0)?;
+            ws.save_settings(&was, next).map_err(|why| anyhow!(why))?;
+            print(&json!(ws.settings_view()))
+        }
+        (None, None, None) => print(&json!(open(&split(&words, 0)?.0)?.settings_view())),
+        _ => bail!("lode settings takes --preview alone, or --save with --was; see `lode help`"),
     }
 }
 

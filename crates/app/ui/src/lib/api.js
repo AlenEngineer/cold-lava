@@ -12,6 +12,7 @@ export const pickFolder = (title = null, start = null) => invoke("pick_folder", 
 export const appSettings = () => invoke("app_settings");
 export const saveAppSettings = (settings) => invoke("save_app_settings", { settings });
 export const mineSettings = () => invoke("mine_settings");
+/** What `inbox` and `date` would make of `today` if saved (settings.rs `Preview`): `{ path, daily }`, or `{ daily, why }`. */
 export const previewMineSettings = (inbox, date, today) => invoke("preview_mine_settings", { inbox, date, today });
 /** `was`: the `inbox` and `date` the person was shown, so a change another program made since is refused. */
 export const saveMineSettings = (was, settings) => invoke("save_mine_settings", { was, settings });
@@ -22,8 +23,8 @@ export const links = () => invoke("links");
 export const ambiguous = () => invoke("ambiguous");
 export const search = (text) => invoke("search", { text });
 export const note = (path) => invoke("note", { path });
-/** The day a task with no dates of its own, added under the task `item`, starts (query.rs `starts_under`), or null. */
-export const startsUnder = (path, item) => invoke("starts_under", { path, item });
+/** The day a new task with the days of `when`, added under the task `item`, waits until for the tasks above it (query.rs `starts_under`), or null. */
+export const startsUnder = (path, item, when) => invoke("starts_under", { path, item, when });
 export const render = (path) => invoke("render", { path });
 export const image = (path) => invoke("image", { path });
 export const query = (q) => invoke("query", { q });
@@ -33,6 +34,8 @@ export const edit = (req) => invoke("edit", { req });
 export const create = (req) => invoke("create", { req });
 export const undo = (undo) => invoke("undo", { undo });
 export const previewRepeat = (rule, times, from, until, count) => invoke("preview_repeat", { rule, times, from, until, count });
+/** `text` as a day, read as the engine reads every day it is given (model.rs `Day::parse`); rejects with why it isn't one. */
+export const readDay = (text) => invoke("read_day", { text });
 export const openInObsidian = (path) => invoke("open_in_obsidian", { path });
 export const openInEditor = (path) => invoke("open_in_editor", { path });
 export const openUrl = (url) => invoke("open_url", { url });
