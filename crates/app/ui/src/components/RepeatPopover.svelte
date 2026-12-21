@@ -3,8 +3,9 @@
   it doesn't), `whenDone` and `until` are bindable; `anchorDay` is the day it repeats from, whose
   weekday a weekly rule falls on when it names none; `times` go into the preview. While a rule is
   set, the engine words it (`api.whenWrites`) and gives the next days up to `until`, and whether
-  the repeat ends after them (`api.previewRepeat`). A monthly rule falls on the anchor's day of the month, or its weekday in the month
-  (the 2nd Wednesday, the last Wednesday); a rule the picker can't build is kept as written.
+  the repeat ends after them (`api.previewRepeat`). A monthly rule falls on the anchor's day of
+  the month, or its weekday in the month (the 2nd Wednesday, the last Wednesday); a rule the
+  picker can't build is kept as written.
 -->
 <script>
   import * as api from "../lib/api.js";

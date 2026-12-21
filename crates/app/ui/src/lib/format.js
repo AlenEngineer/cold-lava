@@ -286,6 +286,7 @@ export const weekdayOf = (iso) => (dayOf(iso).getDay() + 6) % 7;
  *   `{ nth, weekday }` (`nth` -1 for the last), and null means its date's own day. The engine
  *   adds `text`, the rule as written; a rule the picker can't build is `{ text }` alone.
  * - `when_done` and `until` (YYYY-MM-DD or null) count only with a rule.
+ * - `repeats`, added by the engine, is the rule worded for showing, "when done" included.
  */
 export const NONE = Object.freeze({ due: null, scheduled: null, start: null, times: [], rule: null, when_done: false, until: null });
 
