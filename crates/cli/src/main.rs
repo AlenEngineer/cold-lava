@@ -418,9 +418,16 @@ fn starts_under(args: &[String]) -> Result<ExitCode> {
     let new: when::When = serde_json::from_str(&rest[1]).context("WHEN isn't a When")?;
     let ws = open(&root)?;
     let id = ItemId(rest[0].clone());
-    let found = (ws.notes()).find_map(|note| Some((note, note.items.iter().find(|i| i.id == id)?)));
-    let (note, item) = found.with_context(|| format!("no item {} in the workspace", id.0))?;
-    print(&json!(query::starts_under(note, item, &new)))
+    match ws
+        .item(&id)
+        .and_then(|item| Some((ws.note(&item.path)?, item)))
+    {
+        Some((note, item)) => print(&json!(query::starts_under(note, item, &new))),
+        None => print(&json!(EditError::NotFound {
+            what: format!("item {}", id.0),
+        }))
+        .map(|_| ExitCode::from(2)),
+    }
 }
 
 /// The workspace, the Query and `--text-output` that a query's words give.
