@@ -345,6 +345,51 @@ fn lode_add_writes_to_todays_note_named_as_the_date_setting_says() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// What the app's Settings reads, previews and saves, which the harness asks through `lode`.
+#[test]
+fn lode_settings_shows_previews_and_saves_the_inbox() {
+    let dir = mine("cli-settings");
+    let root = dir.to_str().unwrap();
+    let read = json(&lode(&["settings", root]));
+    assert_eq!(read["inbox"], Value::Null, "{read}");
+    assert_eq!(read["defaults"]["inbox"], "Inbox.md", "{read}");
+
+    let preview = |settings: &str| {
+        json(&lode_on(
+            Some("2026-12-12"),
+            &["settings", "--preview", settings],
+        ))
+    };
+    let daily = preview(r#"{"inbox": "Journal/{date}", "date": "DD.MM.YYYY"}"#);
+    assert_eq!(daily["path"], "Journal/12.12.2026.md", "{daily}");
+    let refused = preview(r#"{"inbox": "Journal/{date}", "date": "Do MMMM"}"#);
+    assert_eq!(
+        refused["daily"], true,
+        "still a daily inbox's date: {refused}"
+    );
+    let why = refused["why"].as_str().unwrap_or_default();
+    assert!(why.contains("\"Do\" isn't one"), "{refused}");
+
+    let unset = r#"{"inbox": null, "date": null}"#;
+    let set = r#"{"inbox": "Journal/{date}", "date": "DD.MM.YYYY"}"#;
+    let saved = lode(&["settings", root, "--save", set, "--was", unset]);
+    assert_eq!(json(&saved)["date"], "DD.MM.YYYY", "{saved:?}");
+    let file = std::fs::read_to_string(dir.join(".lode.toml")).unwrap();
+    let written = "format = 1\ninbox = \"Journal/{date}\"\ndate = \"DD.MM.YYYY\"\n";
+    assert_eq!(file, written);
+    let stale = lode(&["settings", root, "--save", unset, "--was", unset]);
+    assert_eq!(
+        stale.status.code(),
+        Some(1),
+        "the file no longer says what was read"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join(".lode.toml")).unwrap(),
+        file
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_link_by_a_name_two_notes_have_is_listed_with_both_and_leads_to_neither() {
     let mine = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-ambiguous");

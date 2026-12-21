@@ -4,6 +4,7 @@
 use crate::model::{Day, InboxNote, RelPath};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 /// How many days back `Settings::inbox_notes` names a daily inbox's notes: ten years. A task
 /// left in an older one is past what a reminder can help with.
@@ -39,6 +40,29 @@ pub(crate) const DATE: &str = "YYYY-MM-DD";
 pub struct MineSettings {
     pub inbox: Option<String>,
     pub date: Option<String>,
+}
+
+/// A mine's `inbox` and `date` as a client shows them to be changed (`lode settings`, the app's
+/// Settings): as `.lode.toml` sets them, lode's own for a key it leaves out, and the file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MineSettingsView {
+    /// `None` for a key `.lode.toml` leaves out, or holds as something other than a string.
+    #[serde(flatten)]
+    pub set: MineSettings,
+    /// What lode uses for a key `.lode.toml` leaves out: `Inbox.md` and `YYYY-MM-DD`.
+    pub defaults: MineSettings,
+    /// The mine's `.lode.toml`.
+    pub file_path: PathBuf,
+}
+
+/// What a client's `inbox` and `date` would make of a day, shown before they're saved: the inbox
+/// note, or why lode can't follow them. Whether the inbox is a note a day is said either way, so
+/// a client can offer `date` while it is one lode can't follow.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum Preview {
+    Note(InboxNote),
+    Refused { daily: bool, why: String },
 }
 
 /// What the mine's `.lode.toml` sets, read when the mine opens. A setting it leaves out is its
@@ -107,6 +131,18 @@ impl Settings {
     pub fn refusing(&self) -> Option<&str> {
         self.inbox.as_ref().err().map(String::as_str)
     }
+
+    /// These settings as a client shows them to be changed, `file` being the mine's `.lode.toml`.
+    pub(crate) fn view(&self, file: PathBuf) -> MineSettingsView {
+        MineSettingsView {
+            set: self.raw.clone(),
+            defaults: MineSettings {
+                inbox: Some(INBOX.into()),
+                date: Some(DATE.into()),
+            },
+            file_path: file,
+        }
+    }
 }
 
 impl Inbox {
@@ -173,14 +209,17 @@ pub(crate) fn held(doc: &toml_edit::DocumentMut) -> MineSettings {
     strings(|key| doc.get(key).and_then(|v| v.as_str()))
 }
 
-/// What `inbox` and `date` would resolve to on `day`, or why lode refuses them. Used by clients
-/// to preview settings with the engine's own rules before saving.
-pub fn preview(inbox: Option<&str>, date: Option<&str>, day: Day) -> Result<InboxNote, String> {
-    let lode = from_mine_settings(&MineSettings {
-        inbox: inbox.map(str::to_owned),
-        date: date.map(str::to_owned),
-    });
-    self::inbox(&lode)?.on(day)
+/// What `settings` would make of `day` if saved: the inbox note, or why lode can't follow them.
+pub fn preview(settings: &MineSettings, day: Day) -> Preview {
+    let lode = from_mine_settings(settings);
+    match inbox(&lode).and_then(|inbox| inbox.on(day)) {
+        Ok(note) => Preview::Note(note),
+        Err(why) => Preview::Refused {
+            // A client's `inbox` is a string, so `pattern` reads it even when `inbox` refuses it.
+            daily: pattern(&lode).is_ok_and(|pattern| daily(&pattern)),
+            why,
+        },
+    }
 }
 
 /// Turns edited `MineSettings` into a `Lode`, trimming whitespace and omitting keys that match
@@ -266,11 +305,16 @@ fn inbox(lode: &Lode) -> Result<Inbox, String> {
         }
     };
     let path = named(&pattern, &date, &date.shape())?;
-    Ok(if pattern.contains("{date}") {
+    Ok(if daily(&pattern) {
         Inbox::Daily { pattern, date }
     } else {
         Inbox::Note(path)
     })
+}
+
+/// Whether `pattern`, an inbox as `pattern` reads it, names a note a day.
+fn daily(pattern: &str) -> bool {
+    pattern.contains("{date}")
 }
 
 /// `.lode.toml`'s `inbox` as written, `.md` added when missing: `Inbox.md` when it sets none.
