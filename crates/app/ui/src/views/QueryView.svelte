@@ -7,6 +7,7 @@
   a filter; the table lists it, sorted, its rows in the "query" zone the keys move through.
 -->
 <script>
+  import { onDestroy } from "svelte";
   import { CANCELLED, FIRST_QUERY, app, cutShort, flashOf, openContextMenu, openFirstRun, openNote, refresh, selectRow, settleRewrite, showAllRows, someOf, tickTask, toast, followLink, queryTag } from "../lib/store.svelte.js";
   import { GROUPS, STATUS, addDays, dateCellOf, dateOf, folderOf, leftOut, partsOf, plain, plural, priorityOf, priorityRank, titleOf, today, weekStart, wireQuery } from "../lib/format.js";
   import * as api from "../lib/api.js";
@@ -71,8 +72,8 @@
 
   /** Starts again from `q`: the days typed into the query before go with it. */
   function startFrom(q) {
-    forget();
     replace(q);
+    begin();
   }
 
   /** Sets conditions; `undefined` or "" takes one off. */
@@ -124,37 +125,49 @@
 
   const setPriority = (v) => set({ fields: { ...$state.snapshot(app.q.fields), priority: v || undefined } });
 
-  /** By end, a day typed that the engine refused: the text, kept in its box, and why. The query never holds it. */
+  /** By end, the text typed in its box: shown there until the engine reads it as a day or the query is replaced. */
+  let drafts = $state({});
+
+  /** By end, why the engine refused the day typed. The query never holds it. */
   let refused = $state({});
 
   /** By end, how many days were typed: only the answer for the last is drawn or put in the query. */
   const asked = { after: 0, before: 0 };
 
-  /** A day typed belongs to the query it was typed into: a new query drops its refusal and any answer still on its way. */
-  function forget() {
+  /** The query the builder's own changes start from: one a preset or Reset put in, or one from elsewhere (a #tag, Back). */
+  let base;
+
+  /** Starts the builder's changes from the query in `app.q`: what was typed into the one before goes with it. */
+  function begin() {
+    base = app.q;
+    drafts = {};
     refused = {};
-    asked.after++;
-    asked.before++;
   }
 
-  // A query put in from elsewhere (a #tag, Back, "Show cancelled") takes the days typed with it.
+  // A query put in from elsewhere (a #tag, Back, "Show cancelled") starts the builder again.
   $effect(() => {
-    if (app.q !== own) forget();
+    if (app.q !== own) begin();
   });
 
-  /** Puts the day typed at `end` of the range in the query, once the engine reads it as one. */
+  let mounted = true;
+  onDestroy(() => (mounted = false));
+
+  /** Puts the day typed at `end` of the range in the query, once the engine reads it as one. The answer applies only
+   * while it is the last asked at its end, in the query it was typed into, and the view is still there; else it is dropped. */
   async function setDay(end, typed) {
-    const text = typed.trim();
     const mine = ++asked[end];
+    const from = base;
+    const current = () => mounted && mine === asked[end] && from === base;
     let day;
     try {
-      day = text ? await api.readDay(text) : undefined;
+      day = typed.trim() ? await api.readDay(typed.trim()) : undefined;
     } catch (error) {
-      if (mine === asked[end]) refused[end] = { text: typed, why: api.problem(error) };
+      if (current()) refused[end] = api.problem(error);
       return;
     }
-    if (mine !== asked[end]) return;
-    refused[end] = null;
+    if (!current()) return;
+    drafts[end] = undefined;
+    refused[end] = undefined;
     const dates = $state.snapshot(app.q.dates) ?? {};
     set({ dates: { ...dates, [dateField]: { ...dates[dateField], [end]: day } } });
   }
@@ -351,7 +364,7 @@
                 id="q-{dateField}-{end}"
                 class="mono"
                 type="text"
-                value={refused[end]?.text ?? app.q.dates?.[dateField]?.[end] ?? ""}
+                value={drafts[end] ?? app.q.dates?.[dateField]?.[end] ?? ""}
                 aria-label={label}
                 title={label}
                 aria-invalid={Boolean(refused[end])}
@@ -359,12 +372,13 @@
                 placeholder="YYYY-MM-DD"
                 maxlength="10"
                 spellcheck="false"
+                oninput={(e) => (drafts[end] = e.currentTarget.value)}
                 onchange={(e) => setDay(end, e.currentTarget.value)}
               />
             {/each}
           </span>
           {#each ENDS as [end] (end)}
-            {#if refused[end]}<span class="why" id="q-why-{end}">{refused[end].why}</span>{/if}
+            {#if refused[end]}<span class="why" id="q-why-{end}">{refused[end]}</span>{/if}
           {/each}
         </div>
         <div class="qfoot">
