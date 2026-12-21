@@ -10,8 +10,9 @@
   from its ancestors, so the dialog only says so, as the engine answers for the days picked.
 -->
 <script>
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import * as api from "../lib/api.js";
+  import { answerTo } from "../lib/answer.svelte.js";
   import { addTask, app, closeNewTask, failed, openPlacePicker } from "../lib/store.svelte.js";
   import { DAY_MEANS, NONE, PRIORITIES, plain, priorityGlyph, sentence, shortDate, today } from "../lib/format.js";
   import Dialog from "../lib/ui/Dialog.svelte";
@@ -44,24 +45,22 @@
   let input = $state(null);
 
   const cur = $derived(parents.at(-1) ?? null);
-  /** The day the subtask, with the days picked, waits until for the tasks above it, as the engine says (query.rs `starts_under`); null when it doesn't. */
-  let inherited = $state(opened.parentStart);
-  // Only the latest ask is drawn; the last answer stays until it comes.
-  let asked = 0;
+  /**
+   * The day the subtask, with the days picked, waits until for the tasks above it, as the engine
+   * says (query.rs `starts_under`) for the level and the days on screen; null when it doesn't, or
+   * while the engine hasn't answered for them.
+   */
+  const under = (parent, scheduled, due, start) => (parent ? [parent.path, parent.id, scheduled, due, start] : null);
+  const inheritance = answerTo(
+    () => under(cur, scheduled, due, start),
+    ([path, item, scheduled, due, start]) => api.startsUnder(path, item, { ...NONE, scheduled, due, start }),
+    opened.parent ? { to: under(opened.parent, null, null, null), value: opened.parentStart } : null,
+  );
+  const inherited = $derived(inheritance.now?.value ?? null);
+  // Told once per failed ask: the toast is state this effect mustn't follow.
   $effect(() => {
-    if (!cur) return;
-    const [path, item, when] = [cur.path, cur.id, { ...NONE, scheduled, due, start }];
-    const mine = ++asked;
-    api.startsUnder(path, item, when).then(
-      (day) => {
-        if (mine === asked) inherited = day ?? null;
-      },
-      (error) => {
-        if (mine !== asked) return;
-        inherited = null;
-        failed(error);
-      },
-    );
+    const error = inheritance.now?.error;
+    if (error) untrack(() => failed(error));
   });
   const priorities = PRIORITIES.map((p) => ({ value: p, label: p ? p[0].toUpperCase() + p.slice(1) : "Priority", icon: priorityGlyph(p), muted: !p }));
 
