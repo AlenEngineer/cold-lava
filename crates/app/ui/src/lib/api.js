@@ -25,8 +25,8 @@ export const search = (text) => invoke("search", { text });
 /** Where a task can go, as places.rs lists them for a `PlacesRequest` (model.rs): `{ places, more }`. */
 export const places = (request) => invoke("places", { request });
 export const note = (path) => invoke("note", { path });
-/** The day a task with no dates of its own, added under the task `item`, starts (query.rs `starts_under`), or null. */
-export const startsUnder = (path, item) => invoke("starts_under", { path, item });
+/** The day a new task with the days of `when`, added under the task `item`, waits until for the tasks above it (query.rs `starts_under`), or null. */
+export const startsUnder = (path, item, when) => invoke("starts_under", { path, item, when });
 export const render = (path) => invoke("render", { path });
 export const image = (path) => invoke("image", { path });
 export const query = (q) => invoke("query", { q });
@@ -36,6 +36,8 @@ export const edit = (req) => invoke("edit", { req });
 export const create = (req) => invoke("create", { req });
 export const undo = (undo) => invoke("undo", { undo });
 export const previewRepeat = (rule, times, from, until, count) => invoke("preview_repeat", { rule, times, from, until, count });
+/** `text` as a day, read as the engine reads every day it is given (model.rs `Day::parse`); rejects with why it isn't one. */
+export const readDay = (text) => invoke("read_day", { text });
 export const openInObsidian = (path) => invoke("open_in_obsidian", { path });
 export const openInEditor = (path) => invoke("open_in_editor", { path });
 export const openUrl = (url) => invoke("open_url", { url });

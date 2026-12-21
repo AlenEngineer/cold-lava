@@ -1,13 +1,15 @@
 <!--
   One day of a task (`value`, YYYY-MM-DD or null) as a pill that opens a small picker: what the day
-  means, a box that reads typed days as `dayFrom` does (`tom`, `fri`, `+3`, `2026-12-24`), three
-  quick picks, and a month to click a day in, or to move through with the arrow keys (PageUp and
-  PageDown for a month; ↓ from the box goes into it). `otherDates`: the task's other days, dotted in
-  the month. `onclear`: called after the × clears it. `onput`: see Pill.svelte.
+  means, a box that reads a day typed in `dayFrom`'s words (`tom`, `fri`, `+3`) or as the engine
+  reads one (`2026-12-24`, `api.readDay`), three quick picks, and a month to click a day in, or to
+  move through with the arrow keys (PageUp and PageDown for a month; ↓ from the box goes into it).
+  `otherDates`: the task's other days, dotted in the month. `onclear`: called after the × clears
+  it. `onput`: see Pill.svelte.
 -->
 <script>
   import { tick, untrack } from "svelte";
-  import { WEEKDAYS, addDays, addMonths, dayFrom, following, isoDate, longDate, monthOf, shortDate, today, weekdayOf } from "../lib/format.js";
+  import { typedDay } from "../lib/day.svelte.js";
+  import { WEEKDAYS, addDays, addMonths, following, longDate, monthOf, shortDate, today, weekdayOf } from "../lib/format.js";
   import Pill from "./Pill.svelte";
 
   let {
@@ -33,8 +35,8 @@
   let picked = false;
 
   const now = $derived(today());
-  const read = $derived(typed.trim() ? dayFrom(typed, now) : "");
-  const others = $derived(new Set(otherDates.map(isoDate).filter(Boolean)));
+  const day = typedDay(() => typed, () => now);
+  const others = $derived(new Set(otherDates.filter(Boolean)));
 
   /** The month's days, Monday first, padded to whole weeks with the days around it. */
   const days = $derived.by(() => {
@@ -50,12 +52,12 @@
     typed = "";
     wrong = false;
     picked = false;
-    show(untrack(() => isoDate(value)) ?? today());
+    show(untrack(() => value) ?? today());
   });
 
   // A day typed is shown in the month.
   $effect(() => {
-    if (read) untrack(() => show(read));
+    if (day.read) untrack(() => show(day.read));
   });
 
   /** Puts the arrow keys on `iso`, in its month. */
@@ -103,19 +105,19 @@
     onclear?.();
   }
 
-  function keys(e) {
+  async function keys(e) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
       return focusCursor();
     }
     if (e.key !== "Enter") return;
     e.preventDefault();
-    if (read === null) {
-      wrong = false;
-      requestAnimationFrame(() => (wrong = true));
-      return;
-    }
-    pick(read);
+    const read = await day.settled();
+    // Undefined: more was typed since Enter, and the engine is reading that.
+    if (read === undefined) return;
+    if (read !== null) return pick(read);
+    wrong = false;
+    requestAnimationFrame(() => (wrong = true));
   }
 
   const QUICK = [
@@ -134,15 +136,15 @@
         bind:value={typed}
         onkeydown={keys}
         oninput={() => (wrong = false)}
-        aria-invalid={read === null}
+        aria-invalid={day.read === null}
         aria-label={label}
         placeholder="tom, fri, +3, 2026-12-24"
         spellcheck="false"
         autocomplete="off"
       />
-      {#if read}<span class="read">{shortDate(read)}</span>{/if}
+      {#if day.read}<span class="read">{shortDate(day.read)}</span>{/if}
     </div>
-    {#if read === null}<p class="bad">Try tod, tom, fri, +3 or 2026-12-24</p>{/if}
+    {#if day.read === null}<p class="bad">Try tod, tom, fri, +3 or 2026-12-24</p>{/if}
     <div class="quick">
       {#each QUICK as [name, day] (name)}
         <button type="button" class={["chip-btn", value === day() && "on"]} onclick={() => pick(day())}>{name}</button>

@@ -1,23 +1,28 @@
 <!--
   How a task repeats as a pill that opens a small picker. `rule` (format.js's When rule, null when
-  it doesn't), `whenDone` and `until` are bindable; `anchorDay` is the day it repeats from, whose
-  weekday a weekly rule falls on when it names none; `times` go into the preview. While a rule is
-  set, the engine words it (`api.whenWrites`) and gives the next days up to `until`, and whether
-  the repeat ends after them (`api.previewRepeat`). A monthly rule falls on the anchor's day of
-  the month, or its weekday in the month (the 2nd Wednesday, the last Wednesday); a rule the
-  picker can't build is kept as written.
+  it doesn't), `whenDone` and `until` are bindable; `repeats` is the rule it opens with as the
+  engine words it (its When's `repeats`); `anchorDay` is the day it repeats from, whose weekday a
+  weekly rule falls on when it names none; `times` go into the preview. The pill shows the rule in
+  the engine's words, "when done" included: `repeats`, then the engine's for each change
+  (`api.whenWrites`), "…" while that answer is out, and why when the engine can't give one. While
+  open, it gives the next days up to `until`, and whether the repeat ends after them
+  (`api.previewRepeat`). A monthly rule falls on the anchor's day of the month, or its weekday in
+  the month (the 2nd Wednesday, the last Wednesday); a rule the picker can't build is kept as
+  written. The until box reads a day typed in `dayFrom`'s words (`+3m`) or as the engine reads
+  one (`2027-06-30`, `api.readDay`).
 -->
 <script>
+  import { untrack } from "svelte";
   import * as api from "../lib/api.js";
-  import { NONE, WEEKDAYS, dayFrom, dayOf, monthDay, sameOn, shortDate, today, weekdayOf, writtenRule } from "../lib/format.js";
+  import { answerTo } from "../lib/answer.svelte.js";
+  import { typedDay } from "../lib/day.svelte.js";
+  import { NONE, WEEKDAYS, dayOf, monthDay, sameOn, shortDate, today, weekdayOf, writtenRule } from "../lib/format.js";
   import Pill from "./Pill.svelte";
 
-  let { rule = $bindable(null), whenDone = $bindable(false), until = $bindable(null), anchorDay = null, times = [] } = $props();
+  let { rule = $bindable(null), whenDone = $bindable(false), until = $bindable(null), repeats = null, anchorDay = null, times = [] } = $props();
 
   let open = $state(false);
   let untilTyped = $state("");
-  let next = $state(null);
-  let cannot = $state(null);
 
   const UNITS = [
     ["day", "Daily", "day"],
@@ -31,7 +36,7 @@
   const unit = $derived(rule?.unit ?? null);
   const unitWord = $derived(UNITS.find(([u]) => u === unit)?.[2]);
   const shownDays = $derived(unit === "week" ? (rule.days.length ? rule.days : [own]) : []);
-  const untilRead = $derived(untilTyped.trim() ? dayFrom(untilTyped, today()) : "");
+  const untilDay = typedDay(() => untilTyped, today);
 
   /** The days of the month a monthly rule can fall on: the anchor's own, then its weekday in the month, and the one the rule has. */
   const ownDay = $derived({ day: dayOf(from).getDate() });
@@ -47,17 +52,6 @@
     return options;
   });
   const onPicked = (o) => sameOn(o, rule.on ?? ownDay);
-
-  /** The rule in a few words, for the pill. */
-  const summary = $derived.by(() => {
-    if (!rule) return null;
-    if (writtenRule(rule)) return rule.text;
-    const [, name, word] = UNITS.find(([u]) => u === rule.unit);
-    const every = rule.every > 1 && word ? `Every ${rule.every} ${word}s` : name;
-    const days = rule.unit === "week" && rule.days.length ? ` · ${rule.days.map((d) => WEEKDAYS[d].slice(0, 3)).join(" ")}` : "";
-    const on = rule.unit === "month" && rule.on ? ` · the ${monthDay(rule.on)}` : "";
-    return `${every}${days}${on}${whenDone ? " · after done" : ""}`;
-  });
 
   $effect(() => {
     if (open) untilTyped = until ?? "";
@@ -81,8 +75,11 @@
     rule = { ...rule, on: sameOn(o, ownDay) ? null : o };
   }
 
-  function settleUntil() {
-    if (untilRead !== null) until = untilRead || null;
+  async function settleUntil() {
+    const read = await untilDay.settled();
+    // Undefined: more was typed since, and the engine is reading that. Null: it isn't a day.
+    if (read === undefined || read === null) return;
+    until = read || null;
   }
 
   function clear() {
@@ -91,32 +88,27 @@
     until = null;
   }
 
-  // The engine words the rule, then says the next days from the anchor. Only the latest ask is drawn.
-  let asked = 0;
-  $effect(() => {
-    const ask = rule && JSON.stringify([rule, times, from, until]);
-    const mine = ++asked;
-    next = null;
-    cannot = null;
-    if (!ask || !open) return;
-    const sent = { ...NONE, scheduled: from, times: [...times], rule: $state.snapshot(rule) };
-    const timer = setTimeout(async () => {
-      try {
-        const { when } = await api.whenWrites(null, sent);
-        const shown = when.rule?.text ? await api.previewRepeat(when.rule.text, sent.times, from, until, 3) : { next: [], ends: false };
-        if (mine === asked) next = shown;
-      } catch (error) {
-        if (mine === asked) cannot = api.problem(error);
-      }
-    }, 120);
-    return () => clearTimeout(timer);
-  });
-
+  // The engine words the rule, for the pill (when.rs `When.repeats`), first as the task's own
+  // `repeats` says; then, while open, says the next days the rule it worded lands on from the
+  // anchor, up to `until`, and whether it ends there.
+  const worded = answerTo(
+    () => (rule ? [$state.snapshot(rule), whenDone] : null),
+    ([rule, when_done]) => api.whenWrites(null, { ...NONE, rule, when_done }).then(({ when }) => when),
+    untrack(() => (repeats ? { to: [$state.snapshot(rule), whenDone], value: { rule, repeats } } : null)),
+  );
+  const previewed = answerTo(
+    () => (open && worded.now?.value ? [worded.now.value.rule.text, $state.snapshot(times), from, until] : null),
+    ([text, times, from, until]) => api.previewRepeat(text, times, from, until, 3),
+  );
+  const failed = $derived(worded.now?.error ?? previewed.now?.error);
+  const cannot = $derived(failed && api.problem(failed));
+  const words = $derived(!rule ? null : worded.now === undefined ? "…" : worded.now.error ? api.problem(worded.now.error) : worded.now.value.repeats);
+  const next = $derived(previewed.now?.value ?? null);
   const kept = $derived(next?.next ?? []);
   const ends = $derived(next?.ends ?? false);
 </script>
 
-<Pill bind:open icon="repeat" label="Repeat" shown={summary} onclear={clear}>
+<Pill bind:open icon="repeat" label="Repeat" shown={words} tone={worded.now?.error ? "danger" : "accent"} onclear={clear}>
   <div class="repeat-pop">
     {#if writtenRule(rule)}<p class="written">Repeats “{rule.text}”, as written. Pick how it repeats to change it.</p>{/if}
     <div class="units">
@@ -171,15 +163,15 @@
           bind:value={untilTyped}
           onblur={settleUntil}
           onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), settleUntil())}
-          aria-invalid={untilRead === null}
+          aria-invalid={untilDay.read === null}
           aria-label="Repeats until"
           placeholder="+3m, 2027-06-30"
           spellcheck="false"
           autocomplete="off"
         />
-        {#if untilRead}<span class="read">{shortDate(untilRead)}</span>{/if}
+        {#if untilDay.read}<span class="read">{shortDate(untilDay.read)}</span>{/if}
       </label>
-      {#if untilRead === null}<p class="bad">Try +4w, 2027-03-31 or a weekday</p>{/if}
+      {#if untilDay.read === null}<p class="bad">Try +4w, 2027-03-31 or a weekday</p>{/if}
       <div class="next" aria-live="polite">
         {#if cannot}
           <span class="bad">{cannot}</span>

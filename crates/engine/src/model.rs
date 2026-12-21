@@ -217,8 +217,9 @@ pub struct Item {
     pub when: Option<crate::when::When>,
     /// Tasks only: the fields written on the task's first line as `name:value` words, each name
     /// one of `fields::FIELDS` and each value as written, except `every`, held as `lode repeat`
-    /// takes it (`every:week-on-monday` holds `every week on monday`). A word whose value lode
-    /// can't read, or whose name a word before it has, is in `problems` instead.
+    /// takes it (`every:week-on-monday` holds `every week on monday`). A day field (`due`,
+    /// `done`, `until`, ...) holds a day `Day::parse` reads, so a client takes it as one. A word
+    /// whose value lode can't read, or whose name a word before it has, is in `problems` instead.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub fields: BTreeMap<String, String>,
     /// Tasks only: the field words lode can't trust, in the order written. Until there are none,
@@ -672,14 +673,37 @@ pub struct Query {
     pub limit: Option<usize>,
 }
 
-/// Dates (YYYY-MM-DD), both ends included. With `missing`, an item with no date in the field
-/// (no such field, or one that isn't a date) matches too; without it, such an item never does.
+/// Dates, both ends included. Each end is held as the query gives it, and lode reads it as a day
+/// (YYYY-MM-DD) when it runs the query, which it refuses while an end isn't one (`RefusedDay`).
+/// With `missing`, an item with no date in the field (no such field, or one that isn't a date)
+/// matches too; without it, such an item never does.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DateRange {
-    pub after: Option<Day>,
-    pub before: Option<Day>,
+    pub after: Option<String>,
+    pub before: Option<String>,
     pub missing: bool,
+}
+
+/// An end of a query's date range that isn't a day. lode runs no query that holds one: it
+/// refuses it with each such end, by field, then `after` before `before`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefusedDay {
+    /// The field the range is on, as `Query::dates` names it.
+    pub field: String,
+    pub end: End,
+    /// The end as the query gave it.
+    pub text: String,
+    /// Why it isn't a day: `Day::parse`'s reason.
+    pub why: String,
+}
+
+/// An end of a date range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum End {
+    After,
+    Before,
 }
 
 /// A workspace counted, with what a client's pickers list: its tags and folders.

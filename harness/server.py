@@ -152,12 +152,6 @@ def save_mine_settings(was, settings):
     return lode("settings", root(), "--save", json.dumps(settings), "--was", json.dumps(was))
 
 
-def unfaked(command):
-    """A command the harness has no `lode` command for: a scenario that reaches it fails loudly
-    rather than passing against a copy of the engine's rule."""
-    raise Refused(f"{command} isn't faked in the harness: drive it through lode first")
-
-
 def open_url(url):
     scheme = url.split(":", 1)[0].lower() if ":" in url else ""
     if scheme not in ("http", "https", "mailto"):
@@ -182,7 +176,7 @@ COMMANDS = {
     "search": lambda text: lode("search", root(), text),
     "places": lambda request: lode("places", root(), json.dumps(request)),
     "note": note,
-    "starts_under": lambda path, item: unfaked("starts_under"),
+    "starts_under": lambda path, item, when: lode("starts-under", root(), item, json.dumps(when)),
     "render": render,
     "image": image,
     "query": lambda q: lode("query", root(), json.dumps(q)),
@@ -192,6 +186,7 @@ COMMANDS = {
     "create": lambda req: lode("create", root(), json.dumps(req)),
     "undo": undo,
     "preview_repeat": preview_repeat,
+    "read_day": lambda text: lode("day", text),
     "open_in_obsidian": lambda path: None,
     "open_in_editor": lambda path: None,
     "open_url": open_url,

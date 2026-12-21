@@ -26,7 +26,6 @@ FAKED = {
     "answers with harness/app-settings.json, which prefs.rs's test keeps to a first start",
     "save_app_settings": "the app's own settings file, kept in the server's memory",
     "open_mine_config": "opens .lode.toml in the system's editor",
-    "starts_under": "no lode command yet: it refuses, through unfaked",
     "image": "no lode command reads an image as a data: URL yet, so it restates main.rs's image: "
     "the types, the 16 MB and the files lode lists",
     "open_in_obsidian": "opens Obsidian",
