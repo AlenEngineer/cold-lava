@@ -1,6 +1,7 @@
 //! The contract. Every type a client sees, serialized as JSON exactly as derived here.
 //! Changing a field's name or meaning changes the wire for every client.
 
+use icu_normalizer::DecomposingNormalizerBorrowed;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -1120,24 +1121,31 @@ pub struct NoteActivity {
     pub days_changed: u32,
 }
 
-/// Lowercase with accents and ʻokina taken out. Every user-facing search folds both sides with it.
+/// Lowercase, without what a person leaves out typing a word: a letter's accents (the marks
+/// U+0300 to U+036F it decomposes into, so `ř` is `r`), the stroke of `ø`, and ʻokina. Every
+/// user-facing search folds both sides with it, one character at a time.
 pub fn search_key(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        let base = match c {
-            'à'..='å' | 'À'..='Å' | 'ā' | 'Ā' => 'a',
-            'è'..='ë' | 'È'..='Ë' | 'ē' | 'Ē' => 'e',
-            'ì'..='ï' | 'Ì'..='Ï' | 'ī' | 'Ī' => 'i',
-            'ò'..='ö' | 'Ò'..='Ö' | 'ø' | 'Ø' | 'ō' | 'Ō' => 'o',
-            'ù'..='ü' | 'Ù'..='Ü' | 'ū' | 'Ū' => 'u',
-            'ñ' | 'Ñ' => 'n',
-            'ç' | 'Ç' => 'c',
-            'ʻ' | '\u{0301}' | '\u{0300}' | '\u{0304}' => continue,
-            c => c,
-        };
-        out.extend(base.to_lowercase());
+        fold(c, &mut out);
     }
     out
+}
+
+/// `c` folded as `search_key` folds it, onto `out`.
+fn fold(c: char, out: &mut String) {
+    if c.is_ascii() {
+        out.push(c.to_ascii_lowercase());
+        return;
+    }
+    const NFD: DecomposingNormalizerBorrowed = DecomposingNormalizerBorrowed::new_nfd();
+    for c in NFD.normalize_iter(std::iter::once(c)) {
+        match c {
+            '\u{0300}'..='\u{036F}' | 'ʻ' => {}
+            'ø' | 'Ø' => out.push('o'),
+            c => out.extend(c.to_lowercase()),
+        }
+    }
 }
 
 /// `text`, which may hold file names and contents, without what a terminal would act on: control

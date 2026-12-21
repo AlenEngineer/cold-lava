@@ -776,6 +776,7 @@ mod tests {
                     "# Kīlauea\n\n  Lava from KILAUEA reached the sea. \r\nAsh.\n",
                 ),
                 ("a.md", &long),
+                ("c.md", "Dvořák in Tromsø\n"),
                 ("pic.png", "kilauea"),
             ],
         );
@@ -793,6 +794,10 @@ mod tests {
             ]
         );
         assert_eq!(ws.search("Kīlauea").len(), 3);
+        let c = [hit("c.md", 0, "Dvořák in Tromsø")];
+        for typed in ["dvorak", "DVOŘÁK", "tromsø", "tromso", "Dvořák in Tromso"] {
+            assert_eq!(ws.search(typed), c, "{typed}");
+        }
         assert!(ws.search(" ").is_empty());
     }
 }

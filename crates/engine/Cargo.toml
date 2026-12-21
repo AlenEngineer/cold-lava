@@ -7,6 +7,8 @@ license.workspace = true
 [dependencies]
 ammonia = "4.2"
 chrono.workspace = true
+# Already built for ammonia (through url and idna): NFD for search_key.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 notify.workspace = true
 pulldown-cmark = { workspace = true, features = ["html"] }
 regex.workspace = true

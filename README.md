@@ -65,7 +65,7 @@ refuses one of them: `[{"op": "set-field", "name": "due", "value": "2026-12-24"}
 `lode delete ITEM_ID` cancel or take out an item that way. `lode watch` prints one JSON line
 per change, for a program that keeps running. `lode summary` counts the notes, tasks and tags
 and lists the folders; `lode search TEXT` finds the lines of notes that hold TEXT, case and
-accents aside.
+accents aside: `dvorak` finds Dvořák, and `tromso` Tromsø.
 
 An item matches a query when it meets every condition the query sets. A date condition names a
 field and includes both end days, so `{"dates": {"due": {"after": "2026-12-01", "before":
