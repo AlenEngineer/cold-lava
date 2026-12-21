@@ -210,8 +210,9 @@ pub struct Item {
     pub when: Option<crate::when::When>,
     /// Tasks only: the fields written on the task's first line as `name:value` words, each name
     /// one of `fields::FIELDS` and each value as written, except `every`, held as `lode repeat`
-    /// takes it (`every:week-on-monday` holds `every week on monday`). A word whose value lode
-    /// can't read, or whose name a word before it has, is in `problems` instead.
+    /// takes it (`every:week-on-monday` holds `every week on monday`). A day field (`due`,
+    /// `done`, `until`, ...) holds a day `Day::parse` reads, so a client takes it as one. A word
+    /// whose value lode can't read, or whose name a word before it has, is in `problems` instead.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub fields: BTreeMap<String, String>,
     /// Tasks only: the field words lode can't trust, in the order written. Until there are none,

@@ -9,7 +9,7 @@
 <script>
   import { tick, untrack } from "svelte";
   import * as api from "../lib/api.js";
-  import { WEEKDAYS, addDays, addMonths, dayFrom, following, isoDate, longDate, monthOf, shortDate, today, weekdayOf } from "../lib/format.js";
+  import { WEEKDAYS, addDays, addMonths, dayFrom, following, longDate, monthOf, shortDate, today, weekdayOf } from "../lib/format.js";
   import Pill from "./Pill.svelte";
 
   let {
@@ -40,7 +40,7 @@
   /** Settles once `read` says what the box holds now. */
   let reading = Promise.resolve();
   let asked = 0;
-  const others = $derived(new Set(otherDates.map(isoDate).filter(Boolean)));
+  const others = $derived(new Set(otherDates.filter(Boolean)));
 
   // Words `dayFrom` reads here; any other day the engine does. Only the latest answer is drawn.
   $effect(() => {
@@ -67,7 +67,7 @@
     typed = "";
     wrong = false;
     picked = false;
-    show(untrack(() => isoDate(value)) ?? today());
+    show(untrack(() => value) ?? today());
   });
 
   // A day typed is shown in the month.
