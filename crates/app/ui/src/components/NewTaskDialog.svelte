@@ -7,7 +7,7 @@
   task goes under the last of `parents`, shown with the subtasks added so far. Enter adds a sibling
   and stays; Shift+Enter adds one and goes under it; Shift+Tab goes back up; Enter with no words,
   Esc or Done closes. A subtask's line never gets the `start:` it inherits: the engine reads it
-  from its ancestors, so the dialog only says so.
+  from its ancestors, so the dialog only says so, as the engine answers for the days picked.
 -->
 <script>
   import { tick } from "svelte";
@@ -25,10 +25,8 @@
   const opened = app.newTask;
   const { inbox, daily, fresh, refusing } = opened;
 
-  /** The tasks being added under, outermost first: `{ id, path, text, start, children }`, `start` the day a task with no dates of its own starts under it, as the engine says (query.rs `starts_under`). */
-  let parents = $state(
-    opened.parent ? [{ id: opened.parent.id, path: opened.parent.path, text: plain(opened.parent), start: opened.parentStart, children: [] }] : [],
-  );
+  /** The tasks being added under, outermost first: `{ id, path, text, children }`. */
+  let parents = $state(opened.parent ? [{ id: opened.parent.id, path: opened.parent.path, text: plain(opened.parent), children: [] }] : []);
   let text = $state("");
   let scheduled = $state(null);
   let due = $state(null);
@@ -46,8 +44,25 @@
   let input = $state(null);
 
   const cur = $derived(parents.at(-1) ?? null);
-  // The engine's answer for the task added under already counts every task above it.
-  const inherited = $derived(cur?.start ?? null);
+  /** The day the subtask, with the days picked, waits until for the tasks above it, as the engine says (query.rs `starts_under`); null when it doesn't. */
+  let inherited = $state(opened.parentStart);
+  // Only the latest ask is drawn; the last answer stays until it comes.
+  let asked = 0;
+  $effect(() => {
+    if (!cur) return;
+    const [path, item, when] = [cur.path, cur.id, { ...NONE, scheduled, due, start }];
+    const mine = ++asked;
+    api.startsUnder(path, item, when).then(
+      (day) => {
+        if (mine === asked) inherited = day ?? null;
+      },
+      (error) => {
+        if (mine !== asked) return;
+        inherited = null;
+        failed(error);
+      },
+    );
+  });
   const priorities = PRIORITIES.map((p) => ({ value: p, label: p ? p[0].toUpperCase() + p.slice(1) : "Priority", icon: priorityGlyph(p), muted: !p }));
 
   const focus = () => tick().then(() => input?.focus());
@@ -85,10 +100,7 @@
     const made = result.item;
     if (!cur && !deeper) return closeNewTask();
     if (cur) cur.children.push(plain(made));
-    if (deeper) {
-      const start = (await api.startsUnder(made.path, made.id).catch(failed)) ?? null;
-      parents.push({ id: made.id, path: made.path, text: plain(made), start, children: [] });
-    }
+    if (deeper) parents.push({ id: made.id, path: made.path, text: plain(made), children: [] });
     reset();
     focus();
   }

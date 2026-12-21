@@ -268,19 +268,20 @@ struct NotePage {
     backlinks: Vec<(RelPath, Link)>,
 }
 
-/// The day a task with no dates of its own, added under the item `item` in the note at `path`,
-/// starts (`query::starts_under`). `None` when nothing holds it back, or when the item isn't
-/// there any more.
+/// The day a new task with `when`'s days, added under the item `item` in the note at `path`,
+/// waits until for the tasks above it (`query::starts_under`). `None` when it doesn't wait past
+/// its own start, or when the item isn't there any more.
 #[tauri::command]
 async fn starts_under(
     live: State<'_, Live>,
     path: RelPath,
     item: ItemId,
+    when: When,
 ) -> Result<Option<Day>, String> {
     live.with(|ws| {
         let note = ws.note(&path)?;
         let item = note.items.iter().find(|i| i.id == item)?;
-        lode_engine::query::starts_under(note, item)
+        lode_engine::query::starts_under(note, item, &when)
     })
 }
 

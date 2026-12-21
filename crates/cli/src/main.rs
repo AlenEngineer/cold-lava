@@ -68,6 +68,11 @@ mine's root, wherever ROOT is.
                                   fields as the line will hold them; one that saving would refuse
                                   prints its refusal and exits with 2
       --item ID                    what it writes to that task instead
+  lode starts-under [ROOT] ITEM_ID WHEN
+                                  the day a new task with WHEN's days, added under the item
+                                  ITEM_ID, waits until for it and the tasks above it, as
+                                  --started counts it; null when it doesn't wait past its own
+                                  start
   lode add [ROOT] TEXT            a new task at the end of today's inbox note
       --to PATH                    at the end of the note at PATH instead, made when missing
       --under ID                   last in that heading's section, or nested under that item
@@ -166,6 +171,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
         "query" => query_items(words),
         "agenda" => agenda_items(words, today()?),
         "when" => when_writes(words),
+        "starts-under" => starts_under(words),
         "edit" => {
             let (root, rest) = split(words, 1)?;
             let req: EditRequest = serde_json::from_str(&rest[0]).with_context(|| {
@@ -390,6 +396,18 @@ fn when_writes(args: &[String]) -> Result<ExitCode> {
         Ok(writes) => print(&json!(writes)),
         Err(refused) => print(&json!(refused)).map(|_| ExitCode::from(2)),
     }
+}
+
+/// `[ROOT] ITEM_ID WHEN`: the day a new task with the When's days, added under the item, waits
+/// until for the tasks above it.
+fn starts_under(args: &[String]) -> Result<ExitCode> {
+    let (root, rest) = split(args, 2)?;
+    let new: when::When = serde_json::from_str(&rest[1]).context("WHEN isn't a When")?;
+    let ws = open(&root)?;
+    let id = ItemId(rest[0].clone());
+    let found = (ws.notes()).find_map(|note| Some((note, note.items.iter().find(|i| i.id == id)?)));
+    let (note, item) = found.with_context(|| format!("no item {} in the workspace", id.0))?;
+    print(&json!(query::starts_under(note, item, &new)))
 }
 
 /// The workspace, the Query and `--text-output` that a query's words give.

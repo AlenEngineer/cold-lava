@@ -143,6 +143,12 @@ async function nextOnes(page, want) {
   await page.waitForFunction(same, JSON.stringify(want), { timeout: 2000 }).catch(() => {});
   return page.evaluate(shown);
 }
+/** What the Subtasks dialog says the next subtask inherits, once it is `want` or the engine has had two seconds. */
+async function inherits(page, want) {
+  const line = () => document.querySelector(".compose .inherits")?.textContent ?? null;
+  await page.waitForFunction((want) => document.querySelector(".compose .inherits")?.textContent === want, want, { timeout: 2000 }).catch(() => {});
+  return page.evaluate(line);
+}
 /** Types a day into the open date popover, replacing what was there. */
 const typeDay = (page, typed) => page.fill(`${POP} .typed input`, typed);
 const typeTime = (page, typed) => page.fill(`${POP} input[aria-label="Time"]`, typed);
@@ -451,6 +457,20 @@ const SCENARIOS = {
     await keys(page, "Escape");
     await page.waitForFunction(() => !document.querySelector(".compose"));
     assert.equal(await page.evaluate(() => document.getElementById("app").inert), false);
+
+    await page.click(".pill.quiet");
+    await page.waitForSelector(".agenda .row.unstarted");
+    await pickRow(page, "Walk the old Ophir workings");
+    await keys(page, "a");
+    await page.waitForSelector("#new-text:focus");
+    assert.equal(await inherits(page, "Inherits Hide until Tue 15 Dec"), "Inherits Hide until Tue 15 Dec");
+    await openPill(page, "Do on", ".compose");
+    await page.keyboard.type("tom");
+    await keys(page, "Enter");
+    assert.equal(await inherits(page, "Inherits Hide until Thu 10 Dec"), "Inherits Hide until Thu 10 Dec", "never past its own Do on day");
+    await shot(page, "new-task-subtask", theme);
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".compose"));
   },
 
   async refusedInbox(theme) {

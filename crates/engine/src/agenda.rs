@@ -326,6 +326,27 @@ mod tests {
             started.iter().all(|i| i.id != subtask.id),
             "nor has it started"
         );
+        // So does a new one added under it, past its own start: what the app says before adding.
+        let note = ws.note(&week[2].path).unwrap();
+        let open = &week[2];
+        let done = note.items.iter().find(|i| i.text == "Finished").unwrap();
+        let cases = [
+            (open, r#"{}"#, Some("2026-12-12")),
+            (open, r#"{"scheduled":"2026-12-11"}"#, Some("2026-12-11")),
+            (open, r#"{"due":"2026-12-11"}"#, Some("2026-12-11")),
+            (open, r#"{"start":"2026-12-11"}"#, Some("2026-12-12")),
+            (open, r#"{"start":"2026-12-14"}"#, None),
+            (done, r#"{}"#, None),
+        ];
+        for (parent, when, waits) in cases {
+            let new = serde_json::from_str(when).unwrap();
+            assert_eq!(
+                query::starts_under(note, parent, &new),
+                waits.map(|day| Day::parse(day).unwrap()),
+                "under {}: {when}",
+                parent.text
+            );
+        }
         assert_eq!(
             agenda.tally,
             Tally {
