@@ -21,7 +21,6 @@
     addDays,
     daysFrom,
     longDate,
-    partsOf,
     plain,
     plural,
     priorityOf,
@@ -37,24 +36,24 @@
     cutShort,
     dialogOpen,
     edit,
-    followLink,
     nudge,
     openContextMenu,
     openNote,
     pickedRow,
-    queryTag,
     refresh,
     select,
     setting,
     settleRewrite,
     showAllRows,
     someOf,
+    stop,
     tickTask,
     toast,
   } from "../lib/store.svelte.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
   import TaskRow from "../lib/ui/TaskRow.svelte";
+  import Words from "../lib/ui/Words.svelte";
 
   /** Pixels a minute takes on the timeline: style.css draws with it as `--px`. */
   const PX = 1;
@@ -224,11 +223,6 @@
       if (document.hasFocus() && document.activeElement?.id !== "rewrite") settleRewrite();
     });
   }
-
-  const stop = (run) => (e) => {
-    e.stopPropagation();
-    run();
-  };
 </script>
 
 <svelte:window onkeydowncapture={onkeydown} />
@@ -294,13 +288,7 @@
           />
           <div class="rewrite-keys"><Kbd keys="Enter" />save<Kbd keys="Esc" />leave it as it was</div>
         {:else}
-          {#each partsOf(item) as part, i (i)}{#if part.text != null}{part.text}{:else if part.code != null}<code>{part.code}</code>{:else if part.tag != null}<button
-                class="chip"
-                type="button"
-                title="Query #{part.tag}"
-                onclick={stop(() => queryTag(part.tag))}>#{part.tag}</button
-              >{:else}<button class="wikilink" type="button" title={part.link} onclick={stop(() => followLink(item, part.link))}>{part.shown}</button
-              >{/if}{/each}
+          <Words {item} />
         {/if}
       </div>
       <div class="when">

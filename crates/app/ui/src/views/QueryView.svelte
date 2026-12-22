@@ -7,11 +7,12 @@
   a filter; the table lists it, sorted, its rows in the "query" zone the keys move through.
 -->
 <script>
-  import { CANCELLED, FIRST_QUERY, app, cutShort, flashOf, openContextMenu, openFirstRun, openNote, refresh, selectRow, settleRewrite, showAllRows, someOf, tickTask, toast, followLink, queryTag } from "../lib/store.svelte.js";
-  import { GROUPS, STATUS, addDays, dateCellOf, dateOf, folderOf, partsOf, plain, plural, priorityOf, priorityRank, titleOf, today, weekStart, wireQuery } from "../lib/format.js";
+  import { CANCELLED, FIRST_QUERY, app, cutShort, flashOf, openContextMenu, openFirstRun, openNote, refresh, selectRow, settleRewrite, showAllRows, someOf, stop, tickTask, toast } from "../lib/store.svelte.js";
+  import { GROUPS, STATUS, addDays, dateCellOf, dateOf, folderOf, plain, plural, priorityOf, priorityRank, titleOf, today, weekStart, wireQuery } from "../lib/format.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
   import Select from "../lib/ui/Select.svelte";
+  import Words from "../lib/ui/Words.svelte";
 
   const KINDS = {
     task: { one: "task", label: "Tasks", look: "s-done" },
@@ -205,11 +206,6 @@
     void row.offsetWidth;
     row.style.animationDelay = `${delay}ms`;
     row.classList.add("flash");
-  };
-
-  const stop = (run) => (e) => {
-    e.stopPropagation();
-    run();
   };
 
   function rewriteKeys(e) {
@@ -455,12 +451,7 @@
                         oncontextmenu={(e) => e.stopPropagation()}
                       />
                     {:else}
-                      {#each partsOf(item) as part, i (i)}{#if part.text != null}{part.text}{:else if part.code != null}<code>{part.code}</code>{:else if part.tag != null}<button
-                            class="chip"
-                            type="button"
-                            title="Query #{part.tag}"
-                            onclick={stop(() => queryTag(part.tag))}>#{part.tag}</button
-                          >{:else}<button class="wikilink" type="button" title={part.link} onclick={stop(() => followLink(item, part.link))}>{part.shown}</button>{/if}{/each}{#if item.problems?.length}
+                      <Words {item} />{#if item.problems?.length}
                         <span class="problems">
                           {#each item.problems as problem, i (i)}
                             <span class="field problem" title="{problem.word}: {problem.why}">

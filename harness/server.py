@@ -9,8 +9,6 @@ import json
 import os
 import subprocess
 import sys
-import unicodedata
-from collections import Counter
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -48,11 +46,6 @@ def lode(*args, today=TODAY):
     raise Refused(p.stderr.strip().removeprefix("lode: "))
 
 
-def fold(s):
-    s = unicodedata.normalize("NFD", s.replace("ʻ", ""))
-    return "".join(c for c in s if not unicodedata.combining(c)).lower()
-
-
 def root():
     if not state["root"]:
         raise Refused("No workspace is open.")
@@ -81,15 +74,7 @@ def history_backfill():
 
 
 def notes(search=None):
-    words = fold(search or "").split()
-    open_by_path = Counter(i["path"] for i in lode("query", root(), json.dumps({"kind": "task", "done": False})))
-    rows = []
-    for n in lode("notes", root()):
-        key = fold("\n".join([n["path"], *n.get("tags", [])]))
-        if all(w in key for w in words):
-            folder = n["path"].rsplit("/", 1)[0] if "/" in n["path"] else None
-            rows.append({"path": n["path"], "title": n["title"], "folder": folder, "tags": n.get("tags", []), "open": open_by_path[n["path"]]})
-    return rows
+    return lode("notes", root(), *(["--search", search] if search else []))
 
 
 def note(path):
@@ -181,6 +166,7 @@ COMMANDS = {
     "links": lambda: lode("links", root()),
     "ambiguous": lambda: [[f["from"], f["link"]] for f in lode("links", root(), "--ambiguous")],
     "search": lambda text: lode("search", root(), text),
+    "places": lambda request: lode("places", root(), json.dumps(request)),
     "note": note,
     "starts_under": lambda path, item, when: lode("starts-under", root(), item, json.dumps(when)),
     "render": render,

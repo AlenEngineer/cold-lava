@@ -22,6 +22,8 @@ export const notes = (search) => invoke("notes", { search: search || null });
 export const links = () => invoke("links");
 export const ambiguous = () => invoke("ambiguous");
 export const search = (text) => invoke("search", { text });
+/** Where a task can go, as places.rs lists them for a `PlacesRequest` (model.rs): `{ places, more }`. */
+export const places = (request) => invoke("places", { request });
 export const note = (path) => invoke("note", { path });
 /** The day a new task with the days of `when`, added under the task `item`, waits until for the tasks above it (query.rs `starts_under`), or null. */
 export const startsUnder = (path, item, when) => invoke("starts_under", { path, item, when });

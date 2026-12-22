@@ -1,29 +1,49 @@
 <!--
-  Where a task goes, while `app.placePicker` is open: every note and its headings (`places`,
-  format.js's placesOf), narrowed by the words typed. The arrow keys move through them, Enter or a
-  click picks one, Esc closes with none.
+  Where a task goes, while `app.placePicker` is open: the places the engine lists (places.rs), every
+  note and its sections, narrowed to those that hold the words typed, asked again at each word. The
+  arrow keys move through them, Enter or a click picks one, Esc closes with none; a key pressed
+  while the engine is answering acts on its answer.
 -->
 <script>
-  import { tick } from "svelte";
-  import { app, closePlacePicker } from "../lib/store.svelte.js";
-  import { SHOWN_PLACES, folderOf, matchingPlaces } from "../lib/format.js";
+  import { tick, untrack } from "svelte";
+  import * as api from "../lib/api.js";
+  import { answerTo } from "../lib/answer.svelte.js";
+  import { app, closePlacePicker, failed } from "../lib/store.svelte.js";
+  import { folderOf } from "../lib/format.js";
   import Dialog from "../lib/ui/Dialog.svelte";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
 
-  const { title, places } = app.placePicker;
+  const { title, request, listed } = app.placePicker;
 
-  let typed = $state("");
+  let words = $state("");
   let at = $state(0);
   let list = $state(null);
 
-  const found = $derived(matchingPlaces(places, typed));
-  const shown = $derived(found.slice(0, SHOWN_PLACES));
-
+  // The engine's places for the words typed, first those it listed before the picker opened.
+  const asked = answerTo(() => ({ ...request, words }), api.places, { to: request, value: listed });
+  // The list drawn: the answer to the words typed, or, while that is out, the last one drawn, which
+  // the keys never act on (they wait for `settled`).
+  let drawn = $state(listed);
   $effect(() => {
-    typed;
-    at = 0;
+    const now = asked.now;
+    if (now?.value) {
+      drawn = now.value;
+      at = 0;
+    }
+    // Told once per failed ask: the toast is state this effect mustn't follow.
+    if (now?.error) untrack(() => failed(now.error));
   });
+  const shown = $derived(drawn.places);
+
+  /** Whether the engine's answer to the words typed last is the one drawn; false when its ask failed. */
+  async function answered() {
+    let now;
+    // Undefined: more was typed while the engine answered; wait for the answer to that.
+    while ((now = await asked.settled()) === undefined);
+    await tick();
+    return Boolean(now.value);
+  }
 
   async function moveBy(n) {
     at = Math.max(0, Math.min(shown.length - 1, at + n));
@@ -31,13 +51,14 @@
     list?.children[at]?.scrollIntoView({ block: "nearest" });
   }
 
-  function keys(e) {
+  async function keys(e) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      moveBy(e.key === "ArrowDown" ? 1 : -1);
+      const by = e.key === "ArrowDown" ? 1 : -1;
+      if (await answered()) moveBy(by);
     } else if (e.key === "Enter" && !e.isComposing) {
       e.preventDefault();
-      if (shown[at]) closePlacePicker(shown[at]);
+      if ((await answered()) && shown[at]) closePlacePicker(shown[at]);
     }
   }
 </script>
@@ -48,7 +69,7 @@
     <input
       class="input"
       id="pick-filter"
-      bind:value={typed}
+      oninput={(e) => (words = e.currentTarget.value)}
       onkeydown={keys}
       placeholder="Find a note or heading"
       aria-label="Find a note or heading"
@@ -63,7 +84,7 @@
       <!-- svelte-ignore a11y_click_events_have_key_events: the filter field's keys pick a place -->
       <li
         id="place-{i}"
-        class={[place.heading ? `heading d${place.depth}` : "file", i === at && "selected"]}
+        class={[place.heading ? `heading d${place.heading.depth}` : "file", i === at && "selected"]}
         role="option"
         aria-selected={i === at}
         onmousemove={() => (at = i)}
@@ -73,14 +94,14 @@
           <span class="lvl">H{place.heading.level}</span>
           <span class="t">{place.heading.text}</span>
         {:else}
-          <Icon name={place.inbox ? "inbox" : "notes"} size="sm" />
-          <span class="t">{place.inbox ? "Inbox" : place.label}</span>
-          <span class="where mono">{place.inbox ? place.path : folderOf(place.path)}</span>
+          <Icon name={place.to ? "notes" : "inbox"} size="sm" />
+          <span class="t">{place.to ? place.label : "Inbox"}</span>
+          <span class="where mono">{place.to ? folderOf(place.path) : place.path}</span>
         {/if}
       </li>
     {/each}
   </ul>
-  {#if found.length > SHOWN_PLACES}
+  {#if drawn.more}
     <p class="more">There are more: type to narrow them down.</p>
   {:else if !shown.length}
     <p class="more">No note or heading holds those words.</p>

@@ -262,9 +262,10 @@ impl<'t> Page<'t> {
                 Some(Resolution::Ambiguous(files)) => Leads::Ambiguous(files),
                 None => Leads::Nowhere,
             },
-            None if link_type == LinkType::Email => Leads::Out(format!("mailto:{dest}")),
-            None if dest.trim_start_matches('#').is_empty() => Leads::Nowhere,
-            None => Leads::Out(dest.to_string()),
+            None => match parse::out_of_workspace(link_type, dest) {
+                Some(url) => Leads::Out(url),
+                None => Leads::Nowhere,
+            },
         }
     }
 

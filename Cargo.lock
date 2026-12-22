@@ -2036,6 +2036,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "lode-engine",
+ "serde",
  "serde_json",
 ]
 
@@ -2060,6 +2061,7 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "chrono",
+ "icu_normalizer",
  "notify",
  "pulldown-cmark",
  "regex",

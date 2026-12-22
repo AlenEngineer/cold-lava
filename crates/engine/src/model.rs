@@ -1,10 +1,12 @@
 //! The contract. Every type a client sees, serialized as JSON exactly as derived here.
 //! Changing a field's name or meaning changes the wire for every client.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// A path as the workspace names it: relative to the root, `/` between parts,
 /// no empty, `.` or `..` part, no part starting with `.` (hidden).
@@ -180,6 +182,10 @@ pub struct Item {
     /// taken out; tags and links stay as written. A change to a task's words keeps its field
     /// words, and its id goes by these words, so fixing a field keeps the id.
     pub text: String,
+    /// `text` as a reader tells it apart, in order: words, inline code, tags and links, each as
+    /// the note was read. Empty when `text` is words alone.
+    #[serde(skip_serializing_if = "Parts::is_empty", default)]
+    pub parts: Parts,
     /// Headings only: 1 to 6.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<u8>,
@@ -232,6 +238,135 @@ pub struct Item {
     /// The nearest heading above, at any level.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<ItemId>,
+}
+
+/// A stretch of an item's words (`Item::parts`), each of its words an `S`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Part<S> {
+    /// Words, as `Item::text` holds them.
+    Text { text: S },
+    /// Inline code, without its backticks: nothing in it is read.
+    Code { code: S },
+    /// One of the item's `tags`, without `#`.
+    Tag { tag: S },
+    /// A link to a file in the mine: its target, as the note's `links` hold it, and the words it
+    /// shows: its own, else its target and heading or block (`Note › Heading`).
+    Link { link: S, shown: S },
+    /// A link out of the mine (`https:`, `mailto:`), and the words it shows: its own, else `url`.
+    Url { url: S, shown: S },
+}
+
+impl<S> Part<S> {
+    /// The same part, with `f` of each of its words.
+    pub fn map<'a, T>(&'a self, mut f: impl FnMut(&'a S) -> T) -> Part<T> {
+        match self {
+            Part::Text { text } => Part::Text { text: f(text) },
+            Part::Code { code } => Part::Code { code: f(code) },
+            Part::Tag { tag } => Part::Tag { tag: f(tag) },
+            Part::Link { link, shown } => Part::Link {
+                link: f(link),
+                shown: f(shown),
+            },
+            Part::Url { url, shown } => Part::Url {
+                url: f(url),
+                shown: f(shown),
+            },
+        }
+    }
+}
+
+/// An item's words in parts (`Item::parts`): where they are among the parts of its note's items,
+/// which are kept once and shared, so a copy of the item copies none of them. Against a
+/// `Vec<Part<String>>` on each item, reading 10,000 notes (#670): 105,000 fewer allocations, 3 MB
+/// less held, and 1.2% fewer instructions for `lode summary`, 1.5% for `lode query`.
+#[derive(Clone, Default)]
+pub struct Parts(Option<(Arc<Kept>, Range<u32>)>);
+
+/// A note's parts (`Parts`): their words one after another, and each part with its words as where
+/// they are among them. A note's text is far under 4 GB, and so are its parts, so a `u32` holds
+/// where each is.
+pub(crate) struct Kept {
+    words: Box<str>,
+    parts: Box<[Part<Range<u32>>]>,
+}
+
+impl Kept {
+    pub(crate) fn new(words: String, parts: Vec<Part<Range<u32>>>) -> Arc<Kept> {
+        Arc::new(Kept {
+            words: words.into_boxed_str(),
+            parts: parts.into_boxed_slice(),
+        })
+    }
+}
+
+/// `at` as a `usize` range.
+fn wide(at: &Range<u32>) -> Range<usize> {
+    at.start as usize..at.end as usize
+}
+
+impl Parts {
+    /// The parts at `at` among those kept.
+    pub(crate) fn of(kept: &Arc<Kept>, at: Range<u32>) -> Parts {
+        Parts((!at.is_empty()).then(|| (kept.clone(), at)))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// The parts, in order.
+    pub fn iter(&self) -> impl Iterator<Item = Part<&str>> {
+        let (words, parts) = match &self.0 {
+            Some((kept, at)) => (&*kept.words, &kept.parts[wide(at)]),
+            None => ("", &[][..]),
+        };
+        (parts.iter()).map(move |part| part.map(|at| &words[wide(at)]))
+    }
+}
+
+/// Parts are the same when they read the same, wherever they are kept.
+impl PartialEq for Parts {
+    fn eq(&self, other: &Parts) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for Parts {}
+
+impl fmt::Debug for Parts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl Serialize for Parts {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.iter())
+    }
+}
+
+impl<'de> Deserialize<'de> for Parts {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Parts, D::Error> {
+        let read = Vec::<Part<String>>::deserialize(deserializer)?;
+        let mut words = String::new();
+        let mut parts = Vec::with_capacity(read.len());
+        for part in &read {
+            parts.push(part.map(|s| {
+                let start = words.len();
+                words.push_str(s);
+                start..words.len()
+            }));
+        }
+        // Each part's words are among `words`: a `u32` that holds its length holds where each is.
+        let narrow = |n: usize| u32::try_from(n).map_err(serde::de::Error::custom);
+        narrow(words.len())?;
+        let at = 0..narrow(parts.len())?;
+        let parts = (parts.iter())
+            .map(|part| part.map(|at| at.start as u32..at.end as u32))
+            .collect();
+        Ok(Parts::of(&Kept::new(words, parts), at))
+    }
 }
 
 /// A field word on a task's first line that lode doesn't read as the field: its value isn't one
@@ -596,6 +731,36 @@ pub struct Hit {
     pub line: u32,
     /// The line without the whitespace around it, cut after 200 characters.
     pub text: String,
+    /// `text` in stretches, each place it holds the words searched for found: none when the cut
+    /// left them out.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub found: Vec<Stretch>,
+}
+
+/// One line of the notes list (`Workspace::note_rows`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteRow {
+    pub path: RelPath,
+    pub title: String,
+    /// `title` in stretches, each place it holds a word searched for found: none when it holds
+    /// none.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub found: Vec<Stretch>,
+    /// The folder it is in, none at the top.
+    pub folder: Option<String>,
+    pub tags: Vec<String>,
+    /// Tasks not done yet.
+    pub open: usize,
+}
+
+/// A stretch of words a search was asked about (`Hit::found`, `NoteRow::found`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Stretch {
+    /// Words the search didn't find.
+    Text { text: String },
+    /// Words it found.
+    Found { found: String },
 }
 
 /// One change to one item. While a task has a problem (`Item::problems`), every change to its
@@ -650,6 +815,55 @@ pub enum At {
     After { item: ItemId },
     /// Last among the items nested under this one, one level deeper.
     Under { item: ItemId },
+}
+
+/// What the place picker asks for (`places::places`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlacesRequest {
+    /// The note listed first: the one the task is in, or the one open.
+    #[serde(default)]
+    pub near: Option<RelPath>,
+    /// Today's inbox note, listed before it, when the task can go there.
+    #[serde(default)]
+    pub inbox: Option<RelPath>,
+    /// The words typed: only the places that hold each one, case and accents aside.
+    #[serde(default)]
+    pub words: String,
+    /// At most this many places; none for all.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Where a task can go, as the place picker lists them (`places::places`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Places {
+    pub places: Vec<PlaceRow>,
+    /// Others hold the words too, past the limit.
+    pub more: bool,
+}
+
+/// One place a task can go: a note's end, last in one of its sections, or today's inbox.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceRow {
+    /// None for today's inbox, where a new task goes when it names no place.
+    pub to: Option<Place>,
+    /// How it is named once picked: the note's title, the title › the heading, or "the inbox".
+    pub label: String,
+    /// The note's path, or the inbox note's.
+    pub path: RelPath,
+    /// The heading of the section, when it is one.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub heading: Option<PlaceHeading>,
+}
+
+/// The heading of a section a task can go to, as the place picker draws it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceHeading {
+    /// 1 to 6.
+    pub level: u8,
+    pub text: String,
+    /// How far in it is drawn: its level below the note's highest heading listed, at most 3.
+    pub depth: u8,
 }
 
 /// Changes to one item, made in order and written as one: the note is saved once, with one
@@ -992,26 +1206,6 @@ pub struct NoteActivity {
     pub opened: Option<String>,
     /// Distinct days it changed on.
     pub days_changed: u32,
-}
-
-/// Lowercase with accents and ʻokina taken out. Every user-facing search folds both sides with it.
-pub fn search_key(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        let base = match c {
-            'à'..='å' | 'À'..='Å' | 'ā' | 'Ā' => 'a',
-            'è'..='ë' | 'È'..='Ë' | 'ē' | 'Ē' => 'e',
-            'ì'..='ï' | 'Ì'..='Ï' | 'ī' | 'Ī' => 'i',
-            'ò'..='ö' | 'Ò'..='Ö' | 'ø' | 'Ø' | 'ō' | 'Ō' => 'o',
-            'ù'..='ü' | 'Ù'..='Ü' | 'ū' | 'Ū' => 'u',
-            'ñ' | 'Ñ' => 'n',
-            'ç' | 'Ç' => 'c',
-            'ʻ' | '\u{0301}' | '\u{0300}' | '\u{0304}' => continue,
-            c => c,
-        };
-        out.extend(base.to_lowercase());
-    }
-    out
 }
 
 /// `text`, which may hold file names and contents, without what a terminal would act on: control

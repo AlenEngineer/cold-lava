@@ -64,7 +64,7 @@ it still reads as Obsidian does, until the mine's own rules for it land.
 
 - File contents and names are shown to a person: strip control characters (keep tab) and
   U+2028/2029 before printing to a terminal: `model::shown`.
-- Search folds both sides (lowercase, accents, ʻokina): `model::search_key`.
+- Search folds both sides (lowercase, accents, ʻokina): `fold::search_key`.
 
 ## Rules from root causes
 

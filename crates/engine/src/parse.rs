@@ -6,15 +6,16 @@
 
 use crate::fields;
 use crate::model::{
-    FieldProblem, Item, ItemId, ItemKind, Link, LinkForm, Note, RelPath, Rev, Slot, Status,
+    FieldProblem, Item, ItemId, ItemKind, Kept, Link, LinkForm, Note, Part, Parts, RelPath, Rev,
+    Slot, Status,
 };
 use crate::render::image_type;
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
+use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 /// Pure: the same path and text always give the same note. Links come back unresolved.
 pub fn note(path: &RelPath, text: &str) -> Note {
@@ -69,7 +70,7 @@ pub(crate) fn read(path: &RelPath, text: &str) -> (Note, Vec<Layout>) {
     for name in walk.tags {
         push_new(&mut tags, name);
     }
-    let (items, layout) = items(path, &lines, walk.found);
+    let (items, layout) = items(path, &lines, walk.found, &walk.links);
     let note = Note {
         path: path.clone(),
         rev: Rev::of(text.as_bytes()),
@@ -198,7 +199,7 @@ fn push_new(list: &mut Vec<String>, s: String) {
 struct Walk<'t> {
     src: &'t str,
     lines: &'t Lines<'t>,
-    found: Vec<Found>,
+    found: Vec<Found<'t>>,
     links: Vec<Link>,
     tags: Vec<String>,
     frames: Vec<Frame>,
@@ -211,7 +212,7 @@ struct Walk<'t> {
 }
 
 /// An item as the walk found it, before its words are read.
-struct Found {
+struct Found<'t> {
     /// Headings only.
     level: Option<u8>,
     line: u32,
@@ -221,10 +222,24 @@ struct Found {
     last: u32,
     words: Words,
     tags: Vec<String>,
+    /// Where the code, tags and links among its words are written, and what each is.
+    marks: Vec<(Range<usize>, Mark<'t>)>,
     parent: Option<usize>,
     section: Option<usize>,
     /// Headings only: the heading it is under.
     up: Option<usize>,
+}
+
+/// What a stretch of an item's words the walk reads as other than words is (`Part`).
+enum Mark<'t> {
+    Code(CowStr<'t>),
+    Tag(&'t str),
+    /// A link in the note's `links`.
+    Link(usize),
+    /// A link out of the workspace, and the words inside it.
+    Url(String, CowStr<'t>),
+    /// A link that leads nowhere: the words inside it.
+    Words(CowStr<'t>),
 }
 
 /// Where an item's words are written: a stretch of the source per line, and the code, math,
@@ -245,8 +260,11 @@ enum Frame {
     Item(usize),
     /// A list item's first paragraph, whose words are the item's.
     FirstParagraph(usize),
-    /// A link or an image, with the link whose display its text is.
+    /// A link or an image: the link whose display the text inside it is, if any.
     Link(Option<usize>),
+    /// A link or an image out of the workspace or to nowhere, among an item's words: the mark
+    /// of the item whose words the text inside it is.
+    Marked(usize),
     /// Emphasis and the like: its text belongs where the frame is.
     Inline,
     Code,
@@ -274,8 +292,9 @@ impl<'t> Walk<'t> {
             match event {
                 Event::Start(tag) => walk.start(tag, at),
                 Event::End(_) => walk.end(at),
-                Event::Text(text) => walk.text(&text, at),
-                Event::Code(_) | Event::InlineMath(_) | Event::DisplayMath(_) => walk.hidden(at),
+                Event::Text(text) => walk.text(text, at),
+                Event::Code(code) => walk.code(code, at),
+                Event::InlineMath(_) | Event::DisplayMath(_) => walk.hidden(at),
                 Event::InlineHtml(_) => walk.hidden(at),
                 Event::TaskListMarker(_) | Event::FootnoteReference(_) => walk.word(at),
                 Event::SoftBreak | Event::HardBreak => walk.line_break(),
@@ -319,7 +338,7 @@ impl<'t> Walk<'t> {
                 ..
             } => {
                 self.linked(&at);
-                Frame::Link(self.link(link_type, &dest_url, false, at.start))
+                self.link(link_type, &dest_url, false, at)
             }
             Tag::Image {
                 link_type,
@@ -327,7 +346,7 @@ impl<'t> Walk<'t> {
                 ..
             } => {
                 self.linked(&at);
-                Frame::Link(self.link(link_type, &dest_url, true, at.start))
+                self.link(link_type, &dest_url, true, at)
             }
             Tag::Emphasis
             | Tag::Strong
@@ -358,7 +377,7 @@ impl<'t> Walk<'t> {
                 }
                 self.word(at.end..at.end);
             }
-            Some(Frame::Inline) => self.word(at.end..at.end),
+            Some(Frame::Marked(_) | Frame::Inline) => self.word(at.end..at.end),
             _ => {}
         }
     }
@@ -385,6 +404,7 @@ impl<'t> Walk<'t> {
             last: 0,
             words: Words::default(),
             tags: Vec::new(),
+            marks: Vec::new(),
             parent,
             section: self.section,
             up,
@@ -404,35 +424,59 @@ impl<'t> Walk<'t> {
         Frame::Block
     }
 
-    fn text(&mut self, text: &str, at: Range<usize>) {
+    fn text(&mut self, text: CowStr<'t>, at: Range<usize>) {
         self.word(at.clone());
-        match self
-            .frames
+        if self.shown(text) || matches!(self.inner(), Some(Frame::Code)) {
+            return;
+        }
+        let owner = self.owner();
+        match &mut self.pending {
+            Some((pending, _)) if pending.end == at.start => pending.end = at.end,
+            _ => {
+                self.flush();
+                self.pending = Some((at, owner));
+            }
+        }
+    }
+
+    /// The frame the words here are in, past emphasis and the like.
+    fn inner(&self) -> Option<Frame> {
+        self.frames
             .iter()
             .rev()
             .find(|f| !matches!(f, Frame::Inline))
             .copied()
-        {
-            Some(Frame::Code) => {}
+    }
+
+    /// Adds `words` to what the link written here shows, as the line shows them; false when
+    /// the words are in no link.
+    fn shown(&mut self, words: CowStr<'t>) -> bool {
+        match self.inner() {
             Some(Frame::Link(shown)) => {
                 if let Some(k) = shown {
                     self.links[k]
                         .display
                         .get_or_insert_with(String::new)
-                        .push_str(text);
+                        .push_str(&words);
                 }
             }
-            _ => {
-                let owner = self.owner();
-                match &mut self.pending {
-                    Some((pending, _)) if pending.end == at.start => pending.end = at.end,
-                    _ => {
-                        self.flush();
-                        self.pending = Some((at, owner));
+            // A link out of the workspace, or to nowhere, shows the words inside it.
+            Some(Frame::Marked(m)) => {
+                if let Some(i) = self.owner()
+                    && let Mark::Url(_, shown) | Mark::Words(shown) = &mut self.found[i].marks[m].1
+                {
+                    if shown.is_empty() {
+                        *shown = words;
+                    } else {
+                        let mut all = std::mem::replace(shown, CowStr::Borrowed("")).into_string();
+                        all.push_str(&words);
+                        *shown = all.into();
                     }
                 }
             }
+            _ => return false,
         }
+        true
     }
 
     /// The item whose words the text here belongs to, while they are still being read.
@@ -440,7 +484,7 @@ impl<'t> Walk<'t> {
         let frames = self.frames.iter().rev();
         match frames
             .copied()
-            .find(|f| !matches!(f, Frame::Inline | Frame::Link(_)))?
+            .find(|f| !matches!(f, Frame::Inline | Frame::Link(_) | Frame::Marked(_)))?
         {
             Frame::Item(i) | Frame::FirstParagraph(i) if !self.found[i].words.done => Some(i),
             _ => None,
@@ -458,8 +502,19 @@ impl<'t> Walk<'t> {
         }
     }
 
-    /// Code, math or HTML: a word in which nothing is read.
+    /// Inline code: a word in which nothing is read, and a part of the item's words.
+    fn code(&mut self, code: CowStr<'t>, at: Range<usize>) {
+        if let Some(i) = self.owner() {
+            self.found[i].marks.push((at.clone(), Mark::Code(code)));
+        }
+        self.hidden(at);
+    }
+
+    /// Code, math or HTML: a word in which nothing is read. In a link it shows as the line
+    /// has it, backticks, dollars and tags all.
     fn hidden(&mut self, at: Range<usize>) {
+        let src = self.src;
+        self.shown(CowStr::Borrowed(&src[at.clone()]));
         if let Some(i) = self.owner() {
             self.found[i].words.hidden.push(at.clone());
         }
@@ -474,21 +529,39 @@ impl<'t> Walk<'t> {
         self.word(at.start..at.start);
     }
 
+    /// A line break: one space in the words a link shows, as in the item's text.
     fn line_break(&mut self) {
+        self.shown(CowStr::Borrowed(" "));
         if let Some(i) = self.owner() {
             self.found[i].words.broken = true;
         }
     }
 
-    /// Records a link or an image starting at `at`, unless it leads out of the workspace. Returns
-    /// the link whose display is the text inside it.
-    fn link(&mut self, link_type: LinkType, dest: &str, embed: bool, at: usize) -> Option<usize> {
-        let (link, shown) = as_link(link_type, dest, embed)?;
-        self.links.push(Link {
-            line: self.lines.of(at),
-            ..link
-        });
-        shown.then_some(self.links.len() - 1)
+    /// A link or an image written at `at`: recorded unless it leads out of the workspace or
+    /// nowhere, and a part of the words of the item it is in. Returns its frame.
+    fn link(&mut self, link_type: LinkType, dest: &str, embed: bool, at: Range<usize>) -> Frame {
+        let owner = self.owner();
+        if let Some((link, display)) = as_link(link_type, dest, embed) {
+            self.links.push(Link {
+                line: self.lines.of(at.start),
+                ..link
+            });
+            let k = self.links.len() - 1;
+            if let Some(i) = owner {
+                self.found[i].marks.push((at, Mark::Link(k)));
+            }
+            return Frame::Link(display.then_some(k));
+        }
+        let Some(i) = owner else {
+            return Frame::Link(None);
+        };
+        let mark = match out_of_workspace(link_type, dest) {
+            Some(url) => Mark::Url(url, CowStr::Borrowed("")),
+            None => Mark::Words(CowStr::Borrowed("")),
+        };
+        let marks = &mut self.found[i].marks;
+        marks.push((at, mark));
+        Frame::Marked(marks.len() - 1)
     }
 
     /// Reads the tags in the pending text.
@@ -496,12 +569,15 @@ impl<'t> Walk<'t> {
         let Some((at, owner)) = self.pending.take() else {
             return;
         };
-        for tag in tags(self.src, at) {
-            let name = self.src[tag.start + 1..tag.end].to_string();
+        let src = self.src;
+        for tag in tags(src, at) {
+            let name = &src[tag.start + 1..tag.end];
             if let Some(owner) = owner {
-                push_new(&mut self.found[owner].tags, name.clone());
+                let found = &mut self.found[owner];
+                push_new(&mut found.tags, name.to_string());
+                found.marks.push((tag, Mark::Tag(name)));
             }
-            self.tags.push(name);
+            self.tags.push(name.to_string());
         }
     }
 }
@@ -556,6 +632,18 @@ pub(crate) fn as_link(link_type: LinkType, dest: &str, embed: bool) -> Option<(L
         resolution: None,
     };
     Some((link, shown))
+}
+
+/// Where a link or an image to `dest` that `as_link` doesn't record leads: out of the workspace,
+/// to its URL (`mailto:` for an email address), or nowhere (`None`), as `[words]()` does.
+pub(crate) fn out_of_workspace(link_type: LinkType, dest: &str) -> Option<String> {
+    if dest.trim_start_matches('#').is_empty() {
+        return None;
+    }
+    Some(match link_type {
+        LinkType::Email => format!("mailto:{dest}"),
+        _ => dest.to_string(),
+    })
 }
 
 /// An image's text and Obsidian's size for it, written after its last `|`: `300` wide or
@@ -628,7 +716,12 @@ fn percent_decoded(s: &str) -> String {
 }
 
 /// Each found item read, keyed, and given its id and rev, with where it is written.
-fn items(path: &RelPath, lines: &Lines, found: Vec<Found>) -> (Vec<Item>, Vec<Layout>) {
+fn items(
+    path: &RelPath,
+    lines: &Lines,
+    found: Vec<Found>,
+    links: &[Link],
+) -> (Vec<Item>, Vec<Layout>) {
     let mut items: Vec<Item> = Vec::with_capacity(found.len());
     let mut layout: Vec<Layout> = Vec::with_capacity(found.len());
     let mut keys: Vec<String> = Vec::with_capacity(found.len());
@@ -636,8 +729,15 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>) -> (Vec<Item>, Vec<La
     let mut paths: Vec<String> = Vec::with_capacity(found.len());
     let mut repeats: HashMap<(ItemKind, String), u32> = HashMap::new();
     let mut taken: HashSet<ItemId> = HashSet::new();
+    // The note's items keep their parts together, each item where its own are.
+    let mut maker = PartsMaker::new(links);
+    let mut parted = Vec::new();
     for f in found {
-        let parts = Parts::of(lines.text, &f.words, f.level.is_none());
+        let list_item = f.level.is_none();
+        let parts = Reading::of(lines.text, &f.words, list_item, f.marks, &mut maker);
+        if !parts.parts.is_empty() {
+            parted.push((items.len(), parts.parts.clone()));
+        }
         let kind = match (f.level, parts.task) {
             (Some(_), _) => ItemKind::Heading,
             (None, Some(_)) => ItemKind::Task,
@@ -711,6 +811,7 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>) -> (Vec<Item>, Vec<La
             line: f.line,
             end_line,
             text: parts.text,
+            parts: Parts::default(),
             level: f.level,
             status: parts.task,
             done: state.map(Status::done),
@@ -736,6 +837,12 @@ fn items(path: &RelPath, lines: &Lines, found: Vec<Found>) -> (Vec<Item>, Vec<La
         keys.push(key);
         paths.push(heading_path);
     }
+    if !parted.is_empty() {
+        let kept = maker.made();
+        for (i, at) in parted {
+            items[i].parts = Parts::of(&kept, at);
+        }
+    }
     (items, layout)
 }
 
@@ -752,7 +859,7 @@ fn times(time: Option<&String>, next: Option<&String>) -> (Vec<Slot>, Option<Slo
 
 /// What an item's words hold: the checkbox, the block id and a task's field words taken out, the
 /// rest its text.
-struct Parts {
+struct Reading {
     /// A list item's checkbox, when the item is a task.
     task: Option<char>,
     block_id: Option<String>,
@@ -761,6 +868,8 @@ struct Parts {
     /// The words without the checkbox, every field word, read or not, and the block id: what
     /// keys the item, so that fixing a field doesn't change its id.
     text: String,
+    /// Where `text` in parts is among its note's, empty when it is words alone (`Item::parts`).
+    parts: Range<u32>,
     written: String,
     mask: String,
     after_checkbox: usize,
@@ -769,8 +878,15 @@ struct Parts {
     line_end: usize,
 }
 
-impl Parts {
-    fn of(src: &str, words: &Words, list_item: bool) -> Parts {
+impl Reading {
+    /// The item's words, and its marks among them made into parts.
+    fn of(
+        src: &str,
+        words: &Words,
+        list_item: bool,
+        marks: Vec<(Range<usize>, Mark)>,
+        maker: &mut PartsMaker,
+    ) -> Reading {
         let (written, mask) = words.written(src);
         let mut task = None;
         let mut from = 0;
@@ -800,14 +916,17 @@ impl Parts {
         if from > 0 {
             cuts.push(0..from);
         }
-        let text = without(&written, &mut cuts);
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        Parts {
+        let marks = (marks.into_iter())
+            .map(|(at, mark)| (words.in_written(at.start)..words.in_written(at.end), mark))
+            .collect();
+        let (text, parts) = text_and_parts(&written, &mut cuts, marks, maker);
+        Reading {
             task,
             block_id,
             fields,
             problems: found.iter().filter_map(|f| f.problem(&written)).collect(),
             text,
+            parts,
             line_end: mask[..first].trim_end().len().max(from.min(first)),
             written,
             mask,
@@ -848,6 +967,18 @@ impl Words {
         }
         (written, mask)
     }
+
+    /// Where the note's byte `at`, among the words, is in `written`.
+    fn in_written(&self, at: usize) -> usize {
+        let mut start = 0;
+        for line in &self.lines {
+            if at <= line.end {
+                return start + at.saturating_sub(line.start);
+            }
+            start += line.len() + 1;
+        }
+        start.saturating_sub(1)
+    }
 }
 
 /// `[c]` opening a list item's words, then a space or nothing.
@@ -858,20 +989,201 @@ static CHECKBOX: LazyLock<Regex> =
 static BLOCK_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|\s)\^([A-Za-z0-9-]+)\s*$").expect("the block id pattern"));
 
-/// `s` with `cuts` taken out, a space for each.
-fn without(s: &str, cuts: &mut [Range<usize>]) -> String {
-    cuts.sort_by_key(|cut| cut.start);
-    let mut out = String::with_capacity(s.len());
-    let mut at = 0;
-    for cut in cuts.iter() {
-        if cut.start >= at {
-            out.push_str(&s[at..cut.start]);
-            out.push(' ');
+/// An item's text: `written` with `cuts` taken out, and each run of whitespace, a cut being one,
+/// one space, none at the ends. With it, the text in parts: the words between `marks`, and the
+/// part each mark is. A mark in a cut, or in another mark, is left out; no parts when none is left.
+fn text_and_parts(
+    written: &str,
+    cuts: &mut [Range<usize>],
+    mut marks: Vec<(Range<usize>, Mark)>,
+    parts: &mut PartsMaker,
+) -> (String, Range<u32>) {
+    cuts.sort_unstable_by_key(|cut| cut.start);
+    marks.retain(|(at, _)| !cuts.iter().any(|c| c.start < at.end && at.start < c.end));
+    marks.sort_unstable_by_key(|(at, _)| at.start);
+    let kept = !marks.is_empty();
+    // About as long as what the cuts leave: a run of whitespace in it makes it shorter.
+    let cut: usize = cuts.iter().map(|cut| cut.len()).sum();
+    let mut text = Spaced::new(written.len().saturating_sub(cut));
+    // Where the words not yet read start in `written`, and those not yet in a part in the text.
+    let (mut at, mut words) = (0, 0);
+    let mut marks = marks.into_iter().peekable();
+    // Each cut after the marks before it, then the marks after the last.
+    for cut in cuts.iter().map(Some).chain([None]) {
+        let before =
+            |(mark, _): &(Range<usize>, Mark)| cut.is_none_or(|cut| mark.start < cut.start);
+        while let Some((mark, what)) = marks.next_if(before) {
+            if mark.start < at {
+                continue;
+            }
+            text.push(&written[at..mark.start]);
+            text.space_out();
+            parts.text(&text.out[words..]);
+            parts.mark(&what);
+            text.push(&written[mark.clone()]);
+            words = text.out.len();
+            at = mark.end;
         }
-        at = at.max(cut.end);
+        if let Some(cut) = cut {
+            if cut.start >= at {
+                text.push(&written[at..cut.start]);
+            }
+            text.space = true;
+            at = at.max(cut.end);
+        }
     }
-    out.push_str(&s[at..]);
-    out
+    text.push(&written[at..]);
+    if kept {
+        parts.text(&text.out[words..]);
+    }
+    (text.out, parts.item())
+}
+
+/// The parts of a note's items being made, one item's after another's (`Kept`).
+struct PartsMaker<'l> {
+    /// The note's links, which `Mark::Link` names.
+    links: &'l [Link],
+    words: String,
+    /// Each part, its words as where they are in `words`: within a `u32`, or the item's parts are
+    /// left out when it ends (`item`).
+    parts: Vec<Part<Range<u32>>>,
+    /// Where the parts of the item being made start, and their words.
+    start: (usize, usize),
+}
+
+impl<'l> PartsMaker<'l> {
+    fn new(links: &'l [Link]) -> PartsMaker<'l> {
+        PartsMaker {
+            links,
+            words: String::new(),
+            parts: Vec::new(),
+            start: (0, 0),
+        }
+    }
+
+    /// Adds words to the item's parts: words next to words are one part, and no words are none.
+    fn text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if self.parts.len() > self.start.0
+            && let Some(Part::Text { text: last }) = self.parts.last_mut()
+            && last.end as usize == self.words.len()
+        {
+            self.words.push_str(text);
+            last.end = self.words.len() as u32;
+            return;
+        }
+        let text = self.add(text);
+        self.parts.push(Part::Text { text });
+    }
+
+    /// Adds the part a mark is.
+    fn mark(&mut self, mark: &Mark) {
+        let part = match mark {
+            Mark::Code(code) => Part::Code {
+                code: self.add(code),
+            },
+            Mark::Tag(tag) => Part::Tag { tag: self.add(tag) },
+            Mark::Link(k) => self.link(&self.links[*k]),
+            Mark::Url(url, shown) => {
+                let url = self.add(url);
+                let shown = match shown.is_empty() {
+                    true => url.clone(),
+                    false => self.add(shown),
+                };
+                Part::Url { url, shown }
+            }
+            Mark::Words(words) => return self.text(words),
+        };
+        self.parts.push(part);
+    }
+
+    /// A link in the mine, and the words it shows: its display, else its target and the heading
+    /// or block it names (`Note › Heading`), a target shown with its heading kept once.
+    fn link(&mut self, link: &Link) -> Part<Range<u32>> {
+        let target = self.add(&link.target);
+        let shown = match (link.display.as_deref(), &link.subpath) {
+            (Some(display), _) if !display.is_empty() => self.add(display),
+            (_, Some(sub)) if link.target.is_empty() => self.add(sub),
+            (_, Some(sub)) => {
+                self.words.push_str(" › ");
+                self.words.push_str(sub);
+                target.start..self.words.len() as u32
+            }
+            (_, None) => target.clone(),
+        };
+        Part::Link {
+            link: target,
+            shown,
+        }
+    }
+
+    /// `s` added to the words: where it is.
+    fn add(&mut self, s: &str) -> Range<u32> {
+        let start = self.words.len() as u32;
+        self.words.push_str(s);
+        start..self.words.len() as u32
+    }
+
+    /// Ends the item's parts: where they are, for `Parts::of`. A `u32` holds where they and their
+    /// words are, unless the note's parts reach 4 GB, which no note's text does: then the item's
+    /// parts are left out, and it shows as its text.
+    fn item(&mut self) -> Range<u32> {
+        let (parts, words) = self.start;
+        let end = (self.parts.len(), self.words.len());
+        let fits = |n: usize| u32::try_from(n).is_ok();
+        if !fits(end.0) || !fits(end.1) {
+            self.parts.truncate(parts);
+            self.words.truncate(words);
+            return parts as u32..parts as u32;
+        }
+        self.start = end;
+        parts as u32..end.0 as u32
+    }
+
+    fn made(self) -> Arc<Kept> {
+        Kept::new(self.words, self.parts)
+    }
+}
+
+/// Text written with each run of whitespace one space, none at the ends.
+struct Spaced {
+    out: String,
+    /// Whitespace since the last word, owed as one space before the next.
+    space: bool,
+}
+
+impl Spaced {
+    fn new(capacity: usize) -> Spaced {
+        Spaced {
+            out: String::with_capacity(capacity),
+            space: false,
+        }
+    }
+
+    fn push(&mut self, s: &str) {
+        if s.starts_with(char::is_whitespace) {
+            self.space = true;
+        }
+        let mut words = s.split_whitespace();
+        if let Some(first) = words.next() {
+            self.space_out();
+            self.out.push_str(first);
+            for word in words {
+                self.out.push(' ');
+                self.out.push_str(word);
+            }
+            self.space = s.ends_with(char::is_whitespace);
+        }
+    }
+
+    /// The space owed, unless nothing is written yet.
+    fn space_out(&mut self) {
+        if std::mem::take(&mut self.space) && !self.out.is_empty() {
+            self.out.push(' ');
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1113,6 +1425,79 @@ mod tests {
                 ("pic.png", None, None, true, LinkForm::Markdown, 0),
                 ("Table", None, Some("piped"), false, LinkForm::Wiki, 3),
             ]
+        );
+    }
+
+    #[test]
+    fn an_items_parts_are_its_words_code_tags_and_links_in_and_out_of_the_mine() {
+        let note = read(concat!(
+            "- [ ] Read  [docs](https://example.com) and [[Tromsø]] #trip `[[not]]` due:2026-01-02 ^b1\n",
+            "- [ ] Plain words due:2026-01-02 #42\n",
+            "- [ ] ![[pic.png|300]] [[Note#Head]] [[#Local]] <https://x.org> <me@x.org> [gone]()\n",
+            "- [ ] $[[m]]$ https://y.org/#frag [md](My%20Note.md#Sec)\n",
+            "- [ ] [`c` x](https://x.org) [[Target|`c` x]]\n",
+            "- [ ] [one\n  two](https://x.org) [[Target|one\n  two]]\n",
+            "- [ ] [a $x$ b](https://x.org) [[Target|a $x$ b]]\n",
+            "# A [[Note|heading]] #h\n",
+        ));
+        let text = |text| Part::Text { text };
+        let code = |code| Part::Code { code };
+        let tag = |tag| Part::Tag { tag };
+        let link = |link, shown| Part::Link { link, shown };
+        let url = |url, shown| Part::Url { url, shown };
+        let parts: Vec<Vec<_>> = note
+            .items
+            .iter()
+            .map(|i| i.parts.iter().collect())
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                vec![
+                    text("Read "),
+                    url("https://example.com", "docs"),
+                    text(" and "),
+                    link("Tromsø", "Tromsø"),
+                    text(" "),
+                    tag("trip"),
+                    text(" "),
+                    code("[[not]]"),
+                ],
+                vec![],
+                vec![
+                    link("pic.png", "pic.png"),
+                    text(" "),
+                    link("Note", "Note › Head"),
+                    text(" "),
+                    link("", "Local"),
+                    text(" "),
+                    url("https://x.org", "https://x.org"),
+                    text(" "),
+                    url("mailto:me@x.org", "me@x.org"),
+                    text(" gone"),
+                ],
+                vec![
+                    text("$[[m]]$ https://y.org/#frag "),
+                    link("My Note.md", "md"),
+                ],
+                vec![
+                    url("https://x.org", "`c` x"),
+                    text(" "),
+                    link("Target", "`c` x")
+                ],
+                vec![
+                    url("https://x.org", "one two"),
+                    text(" "),
+                    link("Target", "one two")
+                ],
+                vec![
+                    url("https://x.org", "a $x$ b"),
+                    text(" "),
+                    link("Target", "a $x$ b")
+                ],
+                vec![text("A "), link("Note", "heading"), text(" "), tag("h")],
+            ],
+            "code and math hold no link or tag, a URL's # is no tag, and the words read as `text` has them"
         );
     }
 

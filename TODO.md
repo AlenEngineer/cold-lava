@@ -146,8 +146,7 @@ first-run preview and undo. After the review works: a wrong rule writes for the 
   over: the History view's engine time (0.5 to 0.7 s; keep the replayed history and update it,
   instead of replaying each call), the Notes list (0.59 s; a cap or a virtual list, a product
   call), and each refresh reloading all open tasks, started tasks and headings (14 MB). Are the
-  Map's 2,000 latest-touched notes and the 200-row group cap the right numbers? The app, the CLI
-  and the harness each build the notes list their own way; that belongs in the engine.
+  Map's 2,000 latest-touched notes and the 200-row group cap the right numbers?
 - **Outside references (asked 2026-12-10, not decided).** A link that resolves to something
   outside the vault: a path, a file and line in a repo that follows the code, a commit, branch,
   issue or PR with its state. From that: tick-on-merge suggestions, effort per project from

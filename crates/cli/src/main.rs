@@ -1,13 +1,16 @@
 //! `lode`: a workspace's notes and items as JSON, for scripts and extensions.
 
+mod sorted;
+
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use lode_engine::settings::MineSettings;
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
-    Link, Note, Place, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit,
-    fields, history, import, mine, query, recur, render, settings, shown, when,
+    Link, Place, PlacesRequest, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill,
+    edit, fields, history, import, mine, places, query, recur, render, settings, shown, when,
 };
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -31,7 +34,10 @@ mine's root, wherever ROOT is.
                                   docs/mine.md says; never writes to VAULT. Prints the mine, how
                                   many notes and attachments it copied, and `reported`: each
                                   thing it couldn't translate or didn't copy, by file and line
-  lode notes [ROOT]               every note, without its items and links
+  lode notes [ROOT]               the notes list: each note's path, title, folder, tags and
+                                  open tasks
+      --search WORDS               only the notes whose path and tags hold each word, case
+                                   and accents aside, `found` marking those in the title
   lode links [ROOT]               each note's links, as the files they lead to, by note
       --ambiguous                  instead, each link that leads to no file because two or more
                                    have the name it gives, with the note it is in; the link's
@@ -52,6 +58,11 @@ mine's root, wherever ROOT is.
                                   the inbox note's `path`, or `why` lode can't follow them, and
                                   whether it is `daily` either way
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
+  lode places [ROOT] REQUEST      where a task can go, as the app's place picker lists them:
+                                  REQUEST's `inbox` note, then its `near` note, then every
+                                  note by path, each followed by its sections; only those
+                                  holding each of its `words`, case and accents aside, at
+                                  most its `limit`, with `more` when there are others
   lode query [ROOT] [QUERY]       items matching a Query, as JSON; a DAY is YYYY-MM-DD. A query
                                   with an end of a date range that isn't a day is refused: lode
                                   prints each such end, as {field, end, text, why}, and exits 2
@@ -165,9 +176,9 @@ fn run(args: &[String]) -> Result<ExitCode> {
             };
             let imported =
                 import::import(Path::new(vault), Path::new(mine)).map_err(|why| anyhow!(why))?;
-            print(&json!(imported))
+            print(&imported)
         }
-        "notes" => notes(&split(words, 0)?.0),
+        "notes" => notes(words),
         "links" => links(words),
         "note" => {
             let (root, rest) = split(words, 1)?;
@@ -178,13 +189,19 @@ fn run(args: &[String]) -> Result<ExitCode> {
             let path = RelPath::new(rest[0].as_str())?;
             let page = render::note(&open(&root)?, &path)
                 .with_context(|| format!("no note {path} in the workspace"))?;
-            print(&json!(page))
+            print(&page)
         }
-        "summary" => print(&json!(open(&split(words, 0)?.0)?.summary(today()?))),
+        "summary" => print(&open(&split(words, 0)?.0)?.summary(today()?)),
         "settings" => settings_of(words, today),
         "search" => {
             let (root, rest) = split(words, 1)?;
-            print(&json!(open(&root)?.search(&rest[0])))
+            print(&open(&root)?.search(&rest[0]))
+        }
+        "places" => {
+            let (root, rest) = split(words, 1)?;
+            let req: PlacesRequest =
+                serde_json::from_str(&rest[0]).context("REQUEST isn't a PlacesRequest")?;
+            print(&places::places(&open(&root)?, &req))
         }
         "query" => query_items(words),
         "agenda" => agenda_items(words, today()?),
@@ -232,7 +249,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
                     let paths: Vec<&RelPath> = undo.files.iter().map(|f| &f.path).collect();
                     print(&json!({ "undone": paths }))
                 }
-                Err(refused) => print(&json!(refused)).map(|_| ExitCode::from(2)),
+                Err(refused) => print(&refused).map(|_| ExitCode::from(2)),
             }
         }
         "watch" => watch(&split(words, 0)?.0),
@@ -243,7 +260,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
             let [text] = words else {
                 bail!("lode day takes TEXT; see `lode help`");
             };
-            print(&json!(Day::parse(text).map_err(|why| anyhow!(why))?))
+            print(&Day::parse(text).map_err(|why| anyhow!(why))?)
         }
         other => bail!("no command {other:?}; see `lode help`"),
     }
@@ -307,17 +324,18 @@ fn kept(ws: &Workspace, said: &mut Option<String>) {
     }
 }
 
-fn notes(root: &Path) -> Result<ExitCode> {
-    let ws = open(root)?;
-    let notes: Vec<Note> = ws
-        .notes()
-        .map(|n| Note {
-            items: Vec::new(),
-            links: Vec::new(),
-            ..n.clone()
-        })
-        .collect();
-    print(&json!(notes))
+/// `[ROOT] [--search WORDS]`: the notes list, or the notes whose path and tags hold each word.
+fn notes(args: &[String]) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let mut search = String::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--search" => search = args.next().context("--search needs the WORDS")?.clone(),
+            _ => words.push(arg.clone()),
+        }
+    }
+    print(&open(&split(&words, 0)?.0)?.note_rows(&search))
 }
 
 /// `[ROOT] [--ambiguous]`: each note's links as the files they lead to, or instead the links that
@@ -332,7 +350,7 @@ fn links(args: &[String]) -> Result<ExitCode> {
     if ambiguous {
         print(&in_notes(ws.ambiguous()))
     } else {
-        print(&json!(ws.links()))
+        print(&ws.links())
     }
 }
 
@@ -356,10 +374,10 @@ fn query_items(args: &[String]) -> Result<ExitCode> {
     let (root, q, text_output) = parsed_query(args)?;
     let items = match query::run(&open(&root)?, &q) {
         Ok(items) => items,
-        Err(refused) => return print(&json!(refused)).map(|_| ExitCode::from(2)),
+        Err(refused) => return print(&refused).map(|_| ExitCode::from(2)),
     };
     if !text_output {
-        return print(&json!(items));
+        return print(&items);
     }
     let mut out = io::stdout().lock();
     for item in &items {
@@ -373,13 +391,13 @@ fn agenda_items(args: &[String], today: Day) -> Result<ExitCode> {
     let (root, q, text_output) = parsed_query(args)?;
     let agenda = match agenda::agenda(&open(&root)?, &q, today) {
         Ok(agenda) => agenda,
-        Err(refused) => return print(&json!(refused)).map(|_| ExitCode::from(2)),
+        Err(refused) => return print(&refused).map(|_| ExitCode::from(2)),
     };
     for problem in &agenda.problems {
         eprintln!("lode: {}", shown(problem));
     }
     if !text_output {
-        return print(&json!(agenda));
+        return print(&agenda);
     }
     let mut out = io::stdout().lock();
     for grouped in agenda.groups.iter().filter(|g| !g.items.is_empty()) {
@@ -418,8 +436,8 @@ fn when_writes(args: &[String]) -> Result<ExitCode> {
         None => Ok(None),
     };
     match found.and_then(|item| when::writes(item, now)) {
-        Ok(writes) => print(&json!(writes)),
-        Err(refused) => print(&json!(refused)).map(|_| ExitCode::from(2)),
+        Ok(writes) => print(&writes),
+        Err(refused) => print(&refused).map(|_| ExitCode::from(2)),
     }
 }
 
@@ -434,10 +452,10 @@ fn starts_under(args: &[String]) -> Result<ExitCode> {
         .item(&id)
         .and_then(|item| Some((ws.note(&item.path)?, item)))
     {
-        Some((note, item)) => print(&json!(query::starts_under(note, item, &new))),
-        None => print(&json!(EditError::NotFound {
+        Some((note, item)) => print(&query::starts_under(note, item, &new)),
+        None => print(&EditError::NotFound {
             what: format!("item {}", id.0),
-        }))
+        })
         .map(|_| ExitCode::from(2)),
     }
 }
@@ -625,7 +643,7 @@ fn history_of(args: &[String]) -> Result<ExitCode> {
     let root = split(&words, 0)?.0;
     match (backfill, opened) {
         (true, Some(_)) => bail!("--backfill and --opened are two commands; give one"),
-        (true, None) => print(&json!(backfill::run(&mine::find(&root)?)?)),
+        (true, None) => print(&backfill::run(&mine::find(&root)?)?),
         (false, Some(path)) => {
             let logged = recorded(&root, |ws| {
                 history::opened(ws, &path).map(|()| history::unkept(ws).is_none())
@@ -636,7 +654,7 @@ fn history_of(args: &[String]) -> Result<ExitCode> {
             }
             print(&json!({ "opened": path }))
         }
-        (false, None) => print(&json!(recorded(&root, |ws| history::activity(ws))?)),
+        (false, None) => print(&recorded(&root, |ws| history::activity(ws))?),
     }
 }
 
@@ -668,14 +686,14 @@ fn settings_of(args: &[String], today: impl Fn() -> Result<Day>) -> Result<ExitC
                 words.is_empty(),
                 "--preview reads no mine, so it takes no ROOT"
             );
-            print(&json!(settings::preview(&settings, today()?)))
+            print(&settings::preview(&settings, today()?))
         }
         (None, Some(next), Some(was)) => {
             let mut ws = open(&split(&words, 0)?.0)?;
             ws.save_settings(&was, next).map_err(|why| anyhow!(why))?;
-            print(&json!(ws.settings_view()))
+            print(&ws.settings_view())
         }
-        (None, None, None) => print(&json!(open(&split(&words, 0)?.0)?.settings_view())),
+        (None, None, None) => print(&open(&split(&words, 0)?.0)?.settings_view()),
         _ => bail!("lode settings takes --preview alone, or --save with --was; see `lode help`"),
     }
 }
@@ -716,8 +734,8 @@ fn repeat(args: &[String], today: impl Fn() -> Result<Day>) -> Result<ExitCode> 
         None => today()?,
     };
     match recur::preview(&rule.join(" "), &times, from, until, count) {
-        Ok(preview) => print(&json!(preview)),
-        Err(why) => print(&json!(EditError::Refused { why })).map(|_| ExitCode::from(2)),
+        Ok(preview) => print(&preview),
+        Err(why) => print(&EditError::Refused { why }).map(|_| ExitCode::from(2)),
     }
 }
 
@@ -725,8 +743,8 @@ fn repeat(args: &[String], today: impl Fn() -> Result<Day>) -> Result<ExitCode> 
 /// exit code.
 fn edited(result: Result<EditResult, EditError>) -> Result<ExitCode> {
     match result {
-        Ok(done) => print(&json!(done)),
-        Err(refused) => print(&json!(refused)).map(|_| ExitCode::from(2)),
+        Ok(done) => print(&done),
+        Err(refused) => print(&refused).map(|_| ExitCode::from(2)),
     }
 }
 
@@ -751,15 +769,18 @@ fn watch(folder: &Path) -> Result<ExitCode> {
     bail!("the watcher stopped")
 }
 
-/// One JSON document: indented for a person at a terminal, on one line for a program.
-fn print(value: &Value) -> Result<ExitCode> {
+/// One JSON document: indented for a person at a terminal, on one line for a program, each
+/// object's keys in order either way.
+fn print<T: Serialize + ?Sized>(value: &T) -> Result<ExitCode> {
     let out = io::stdout();
-    let text = if out.is_terminal() {
-        serde_json::to_string_pretty(value)?
+    let mut json = if out.is_terminal() {
+        // Through a `Value`, which orders the keys: a person reading doesn't wait on the copy.
+        serde_json::to_vec_pretty(&serde_json::to_value(value)?)?
     } else {
-        value.to_string()
+        sorted::to_vec(value)?
     };
-    writeln!(out.lock(), "{text}")?;
+    json.push(b'\n');
+    out.lock().write_all(&json)?;
     Ok(ExitCode::SUCCESS)
 }
 

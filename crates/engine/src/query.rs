@@ -1,7 +1,8 @@
 //! Finding items.
 
 use crate::fields;
-use crate::model::{Day, End, Item, ItemKind, Note, Query, RefusedDay, search_key};
+use crate::fold::search_key;
+use crate::model::{Day, End, Item, ItemKind, Note, Query, RefusedDay};
 use crate::when::When;
 use crate::workspace::Workspace;
 
@@ -9,14 +10,14 @@ use crate::workspace::Workspace;
 /// isn't a day.
 pub fn run(ws: &Workspace, q: &Query) -> Result<Vec<Item>, Vec<RefusedDay>> {
     let ranges = &ranges(q)?;
-    let mut found: Vec<Item> = ws
+    // Sorted and cut as references, so only the items kept are copied.
+    let mut found: Vec<&Item> = ws
         .notes()
         .flat_map(|note| (note.items.iter()).filter(move |item| matches(q, ranges, note, item)))
-        .cloned()
         .collect();
     found.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
     found.truncate(q.limit.unwrap_or(usize::MAX));
-    Ok(found)
+    Ok(found.into_iter().cloned().collect())
 }
 
 /// A date range of a query, its ends read as days.
@@ -171,6 +172,7 @@ mod tests {
             line: 3,
             end_line: 4,
             text: text.into(),
+            parts: Default::default(),
             level: (kind == ItemKind::Heading).then_some(2),
             status: task.then_some(' '),
             done: task.then_some(false),

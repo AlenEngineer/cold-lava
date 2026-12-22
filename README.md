@@ -69,10 +69,16 @@ refuses one of them: `[{"op": "set-field", "name": "due", "value": "2026-12-24"}
 per change, for a program that keeps running. `lode summary` names the mine's root, even when
 run from a folder in it, counts the notes, tasks and tags, and lists the folders, and the ones
 left out with why; `lode search TEXT` finds the lines of notes that hold TEXT, case and accents
-aside. `lode settings` prints the mine's inbox and date format as its `.lode.toml` sets
-them, with lode's defaults: `--preview '{"inbox": "Journal/{date}", "date": "DD.MM.YYYY"}'`
-says where today's new tasks would go with those, or why lode can't follow them, and `--save`
-writes them, as the app's Settings does.
+aside: `dvorak` finds Dvořák, and `tromso` Tromsø. Each line comes with `found`, its words cut
+into `{"text": …}` and `{"found": …}` pieces, so a program can mark what matched. `lode notes`
+lists every note with its title, folder, tags and open tasks, and `lode notes --search WORDS`
+only the notes whose path or tags hold every word, their titles marked the same way.
+`lode places '{"words": "field doing", "limit": 80}'` lists where a task can go, as the app's
+place picker does: every note and its sections, the notes by path, only those holding each
+word, case and accents aside. `lode settings` prints the mine's inbox and date format as its
+`.lode.toml` sets them, with lode's defaults: `--preview '{"inbox": "Journal/{date}", "date":
+"DD.MM.YYYY"}'` says where today's new tasks would go with those, or why lode can't follow
+them, and `--save` writes them, as the app's Settings does.
 
 An item matches a query when it meets every condition the query sets. A date condition names a
 field and includes both end days, so `{"dates": {"due": {"after": "2026-12-01", "before":
@@ -169,6 +175,11 @@ mine's top folder, with or without `.md` (`[[Projects/Assay Log]]`); then, when 
 `./` or `../`, as a path from the linking note's folder; then as a file name only one note or
 attachment has (`[[Assay Log]]`). A Markdown link goes by a path only, percent-decoded:
 `[the log](../Projects/Assay%20Log.md)`. `[[#Heading]]` is a heading in the same note.
+
+An item's `parts` are its words as lode reads them, in order: words, inline code, tags, and
+links, each `{"link": TARGET, "shown": WORDS}` into the mine or `{"url": URL, "shown": WORDS}` out
+of it (`https:`, `mailto:`). They are left out when the words are only words. The app draws a
+task from them, so a link out of the mine opens in the browser or the mail app.
 
 A name two or more files share leads to none of them until you write a path. `lode links
 --ambiguous` lists those links, each with the note it is in and the files it could mean, and the

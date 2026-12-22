@@ -16,10 +16,10 @@ import { lastTouch } from "./activity.js";
 import * as api from "./api.js";
 import {
   NONE,
+  SHOWN_PLACES,
   addDays,
   dateOf,
   plain,
-  placesOf,
   plural,
   sentence,
   shortDate,
@@ -502,6 +502,12 @@ export function select(name, key) {
 /** Picks a row element, by its `data-zone` and `data-key`. */
 export const selectRow = (row) => select(row.dataset.zone, row.dataset.key);
 
+/** A click handler for a control in a row: runs `run`, without the click picking the row too. */
+export const stop = (run) => (e) => {
+  e.stopPropagation();
+  run();
+};
+
 /** Moves the pick `by` rows in the zone the keys move in. */
 export async function move(by) {
   const name = zone();
@@ -765,18 +771,19 @@ export function switchMine() {
 }
 
 /**
- * Asks where a task goes. Resolves `{ to, label }`, `to` a `Place` (model.rs), or null for today's
- * inbox when `inbox` (its path) is offered; or null when the person closes it.
+ * Asks where a task goes: the places the engine lists (places.rs), `near` the note listed first.
+ * Resolves `{ to, label }`, `to` a `Place` (model.rs), or null for today's inbox when `inbox` (its
+ * path) is offered; or null when the person closes it. It opens with the first places listed.
  */
 export async function openPlacePicker({ title, near = null, inbox = null }) {
-  const [notes, headings] = await Promise.all([api.notes(), api.query({ kind: "heading" })]);
-  const places = placesOf(notes, headings, near, inbox);
+  const request = { near, inbox, words: "", limit: SHOWN_PLACES };
+  const listed = await api.places(request);
   return new Promise((resolve) => {
-    app.placePicker = { title, places, resolve };
+    app.placePicker = { title, request, listed, resolve };
   });
 }
 
-/** Closes the place picker with the place picked (one of its `places`), or null. */
+/** Closes the place picker with the place picked (one of the engine's `PlaceRow`s), or null. */
 export function closePlacePicker(place = null) {
   const open = app.placePicker;
   if (!open) return;

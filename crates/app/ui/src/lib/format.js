@@ -1,16 +1,10 @@
 // Pure helpers, no DOM: words, dates, how an item reads (its day, status, text parts and chips),
-// when a task happens (the engine's `When`, when.rs) and the places a task can go. Everything a
-// view shows of an item is worked out here; the components only draw it. Ported from the old
-// items.js, when.js, dom.js, dialogs.js and app.js without changing what any of it says.
+// when a task happens (the engine's `When`, when.rs) and how many places the picker draws.
+// Everything a view shows of an item is worked out here; the components only draw it. Ported
+// from the old items.js, when.js, dom.js, dialogs.js and app.js without changing what any of it
+// says.
 
 // ---------- words ----------
-
-/** Lowercase with accents and ʻokina taken out, as the engine's `search_key` folds what it searches. */
-export const fold = (s) =>
-  s
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f\u02bb]/g, "")
-    .toLowerCase();
 
 export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -147,46 +141,12 @@ export const STATUS = {
   cancelled: { name: "Cancelled", check: "cancelled", split: "s-canc" },
 };
 
-// Code spans, wikilinks, Markdown links and tags in an item's text, so they can be shown as such.
-const SPANS = /(`+)(.+?)\1|!?\[\[(.+?)\]\]|!?\[([^\]]*)\]\(([^)\s]*)\)|#([\p{L}\p{N}_/-]+)/gu;
-
-function wikiParts(inside) {
-  const [ref, display] = inside.split(/\\?\|/);
-  const [target, sub] = ref.split("#");
-  return [target, display ?? (sub ? `${target} › ${sub}` : target)];
-}
-
-function decode(s) {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    // Not percent-encoded as a URL would be: the link is meant as written.
-    return s;
-  }
-}
-
 /**
- * An item's words in parts: `{ text }`, `{ code }`, `{ tag }` (only the tags the engine read in
- * it) and `{ link, shown }` (a wikilink's or Markdown link's target and the words it shows).
+ * An item's words in the parts the engine read them in (model.rs `Item::parts`): `{ text }`,
+ * `{ code }`, `{ tag }`, `{ link, shown }` (a link in the mine: its target and the words it shows)
+ * and `{ url, shown }` (a link out of it). An item with none is words alone.
  */
-export function partsOf(item) {
-  const out = [];
-  let at = 0;
-  for (const m of item.text.matchAll(SPANS)) {
-    const [whole, , code, wiki, label, href, tag] = m;
-    if (tag !== undefined && !(item.tags ?? []).includes(tag)) continue;
-    if (m.index > at) out.push({ text: item.text.slice(at, m.index) });
-    at = m.index + whole.length;
-    if (code !== undefined) out.push({ code });
-    else if (tag !== undefined) out.push({ tag });
-    else {
-      const [link, shown] = wiki !== undefined ? wikiParts(wiki) : [decode(href.split("#")[0]), label || href];
-      out.push({ link, shown });
-    }
-  }
-  if (at < item.text.length) out.push({ text: item.text.slice(at) });
-  return out;
-}
+export const partsOf = (item) => item.parts ?? [{ text: item.text }];
 
 /** An item's words as they read on screen. */
 export const plain = (item) =>
@@ -383,62 +343,10 @@ export function whenSummary(when) {
   return [...days, ...times, ...repeat].join(" · ");
 }
 
-// ---------- places a task can go (the place picker) ----------
+// ---------- the place picker ----------
 
-/** Rows the place picker draws at most; typing narrows the rest down. */
+/** Places the picker asks the engine for and draws at most (places.rs); typing narrows the rest down. */
 export const SHOWN_PLACES = 80;
-
-/**
- * Every note, its own note first, each followed by its headings: where a task can go. A heading
- * that only repeats the note's title is left out, since last under it is the note's end. Each place
- * is `{ to, label, path, find, inbox?, heading?, depth?, noteAt? }`, `to` a `Place` (model.rs), null
- * for today's inbox when `inbox` (its path) is offered; a heading's `noteAt` is where its note is
- * in the list. An index, not the note itself: the dialog holds the list as state, whose proxies
- * make the note reached through a heading another object than the one in the list.
- */
-export function placesOf(notes, headings, near, inbox) {
-  const under = new Map();
-  const titles = new Map(notes.map((note) => [note.path, fold(note.title)]));
-  for (const x of headings) {
-    if (x.level === 1 && fold(x.text) === titles.get(x.path)) continue;
-    if (!under.has(x.path)) under.set(x.path, []);
-    under.get(x.path).push(x);
-  }
-  const first = (note) => (note.path === near ? 0 : 1);
-  const out = inbox ? [{ inbox: true, to: null, label: "the inbox", path: inbox, find: fold(`inbox ${inbox}`) }] : [];
-  for (const note of [...notes].sort((a, b) => first(a) - first(b) || a.path.localeCompare(b.path))) {
-    const end = { to: { path: note.path, at: { at: "end" } }, label: note.title, path: note.path, find: fold(note.path) };
-    const noteAt = out.length;
-    out.push(end);
-    const own = (under.get(note.path) ?? []).sort((a, b) => a.line - b.line);
-    const top = Math.min(...own.map((x) => x.level));
-    for (const x of own) {
-      out.push({
-        to: { path: note.path, at: { at: "in-section", heading: x.id } },
-        label: `${note.title} › ${x.text}`,
-        path: note.path,
-        heading: x,
-        depth: Math.min(x.level - top, 3),
-        noteAt,
-        find: fold(`${note.path} ${x.text}`),
-      });
-    }
-  }
-  return out;
-}
-
-/** The places that hold every word typed, each heading with its note above it. */
-export function matchingPlaces(all, typed) {
-  const words = fold(typed).split(/\s+/).filter(Boolean);
-  if (!words.length) return all;
-  const kept = new Set();
-  all.forEach((place, at) => {
-    if (!words.every((word) => place.find.includes(word))) return;
-    kept.add(at);
-    if (place.noteAt != null) kept.add(place.noteAt);
-  });
-  return all.filter((place, at) => kept.has(at));
-}
 
 export const folderOf = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "");
 
