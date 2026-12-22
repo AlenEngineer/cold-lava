@@ -280,18 +280,33 @@ impl<S> Part<S> {
 /// An item's words in parts (`Item::parts`): where they are among the parts of its note's items,
 /// which are kept once and shared, so a copy of the item copies none of them.
 #[derive(Clone, Default)]
-pub struct Parts(Option<(Arc<Kept>, Range<usize>)>);
+pub struct Parts(Option<(Arc<Kept>, Range<u32>)>);
 
-/// The words of every part one after another, and each part with its words as where they are.
-#[derive(Default)]
+/// A note's parts (`Parts`): their words one after another, and each part with its words as where
+/// they are among them. A note's text is far under 4 GB, and so are its parts, so a `u32` holds
+/// where each is.
 pub(crate) struct Kept {
-    words: String,
-    parts: Vec<Part<Range<usize>>>,
+    words: Box<str>,
+    parts: Box<[Part<Range<u32>>]>,
+}
+
+impl Kept {
+    pub(crate) fn new(words: String, parts: Vec<Part<Range<u32>>>) -> Arc<Kept> {
+        Arc::new(Kept {
+            words: words.into_boxed_str(),
+            parts: parts.into_boxed_slice(),
+        })
+    }
+}
+
+/// `at` as a `usize` range.
+fn wide(at: &Range<u32>) -> Range<usize> {
+    at.start as usize..at.end as usize
 }
 
 impl Parts {
     /// The parts at `at` among those kept.
-    pub(crate) fn of(kept: &Arc<Kept>, at: Range<usize>) -> Parts {
+    pub(crate) fn of(kept: &Arc<Kept>, at: Range<u32>) -> Parts {
         Parts((!at.is_empty()).then(|| (kept.clone(), at)))
     }
 
@@ -302,12 +317,10 @@ impl Parts {
     /// The parts, in order.
     pub fn iter(&self) -> impl Iterator<Item = Part<&str>> {
         let (words, parts) = match &self.0 {
-            Some((kept, at)) => (kept.words.as_str(), &kept.parts[at.clone()]),
+            Some((kept, at)) => (&*kept.words, &kept.parts[wide(at)]),
             None => ("", &[][..]),
         };
-        parts
-            .iter()
-            .map(move |part| part.map(|at| &words[at.clone()]))
+        (parts.iter()).map(move |part| part.map(|at| &words[wide(at)]))
     }
 }
 
@@ -334,62 +347,24 @@ impl Serialize for Parts {
 
 impl<'de> Deserialize<'de> for Parts {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Parts, D::Error> {
-        let mut parts = PartsMaker::default();
-        for part in &Vec::<Part<String>>::deserialize(deserializer)? {
-            parts.push(part.map(String::as_str));
+        let read = Vec::<Part<String>>::deserialize(deserializer)?;
+        let mut words = String::new();
+        let mut parts = Vec::with_capacity(read.len());
+        for part in &read {
+            parts.push(part.map(|s| {
+                let start = words.len();
+                words.push_str(s);
+                start..words.len()
+            }));
         }
-        let at = parts.item();
-        Ok(Parts::of(&parts.made(), at))
-    }
-}
-
-/// The parts of a note's items being made, one item's after another's.
-#[derive(Default)]
-pub(crate) struct PartsMaker {
-    kept: Kept,
-    /// Where the parts of the item being made start.
-    start: usize,
-}
-
-impl PartsMaker {
-    /// Room for `words` more bytes of words and `parts` more parts.
-    pub(crate) fn reserve(&mut self, words: usize, parts: usize) {
-        self.kept.words.reserve(words);
-        self.kept.parts.reserve(parts);
-    }
-
-    /// Adds `part` to the item's: words next to words are one part, and no words are none.
-    pub(crate) fn push(&mut self, part: Part<&str>) {
-        let Kept { words, parts } = &mut self.kept;
-        if let Part::Text { text } = part {
-            if text.is_empty() {
-                return;
-            }
-            if parts.len() > self.start
-                && let Some(Part::Text { text: last }) = parts.last_mut()
-                && last.end == words.len()
-            {
-                words.push_str(text);
-                last.end = words.len();
-                return;
-            }
-        }
-        parts.push(part.map(|s| {
-            let start = words.len();
-            words.push_str(s);
-            start..words.len()
-        }));
-    }
-
-    /// Ends the item's parts: where they are, for `Parts::of`.
-    pub(crate) fn item(&mut self) -> Range<usize> {
-        let at = self.start..self.kept.parts.len();
-        self.start = at.end;
-        at
-    }
-
-    pub(crate) fn made(self) -> Arc<Kept> {
-        Arc::new(self.kept)
+        // Each part's words are among `words`: a `u32` that holds its length holds where each is.
+        let narrow = |n: usize| u32::try_from(n).map_err(serde::de::Error::custom);
+        narrow(words.len())?;
+        let at = 0..narrow(parts.len())?;
+        let parts = (parts.iter())
+            .map(|part| part.map(|at| at.start as u32..at.end as u32))
+            .collect();
+        Ok(Parts::of(&Kept::new(words, parts), at))
     }
 }
 
