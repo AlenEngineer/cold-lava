@@ -426,48 +426,57 @@ impl<'t> Walk<'t> {
 
     fn text(&mut self, text: CowStr<'t>, at: Range<usize>) {
         self.word(at.clone());
-        match self
-            .frames
+        if self.shown(text) || matches!(self.inner(), Some(Frame::Code)) {
+            return;
+        }
+        let owner = self.owner();
+        match &mut self.pending {
+            Some((pending, _)) if pending.end == at.start => pending.end = at.end,
+            _ => {
+                self.flush();
+                self.pending = Some((at, owner));
+            }
+        }
+    }
+
+    /// The frame the words here are in, past emphasis and the like.
+    fn inner(&self) -> Option<Frame> {
+        self.frames
             .iter()
             .rev()
             .find(|f| !matches!(f, Frame::Inline))
             .copied()
-        {
-            Some(Frame::Code) => {}
+    }
+
+    /// Adds `words` to what the link written here shows, as the line shows them; false when
+    /// the words are in no link.
+    fn shown(&mut self, words: CowStr<'t>) -> bool {
+        match self.inner() {
             Some(Frame::Link(shown)) => {
                 if let Some(k) = shown {
                     self.links[k]
                         .display
                         .get_or_insert_with(String::new)
-                        .push_str(&text);
+                        .push_str(&words);
                 }
             }
-            // A link out of the workspace, or to nowhere, shows the text inside it.
+            // A link out of the workspace, or to nowhere, shows the words inside it.
             Some(Frame::Marked(m)) => {
                 if let Some(i) = self.owner()
                     && let Mark::Url(_, shown) | Mark::Words(shown) = &mut self.found[i].marks[m].1
                 {
                     if shown.is_empty() {
-                        *shown = text;
+                        *shown = words;
                     } else {
-                        let mut words =
-                            std::mem::replace(shown, CowStr::Borrowed("")).into_string();
-                        words.push_str(&text);
-                        *shown = words.into();
+                        let mut all = std::mem::replace(shown, CowStr::Borrowed("")).into_string();
+                        all.push_str(&words);
+                        *shown = all.into();
                     }
                 }
             }
-            _ => {
-                let owner = self.owner();
-                match &mut self.pending {
-                    Some((pending, _)) if pending.end == at.start => pending.end = at.end,
-                    _ => {
-                        self.flush();
-                        self.pending = Some((at, owner));
-                    }
-                }
-            }
+            _ => return false,
         }
+        true
     }
 
     /// The item whose words the text here belongs to, while they are still being read.
@@ -495,6 +504,9 @@ impl<'t> Walk<'t> {
 
     /// Inline code: a word in which nothing is read, and a part of the item's words.
     fn code(&mut self, code: CowStr<'t>, at: Range<usize>) {
+        // In a link, the code shows as the line has it, backticks and all.
+        let src = self.src;
+        self.shown(CowStr::Borrowed(&src[at.clone()]));
         if let Some(i) = self.owner() {
             self.found[i].marks.push((at.clone(), Mark::Code(code)));
         }
@@ -517,7 +529,9 @@ impl<'t> Walk<'t> {
         self.word(at.start..at.start);
     }
 
+    /// A line break: one space in the words a link shows, as in the item's text.
     fn line_break(&mut self) {
+        self.shown(CowStr::Borrowed(" "));
         if let Some(i) = self.owner() {
             self.found[i].words.broken = true;
         }
@@ -1421,6 +1435,8 @@ mod tests {
             "- [ ] Plain words due:2026-01-02 #42\n",
             "- [ ] ![[pic.png|300]] [[Note#Head]] [[#Local]] <https://x.org> <me@x.org> [gone]()\n",
             "- [ ] $[[m]]$ https://y.org/#frag [md](My%20Note.md#Sec)\n",
+            "- [ ] [`c` x](https://x.org) [[Target|`c` x]]\n",
+            "- [ ] [one\n  two](https://x.org) [[Target|one\n  two]]\n",
             "# A [[Note|heading]] #h\n",
         ));
         let text = |text| Part::Text { text };
@@ -1462,6 +1478,16 @@ mod tests {
                 vec![
                     text("$[[m]]$ https://y.org/#frag "),
                     link("My Note.md", "md"),
+                ],
+                vec![
+                    url("https://x.org", "`c` x"),
+                    text(" "),
+                    link("Target", "`c` x")
+                ],
+                vec![
+                    url("https://x.org", "one two"),
+                    text(" "),
+                    link("Target", "one two")
                 ],
                 vec![text("A "), link("Note", "heading"), text(" "), tag("h")],
             ],
