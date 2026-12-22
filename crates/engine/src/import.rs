@@ -1640,7 +1640,7 @@ mod tests {
             ),
             ("mine", "New", "is a mine already"),
             ("vault/.obsidian", "New", "import"),
-            ("nowhere", "New", "No such file"),
+            ("nowhere", "New", "There's no folder at"),
             ("locked", "New", ".lode/history: Permission denied"),
             (
                 "vault",

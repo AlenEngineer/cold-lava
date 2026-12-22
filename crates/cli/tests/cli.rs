@@ -130,6 +130,8 @@ fn an_obsidian_vault_is_refused_and_nothing_is_written_into_it() {
             assert_eq!(init.status.code(), Some(0), "{init:?}");
             let summary = json(&lode_on(today, &["summary", mine]));
             assert_eq!(summary["left_out"], serde_json::json!(["Vault"]));
+            let why = "Vault has its own .lode.toml or .obsidian/, so it's left out";
+            assert_eq!(summary["left_out_why"], why);
             let tasks = json(&lode(&["query", mine, "--tasks"]));
             assert_eq!(
                 tasks,
@@ -211,24 +213,28 @@ fn lode_init_makes_a_mine_only_where_lode_finds_nothing() {
     assert_eq!(lode_toml, "format = 1\n");
     std::fs::remove_dir_all(fresh.parent().unwrap()).unwrap();
     let missing = sub.join("Child");
-    for (folder, found) in [
-        (root, "is a mine already"),
-        (sub.to_str().unwrap(), "is in the mine at"),
-        (missing.to_str().unwrap(), "is in the mine at"),
+    let gone = format!("lode: There's no folder at {}.\n", missing.display());
+    // A path through a file names nothing, so it isn't the file it goes through.
+    std::fs::write(dir.join("f.md"), "").unwrap();
+    let through = dir.join("f.md/a/b");
+    let nothing = format!("lode: There's no folder at {}.\n", through.display());
+    for (args, found) in [
+        (["init", root], "is a mine already"),
+        (["init", sub.to_str().unwrap()], "is in the mine at"),
+        (["init", missing.to_str().unwrap()], "is in the mine at"),
+        // The engine's words, which the app shows too: the CLI adds none of its own.
+        (["summary", missing.to_str().unwrap()], gone.as_str()),
+        (["summary", through.to_str().unwrap()], nothing.as_str()),
     ] {
-        let out = lode(&["init", folder]);
+        let out = lode(&args);
         let said = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(1), "{folder}");
-        assert!(said.contains(found), "{folder}: {said}");
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(said.contains(found), "{args:?}: {said}");
     }
     assert!(!sub.join(".lode.toml").exists(), "no mine inside another");
     assert!(!missing.exists(), "nothing made where it's refused");
-    let from_sub = lode(&["query", sub.to_str().unwrap()]);
-    assert_eq!(
-        from_sub.status.code(),
-        Some(0),
-        "a folder in a mine opens it"
-    );
+    let from_sub = json(&lode(&["summary", sub.to_str().unwrap()]));
+    assert_eq!(from_sub["root"], root, "a folder in a mine opens it");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

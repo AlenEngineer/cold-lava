@@ -38,8 +38,9 @@ mine's root, wherever ROOT is.
                                    `ambiguous` lists those files, and writing a path picks one
   lode note [ROOT] PATH           one note and the links to it
   lode render [ROOT] PATH         one note as HTML for reading
-  lode summary [ROOT]             counts, tags, folders, the folders left out and today's inbox
-                                  note, or what lode refuses while it can't follow a setting
+  lode summary [ROOT]             the mine's root, counts, tags, folders, the folders left out
+                                  and why, and today's inbox note, or what lode refuses while it
+                                  can't follow a setting
   lode settings [ROOT]            the mine's `inbox` and `date` as its .lode.toml sets them (null
                                   when left out), lode's `defaults` for them, and the file
       --save SETTINGS --was SHOWN  instead, write SETTINGS ({\"inbox\": ..., \"date\": ...}) to
@@ -120,7 +121,8 @@ A mine's .lode.toml holds format = 1 and may set the inbox: `inbox = \"Inbox.md\
 `\"Journal/{date}.md\"` for a note a day; Inbox.md when unset. `date = \"DD.MM.YYYY\"` says how
 {date} is written, YYYY-MM-DD when unset. While lode can't follow `inbox` or `date`, each command
 says why on stderr, and lode refuses new tasks in the inbox. A folder with its own .lode.toml
-or .obsidian/ is left out of the mine around it, and `lode summary` lists it in `left_out`.
+or .obsidian/ is left out of the mine around it, and `lode summary` lists it in `left_out` and
+says why in `left_out_why`.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
 Errors go to stderr with exit code 1. A refused edit or query prints its JSON and exits with 2.
 LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
@@ -152,9 +154,8 @@ fn run(args: &[String]) -> Result<ExitCode> {
     match command.as_str() {
         "help" => usage(),
         "init" => {
-            // The folder goes to `mine::init` as typed, as it makes one that isn't there yet.
-            let (folder, _) = rooted(words, 0)?;
-            let made = mine::init(Path::new(folder)).map_err(|why| anyhow!(why))?;
+            let (folder, _) = split(words, 0)?;
+            let made = mine::init(&folder).map_err(|why| anyhow!(why))?;
             print(&json!({ "mine": made }))
         }
         "import" => {
@@ -262,21 +263,15 @@ fn no_flags(words: &[String]) -> Result<()> {
 }
 
 /// The root as typed and the command's own words: the root is the first word when there is one
-/// more word than the command takes, else `.`.
-fn rooted(words: &[String], takes: usize) -> Result<(&str, &[String])> {
+/// more word than the command takes, else `.`. The engine says why when it opens nothing there,
+/// in the words the app shows, so the CLI adds none of its own.
+fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
     no_flags(words)?;
     match words.split_first() {
-        Some((root, rest)) if words.len() == takes + 1 => Ok((root.as_str(), rest)),
-        _ if words.len() == takes => Ok((".", words)),
+        Some((root, rest)) if words.len() == takes + 1 => Ok((PathBuf::from(root), rest)),
+        _ if words.len() == takes => Ok((PathBuf::from("."), words)),
         _ => bail!("wrong number of arguments; see `lode help`"),
     }
-}
-
-/// `rooted`, with the root as the folder it names.
-fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
-    let (root, rest) = rooted(words, takes)?;
-    let root = std::fs::canonicalize(root).with_context(|| format!("no folder at {root}"))?;
-    Ok((root, rest))
 }
 
 /// The mine `folder` is in, read. While lode can't follow a setting, stderr says what it refuses

@@ -43,7 +43,11 @@ pub enum Unopened {
     /// `lode import` was given `folder`, a folder in `vault`, which holds `.obsidian/` or a
     /// `.lode.toml` without `format`: the vault to import.
     InVault { folder: PathBuf, vault: PathBuf },
-    /// lode can't look: the folder is gone or a file, or a check on the way up failed.
+    /// `at` is a file, not a folder.
+    File { at: PathBuf },
+    /// lode can't look: nothing is at `at` (`NotFound`, or `NotADirectory` when a folder on the
+    /// way is a file), or a check on the way up failed. The app, the CLI and the harness all show
+    /// these words.
     Unreadable { at: PathBuf, why: io::Error },
 }
 
@@ -108,7 +112,13 @@ impl fmt::Display for Unopened {
                 vault.display(),
                 shell(vault)
             ),
-            Unopened::Unreadable { at, why } => write!(f, "can't read {}: {why}", at.display()),
+            Unopened::File { at } => write!(f, "{} is a file, not a folder.", at.display()),
+            Unopened::Unreadable { at, why } => match why.kind() {
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
+                    write!(f, "There's no folder at {}.", at.display())
+                }
+                _ => write!(f, "Can't open {}: {why}.", at.display()),
+            },
         }
     }
 }
@@ -340,6 +350,22 @@ pub(crate) fn leaves_out(dir: &Path) -> bool {
     fs::symlink_metadata(dir.join(LODE_TOML)).is_ok() || holds_obsidian(dir).unwrap_or(false)
 }
 
+/// Why `folders`, one or more, are left out of the mine around them, as a clause for showing:
+/// `Vault has its own .lode.toml or .obsidian/, so it's left out`, or `A, B have their own …, so
+/// they're left out`. `leaves_out`'s rule in words: every message about a folder left out says it
+/// so.
+pub(crate) fn left_out_why(folders: &[impl fmt::Display]) -> String {
+    let (has, is) = match folders {
+        [_] => ("has its", "it's"),
+        _ => ("have their", "they're"),
+    };
+    let folders: Vec<String> = folders.iter().map(ToString::to_string).collect();
+    format!(
+        "{} {has} own {LODE_TOML} or {OBSIDIAN}/, so {is} left out",
+        folders.join(", ")
+    )
+}
+
 /// `folder` as the folders it is really in, symlinks resolved, as git takes a folder.
 fn real(folder: &Path) -> Result<PathBuf, Unopened> {
     let unreadable = |why| Unopened::Unreadable {
@@ -349,10 +375,9 @@ fn real(folder: &Path) -> Result<PathBuf, Unopened> {
     let real = folder.canonicalize().map_err(unreadable)?;
     match fs::metadata(&real) {
         Ok(meta) if meta.is_dir() => Ok(real),
-        Ok(_) => Err(unreadable(io::Error::new(
-            io::ErrorKind::NotADirectory,
-            "it's a file, not a folder",
-        ))),
+        Ok(_) => Err(Unopened::File {
+            at: folder.to_path_buf(),
+        }),
         Err(why) => Err(unreadable(why)),
     }
 }

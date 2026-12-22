@@ -20,8 +20,8 @@ use prefs::{AppSettings, AppSettingsView};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{self, ErrorKind, Read};
-use std::path::{Path, PathBuf};
+use std::io::{self, Read};
+use std::path::Path;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -82,14 +82,16 @@ async fn startup(app: AppHandle) -> Option<String> {
     named.or_else(|| prefs::last_opened(&app))
 }
 
-/// Opens the mine the folder `path` is in, or says why lode opens nothing there.
+/// Opens the mine the folder `path` is in, or says why lode opens nothing there, in the engine's
+/// words: `~` is the person's home, and a relative path is from where the app started.
 #[tauri::command]
 async fn open_workspace(
     app: AppHandle,
     live: State<'_, Live>,
     path: String,
 ) -> Result<Opened, String> {
-    let root = mine::find(&folder(&app, &path)?).map_err(|e| e.to_string())?;
+    let folder = prefs::expand_tilde(&app, &path)?;
+    let root = mine::find(&folder).map_err(|e| e.to_string())?;
     open_root(&app, &live, &root)
 }
 
@@ -514,24 +516,6 @@ fn obsidian_url(vault: &str, file: &RelPath) -> String {
     let vault = utf8_percent_encode(vault, COMPONENT);
     let file = utf8_percent_encode(file.as_str(), COMPONENT);
     format!("obsidian://open?vault={vault}&file={file}")
-}
-
-/// The folder a person named, absolute: `~` is their home, a relative path is from where the
-/// app started.
-fn folder(app: &AppHandle, typed: &str) -> Result<PathBuf, String> {
-    let typed = typed.trim();
-    let path = prefs::expand_tilde(app, typed)?;
-    let path = std::fs::canonicalize(path).map_err(|e| match e.kind() {
-        ErrorKind::NotFound => format!("There's no folder at {typed}."),
-        _ => format!("Can't open {typed}: {e}."),
-    })?;
-    if path.is_dir() {
-        Ok(path)
-    } else {
-        Err(format!(
-            "{typed} is a file. Pick the folder your notes are in."
-        ))
-    }
 }
 
 #[cfg(test)]
