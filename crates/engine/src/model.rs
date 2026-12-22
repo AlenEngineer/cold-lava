@@ -277,7 +277,9 @@ impl<S> Part<S> {
 }
 
 /// An item's words in parts (`Item::parts`): where they are among the parts of its note's items,
-/// which are kept once and shared, so a copy of the item copies none of them.
+/// which are kept once and shared, so a copy of the item copies none of them. Against a
+/// `Vec<Part<String>>` on each item, reading 10,000 notes (#670): 105,000 fewer allocations, 3 MB
+/// less held, and 1.2% fewer instructions for `lode summary`, 1.5% for `lode query`.
 #[derive(Clone, Default)]
 pub struct Parts(Option<(Arc<Kept>, Range<u32>)>);
 
