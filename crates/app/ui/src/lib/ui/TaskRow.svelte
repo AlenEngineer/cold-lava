@@ -11,7 +11,7 @@
   `group`: the agenda group it is in, or the Day view's (`day`). `unstarted`: the day it starts, after today, or null.
 -->
 <script>
-  import { FLASH_MS, app, openContextMenu, openNote, selectRow, settleRewrite, tickTask } from "../store.svelte.js";
+  import { FLASH_MS, app, openContextMenu, openNote, selectRow, settleRewrite, stop, tickTask } from "../store.svelte.js";
   import { STATUS, chipsOf, dateCellOf, plain, priorityOf, titleOf } from "../format.js";
   import Icon from "./Icon.svelte";
   import Kbd from "./Kbd.svelte";
@@ -43,11 +43,6 @@
     row.style.animationDelay = `${-since}ms`;
     row.classList.add("flash");
   });
-
-  const stop = (run) => (e) => {
-    e.stopPropagation();
-    run();
-  };
 
   function rewriteKeys(e) {
     if (e.key !== "Enter" && e.key !== "Escape") return;

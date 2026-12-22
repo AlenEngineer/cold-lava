@@ -6,14 +6,9 @@
 <script>
   import * as api from "../api.js";
   import { partsOf } from "../format.js";
-  import { failed, followLink, queryTag } from "../store.svelte.js";
+  import { failed, followLink, queryTag, stop } from "../store.svelte.js";
 
   let { item } = $props();
-
-  const stop = (run) => (e) => {
-    e.stopPropagation();
-    run();
-  };
 </script>
 
 {#each partsOf(item) as part, i (i)}{#if part.text != null}{part.text}{:else if part.code != null}<code>{part.code}</code>{:else if part.tag != null}<button

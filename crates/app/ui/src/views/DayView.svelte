@@ -46,6 +46,7 @@
     settleRewrite,
     showAllRows,
     someOf,
+    stop,
     tickTask,
     toast,
   } from "../lib/store.svelte.js";
@@ -222,11 +223,6 @@
       if (document.hasFocus() && document.activeElement?.id !== "rewrite") settleRewrite();
     });
   }
-
-  const stop = (run) => (e) => {
-    e.stopPropagation();
-    run();
-  };
 </script>
 
 <svelte:window onkeydowncapture={onkeydown} />

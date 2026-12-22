@@ -7,7 +7,7 @@
   a filter; the table lists it, sorted, its rows in the "query" zone the keys move through.
 -->
 <script>
-  import { CANCELLED, FIRST_QUERY, app, cutShort, flashOf, openContextMenu, openFirstRun, openNote, refresh, selectRow, settleRewrite, showAllRows, someOf, tickTask, toast } from "../lib/store.svelte.js";
+  import { CANCELLED, FIRST_QUERY, app, cutShort, flashOf, openContextMenu, openFirstRun, openNote, refresh, selectRow, settleRewrite, showAllRows, someOf, stop, tickTask, toast } from "../lib/store.svelte.js";
   import { GROUPS, STATUS, addDays, dateCellOf, dateOf, folderOf, leftOut, plain, plural, priorityOf, priorityRank, titleOf, today, weekStart, wireQuery } from "../lib/format.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
@@ -206,11 +206,6 @@
     void row.offsetWidth;
     row.style.animationDelay = `${delay}ms`;
     row.classList.add("flash");
-  };
-
-  const stop = (run) => (e) => {
-    e.stopPropagation();
-    run();
   };
 
   function rewriteKeys(e) {

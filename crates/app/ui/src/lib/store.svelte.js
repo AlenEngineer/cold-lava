@@ -502,6 +502,12 @@ export function select(name, key) {
 /** Picks a row element, by its `data-zone` and `data-key`. */
 export const selectRow = (row) => select(row.dataset.zone, row.dataset.key);
 
+/** A click handler for a control in a row: runs `run`, without the click picking the row too. */
+export const stop = (run) => (e) => {
+  e.stopPropagation();
+  run();
+};
+
 /** Moves the pick `by` rows in the zone the keys move in. */
 export async function move(by) {
   const name = zone();
