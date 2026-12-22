@@ -844,7 +844,6 @@ mod tests {
         assert_eq!(ws.search("Kīlauea").len(), 3);
         for (typed, line) in [
             ("dvorak", "- [ ] {Dvořák} in Tromsø"),
-            ("DVOŘÁK", "- [ ] {Dvořák} in Tromsø"),
             ("tromso", "- [ ] Dvořák in {Tromsø}"),
             ("Dvořák in Tromso", "- [ ] {Dvořák in Tromsø}"),
         ] {

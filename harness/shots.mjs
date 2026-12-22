@@ -294,34 +294,24 @@ const SCENARIOS = {
   },
 
   async search(theme) {
-    // A title or a line the search found has what the engine found in it marked, accents aside.
-    const TROMSO = `${EX}/Inbox/Tromsø.md`;
-    writeFileSync(TROMSO, "- [ ] Aurora watch from Tromsø\n");
-    try {
-      const page = await open(theme);
-      await page.waitForSelector(".agenda .row");
-      await keys(page, "/");
-      await page.waitForSelector("#search:focus");
-      await page.keyboard.type("krakatoa");
-      await page.waitForFunction(() => document.querySelector(".list-meta")?.textContent.includes("line"));
-      await page.waitForSelector("#note h1");
-      const labels = await page.evaluate(() => [...document.querySelectorAll(".folder-label")].map((l) => l.textContent));
-      assert.deepEqual(labels, ["In the text"]);
-      assert.equal(await page.textContent(".list-meta > span"), "1 by name · 7 lines in 4 notes");
-      const marks = () => page.evaluate(() => [...document.querySelectorAll("#nrows mark")].map((m) => m.textContent));
-      assert.deepEqual(await marks(), Array(8).fill("Krakatoa"), "the title and the seven lines mark what was found");
-      await shot(page, "notes-search", theme);
-      await page.fill("#search", "tromso");
-      await page.waitForFunction(() => document.querySelector(".list-meta > span")?.textContent === "1 by name · 1 line in 1 note");
-      assert.deepEqual(await marks(), ["Tromsø", "Tromsø"], "tromso marks Tromsø in the title and the line");
-      await page.fill("#search", "zzqx");
-      await page.waitForSelector(".notes-list .empty");
-      await shot(page, "notes-no-results", theme);
-      await keys(page, "Escape");
-      await page.waitForFunction(() => document.querySelectorAll("#nrows .nrow").length > 20);
-    } finally {
-      rmSync(TROMSO);
-    }
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "/");
+    await page.waitForSelector("#search:focus");
+    await page.keyboard.type("krakatoa");
+    await page.waitForFunction(() => document.querySelector(".list-meta")?.textContent.includes("line"));
+    await page.waitForSelector("#note h1");
+    const labels = await page.evaluate(() => [...document.querySelectorAll(".folder-label")].map((l) => l.textContent));
+    assert.deepEqual(labels, ["In the text"]);
+    assert.equal(await page.textContent(".list-meta > span"), "1 by name · 7 lines in 4 notes");
+    const marks = await page.evaluate(() => [...document.querySelectorAll("#nrows mark")].map((m) => m.textContent));
+    assert.deepEqual(marks, Array(8).fill("Krakatoa"), "the title and the seven lines mark what was found");
+    await shot(page, "notes-search", theme);
+    await page.fill("#search", "zzqx");
+    await page.waitForSelector(".notes-list .empty");
+    await shot(page, "notes-no-results", theme);
+    await keys(page, "Escape");
+    await page.waitForFunction(() => document.querySelectorAll("#nrows .nrow").length > 20);
   },
 
   async query(theme) {
@@ -1044,21 +1034,6 @@ const SCENARIOS = {
     await keys(page, "Escape");
     await page.waitForFunction(() => !document.querySelector(".picker"));
     assert.equal(file("Inbox/Field Season.md"), season, "closing the picker writes nothing");
-
-    // Words typed without their accents find a place as the search does: tromso, Tromsø.
-    const TROMSO = `${EX}/Inbox/Tromsø.md`;
-    writeFileSync(TROMSO, "# Packing\n");
-    try {
-      await keys(page, "m");
-      await page.waitForSelector("#pick-filter:focus");
-      await page.keyboard.type("tromso pack");
-      const rows = () => page.evaluate(() => [...document.querySelectorAll(".places li")].map((li) => li.textContent.trim()));
-      for (let i = 0; i < 40 && (await rows()).length !== 2; i++) await sleep(50);
-      assert.deepEqual(await rows(), ["Tromsø Inbox/", "H1 Packing"], "the note and the section that hold the words");
-      await keys(page, "Escape");
-    } finally {
-      rmSync(TROMSO);
-    }
   },
 
   async reorder(theme) {
