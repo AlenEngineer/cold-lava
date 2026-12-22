@@ -91,8 +91,10 @@ below with the `ship` skill.
      claims, makes anything worse than on `main` (a regression it introduces, however small,
      time included), or can lose a user's data or work. It is fixed on the PR as new commits,
      at its cause: the rule it breaks, on every path that reaches it, not only the case the
-     review saw. Or it is shown wrong in a PR comment. One that needs the owner's call goes to
-     the owner, and their answer is posted on the PR.
+     review saw. A second must-fix on the same operation isn't patched a third time: the
+     operation is reshaped to go through one function that holds the rule (approved by the
+     owner on 2026-12-20, "yes, do both", from #626). Or it is shown wrong in a PR comment.
+     One that needs the owner's call goes to the owner, and their answer is posted on the PR.
    - **Every other finding.** Chosen by the owner on 2026-12-18 (#629), from the global
      `ship` skill's text, which came from another project's five-whys pass: small, localized
      should-fixes on lines this PR itself adds or changes (a doc typo, a missing re-export, a
