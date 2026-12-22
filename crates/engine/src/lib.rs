@@ -7,6 +7,7 @@ pub mod agenda;
 pub mod backfill;
 pub mod edit;
 pub mod fields;
+mod fold;
 pub mod history;
 pub mod import;
 pub mod mine;

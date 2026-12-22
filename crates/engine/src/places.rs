@@ -2,8 +2,9 @@
 //! then every note, the one it is near first and the rest by path, each followed by its
 //! sections; only the places that hold each word typed.
 
+use crate::fold::search_key;
 use crate::model::{
-    At, Item, ItemKind, Note, Place, PlaceHeading, PlaceRow, Places, PlacesRequest, search_key,
+    At, Item, ItemKind, Note, Place, PlaceHeading, PlaceRow, Places, PlacesRequest,
 };
 use crate::workspace::Workspace;
 

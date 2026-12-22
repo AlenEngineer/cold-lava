@@ -1,10 +1,11 @@
 //! A workspace in memory: every note parsed, links resolved, backlinks known.
 
+use crate::fold::{found_in, search_key};
 use crate::history::History;
 use crate::mine::{self, Unopened};
 use crate::model::{
     Day, Event, Hit, Item, ItemId, ItemKind, Link, Note, NoteRow, RelPath, Resolution, Summary,
-    TagCount, found_in, search_key,
+    TagCount,
 };
 use crate::parse;
 use crate::resolve::Resolver;

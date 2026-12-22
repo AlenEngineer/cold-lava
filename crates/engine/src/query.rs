@@ -1,7 +1,8 @@
 //! Finding items.
 
 use crate::fields;
-use crate::model::{Day, End, Item, ItemKind, Note, Query, RefusedDay, search_key};
+use crate::fold::search_key;
+use crate::model::{Day, End, Item, ItemKind, Note, Query, RefusedDay};
 use crate::when::When;
 use crate::workspace::Workspace;
 
