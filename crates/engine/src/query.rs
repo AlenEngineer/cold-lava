@@ -9,14 +9,14 @@ use crate::workspace::Workspace;
 /// isn't a day.
 pub fn run(ws: &Workspace, q: &Query) -> Result<Vec<Item>, Vec<RefusedDay>> {
     let ranges = &ranges(q)?;
-    let mut found: Vec<Item> = ws
+    // Sorted and cut as references, so only the items kept are copied.
+    let mut found: Vec<&Item> = ws
         .notes()
         .flat_map(|note| (note.items.iter()).filter(move |item| matches(q, ranges, note, item)))
-        .cloned()
         .collect();
     found.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
     found.truncate(q.limit.unwrap_or(usize::MAX));
-    Ok(found)
+    Ok(found.into_iter().cloned().collect())
 }
 
 /// A date range of a query, its ends read as days.
