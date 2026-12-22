@@ -685,6 +685,10 @@ pub enum End {
 /// A workspace counted, with what a client's pickers list: its tags and folders.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
+    /// The mine's root, the folder its `.lode.toml` is in: absolute, symlinks resolved. Asked
+    /// from a folder in the mine, it is still the mine's root. Text as the app shows it, so a
+    /// folder name that isn't UTF-8 has U+FFFD where the app has it.
+    pub root: String,
     pub notes: usize,
     pub tasks: usize,
     /// Tasks that are todo or doing: what `done: false` finds.
@@ -698,6 +702,10 @@ pub struct Summary {
     /// The folders left out of the mine because each holds its own `.lode.toml` or `.obsidian/`,
     /// sorted.
     pub left_out: Vec<RelPath>,
+    /// `left_out` and why, worded for showing as a clause (`mine::left_out_why`): `Vault has its
+    /// own .lode.toml or .obsidian/, so it's left out`. None when no folder is left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_out_why: Option<String>,
     /// Where a task with no place goes today. None while lode refuses new tasks in the inbox,
     /// and `refusing` says why.
     #[serde(skip_serializing_if = "Option::is_none")]

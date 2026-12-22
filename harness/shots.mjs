@@ -404,7 +404,9 @@ const SCENARIOS = {
     await shot(page, "first-run", theme);
     await page.fill("#fr-path", "~/No such folder");
     await keys(page, "Enter");
-    await page.waitForFunction(() => document.getElementById("fr-err").textContent.includes("no folder"));
+    await page.waitForSelector("#fr-err span");
+    // The engine's words, as the app shows them: the CLI adds none of its own.
+    assert.equal(await page.textContent("#fr-err span"), `There's no folder at ${process.env.HOME}/No such folder.`);
     await shot(page, "first-run-error", theme);
     // docs/mine.md's rows that open nothing, each in its own words.
     for (const [folder, says, name] of [
@@ -1336,8 +1338,11 @@ const SCENARIOS = {
   },
 
   async leftOut(theme) {
-    const page = await open(theme, { startup: NESTED });
+    // Opened from a folder in the mine, it is the mine that opens, as in the app.
+    const page = await open(theme, { startup: `${NESTED}/Plans` });
     await page.waitForSelector(".agenda .row");
+    const opened = await page.evaluate(() => ["#ws .name", "#ws .path"].map((s) => document.querySelector(s).textContent));
+    assert.deepEqual(opened, ["nested", NESTED]);
     await keys(page, "g", "n");
     await page.waitForSelector(".nrow");
     const sub = "2 notes in 1 folder · Their notes, Their vault have their own .lode.toml or .obsidian/, so they're left out";

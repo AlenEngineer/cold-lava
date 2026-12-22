@@ -8,7 +8,7 @@
 -->
 <script>
   import { CANCELLED, FIRST_QUERY, app, cutShort, flashOf, openContextMenu, openFirstRun, openNote, refresh, selectRow, settleRewrite, showAllRows, someOf, stop, tickTask, toast } from "../lib/store.svelte.js";
-  import { GROUPS, STATUS, addDays, dateCellOf, dateOf, folderOf, leftOut, plain, plural, priorityOf, priorityRank, titleOf, today, weekStart, wireQuery } from "../lib/format.js";
+  import { GROUPS, STATUS, addDays, dateCellOf, dateOf, folderOf, plain, plural, priorityOf, priorityRank, titleOf, today, weekStart, wireQuery } from "../lib/format.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
   import Select from "../lib/ui/Select.svelte";
@@ -222,7 +222,7 @@
     });
   }
 
-  const left = $derived(leftOut(app.summary));
+  const left = $derived(app.summary?.left_out_why);
 </script>
 
 <header class="view-head">

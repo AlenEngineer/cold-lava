@@ -197,14 +197,18 @@ impl Workspace {
             Ok(inbox) => (Some(inbox), Vec::new()),
             Err(refusing) => (None, vec![refusing]),
         };
+        let left_out: Vec<RelPath> = self.left_out.iter().cloned().collect();
+        let left_out_why = (!left_out.is_empty()).then(|| mine::left_out_why(&left_out));
         Summary {
+            root: self.root.to_string_lossy().into_owned(),
             notes: self.notes.len(),
             tasks: tasks.len(),
             open_tasks: tasks.iter().filter(|t| t.done == Some(false)).count(),
             problem_tasks: tasks.iter().filter(|t| !t.problems.is_empty()).count(),
             tags,
             folders: folders.into_iter().map(String::from).collect(),
-            left_out: self.left_out.iter().cloned().collect(),
+            left_out,
+            left_out_why,
             inbox,
             refusing,
         }

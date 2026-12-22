@@ -66,15 +66,16 @@ refuses one of them: `[{"op": "set-field", "name": "due", "value": "2026-12-24"}
 "set-field", "name": "every", "value": "every week"}]` dates a task and makes it repeat.
 `lode toggle ITEM_ID` does the same without that check, and `lode cancel ITEM_ID` and
 `lode delete ITEM_ID` cancel or take out an item that way. `lode watch` prints one JSON line
-per change, for a program that keeps running. `lode summary` counts the notes, tasks and tags
-and lists the folders; `lode search TEXT` finds the lines of notes that hold TEXT, case and
-accents aside: `dvorak` finds Dvořák, and `tromso` Tromsø. Each line comes with `found`, its
-words cut into `{"text": …}` and `{"found": …}` pieces, so a program can mark what matched.
-`lode notes` lists every note with its title, folder, tags and open tasks, and
-`lode notes --search WORDS` only the notes whose path or tags hold every word, their titles
-marked the same way. `lode places '{"words": "field doing", "limit": 80}'` lists where a task
-can go, as the app's place picker does: every note and its sections, the notes by path, only
-those holding each word, case and accents aside. `lode settings` prints the mine's inbox and date format as its
+per change, for a program that keeps running. `lode summary` names the mine's root, even when
+run from a folder in it, counts the notes, tasks and tags, and lists the folders, and the ones
+left out with why; `lode search TEXT` finds the lines of notes that hold TEXT, case and accents
+aside: `dvorak` finds Dvořák, and `tromso` Tromsø. Each line comes with `found`, its words cut
+into `{"text": …}` and `{"found": …}` pieces, so a program can mark what matched. `lode notes`
+lists every note with its title, folder, tags and open tasks, and `lode notes --search WORDS`
+only the notes whose path or tags hold every word, their titles marked the same way.
+`lode places '{"words": "field doing", "limit": 80}'` lists where a task can go, as the app's
+place picker does: every note and its sections, the notes by path, only those holding each
+word, case and accents aside. `lode settings` prints the mine's inbox and date format as its
 `.lode.toml` sets them, with lode's defaults: `--preview '{"inbox": "Journal/{date}", "date":
 "DD.MM.YYYY"}'` says where today's new tasks would go with those, or why lode can't follow
 them, and `--save` writes them, as the app's Settings does.

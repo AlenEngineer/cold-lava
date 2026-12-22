@@ -10,7 +10,7 @@
   import { BANDS, QUIET_DAYS, ago, bandOf, daysOf, lastTouch, levels, localDay, streaks, weight } from "../lib/activity.js";
   import * as api from "../lib/api.js";
   import { app, dialogOpen, failed, go, openFirstRun, openNote, refresh, selectRow, toast } from "../lib/store.svelte.js";
-  import { MO, addDays, dayOf, leftOut, longDate, plural, shortDate, titleOf, today, weekStart } from "../lib/format.js";
+  import { MO, addDays, dayOf, longDate, plural, shortDate, titleOf, today, weekStart } from "../lib/format.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
 
@@ -164,7 +164,7 @@
       .map((note) => ({ key: `most:${note.path}`, path: note.path, band: bandOf(lastTouch(note).days), right: plural(note.days_changed, "day") })),
   );
 
-  const left = $derived(leftOut(app.summary));
+  const left = $derived(app.summary?.left_out_why);
 </script>
 
 <svelte:window {onkeydown} />
