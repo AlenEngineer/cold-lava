@@ -1036,6 +1036,85 @@ const SCENARIOS = {
     assert.equal(file("Inbox/Field Season.md"), season, "closing the picker writes nothing");
   },
 
+  async pickerRace(theme) {
+    // The picker while the engine's answers are slow, out of order or failed: the keys act only on
+    // the answer to the words typed (PlacePickerDialog.svelte's `answered`, answer.svelte.js).
+    fixtures();
+    const season = file("Inbox/Field Season.md");
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    const rows = () => page.evaluate(() => [...document.querySelectorAll(".places li")].map((li) => li.textContent.trim()));
+    const picking = () => page.evaluate(() => Boolean(document.querySelector(".picker")));
+    const toasted = (title) => page.evaluate((title) => [...document.querySelectorAll(".toast .t")].filter((t) => t.textContent === title).length, title);
+    // Holds the answer to the next ask until `letGo`; `seen` gives the words asked.
+    const holdNext = async () => {
+      let letGo, asked;
+      const gate = new Promise((done) => (letGo = done));
+      const seen = new Promise((done) => (asked = done));
+      const hold = async (route) => {
+        asked(route.request().postDataJSON().request.words);
+        await gate;
+        await route.continue();
+      };
+      await page.route("**/invoke/places", hold, { times: 1 });
+      return { letGo, seen };
+    };
+    const openPicker = async () => {
+      await pickRow(page, "Draft the VEI comparison table");
+      await keys(page, "m");
+      await page.waitForSelector("#pick-filter:focus");
+      await sleep(400); // the picker's own ask as it opens has been answered
+    };
+
+    // An answer to earlier words, arriving last, is never drawn.
+    await openPicker();
+    let held = await holdNext();
+    await page.keyboard.type("field to do");
+    assert.equal(await held.seen, "f", "the ask held is the first word typed");
+    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
+    held.letGo();
+    await sleep(500);
+    assert.equal((await rows()).length, 2, "the late answer to `f` is not drawn over `field to do`'s");
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".picker"));
+
+    // The arrow and Enter, pressed while the answer to the words typed is out, act on that answer.
+    await openPicker();
+    await page.keyboard.type("field");
+    await page.waitForFunction(() => document.querySelectorAll(".places li").length > 2);
+    held = await holdNext();
+    await page.fill("#pick-filter", "field to do");
+    assert.equal(await held.seen, "field to do");
+    await keys(page, "ArrowDown", "Enter");
+    await sleep(500);
+    assert.equal(await picking(), true, "Enter waits for the answer");
+    assert.equal(file("Inbox/Field Season.md"), season, "nothing moved yet");
+    held.letGo();
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Moved");
+    assert.match(await page.textContent(".toast .d"), /to Field Season › To do/, "the arrow and Enter acted on the answer to `field to do`");
+    await keys(page, "u");
+    await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Put back");
+    assert.equal(file("Inbox/Field Season.md"), season);
+
+    // A failed ask is told once, and Enter does nothing while it stands; the next words answered, it moves.
+    await openPicker();
+    await page.route("**/invoke/places", (route) => route.fulfill({ json: { err: "places broke" } }), { times: 1 });
+    await page.fill("#pick-filter", "field to do");
+    await page.waitForFunction(() => [...document.querySelectorAll(".toast .t")].some((t) => t.textContent === "places broke"));
+    await keys(page, "ArrowDown", "Enter");
+    await sleep(500);
+    assert.equal(await picking(), true, "Enter does nothing on a failed ask");
+    assert.equal(await toasted("places broke"), 1, "told once");
+    assert.equal(file("Inbox/Field Season.md"), season);
+    await page.keyboard.type(" ");
+    await sleep(500);
+    await keys(page, "ArrowDown", "Enter");
+    await page.waitForFunction(() => [...document.querySelectorAll(".toast .t")].some((t) => t.textContent === "Moved"));
+    await keys(page, "u");
+    await page.waitForFunction(() => [...document.querySelectorAll(".toast .t")].some((t) => t.textContent === "Put back"));
+    assert.equal(file("Inbox/Field Season.md"), season);
+  },
+
   async reorder(theme) {
     fixtures();
     const before = file("Inbox/Field Season.md");
