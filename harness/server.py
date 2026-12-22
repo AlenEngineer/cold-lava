@@ -61,8 +61,8 @@ def root():
 
 def open_workspace(path):
     """As main.rs's open_workspace: the mine the folder `path` is in, whose root `lode summary`
-    names, or why lode opens nothing there, in the CLI's words. `~` and the trim are main.rs's
-    `folder`, which the CLI leaves to the shell."""
+    names, or why lode opens nothing there, in the engine's words, which the app shows too. `~`
+    and the trim are main.rs's (`prefs::expand_tilde`), which the CLI leaves to the shell."""
     root = lode("summary", os.path.expanduser(path.strip()))["root"]
     state["root"] = root
     return {"root": root, "name": Path(root).name, "unwatched": None}

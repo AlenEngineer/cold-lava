@@ -43,7 +43,8 @@ pub enum Unopened {
     /// `lode import` was given `folder`, a folder in `vault`, which holds `.obsidian/` or a
     /// `.lode.toml` without `format`: the vault to import.
     InVault { folder: PathBuf, vault: PathBuf },
-    /// lode can't look: the folder is gone or a file, or a check on the way up failed.
+    /// lode can't look: the folder is gone (`NotFound`) or a file (`NotADirectory`), or a check on
+    /// the way up failed. The app, the CLI and the harness all show these words.
     Unreadable { at: PathBuf, why: io::Error },
 }
 
@@ -108,7 +109,13 @@ impl fmt::Display for Unopened {
                 vault.display(),
                 shell(vault)
             ),
-            Unopened::Unreadable { at, why } => write!(f, "can't read {}: {why}", at.display()),
+            Unopened::Unreadable { at, why } => match why.kind() {
+                io::ErrorKind::NotFound => write!(f, "There's no folder at {}.", at.display()),
+                io::ErrorKind::NotADirectory => {
+                    write!(f, "{} is a file, not a folder.", at.display())
+                }
+                _ => write!(f, "can't read {}: {why}", at.display()),
+            },
         }
     }
 }
@@ -349,10 +356,7 @@ fn real(folder: &Path) -> Result<PathBuf, Unopened> {
     let real = folder.canonicalize().map_err(unreadable)?;
     match fs::metadata(&real) {
         Ok(meta) if meta.is_dir() => Ok(real),
-        Ok(_) => Err(unreadable(io::Error::new(
-            io::ErrorKind::NotADirectory,
-            "it's a file, not a folder",
-        ))),
+        Ok(_) => Err(unreadable(io::ErrorKind::NotADirectory.into())),
         Err(why) => Err(unreadable(why)),
     }
 }

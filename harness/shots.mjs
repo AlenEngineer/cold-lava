@@ -402,7 +402,9 @@ const SCENARIOS = {
     await shot(page, "first-run", theme);
     await page.fill("#fr-path", "~/No such folder");
     await keys(page, "Enter");
-    await page.waitForFunction(() => document.getElementById("fr-err").textContent.includes("no folder"));
+    await page.waitForSelector("#fr-err span");
+    // The engine's words, as the app shows them: the CLI adds none of its own.
+    assert.equal(await page.textContent("#fr-err span"), `There's no folder at ${process.env.HOME}/No such folder.`);
     await shot(page, "first-run-error", theme);
     // docs/mine.md's rows that open nothing, each in its own words.
     for (const [folder, says, name] of [
