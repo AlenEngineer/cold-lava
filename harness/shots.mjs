@@ -1048,7 +1048,8 @@ const SCENARIOS = {
     const rows = () => page.evaluate(() => [...document.querySelectorAll(".places li")].map((li) => li.textContent.trim()));
     const picking = () => page.evaluate(() => Boolean(document.querySelector(".picker")));
     const toasted = (title) => page.evaluate((title) => [...document.querySelectorAll(".toast .t")].filter((t) => t.textContent === title).length, title);
-    // Holds the answer to the next ask until `letGo`; `seen` gives the words asked.
+    // Holds the answer to the next ask until `letGo`; `seen` gives the words asked, and `answer`
+    // lets it go and waits until the page has it and has drawn.
     const holdNext = async () => {
       let letGo, asked;
       const gate = new Promise((done) => (letGo = done));
@@ -1059,7 +1060,14 @@ const SCENARIOS = {
         await route.continue();
       };
       await page.route("**/invoke/places", hold, { times: 1 });
-      return { letGo, seen };
+      const answer = async () => {
+        const words = await seen;
+        const done = page.waitForEvent("requestfinished", (r) => r.url().endsWith("/invoke/places") && r.postDataJSON().request.words === words);
+        letGo();
+        await done;
+        await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+      };
+      return { letGo, seen, answer };
     };
     const openPicker = async () => {
       await pickRow(page, "Draft the VEI comparison table");
@@ -1074,8 +1082,7 @@ const SCENARIOS = {
     await page.keyboard.type("field to do");
     assert.equal(await held.seen, "f", "the ask held is the first word typed");
     await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
-    held.letGo();
-    await sleep(500);
+    await held.answer();
     assert.equal((await rows()).length, 2, "the late answer to `f` is not drawn over `field to do`'s");
     await keys(page, "Escape");
     await page.waitForFunction(() => !document.querySelector(".picker"));
