@@ -347,6 +347,22 @@ pub(crate) fn leaves_out(dir: &Path) -> bool {
     fs::symlink_metadata(dir.join(LODE_TOML)).is_ok() || holds_obsidian(dir).unwrap_or(false)
 }
 
+/// Why `folders`, one or more, are left out of the mine around them, as a clause for showing:
+/// `Vault has its own .lode.toml or .obsidian/, so it's left out`, or `A, B have their own …, so
+/// they're left out`. `leaves_out`'s rule in words: every message about a folder left out says it
+/// so.
+pub(crate) fn left_out_why(folders: &[impl fmt::Display]) -> String {
+    let (has, is) = match folders {
+        [_] => ("has its", "it's"),
+        _ => ("have their", "they're"),
+    };
+    let folders: Vec<String> = folders.iter().map(ToString::to_string).collect();
+    format!(
+        "{} {has} own {LODE_TOML} or {OBSIDIAN}/, so {is} left out",
+        folders.join(", ")
+    )
+}
+
 /// `folder` as the folders it is really in, symlinks resolved, as git takes a folder.
 fn real(folder: &Path) -> Result<PathBuf, Unopened> {
     let unreadable = |why| Unopened::Unreadable {

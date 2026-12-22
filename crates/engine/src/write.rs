@@ -37,11 +37,7 @@ impl std::fmt::Display for WriteError {
             WriteError::Changed => f.write_str("another program changed the file first"),
             WriteError::Kept(at) => write!(f, "another program's text is kept in {}", at.display()),
             WriteError::Link => f.write_str("the path is or goes through a symlink"),
-            WriteError::LeftOut(folder) => write!(
-                f,
-                "{} has its own .lode.toml or .obsidian/, so it is left out of the mine",
-                folder.display()
-            ),
+            WriteError::LeftOut(folder) => f.write_str(&mine::left_out_why(&[folder.display()])),
             WriteError::Io(e) => e.fmt(f),
         }
     }

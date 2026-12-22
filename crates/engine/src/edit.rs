@@ -2,6 +2,7 @@
 //! the new text before anything is written, written safely, and undoable.
 
 use crate::fields::{self, Value};
+use crate::mine;
 use crate::model::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, FieldProblem, FileBefore,
     Item, ItemId, ItemKind, Note, Place, RelPath, Rev, Status, Undo,
@@ -1270,9 +1271,8 @@ fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
         },
         WriteError::Link => refused(format!("{path} is a symlink or inside one")),
         WriteError::LeftOut(folder) => refused(format!(
-            "{path} is in {}, which has its own .lode.toml or .obsidian/ and so is left out of \
-             this mine",
-            folder.strip_prefix(root).unwrap_or(&folder).display()
+            "{path} isn't in this mine: {}",
+            mine::left_out_why(&[folder.strip_prefix(root).unwrap_or(&folder).display()])
         )),
         WriteError::Io(e) => EditError::Io {
             why: format!("{path}: {e}"),
