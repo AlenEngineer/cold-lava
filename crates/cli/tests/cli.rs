@@ -214,12 +214,17 @@ fn lode_init_makes_a_mine_only_where_lode_finds_nothing() {
     std::fs::remove_dir_all(fresh.parent().unwrap()).unwrap();
     let missing = sub.join("Child");
     let gone = format!("lode: There's no folder at {}.\n", missing.display());
+    // A path through a file names nothing, so it isn't the file it goes through.
+    std::fs::write(dir.join("f.md"), "").unwrap();
+    let through = dir.join("f.md/a/b");
+    let nothing = format!("lode: There's no folder at {}.\n", through.display());
     for (args, found) in [
         (["init", root], "is a mine already"),
         (["init", sub.to_str().unwrap()], "is in the mine at"),
         (["init", missing.to_str().unwrap()], "is in the mine at"),
         // The engine's words, which the app shows too: the CLI adds none of its own.
         (["summary", missing.to_str().unwrap()], gone.as_str()),
+        (["summary", through.to_str().unwrap()], nothing.as_str()),
     ] {
         let out = lode(&args);
         let said = String::from_utf8_lossy(&out.stderr);
