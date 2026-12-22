@@ -504,17 +504,17 @@ impl<'t> Walk<'t> {
 
     /// Inline code: a word in which nothing is read, and a part of the item's words.
     fn code(&mut self, code: CowStr<'t>, at: Range<usize>) {
-        // In a link, the code shows as the line has it, backticks and all.
-        let src = self.src;
-        self.shown(CowStr::Borrowed(&src[at.clone()]));
         if let Some(i) = self.owner() {
             self.found[i].marks.push((at.clone(), Mark::Code(code)));
         }
         self.hidden(at);
     }
 
-    /// Code, math or HTML: a word in which nothing is read.
+    /// Code, math or HTML: a word in which nothing is read. In a link it shows as the line
+    /// has it, backticks, dollars and tags all.
     fn hidden(&mut self, at: Range<usize>) {
+        let src = self.src;
+        self.shown(CowStr::Borrowed(&src[at.clone()]));
         if let Some(i) = self.owner() {
             self.found[i].words.hidden.push(at.clone());
         }
@@ -1437,6 +1437,7 @@ mod tests {
             "- [ ] $[[m]]$ https://y.org/#frag [md](My%20Note.md#Sec)\n",
             "- [ ] [`c` x](https://x.org) [[Target|`c` x]]\n",
             "- [ ] [one\n  two](https://x.org) [[Target|one\n  two]]\n",
+            "- [ ] [a $x$ b](https://x.org) [[Target|a $x$ b]]\n",
             "# A [[Note|heading]] #h\n",
         ));
         let text = |text| Part::Text { text };
@@ -1488,6 +1489,11 @@ mod tests {
                     url("https://x.org", "one two"),
                     text(" "),
                     link("Target", "one two")
+                ],
+                vec![
+                    url("https://x.org", "a $x$ b"),
+                    text(" "),
+                    link("Target", "a $x$ b")
                 ],
                 vec![text("A "), link("Note", "heading"), text(" "), tag("h")],
             ],
