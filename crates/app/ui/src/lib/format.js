@@ -14,6 +14,16 @@ export const sentence = (words) => {
   return /[.!?]$/.test(s) ? s : `${s}.`;
 };
 
+/**
+ * What a refusal's title says, such as `Not added: type what needs doing first`: `verb` is what
+ * wasn't done and `said.reason` why, as a clause whichever way it was worded: no capital on a plain
+ * first word, no full stop. `sentence` makes it one.
+ */
+export const told = (verb, said) => {
+  const why = said.reason.replace(/^[A-Z][a-z']*(?= )/, (word) => word.toLowerCase()).replace(/\.$/, "");
+  return `Not ${verb}: ${why}`;
+};
+
 /** A list as said in a sentence: `a`, `a or b`, `a, b or c`. */
 export const either = (list) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} or ${list.at(-1)}`);
 

@@ -61,7 +61,8 @@ below with the `ship` skill.
    scenarios it touches, `node harness/shots.mjs OUT_DIR SCENARIO,...`, which runs the binary
    `LODE` names (else `target/debug/lode`) and runs one at a time on a machine. CI runs fmt,
    clippy, the tests, `scripts/check-labels.sh`, `scripts/check-harness.sh` (LESSONS.md's
-   rule on facts the engine decides) and `shellcheck scripts/*.sh` — not the harness.
+   rule on facts the engine decides), `scripts/check-cli-output.sh` (its rule on text a person
+   reads) and `shellcheck scripts/*.sh` — not the harness.
 
    Never share one `CARGO_TARGET_DIR` between worktrees: it has handed a check another
    worktree's build, so the check passed or failed on code that wasn't the branch's. If you

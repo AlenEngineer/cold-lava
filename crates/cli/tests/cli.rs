@@ -183,11 +183,24 @@ fn a_control_character_in_a_folder_name_or_a_note_never_reaches_the_terminal() {
     assert!(said.contains("Red[31m isn't in a mine"), "{said:?}");
 
     let dir = mine("cli-shown-mine");
-    std::fs::write(dir.join("n.md"), "- [ ] Ring Ana\u{1b}[2J\n").unwrap();
+    // U+009B starts a sequence as ESC [ does. An item's text holds the others as a space.
+    let (path, text) = (
+        "Six\u{85}\u{2028}\u{2029}.md",
+        "Ring Ana\u{1b}[2J\u{7f}\u{9b}2J",
+    );
+    std::fs::write(dir.join(path), format!("- [ ] {text}\n")).unwrap();
     let root = dir.to_str().unwrap();
     let lines = lode(&["query", root, "--tasks", "--text-output"]);
     let lines = String::from_utf8_lossy(&lines.stdout);
-    assert!(lines.contains("Ring Ana[2J"), "{lines:?}");
+    assert!(lines.contains("Ring Ana[2J2J"), "{lines:?}");
+    // JSON keeps them all, escaped.
+    let out = lode(&["query", root, "--tasks"]);
+    let item = &json(&out)[0];
+    assert_eq!(item["path"], path);
+    assert_eq!(item["text"], text);
+    let raw = String::from_utf8(out.stdout).unwrap();
+    let acted_on = |c: char| c != '\n' && (c.is_control() || "\u{2028}\u{2029}".contains(c));
+    assert!(!raw.contains(acted_on), "{raw:?}");
     std::fs::remove_dir_all(&top).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }

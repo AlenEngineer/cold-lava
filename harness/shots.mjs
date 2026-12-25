@@ -500,6 +500,8 @@ const SCENARIOS = {
     await page.waitForSelector("#new-text:focus");
     assert.match(await page.textContent(".dest"), /Inbox\.md/);
     assert.match(await page.textContent(".dest"), /new note/);
+    await keys(page, "Enter");
+    assert.equal(await page.textContent(".compose .err b"), "Not added: type what needs doing first.");
     await page.keyboard.type("Call the observatory about the permit due:2026-12-10 #trip");
     await shot(page, "new-task", theme);
     await keys(page, "Enter");

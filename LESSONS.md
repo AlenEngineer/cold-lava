@@ -63,7 +63,8 @@ it still reads as Obsidian does, until the mine's own rules for it land.
 ## Text from outside
 
 - File contents and names are shown to a person: strip control characters (keep tab) and
-  U+2028/2029 before printing to a terminal: `model::shown`.
+  U+2028/2029 before printing to a terminal: `model::shown`, or `model::shown_json` for JSON,
+  which escapes them instead.
 - Search folds both sides (lowercase, accents, ʻokina): `fold::search_key`.
 
 ## Rules from root causes
@@ -82,6 +83,12 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   JavaScript, or one inside a route that also asks `lode`, so the design review looks for those.
   Intermediate: the copies already in the app and the fakes left in `server.py` go one by one
   (#556).
+- Text a person reads leaves through one writer that sanitizes it, `say_err` and `say_json` in the
+  CLI, and is worded once: an error with `Display`, never `{:?}`, lode's own sentence before a
+  library's words, one helper for a message two places say (the app's `told`). **(check)**
+  `scripts/check-cli-output.sh` fails on a second place in the CLI that writes to stderr, prints
+  with `println!` or writes JSON past `say_json`. It can't see how a message is worded, so the
+  design review looks for that (#554).
 
 ## How the old project went wrong
 

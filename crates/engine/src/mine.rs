@@ -98,12 +98,12 @@ impl fmt::Display for Unopened {
             } => {
                 write!(f, "{} is {}. ", folder.display(), VAULT)?;
                 import(f, folder, "the vault")?;
-                f.write_str(&put_back(folder, *unformatted))
+                f.write_str(&put_back("the vault", *unformatted))
             }
             Unopened::Unformatted { folder } => {
                 write!(f, "{} is {}. ", folder.display(), UNFORMATTED)?;
                 import(f, folder, "its notes")?;
-                f.write_str(&put_back(folder, true))
+                f.write_str(&put_back("the workspace", true))
             }
             Unopened::Nothing { folder } => write!(
                 f,
@@ -168,14 +168,12 @@ const VAULT: &str = "an Obsidian vault: it holds .obsidian/";
 /// `makeable` says too.
 const UNFORMATTED: &str = "a lode workspace from before the mine: its .lode.toml has no format";
 
-/// For a `folder` whose `.lode.toml` has no format, which may be a mine that lost that line, how
-/// to make it one again; nothing for a folder with no `.lode.toml`.
-fn put_back(folder: &Path, unformatted: bool) -> String {
+/// For a folder whose `.lode.toml` has no format, which may be a mine that lost that line, how to
+/// make it one again; nothing for a folder with no `.lode.toml`. `what` is the folder in a word,
+/// as the message has named it already.
+fn put_back(what: &str, unformatted: bool) -> String {
     if unformatted {
-        format!(
-            " If {} was a mine, put back format = {FORMAT} in its .lode.toml.",
-            folder.display()
-        )
+        format!(" If {what} was a mine, put back format = {FORMAT} in its .lode.toml.")
     } else {
         String::new()
     }
@@ -347,14 +345,13 @@ pub(crate) fn makeable(mine: &Path, vault: &Path) -> Result<PathBuf, String> {
             ));
         }
     }
-    let inside = |folder: &Path, what: &str, unformatted: bool| {
+    let inside = |folder: &Path, what: &str, back: String| {
         format!(
             "{} is in {}, which is {}. lode import makes no mine inside one. Choose a MINE \
-             outside it.{}",
+             outside it.{back}",
             made.display(),
             folder.display(),
             what,
-            put_back(folder, unformatted)
         )
     };
     match lookup(&place.exists) {
@@ -363,8 +360,12 @@ pub(crate) fn makeable(mine: &Path, vault: &Path) -> Result<PathBuf, String> {
         Err(Unopened::Vault {
             folder,
             unformatted,
-        }) => Err(inside(&folder, VAULT, unformatted)),
-        Err(Unopened::Unformatted { folder }) => Err(inside(&folder, UNFORMATTED, true)),
+        }) => Err(inside(&folder, VAULT, put_back("the vault", unformatted))),
+        Err(Unopened::Unformatted { folder }) => Err(inside(
+            &folder,
+            UNFORMATTED,
+            put_back("the workspace", true),
+        )),
         Err(e) => Err(e.into()),
     }
 }
@@ -504,7 +505,7 @@ fn read(dir: &Path) -> Result<Option<Format>, Unopened> {
     let invalid = |e: toml::de::Error| {
         broken(
             e.span().map(|span| line(text.as_bytes(), span.start)),
-            format!("isn't valid TOML: {}", e.message()),
+            settings::not_toml(e.message()),
         )
     };
     // Parsed once. A mine's file is read for `format` and the settings only, so a key lode
@@ -600,7 +601,7 @@ mod tests {
             (
                 "broken",
                 "broken broken/.lode.toml:2",
-                "lode.toml:2 isn't valid TOML",
+                "lode.toml:2 isn't valid TOML: check its quotes",
             ),
             ("broken/sub", "broken broken/.lode.toml:2", "Fix that line"),
             (
@@ -617,13 +618,21 @@ mod tests {
                 "unformatted mine/Old",
                 "is a lode workspace from before the mine",
             ),
-            ("vault", "vault vault unformatted", "put back format = 1"),
+            (
+                "vault",
+                "vault vault unformatted",
+                "If the vault was a mine, put back format = 1",
+            ),
             (
                 "vault/sub",
                 "vault vault unformatted",
                 "is an Obsidian vault",
             ),
-            ("old", "unformatted old", "put back format = 1"),
+            (
+                "old",
+                "unformatted old",
+                "If the workspace was a mine, put back format = 1",
+            ),
             ("plain/sub", "nothing plain/sub", "Run lode init on it"),
             ("My Vault", "vault My Vault", "/My Vault' MINE"),
         ];

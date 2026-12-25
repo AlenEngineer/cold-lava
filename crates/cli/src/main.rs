@@ -8,7 +8,8 @@ use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
     Link, Place, PlacesRequest, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill,
-    edit, fields, history, import, mine, places, query, recur, render, settings, shown, when,
+    edit, fields, history, import, mine, places, query, recur, render, settings, shown, shown_json,
+    when,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -149,7 +150,7 @@ fn main() -> ExitCode {
         Ok(code) => code,
         Err(e) if broken_pipe(&e) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("lode: {}", shown(&format!("{e:#}")));
+            say_err(&format!("{e:#}"));
             ExitCode::FAILURE
         }
     }
@@ -297,7 +298,7 @@ fn split(words: &[String], takes: usize) -> Result<(PathBuf, &[String])> {
 fn open(folder: &Path) -> Result<Workspace> {
     let ws = Workspace::open(&mine::find(folder)?)?;
     if let Some(refusing) = ws.settings().refusing() {
-        eprintln!("lode: {}", shown(refusing));
+        say_err(refusing);
     }
     Ok(ws)
 }
@@ -319,7 +320,7 @@ fn kept(ws: &Workspace, said: &mut Option<String>) {
     let why = history::unkept(ws);
     if why != said.as_deref() {
         if let Some(why) = why {
-            eprintln!("lode: {}", shown(why));
+            say_err(why);
         }
         *said = why.map(str::to_owned);
     }
@@ -395,7 +396,7 @@ fn agenda_items(args: &[String], today: Day) -> Result<ExitCode> {
         Err(refused) => return print(&refused).map(|_| ExitCode::from(2)),
     };
     for problem in &agenda.problems {
-        eprintln!("lode: {}", shown(problem));
+        say_err(problem);
     }
     if !text_output {
         return print(&agenda);
@@ -762,7 +763,7 @@ fn watch(folder: &Path) -> Result<ExitCode> {
     while let Ok(first) = news.recv() {
         let burst: Vec<_> = std::iter::once(first).chain(news.try_iter()).collect();
         for event in ws.heard(burst)? {
-            writeln!(out, "{}", serde_json::to_string(&event)?)?;
+            say_json(&mut out, &serde_json::to_string(&event)?)?;
             out.flush()?;
         }
         kept(&ws, &mut said);
@@ -774,15 +775,25 @@ fn watch(folder: &Path) -> Result<ExitCode> {
 /// object's keys in order either way.
 fn print<T: Serialize + ?Sized>(value: &T) -> Result<ExitCode> {
     let out = io::stdout();
-    let mut json = if out.is_terminal() {
+    let json = if out.is_terminal() {
         // Through a `Value`, which orders the keys: a person reading doesn't wait on the copy.
-        serde_json::to_vec_pretty(&serde_json::to_value(value)?)?
+        serde_json::to_string_pretty(&serde_json::to_value(value)?)?
     } else {
-        sorted::to_vec(value)?
+        String::from_utf8(sorted::to_vec(value)?)?
     };
-    json.push(b'\n');
-    out.lock().write_all(&json)?;
+    say_json(&mut out.lock(), &json)?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Writes one JSON document and its line end: the one way JSON leaves the CLI, so none holds a
+/// character a terminal would act on.
+fn say_json(out: &mut impl Write, json: &str) -> io::Result<()> {
+    writeln!(out, "{}", shown_json(json))
+}
+
+/// Says `text` on stderr: the one way a message leaves the CLI (`scripts/check-cli-output.sh`).
+fn say_err(text: &str) {
+    eprintln!("lode: {}", shown(text));
 }
 
 /// A reader that stops early (`lode query | head`) is not an error.
