@@ -171,6 +171,8 @@ fn output(command: &mut Command) -> io::Result<Option<Vec<u8>>> {
 /// `Err` says why when git can't run where there is a repository to read.
 pub(crate) fn in_repo(root: &Path) -> Result<bool, String> {
     match output(git(root).args(["log", "-1", "--format=%H", "--", "."])) {
+        // Non-zero git log (not a repo, unborn branch, or refused folder) reads as no history
+        // rather than blocking History; only failing to spawn git in a repo surfaces a problem.
         Ok(last) => Ok(last.is_some_and(|sha| !sha.is_empty())),
         // With no repository around the mine there is nothing to read, so someone without git
         // isn't told it's missing.

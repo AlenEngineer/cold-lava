@@ -6,7 +6,7 @@
 //! logged as it happens. A workspace opened only to read writes nothing.
 
 // A new kind of moment or source is decided at each match here, never taken for another (#646).
-#![warn(clippy::wildcard_enum_match_arm)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 use crate::model::{
     Activity, DayActivity, FileSeen, Happened, ItemKind, Moment, Note, NoteActivity, NoteKey,
@@ -185,12 +185,15 @@ pub fn activity(ws: &Workspace) -> Activity {
         let life = lives.entry(key.clone()).or_default();
         life.first = Some(life.first.map_or(*secs, |first| first.min(*secs)));
         match &moment.what {
-            Happened::Created { .. } | Happened::Changed { .. } => {
-                if matches!(moment.what, Happened::Changed { .. }) {
-                    day.changed.insert(key);
-                } else if born.get(&key) == Some(secs) {
+            Happened::Created { .. } => {
+                if born.get(&key) == Some(secs) {
                     day.created.insert(key);
                 }
+                life.changed = life.changed.max(Some(*secs));
+                life.days.insert(date);
+            }
+            Happened::Changed { .. } => {
+                day.changed.insert(key);
                 life.changed = life.changed.max(Some(*secs));
                 life.days.insert(date);
             }
@@ -612,10 +615,13 @@ impl State {
         let Some(chain) = self.chains.get_mut(&note) else {
             return;
         };
-        let change = !matches!(
-            moment.what,
-            Happened::Opened { .. } | Happened::Renamed { .. } | Happened::Removed { .. }
-        );
+        let change = match &moment.what {
+            Happened::Created { .. }
+            | Happened::Changed { .. }
+            | Happened::TaskDone { .. }
+            | Happened::TaskAdded { .. } => true,
+            Happened::Opened { .. } | Happened::Renamed { .. } | Happened::Removed { .. } => false,
+        };
         if change {
             chain.latest = chain.latest.max(Some(secs));
         }
