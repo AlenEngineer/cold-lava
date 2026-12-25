@@ -168,9 +168,15 @@ fn output(command: &mut Command) -> io::Result<Option<Vec<u8>>> {
 }
 
 /// Whether `run` has commits to read: `root` is in a git repository whose history touches it.
-pub fn in_repo(root: &Path) -> bool {
-    let last = output(git(root).args(["log", "-1", "--format=%H", "--", "."]));
-    matches!(last, Ok(Some(sha)) if !sha.is_empty())
+/// `Err` says why when git can't run where there is a repository to read.
+pub(crate) fn in_repo(root: &Path) -> Result<bool, String> {
+    match output(git(root).args(["log", "-1", "--format=%H", "--", "."])) {
+        Ok(last) => Ok(last.is_some_and(|sha| !sha.is_empty())),
+        // With no repository around the mine there is nothing to read, so someone without git
+        // isn't told it's missing.
+        Err(_) if !root.ancestors().any(|dir| dir.join(".git").exists()) => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// The root's path in its repository, `""` at the top or `Folder/` below it.

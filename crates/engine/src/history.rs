@@ -5,6 +5,9 @@
 //! lode wasn't running, and every change lode reads afterwards (an edit, the watcher's news) is
 //! logged as it happens. A workspace opened only to read writes nothing.
 
+// A new kind of moment or source is decided at each match here, never taken for another (#646).
+#![warn(clippy::wildcard_enum_match_arm)]
+
 use crate::model::{
     Activity, DayActivity, FileSeen, Happened, ItemKind, Moment, Note, NoteActivity, NoteKey,
     RelPath, Source, Status, fnv,
@@ -75,11 +78,10 @@ pub fn unkept(ws: &Workspace) -> Option<&str> {
 
 /// The day each task was added, by the note it is in now and its text: the first add any log
 /// saw since a task with those words was last done there (a done no later add follows doesn't
-/// count: a tick taken back logs nothing), so a task written again after one was
-/// done is new, and a machine that met the task later, by a sync, doesn't make it younger. A task
-/// whose words changed since it was added has no day. Read from the recording's own state, else
-/// from the logs. `Err` says why when a log can't be read, since every day it gave would be a
-/// guess.
+/// count: a tick taken back logs nothing), so a task written again after one was done is new, and
+/// a machine that met the task later, by a sync, doesn't make it younger. A task whose words
+/// changed since it was added has no day. Read from the recording's own state, else from the
+/// logs. `Err` says why when a log can't be read, since every day it gave would be a guess.
 pub fn added(ws: &Workspace) -> Result<HashMap<(RelPath, String), crate::Day>, String> {
     let read;
     let state = match &ws.history {
@@ -94,23 +96,25 @@ pub fn added(ws: &Workspace) -> Result<HashMap<(RelPath, String), crate::Day>, S
             &read
         }
     };
-    let mut seen: HashMap<(RelPath, &String), Vec<(i64, Seen)>> = HashMap::new();
+    let mut by_task: HashMap<(RelPath, &String), Vec<(i64, Seen)>> = HashMap::new();
     for (text, moments) in &state.tasks {
         for (key, secs, what) in moments {
             let note = state.find(key);
             if let Some(path) = state.chains.get(&note).and_then(|chain| chain.path.clone()) {
-                seen.entry((path, text)).or_default().push((*secs, *what));
+                let task = by_task.entry((path, text)).or_default();
+                task.push((*secs, *what));
             }
         }
     }
     // The latest add, the last done at or before it (a done no add follows was taken back), and
     // the first add from that done on.
-    let days = seen.into_iter().filter_map(|((path, text), moments)| {
-        let when = |seen: Seen| moments.iter().filter(move |m| m.1 == seen).map(|m| m.0);
+    let days = by_task.into_iter().filter_map(|((path, text), moments)| {
+        let when = |what: Seen| moments.iter().filter(move |m| m.1 == what).map(|m| m.0);
         let latest = when(Seen::Added).max()?;
-        let done = when(Seen::Done).filter(|secs| *secs <= latest).max();
-        let first = when(Seen::Added).filter(|secs| done.is_none_or(|done| *secs >= done));
-        let first = first.min()?;
+        let last_done = when(Seen::Done).filter(|secs| *secs <= latest).max();
+        let first = when(Seen::Added)
+            .filter(|secs| last_done.is_none_or(|done| *secs >= done))
+            .min()?;
         let day = crate::Day::from(local(first).date_naive());
         Some(((path, text.clone()), day))
     });
@@ -138,16 +142,21 @@ pub fn opened(ws: &mut Workspace, path: &RelPath) -> Result<(), String> {
 /// and no notes, only why.
 pub fn activity(ws: &Workspace) -> Activity {
     let (state, moments, read) = replay(ws.root(), &machine());
-    let git = crate::backfill::in_repo(ws.root());
+    let mut problems = Vec::new();
+    let git = crate::backfill::in_repo(ws.root()).unwrap_or_else(|why| {
+        problems.push(format!("{why}, so lode can't read this folder's commits"));
+        false
+    });
     if let Some(unread) = read.unread {
+        problems.push(format!("{unread}, so lode shows no history until it can"));
         return Activity {
             days: Vec::new(),
             notes: Vec::new(),
             git,
-            problems: vec![format!("{unread}, so lode shows no history until it can")],
+            problems,
         };
     }
-    let mut problems = read.passed;
+    problems.extend(read.passed);
     problems.extend(unkept(ws).map(str::to_owned));
     let mut days: BTreeMap<String, Day> = BTreeMap::new();
     let mut lives: HashMap<NoteKey, Life> = HashMap::new();
@@ -177,14 +186,10 @@ pub fn activity(ws: &Workspace) -> Activity {
         life.first = Some(life.first.map_or(*secs, |first| first.min(*secs)));
         match &moment.what {
             Happened::Created { .. } | Happened::Changed { .. } => {
-                match moment.what {
-                    Happened::Created { .. } if born.get(&key) == Some(secs) => {
-                        day.created.insert(key);
-                    }
-                    Happened::Created { .. } => {}
-                    _ => {
-                        day.changed.insert(key);
-                    }
+                if matches!(moment.what, Happened::Changed { .. }) {
+                    day.changed.insert(key);
+                } else if born.get(&key) == Some(secs) {
+                    day.created.insert(key);
                 }
                 life.changed = life.changed.max(Some(*secs));
                 life.days.insert(date);
@@ -385,7 +390,7 @@ impl Log {
                 Source::Scan => meta
                     .born
                     .map_or(meta.modified, |born| born.min(meta.modified)),
-                _ => at,
+                Source::Live | Source::Git => at,
             };
             let what = Happened::Created { path: path.clone() };
             self.append(root, born, key.clone(), source, seen, what);
@@ -570,13 +575,18 @@ impl State {
         if !self.chains.contains_key(key) && !self.parent.contains_key(key) {
             self.chains.insert(key.clone(), Chain::default());
         }
-        if let Happened::TaskAdded { text, .. } | Happened::TaskDone { text, .. } = &moment.what {
-            let what = match moment.what {
-                Happened::TaskDone { .. } => Seen::Done,
-                _ => Seen::Added,
-            };
-            let seen = self.tasks.entry(text.clone()).or_default();
-            seen.push((key.clone(), secs, what));
+        let task = match &moment.what {
+            Happened::TaskAdded { text, .. } => Some((text, Seen::Added)),
+            Happened::TaskDone { text, .. } => Some((text, Seen::Done)),
+            Happened::Created { .. }
+            | Happened::Changed { .. }
+            | Happened::Renamed { .. }
+            | Happened::Removed { .. }
+            | Happened::Opened { .. } => None,
+        };
+        if let Some((text, what)) = task {
+            let logged = self.tasks.entry(text.clone()).or_default();
+            logged.push((key.clone(), secs, what));
         }
         let note = self.find(key);
         match &moment.what {

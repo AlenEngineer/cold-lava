@@ -483,6 +483,23 @@ fn tasks_with_a_field_lode_cant_trust_are_found_counted_and_shown_with_why() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn history_says_why_when_git_cant_run_in_a_repository() {
+    let dir = mine("cli-history-no-git");
+    std::fs::create_dir(dir.join(".git")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_lode"))
+        .args(["history", dir.to_str().unwrap()])
+        .env("PATH", dir.join("no-programs-here"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let history = json(&out);
+    assert_eq!(history["git"], false);
+    let why = history["problems"][0].as_str().expect("a problem");
+    assert!(why.contains("can't run git"), "{why}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn opened_with_a_log_it_cant_read_exits_1_since_nothing_was_logged() {

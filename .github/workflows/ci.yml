@@ -22,4 +22,5 @@ jobs:
       - run: scripts/check-labels.sh
       - run: scripts/check-harness.sh
       - run: scripts/check-cli-output.sh
+      - run: scripts/check-code-rules.sh
       - run: shellcheck scripts/*.sh
