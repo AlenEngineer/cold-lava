@@ -106,12 +106,7 @@ fn rows(note: &Note, path: &str, words: &[&str]) -> Vec<PlaceRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::RelPath;
-    use crate::write::tests::workspace;
-
-    fn rel(path: &str) -> RelPath {
-        RelPath::new(path).unwrap()
-    }
+    use crate::write::tests::{rel, workspace};
 
     #[test]
     fn the_inbox_then_the_near_note_then_every_note_by_path_each_with_its_sections() {

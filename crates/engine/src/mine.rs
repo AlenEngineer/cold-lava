@@ -596,18 +596,19 @@ fn line(bytes: &[u8], at: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::write::tests::{MINE, folder, put};
 
     #[test]
     fn the_nearest_folder_holding_lode_toml_or_obsidian_decides_what_a_folder_opens() {
-        let top = crate::write::tests::folder("mine-lookup");
+        let top = folder("mine-lookup");
         let files = [
             ("broken/.lode.toml", "format = 1\ninbox = \"Inbox.md\n"),
             ("broken/sub/", ""),
             ("two/.lode.toml", "# made by a later lode\nformat = 2\n"),
-            ("mine/.lode.toml", "format = 1\n"),
+            ("mine/.lode.toml", MINE),
             ("mine/.obsidian/", ""),
             ("mine/Deep/er/", ""),
-            ("mine/Inner/.lode.toml", "format = 1\n"),
+            ("mine/Inner/.lode.toml", MINE),
             ("mine/Inner/sub/", ""),
             ("mine/Vault/.obsidian/", ""),
             ("mine/Old/.lode.toml", "inbox = \"Inbox.md\"\n"),
@@ -618,15 +619,7 @@ mod tests {
             ("plain/sub/", ""),
             ("My Vault/.obsidian/", ""),
         ];
-        for (path, text) in files {
-            match path.strip_suffix('/') {
-                Some(folder) => fs::create_dir_all(top.join(folder)).unwrap(),
-                None => {
-                    fs::create_dir_all(top.join(path).parent().unwrap()).unwrap();
-                    fs::write(top.join(path), text).unwrap();
-                }
-            }
-        }
+        put(&top, &files);
         let top = top.canonicalize().unwrap();
         let at = |path: &Path| path.strip_prefix(&top).unwrap().display().to_string();
         // Where lode looks from, what it finds, and a piece of what it says.
@@ -702,10 +695,11 @@ mod tests {
     #[test]
     fn a_path_no_folder_can_be_at_is_refused_in_the_same_words_everywhere() {
         use std::os::unix::fs::PermissionsExt;
-        let top = crate::write::tests::folder("mine-refused");
-        fs::create_dir_all(top.join("vault/.obsidian")).unwrap();
-        fs::create_dir_all(top.join("shut/in")).unwrap();
-        fs::write(top.join("f.md"), "").unwrap();
+        let top = folder("mine-refused");
+        put(
+            &top,
+            &[("vault/.obsidian/", ""), ("shut/in/", ""), ("f.md", "")],
+        );
         let (at, shut) = (top.display(), top.join("shut"));
         let climbs = format!("Can't make {at}/new/../x: the .. in it follows a folder");
         let file = format!("{at}/f.md is a file, not a folder.");
@@ -720,7 +714,8 @@ mod tests {
         ];
         fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
         let answers = rows.each_ref().map(|(path, _, opening)| {
-            let mut answers = vec![init(path), makeable(path, &top.join("vault"))];
+            let imported = crate::import::import(&top.join("vault"), path);
+            let mut answers = vec![init(path), imported.map(|made| made.mine)];
             answers.extend(opening.then(|| find(path).map_err(String::from)));
             answers
         });

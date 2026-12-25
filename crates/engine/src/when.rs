@@ -352,8 +352,7 @@ pub fn writes(item: Option<&Item>, now: When) -> Result<Writes, EditError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace::Workspace;
-    use std::fs;
+    use crate::write::tests::workspace;
 
     #[test]
     fn rules_read_into_parts_when_they_can_and_as_written_when_not() {
@@ -403,10 +402,8 @@ mod tests {
 
     #[test]
     fn saving_writes_only_what_changed_in_the_tasks_field_and_order() {
-        let dir = crate::write::tests::mine("when-writes");
         let lines = "- [ ] Water the plants every:week due:2026-12-10\n- [ ] Pack due:friday\n";
-        fs::write(dir.join("n.md"), lines).unwrap();
-        let ws = Workspace::open(&dir).unwrap();
+        let ws = workspace("when-writes", &[("n.md", lines)]);
         let (item, pack) = match &ws.notes().next().unwrap().items[..] {
             [item, pack] => (item, pack),
             items => panic!("{items:?}"),
