@@ -379,7 +379,11 @@ const SCENARIOS = {
       for (const n of ["za", "zb", "zd"]) await put(n, `# ${n}\nquokka\n`);
       await put("zc", "---\ntags: [quokka]\n---\n# zc\nquokka\n");
       await page.fill("#search", "quokka");
-      await page.locator('#nrows .nrow[data-path="Inbox/zb.md"]').waitFor();
+      await page.locator('#nrows .nrow[data-key="Inbox/zc.md"]').click();
+      await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "zc");
+      await put("zc", "# zc\nquokka\n");
+      await page.locator('#nrows .nrow[data-key="Inbox/zc.md"]').waitFor({ state: "detached" });
+      assert.equal(await page.textContent("#note h1"), "zc", "losing a name match keeps the note on its text hit");
       await page.locator('#nrows .nrow[data-path="Inbox/zb.md"]').click();
       await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "zb");
       await put("zb", "# zb\n");
@@ -388,10 +392,6 @@ const SCENARIOS = {
       await page.locator('#nrows .nrow[data-path="Inbox/zb.md"]').waitFor({ state: "detached" });
       await keys(page, "j");
       await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "zc");
-      await page.locator('#nrows .nrow[data-key="Inbox/zc.md"]').click();
-      await put("zc", "# zc\nquokka\n");
-      await page.locator('#nrows .nrow[data-key="Inbox/zc.md"]').waitFor({ state: "detached" });
-      assert.equal(await page.textContent("#note h1"), "zc", "losing a name match keeps the note on its text hit");
     } finally {
       fixtures();
     }
