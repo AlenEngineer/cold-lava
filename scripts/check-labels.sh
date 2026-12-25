@@ -5,10 +5,13 @@
 # The finding form's severities ("sev:<level>: <its meaning>"), reaches
 # ("reach:<level>: <its meaning>", all but reach:contrived, as labels.sh says)
 # and areas, and the root form's causes and areas, must be labels.sh's sev:,
-# reach:, area: and cause: lines, in its order. And every tracked file is in an
+# reach:, area: and cause: lines, in its order. Every tracked file is in an
 # area or on labels.sh's unmapped list, each area has paths, and each path and
 # unmapped pattern matches a file, so a new or moved directory can't quietly
-# go unlabelled. CI runs it; it prints each difference and fails.
+# go unlabelled. Hyphenated findings pipeline status labels stay in
+# CONTRIBUTING.md, scripts/labels.sh, .github/, and .claude/skills/, and
+# plain-word ones stay out of --label/label: queries elsewhere. CI runs it;
+# it prints each difference and fails.
 #
 #   scripts/check-labels.sh
 set -euo pipefail
@@ -141,5 +144,62 @@ for file in "${files[@]}"; do
     fails=1
 done
 
-((fails == 0)) && echo "the forms copy scripts/labels.sh, and every file is in an area or unmapped"
+# Findings pipeline status labels from scripts/labels.sh: hyphenated labels
+# (needs-5whys, candidate-root) must not appear outside CONTRIBUTING.md,
+# scripts/labels.sh, scripts/check-labels.sh, .github/, and .claude/skills/;
+# plain-word labels (rooted, scheduled) must not appear in --label / label:
+# queries outside those paths.
+mapfile -t status_labels < <(
+    awk '
+        /^# Where a finding or a root cause stands\./ { in_sec = 1; next }
+        in_sec && /^$/ { in_sec = 0 }
+        in_sec && /^[^#]/ { split($0, a, "|"); print a[1] }
+    ' scripts/labels.sh
+)
+if ((${#status_labels[@]} == 0)); then
+    echo "scripts/labels.sh has no status labels under '# Where a finding or a root cause stands.'" >&2
+    fails=1
+else
+    hyphen_re=""
+    plain_re=""
+    for lbl in "${status_labels[@]}"; do
+        if [[ $lbl == *-* ]]; then
+            hyphen_re="${hyphen_re:+${hyphen_re}|}${lbl}"
+        else
+            plain_re="${plain_re:+${plain_re}|}${lbl}"
+        fi
+    done
+    exempt=(
+        .
+        ':!CONTRIBUTING.md'
+        ':!scripts/labels.sh'
+        ':!scripts/check-labels.sh'
+        ':!.github/*'
+        ':!.claude/skills/*'
+    )
+    if [[ -n $hyphen_re ]]; then
+        rc=0
+        LC_ALL=C git grep -InE -e "(^|[^[:alnum:]_-])(${hyphen_re})([^[:alnum:]_-]|$)" -- "${exempt[@]}" >&2 || rc=$?
+        if ((rc == 0)); then
+            echo "findings pipeline status label named outside CONTRIBUTING.md, scripts/labels.sh, .github/, and .claude/skills/" >&2
+            fails=1
+        elif ((rc > 1)); then
+            echo "git grep failed while checking hyphenated status labels (exit $rc)" >&2
+            fails=1
+        fi
+    fi
+    if [[ -n $plain_re ]]; then
+        rc=0
+        LC_ALL=C git grep -InE -e "(--label(=|[[:space:]]+)|label:)([^[:space:]]*,)?['\"]?(${plain_re})([^[:alnum:]_-]|$)" -- "${exempt[@]}" >&2 || rc=$?
+        if ((rc == 0)); then
+            echo "findings pipeline status label queried outside CONTRIBUTING.md, scripts/labels.sh, .github/, and .claude/skills/" >&2
+            fails=1
+        elif ((rc > 1)); then
+            echo "git grep failed while checking plain-word status label queries (exit $rc)" >&2
+            fails=1
+        fi
+    fi
+fi
+
+((fails == 0)) && echo "the forms copy scripts/labels.sh, every file is in an area or unmapped, and status-label guards pass"
 exit $fails
