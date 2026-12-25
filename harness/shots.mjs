@@ -110,9 +110,9 @@ const cutOff = (el) => {
     inner.left < room.left - 1 || inner.top < room.top - 1 || inner.right > room.right + 1 || inner.bottom > room.bottom + 1;
   for (const e of [el, ...el.querySelectorAll("*")]) {
     if (!(e instanceof HTMLElement)) continue;
-    if (clips(e) && e.scrollWidth > e.clientWidth + 1)
+    if ((clips(e) || e.clientWidth > 0) && e.scrollWidth > e.clientWidth + 1)
       return `${e.scrollWidth} px of “${e.value || e.textContent}” in ${e.clientWidth} px`;
-    if (clips(e) && e.scrollHeight > e.clientHeight + 1)
+    if ((clips(e) || e.clientHeight > 0) && e.scrollHeight > e.clientHeight + 1)
       return `${e.scrollHeight} px tall of “${e.value || e.textContent}” in ${e.clientHeight} px`;
     if (e !== el) {
       const cb = e.getBoundingClientRect();
