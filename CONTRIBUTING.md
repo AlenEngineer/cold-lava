@@ -59,10 +59,8 @@ below with the `ship` skill.
    `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test -p CRATE` for the
    crates changed. A change to the app's UI (`crates/app/ui`) also runs the harness on the
    scenarios it touches, `node harness/shots.mjs OUT_DIR SCENARIO,...`, which runs the binary
-   `LODE` names (else `target/debug/lode`) and runs one at a time on a machine. CI runs fmt,
-   clippy, the tests, `scripts/check-labels.sh`, `scripts/check-harness.sh` (LESSONS.md's
-   rule on facts the engine decides), `scripts/check-cli-output.sh` (its rule on text a person
-   reads) and `shellcheck scripts/*.sh` — not the harness.
+   `LODE` names (else `target/debug/lode`) and runs one at a time on a machine. CI runs the
+   `check` job of `.github/workflows/ci.yml` — not the harness.
 
    Never share one `CARGO_TARGET_DIR` between worktrees: it has handed a check another
    worktree's build, so the check passed or failed on code that wasn't the branch's. If you
@@ -105,22 +103,24 @@ below with the `ship` skill.
      the PR's new lines, is never fixed on the PR. It is filed as
      [Findings and root causes](#findings-and-root-causes) says, and listed in the PR's
      Findings line.
-   - **Rounds.** Round 1 reviews the whole PR. When a round has must-fixes, both reviews run
-     again once they are dealt with. From round 2 a review checks that each earlier finding
-     was dealt with, reviews the lines changed since the last round, and raises any must-fix
-     it sees in the PR; nothing else.
+   - **Rounds.** Round 1 reviews the whole PR. When a round has must-fixes, push the fixes,
+     wait for CI, and run both reviews again. From round 2 a review checks that each earlier
+     finding was dealt with, reviews the lines changed since the last round, and raises any
+     must-fix it sees in the PR; nothing else.
 
    A pushed branch is never rebased or force-pushed; bring `main` in with a merge commit.
 5. **Merge** with a squash once CI is green and a round of both reviews has no must-fix. No
-   one else has to approve it. The owner can say "hold" on any PR, and then it waits. Just
-   before the merge, read the description once more: it promises nothing still to come (#540
-   said a run's result would go in a comment before merge, merged 12 seconds after its last
-   review, and the comment never came). Then whoever merges (for agents, the `ship` flow)
-   fills in the end of its Reviews section: how many rounds the reviews took, the time from
-   opened to merged, and the finding issues filed. It also checks that Decided holds every
-   must-fix's rule and every answer from the owner. The description becomes the merged commit's
-   message unchanged, so a later five-whys pass can measure whether rounds converge and
-   `git blame` on a line reaches its reason.
+   one else has to approve it. The owner can say "hold" on any PR, and then it waits. Before
+   merging, re-check every finding issue filed or commented on in earlier rounds against the
+   final head, closing any that later commits fixed and updating moved line references. Read
+   the description once more: it promises nothing still to come (#540 said a run's result
+   would go in a comment before merge, merged 12 seconds after its last review, and the comment
+   never came). Then whoever merges (for agents, the `ship` flow) fills in the end of its
+   Reviews section: how many rounds the reviews took, the time from opened to merged, and the
+   finding issues filed. It also checks that Decided holds every must-fix's rule and every
+   answer from the owner. The description becomes the merged commit's message unchanged, so a
+   later five-whys pass can measure whether rounds converge and `git blame` on a line reaches
+   its reason.
 
 ## Findings and root causes
 
@@ -150,7 +150,7 @@ aren't fixed on their PR are collected, and fixed at the cause several of them s
    as a duplicate of its root, with the `rooted` label, or closed with the reason it doesn't
    hold on `main`. A finding whose cause is below that bar stays open: it moves from
    `needs-5whys` to `candidate-root`, with a comment naming its cause. It no longer counts
-   toward the ten, and each later pass reads it again, so a second finding with the same cause
+   toward the ten, and each later pass reads it again, so later findings with the same cause
    can lift it over the bar. Any change to the findings pipeline's state labels moves every
    open finding to the new labels in the same PR.
 3. **Ranking.** Root causes are ranked in the [roadmap](TODO.md#root-causes), and labelled
