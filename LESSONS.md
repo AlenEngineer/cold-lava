@@ -97,6 +97,10 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   outside `CONTRIBUTING.md`, `scripts/labels.sh`, `scripts/check-labels.sh`, `.github/`, and
   `.claude/skills/`. It can't see prose restatements of review, merge, or pipeline rules, or
   global skills and agents in `~/.claude`, so the design review looks for those (#553).
+- A review, merge or findings rule in `CONTRIBUTING.md` covers every way its step can end, not
+  only the usual one: a PR that adds an outcome, a status or a wait says who settles it, where
+  that is recorded, and what the next round or pass does with it. No check: a script can't see
+  a missing case, so the design review looks for it (#552).
 
 ## How the old project went wrong
 
