@@ -97,6 +97,10 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   outside `CONTRIBUTING.md`, `scripts/labels.sh`, `scripts/check-labels.sh`, `.github/`, and
   `.claude/skills/`. It can't see prose restatements of review, merge, or pipeline rules, or
   global skills and agents in `~/.claude`, so the design review looks for those (#553).
+- `docs/mine.md` states the exact syntax of every construct a mine has, and the engine follows
+  it where `pulldown-cmark` or Obsidian reads otherwise: a construct a PR adds or changes gets
+  its syntax there and a row in `each_construct_reads_as_docs_mine_says`. No check: a script
+  can't see an unstated default, so the design review looks for it (#565).
 
 ## How the old project went wrong
 
