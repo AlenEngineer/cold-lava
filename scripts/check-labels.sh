@@ -179,7 +179,7 @@ else
     )
     if [[ -n $hyphen_re ]]; then
         rc=0
-        git grep -InE -e "(^|[^[:alnum:]_-])(${hyphen_re})([^[:alnum:]_-]|$)" -- "${exempt[@]}" >&2 || rc=$?
+        LC_ALL=C git grep -InE -e "(^|[^[:alnum:]_-])(${hyphen_re})([^[:alnum:]_-]|$)" -- "${exempt[@]}" >&2 || rc=$?
         if ((rc == 0)); then
             echo "findings pipeline status label named outside CONTRIBUTING.md, scripts/labels.sh, .github/, and .claude/skills/" >&2
             fails=1
@@ -190,7 +190,7 @@ else
     fi
     if [[ -n $plain_re ]]; then
         rc=0
-        git grep -InE -e "(--label(=|[[:space:]]+)|label:)['\"]?([^[:space:]'\",]*,)?(${plain_re})([^[:alnum:]_-]|$)" -- "${exempt[@]}" >&2 || rc=$?
+        LC_ALL=C git grep -InE -e "(--label(=|[[:space:]]+)|label:)([^[:space:]]*,)?['\"]?(${plain_re})([^[:alnum:]_-]|$)" -- "${exempt[@]}" >&2 || rc=$?
         if ((rc == 0)); then
             echo "findings pipeline status label queried outside CONTRIBUTING.md, scripts/labels.sh, .github/, and .claude/skills/" >&2
             fails=1
