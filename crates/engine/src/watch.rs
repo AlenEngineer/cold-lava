@@ -106,20 +106,17 @@ fn decides(rel: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::write::tests::{MINE, folder, put};
     use std::fs;
     use std::time::Instant;
 
     #[test]
     fn hears_changes_by_their_workspace_paths() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../target/tmp-tests/watch-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join(".git")).unwrap();
-        fs::create_dir_all(dir.join("sub")).unwrap();
-        fs::create_dir_all(dir.join("Vault")).unwrap();
-        fs::write(dir.join("old.md"), "").unwrap();
+        let dir = folder("watch");
+        put(
+            &dir,
+            &[(".git/", ""), ("sub/", ""), ("Vault/", ""), ("old.md", "")],
+        );
         let (_watcher, news) = Watcher::new(&dir).unwrap();
 
         fs::write(dir.join(".git/HEAD"), "").unwrap();
@@ -145,10 +142,7 @@ mod tests {
         // A folder's own .lode.toml or .obsidian/ changes what the mine holds.
         for path in ["sub/.lode.toml", "Vault/.obsidian/"] {
             while news.recv_timeout(Duration::from_millis(300)).is_ok() {}
-            match path.strip_suffix('/') {
-                Some(folder) => fs::create_dir(dir.join(folder)).unwrap(),
-                None => fs::write(dir.join(path), "format = 1\n").unwrap(),
-            }
+            put(&dir, &[(path, MINE)]);
             let deadline = Instant::now() + Duration::from_secs(2);
             loop {
                 let left = deadline.saturating_duration_since(Instant::now());
@@ -159,6 +153,5 @@ mod tests {
                 }
             }
         }
-        let _ = fs::remove_dir_all(&dir);
     }
 }

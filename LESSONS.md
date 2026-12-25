@@ -119,6 +119,18 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   overlap or occlusion, so the design review and visual screenshot inspection cover those.
   Intermediate: Notes, Query, History, Map and Settings have no list yet, and Day and Query
   don't say which folders are left out (#558).
+- A test's setup comes from its crate's shared helpers: `write::tests` in the engine (`folder`,
+  `put`, `mine`, `workspace`, `MINE`, `rel`; `history::tests::line` for a log line), `command`,
+  `folder`, `put` and `mine(name, files)` atop `cli.rs`, and the functions above `SCENARIOS` in
+  the harness. Setup a second test needs moves there, cases that differ only in data are rows
+  that each start fresh, and a PR that touches an area deletes the tests another one covers. No
+  check: a script can't see two setups that mean the same, so the test review looks for them
+  (#564).
+- A Notes list row says its kind and its place (`kind`, `place: { path, line }`) where it is
+  built, and what outlives the row (the pick, the history) keeps both. A key only tells rows
+  apart: nobody reads a path out of it or guesses a kind from which fields are there, and one
+  function (`kept`) says where a pick goes when its row is gone. No check: JavaScript has no
+  types here to hold it, so the design review looks for it (#555).
 - A change to the UI takes the CSS it leaves unused with it, and an element with an ARIA role holds
   what that role asks for: a grid rows of cells, a listbox options, a menu items. A
   `svelte-ignore` that can't go says why in its own comment. **(check)** `scripts/check-css.sh`

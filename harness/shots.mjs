@@ -313,6 +313,27 @@ const DAY_BLOCKS = [
 const ANYTIME = ["Book the rental truck", "Book the flight", "Email the observatory", "Review the eruption timeline board", "Buy fuel for the camp stove", "Draft the claim application"];
 const starts = (seen, wanted) => assert.ok(seen.length === wanted.length && seen.every((s, i) => s.startsWith(wanted[i])), `${JSON.stringify(seen)} doesn't start ${JSON.stringify(wanted)}`);
 
+/** Types `words` into the place picker just opened, and waits for its answer: a note and the one section they name. */
+async function findPlace(page, words) {
+  await page.waitForSelector("#pick-filter:focus");
+  await page.keyboard.type(words);
+  await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
+}
+/** Picks the section `words` name in the place picker just opened. */
+async function pickPlace(page, words) {
+  await findPlace(page, words);
+  await keys(page, "ArrowDown", "Enter");
+}
+/** The app on a mine whose inbox is a note a day named by a date lode can't write (`Do`, as in 9th, is no token of lode's), once it has said so. */
+async function openRefused(theme) {
+  fixtures();
+  writeFileSync(`${EX}/.lode.toml`, '# by hand\nformat = 1\ninbox = "Journal/{date}"\ndate = "Do MMMM YYYY"\n');
+  const page = await open(theme);
+  await page.waitForSelector(".agenda .row");
+  await toast(page, "Can't follow a setting");
+  return page;
+}
+
 /** Opens the journal note, which has tasks, links, tags, a table and an image, from the agenda. */
 async function openJournal(page) {
   await page.waitForSelector(".agenda .row");
@@ -410,6 +431,32 @@ const SCENARIOS = {
     await shot(page, "notes-no-results", theme);
     await keys(page, "Escape");
     await page.waitForFunction(() => document.querySelectorAll("#nrows .nrow").length > 20);
+
+    try {
+      const put = (name, text) => {
+        const path = `Inbox/${name}.md`;
+        writeFileSync(`${EX}/${path}`, text);
+        return page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), path);
+      };
+      for (const n of ["za", "zb", "zd"]) await put(n, `# ${n}\nquokka\n`);
+      await put("zc", "---\ntags: [quokka]\n---\n# zc\nquokka\n");
+      await page.fill("#search", "quokka");
+      await page.locator('#nrows .nrow[data-key="Inbox/zc.md"]').click();
+      await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "zc");
+      await put("zc", "# zc\nquokka\n");
+      await page.locator('#nrows .nrow[data-key="Inbox/zc.md"]').waitFor({ state: "detached" });
+      assert.equal(await page.textContent("#note h1"), "zc", "losing a name match keeps the note on its text hit");
+      await page.locator('#nrows .nrow[data-path="Inbox/zb.md"]').click();
+      await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "zb");
+      await put("zb", "# zb\n");
+      await put("za", "# za\n");
+      await page.locator('#nrows .nrow[data-path="Inbox/za.md"]').waitFor({ state: "detached" });
+      await page.locator('#nrows .nrow[data-path="Inbox/zb.md"]').waitFor({ state: "detached" });
+      await keys(page, "j");
+      await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "zc");
+    } finally {
+      fixtures();
+    }
   },
 
   async query(theme) {
@@ -615,9 +662,7 @@ const SCENARIOS = {
     await page.waitForSelector("#new-text:focus");
     await page.keyboard.type("Buy spare filters");
     await keys(page, "ArrowDown");
-    await page.waitForSelector("#pick-filter:focus");
-    await page.keyboard.type("field doing");
-    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
+    await findPlace(page, "field doing");
     await shot(page, "new-task-picker", theme);
     await keys(page, "ArrowDown", "Enter");
     await page.waitForSelector("#new-text:focus");
@@ -670,6 +715,7 @@ const SCENARIOS = {
     await keys(page, "n");
     await page.waitForSelector("#new-text:focus");
     assert.equal(await page.textContent(".dest"), "InboxJournal/Virginia City field season Wednesday 9 December 2026.mdnew note");
+    assert.equal(await page.textContent(".compose .pills + .tip"), "The inbox is today's daily note, unless you pick another place.");
     await mustSee(page, "goes-to", theme, {
       "the destination button holds its wrapped text": ".compose button.dest",
       "where the task goes, by name": ".compose .dest .t",
@@ -679,13 +725,8 @@ const SCENARIOS = {
   },
 
   async refusedInbox(theme) {
-    fixtures();
-    // A note a day named by a date lode can't write: `Do` (9th) is no token of lode's.
-    writeFileSync(`${EX}/.lode.toml`, 'format = 1\ninbox = "Journal/{date}"\ndate = "Do MMMM YYYY"\n');
+    const page = await openRefused(theme);
     const journal = readdirSync(`${EX}/Journal`);
-    const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
-    await toast(page, "Can't follow a setting");
     assert.match(await page.textContent(".toast .d"), /date "Do MMMM YYYY": .*"Do" isn't one/);
     await page.click(".toast.warn .x");
     await page.waitForFunction(() => !document.querySelector(".toast"));
@@ -703,10 +744,7 @@ const SCENARIOS = {
     assert.deepEqual(readdirSync(`${EX}/Journal`), journal, "a refusal writes nothing");
     assert.equal(existsSync(`${EX}/Inbox.md`), false, "nor falls back to Inbox.md");
     await keys(page, "ArrowDown");
-    await page.waitForSelector("#pick-filter:focus");
-    await page.keyboard.type("field doing");
-    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
-    await keys(page, "ArrowDown", "Enter");
+    await pickPlace(page, "field doing");
     await page.waitForSelector("#new-text:focus");
     assert.match(await page.textContent(".dest"), /Field Season › Doing/);
     await keys(page, "Enter");
@@ -720,29 +758,10 @@ const SCENARIOS = {
     await page.waitForFunction(() => document.querySelector(".toast.warn .d")?.textContent.includes('it starts with "/"'));
     assert.match(await page.textContent(".toast.warn .d"), /^New tasks .* inbox "\/Journal\/\{date\}\.md" isn't a path in the mine: it starts with "\/"\.$/);
     await shot(page, "refused-inbox-path", theme);
-
-    // Fixed with the mine open: the warning goes, and the inbox is today's note as `date` names it.
-    writeFileSync(`${EX}/.lode.toml`, 'format = 1\ninbox = "Journal/{date}"\ndate = "D MMMM YYYY"\n');
-    await page.evaluate(() => window.__harnessEmit("workspace-changed", [{ event: "rescanned" }]));
-    await page.waitForFunction(() => !document.querySelector(".toast.warn"));
-    await keys(page, "n");
-    await page.waitForSelector("#new-text:focus");
-    assert.equal(await page.textContent(".dest"), "InboxJournal/9 December 2026.mdnew note");
-    assert.equal(await page.textContent(".compose .pills + .tip"), "The inbox is today's daily note, unless you pick another place.");
-    await page.keyboard.type("Ask about the permit fee");
-    await shot(page, "fixed-inbox", theme);
-    await keys(page, "Enter");
-    await page.waitForFunction(() => document.querySelector(".agenda .row.selected")?.textContent.includes("permit fee"));
-    assert.equal(file("Journal/9 December 2026.md"), "- [ ] Ask about the permit fee\n");
   },
 
   async settings(theme) {
-    fixtures();
-    // A daily inbox named by a date lode can't write: Settings, asking lode, still offers the date.
-    writeFileSync(`${EX}/.lode.toml`, '# by hand\nformat = 1\ninbox = "Journal/{date}"\ndate = "Do MMMM YYYY"\n');
-    const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
-    await toast(page, "Can't follow a setting");
+    const page = await openRefused(theme);
     await keys(page, ",");
     await page.waitForSelector(".settings-form");
     const kind = (name) => page.getAttribute(`[aria-label="Inbox kind"] button:has-text("${name}")`, "aria-pressed");
@@ -1159,9 +1178,7 @@ const SCENARIOS = {
     const first = await page.evaluate(() => [...document.querySelectorAll(".places li")].slice(0, 4).map((li) => li.textContent.trim()));
     assert.deepEqual(first, ["2026-12-08 Journal/", "H1 Tuesday 8 December", "H2 Tasks", "H2 Ideas"], "its own note comes first");
     await shot(page, "move-picker", theme);
-    await page.keyboard.type("field to do");
-    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
-    await keys(page, "ArrowDown", "Enter");
+    await pickPlace(page, "field to do");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Moved");
     assert.match(await page.textContent(".toast .d"), /and the 2 items under it to Field Season › To do/);
     assert.match(
@@ -1225,9 +1242,8 @@ const SCENARIOS = {
     // An answer to earlier words, arriving last, is never drawn.
     await openPicker();
     let held = await holdNext();
-    await page.keyboard.type("field to do");
+    await findPlace(page, "field to do");
     assert.equal(await held.seen, "f", "the ask held is the first word typed");
-    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
     await held.answer();
     assert.equal((await rows()).length, 2, "the late answer to `f` is not drawn over `field to do`'s");
     await keys(page, "Escape");
@@ -1743,16 +1759,48 @@ const SCENARIOS = {
       assert.equal(await property("aliases"), "VeinMother Lode", "aliases are a property like any other");
       await shot(page, "links-by-path", theme);
 
-      const VENT = "Concepts/Hydrothermal Vent.md";
-      const ventToFix = page.locator("#nrows .nrow", { hasText: could }).filter({ hasText: "Hydrothermal Vent" });
-      await ventToFix.click();
-      await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Hydrothermal Vent");
-      writeFileSync(`${EX}/${VENT}`, file(VENT).replace("[[Lode]]", "[[Concepts/Lode]]"));
-      await page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), VENT);
-      await ventToFix.waitFor({ state: "detached" });
+      const rowToFix = (title) => page.locator("#nrows .nrow", { hasText: "could be" }).filter({ hasText: title });
+      const showing = (title) => page.waitForFunction((title) => document.querySelector("#note h1")?.textContent === title, title);
+      const changed = (path, text) => {
+        writeFileSync(`${EX}/${path}`, text);
+        return page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), path);
+      };
+      const fix = async (title, folder = "Concepts") => {
+        const path = `${folder}/${title}.md`;
+        await changed(path, file(path).replace("[[Lode", "[[Concepts/Lode"));
+        await rowToFix(title).waitFor({ state: "detached" });
+      };
+      await rowToFix("Hydrothermal Vent").click();
+      await showing("Hydrothermal Vent");
+      await fix("Hydrothermal Vent");
       assert.deepEqual(await toFix(), notes.filter((note) => note !== "Hydrothermal Vent").map((note) => `${note}: ${could}`));
       assert.equal(await page.textContent("#note h1"), "Hydrothermal Vent", "the page stays on the note whose link was fixed");
+      assert.equal(await page.evaluate(() => document.activeElement?.id), "nrows", "focus stays on the list between rows");
       await shot(page, "links-fixed", theme);
+      await keys(page, "j");
+      await showing("Porphyry Copper"); // j goes on to the next link to fix
+
+      await page.click('#note .links .either button:text-is("Concepts/Lode.md")');
+      await showing("Lode");
+      await fix("Porphyry Copper");
+      await page.click("#note .back");
+      await showing("Porphyry Copper"); // back on the note left, though its row is gone
+      await keys(page, "j");
+      await showing("Lode links");
+
+      await rowToFix("Kalgoorlie").click();
+      await showing("Kalgoorlie");
+      await fix("Kalgoorlie", "Mines");
+      await fix("Comstock Lode", "Mines");
+      await keys(page, "j");
+      await showing("Potosí"); // fixing an earlier link too doesn't shift j past the next one
+
+      await changed("Mines/Mount St. Helens.md", "# Mount St. Helens\n");
+      await rowToFix("2026-11-05").click();
+      await showing("2026-11-05");
+      await page.click('#note .links .either button:text-is("Mines/Mount St. Helens.md")');
+      await showing("Mount St. Helens");
+      assert.match(await page.textContent("#note .back"), /Back to “2026-11-05”/);
 
       await keys(page, "g", "q");
       await page.waitForSelector(".results tbody tr");
@@ -1896,10 +1944,7 @@ const SCENARIOS = {
     await journalInNotes(page);
     await pickTask(page, "Draft the VEI");
     await keys(page, "m");
-    await page.waitForSelector("#pick-filter:focus");
-    await page.keyboard.type("field to do");
-    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
-    await keys(page, "ArrowDown", "Enter");
+    await pickPlace(page, "field to do");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Moved");
     assert.match(await page.textContent(".toast .d"), /and the 2 items under it to Field Season › To do/);
     assert.match(file("Inbox/Field Season.md"), /#trip priority:low due:2027-03-01\n- \[ \] Draft the VEI comparison table .*\n    - \[ \] Pick three eruptions per step\n    - \[x\] Check \[\[Krakatoa\]\] numbers done:2026-12-08\n\n## Doing/);

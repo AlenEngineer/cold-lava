@@ -253,11 +253,16 @@ pub fn rank(item: &Item) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use crate::history::tests::line;
+    use crate::write::tests::workspace;
+
+    fn items(agenda: &Agenda, group: Group) -> &[Item] {
+        let found = agenda.groups.iter().find(|g| g.group == group);
+        &found.expect("the agenda lists every group").items
+    }
 
     #[test]
     fn open_tasks_fall_in_their_groups_in_order_and_later_starts_wait() {
-        let dir = crate::write::tests::mine("agenda");
         let tasks = [
             "- [ ] Old low due:2026-12-01 priority:low",
             "- [ ] Older due:2026-11-30",
@@ -273,8 +278,7 @@ mod tests {
             "  - [ ] Left open",
             "- [x] Done done:2026-12-09 due:2026-12-01",
         ];
-        fs::write(dir.join("n.md"), tasks.join("\n") + "\n").unwrap();
-        let ws = Workspace::open(&dir).unwrap();
+        let ws = workspace("agenda", &[("n.md", &tasks.join("\n"))]);
         let today = Day::parse("2026-12-10").unwrap();
         let agenda = agenda(&ws, &Query::default(), today).unwrap();
         let shown = |agenda: &Agenda| -> Vec<(Group, Vec<String>)> {
@@ -307,8 +311,8 @@ mod tests {
             id: item.id.clone(),
             starts: Day::parse(starts).unwrap(),
         };
-        let week = &agenda.groups[3].items;
-        let subtask = &agenda.groups[5].items[2];
+        let week = items(&agenda, Group::Week);
+        let subtask = &items(&agenda, Group::Undated)[2];
         assert_eq!(
             agenda.waiting,
             [
@@ -382,12 +386,10 @@ mod tests {
     #[test]
     fn inbox_tasks_with_no_date_for_three_days_are_unplanned() {
         // Each mine's settings and files, and the tasks the agenda calls unplanned on 2026-12-10.
-        // A line of a history log: the note made, then `what` happened to the task `text`.
+        // Lines of a history log: the note made, then `what` happened to the task `text`.
         let log = |at: &str, what: &str, text: &str| {
-            let head = format!(r#"{{"at":"{at}","note":"k","source":"live","path":"Inbox.md""#);
-            format!(
-                "{head},\"what\":\"created\"}}\n{head},\"what\":\"{what}\",\"text\":\"{text}\"}}\n"
-            )
+            line("live", "k", at, "created", "Inbox.md", None)
+                + &line("live", "k", at, what, "Inbox.md", Some(text))
         };
         let inbox = [
             "- [ ] Three days created:2026-12-07",
@@ -450,16 +452,15 @@ mod tests {
         ];
         let today = Day::parse("2026-12-10").unwrap();
         for (n, (files, unplanned)) in cases.into_iter().enumerate() {
-            let mut ws = crate::write::tests::workspace(&format!("unplanned{n}"), files);
+            let mut ws = workspace(&format!("unplanned{n}"), files);
             // As the CLI reads the history from the logs, then as the app holds it, recording.
             for recording in [false, true] {
                 if recording {
                     history::start(&mut ws);
                 }
                 let agenda = agenda(&ws, &Query::default(), today).unwrap();
-                let group = &agenda.groups[2];
-                assert_eq!(group.group, Group::Unplanned);
-                let texts: Vec<&str> = group.items.iter().map(|i| i.text.as_str()).collect();
+                let found = items(&agenda, Group::Unplanned).iter();
+                let texts: Vec<&str> = found.map(|i| i.text.as_str()).collect();
                 assert_eq!(texts, *unplanned, "{files:?}, recording: {recording}");
                 assert_eq!(agenda.tally.unplanned, unplanned.len());
             }

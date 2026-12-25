@@ -51,11 +51,18 @@
     return [counted, app.summary?.left_out_why].filter(Boolean).join(" · ");
   });
 
+  /** What each kind of row (`notesRows`) stands under: its group's label, if it has one, and icon. */
+  const GROUPS = {
+    link: { label: () => "Links to fix", glyph: "alert" },
+    hit: { label: () => "In the text", glyph: "search" },
+    note: { label: ({ note }) => (words ? null : (note.folder ?? "Top level")), glyph: "folder" },
+  };
+
   /** The list's rows, each with the label of the group it starts, if it starts one. */
   const rows = $derived.by(() => {
     let group;
     return notesRows().map((row) => {
-      const label = row.hit ? "In the text" : row.link ? "Links to fix" : words ? null : (row.note.folder ?? "Top level");
+      const label = GROUPS[row.kind].label(row);
       const starts = label && label !== group ? label : null;
       group = label ?? group;
       return { ...row, starts };
@@ -97,7 +104,7 @@
   const top = $derived(Math.min(...headings.map((x) => x.level)));
   const before = $derived(placeAt(-1));
   const why = $derived(
-    notesRows().some((row) => row.key === app.sel.notes?.key) ? "This note isn't in the workspace any more." : "Pick a note on the left, or move with j and k.",
+    app.list.some((note) => note.path === app.sel.notes?.place?.path) ? "This note isn't in the workspace any more." : "Pick a note on the left, or move with j and k.",
   );
 
   // A note opened anew is read from its top.
@@ -424,6 +431,31 @@
   {#if found?.length}{#each found as stretch, i (i)}{#if stretch.found != null}<mark>{stretch.found}</mark>{:else}{stretch.text}{/if}{/each}{:else}{text}{/if}
 {/snippet}
 
+{#snippet noteRow({ note })}
+  <span class="title">{@render marked(note.title, note.found)}</span>
+  <span class="open" title={plural(note.open, "open task")}>{note.open ? `${note.open} open` : ""}</span>
+  <span class="where">
+    {#if words && note.folder}<span class="mono">{note.folder}/</span>{/if}
+    <span class="tags">{note.tags.map((t) => `#${t}`).join("  ")}</span>
+  </span>
+{/snippet}
+
+{#snippet line(place)}
+  <span class="title">{titleOf(place.path)}</span>
+  <span class="open">line {place.line + 1}</span>
+{/snippet}
+
+{#snippet linkRow({ place, link })}
+  {@const text = could(link.target, link.ambiguous)}
+  {@render line(place)}
+  <span class="where" title={text}><span class="tags">{text}</span></span>
+{/snippet}
+
+{#snippet hitRow({ place, hit })}
+  {@render line(place)}
+  <span class="where"><span class="tags">{@render marked(hit.text, hit.found)}</span></span>
+{/snippet}
+
 {#snippet sect(title, glyph, n, body)}
   <section class="sect">
     <h3>{#if glyph}<Icon name={glyph} size="sm" />{/if}{title}{#if n != null}<span class="n">{n}</span>{/if}</h3>
@@ -559,42 +591,33 @@
           <span>By folder</span>
         {/if}
       </div>
-      <ul class="nrows" id="nrows" role={rows.length ? "listbox" : undefined} aria-label="Notes">
+      <ul
+        class="nrows"
+        id="nrows"
+        role={rows.length ? "listbox" : undefined}
+        aria-label="Notes"
+        tabindex={rows.length && !rows.some((row) => row.key === app.sel.notes?.key) ? 0 : -1}
+      >
         {#each rows as row (row.key)}
           {#if row.starts}
             <li class="folder-label" aria-hidden="true">
-              <Icon name={row.hit ? "search" : row.link ? "alert" : "folder"} size="sm" />{row.starts}
+              <Icon name={GROUPS[row.kind].glyph} size="sm" />{row.starts}
             </li>
           {/if}
+          {@const draw = { note: noteRow, link: linkRow, hit: hitRow }[row.kind]}
           {@const selected = app.sel.notes?.key === row.key}
           <!-- svelte-ignore a11y_click_events_have_key_events (the window's keys move through the list and open the picked note) -->
           <li
             class={["nrow", selected && "selected"]}
             data-zone="notes"
             data-key={row.key}
-            data-path={row.path}
+            data-path={row.place.path}
             role="option"
             aria-selected={selected}
             tabindex={selected ? 0 : -1}
             onclick={() => select("notes", row.key)}
           >
-            {#if row.note}
-              <span class="title">{@render marked(row.note.title, row.note.found)}</span>
-              <span class="open" title={plural(row.note.open, "open task")}>{row.note.open ? `${row.note.open} open` : ""}</span>
-              <span class="where">
-                {#if words && row.note.folder}<span class="mono">{row.note.folder}/</span>{/if}
-                <span class="tags">{row.note.tags.map((t) => `#${t}`).join("  ")}</span>
-              </span>
-            {:else if row.link}
-              {@const text = could(row.link.target, row.link.ambiguous)}
-              <span class="title">{titleOf(row.path)}</span>
-              <span class="open">line {row.link.line + 1}</span>
-              <span class="where" title={text}><span class="tags">{text}</span></span>
-            {:else}
-              <span class="title">{titleOf(row.path)}</span>
-              <span class="open">line {row.hit.line + 1}</span>
-              <span class="where"><span class="tags">{@render marked(row.hit.text, row.hit.found)}</span></span>
-            {/if}
+            {@render draw(row)}
           </li>
         {:else}
           <li>
