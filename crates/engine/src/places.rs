@@ -171,6 +171,9 @@ mod tests {
             "archive/c.md",
             "Field/a.md",
             "Journal/b.md",
+            "Work/a.md",
+            "Work/Clients/x.md",
+            "Work - old/b.md",
         ];
         let ws = workspace("places-order", &order.map(|path| (path, "A line\n")));
         let req = PlacesRequest {

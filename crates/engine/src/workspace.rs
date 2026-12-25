@@ -453,16 +453,22 @@ impl Workspace {
 /// and by name in each, case and accents aside. As written where those are all that differ, so a
 /// folder's own notes are always together.
 pub(crate) fn by_path<'n>(notes: impl Iterator<Item = &'n Note>) -> Vec<(String, &'n Note)> {
-    fn order<'k>(
-        (folded, note): &'k (String, &Note),
-    ) -> (&'k str, Option<&'k str>, &'k str, &'k RelPath) {
-        let (folder, name) = folded.rsplit_once('/').unwrap_or(("", folded));
-        (folder, note.path.parent(), name, &note.path)
+    fn split(folded: &str) -> (&str, &str) {
+        folded.rsplit_once('/').unwrap_or(("", folded))
     }
     let mut notes: Vec<(String, &Note)> = notes
         .map(|note| (search_key(note.path.as_str()), note))
         .collect();
-    notes.sort_unstable_by(|a, b| order(a).cmp(&order(b)));
+    notes.sort_unstable_by(|(a_fold, a), (b_fold, b)| {
+        let (a_dir, a_name) = split(a_fold);
+        let (b_dir, b_name) = split(b_fold);
+        a_dir
+            .split('/')
+            .cmp(b_dir.split('/'))
+            .then_with(|| a.path.parent().cmp(&b.path.parent()))
+            .then_with(|| a_name.cmp(b_name))
+            .then_with(|| a.path.cmp(&b.path))
+    });
     notes
 }
 
