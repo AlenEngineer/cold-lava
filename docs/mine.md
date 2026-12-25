@@ -79,10 +79,12 @@ file and a Markdown library differ, this file is right.
   them is in that quote too and, unless blank, indented at least as far. No code or HTML between
   them holds a `$$`. All of both lines and of those between them is in the block.
 - Any pair but a math block, or inline math on one line with something in it, can have a stray `$$`:
-  `dinner $$` above a math block, or a `$$` under a task that nothing closes before the next task.
-  That pair and every `$$` after it in the note make no math block. Their lines are read as any
-  others, so a task there is a task, and `$$…$$` within one paragraph, on one line or more, is still
-  inline math.
+  `dinner $$` above a math block, or a `$$` indented under a task that nothing closes before the
+  next task, which is indented less. That pair and every `$$` after it in the note make no math
+  block. Their lines are read as any others, so a task there is a task, and `$$…$$` within one
+  paragraph, on one line or more, is still inline math. A `$$` that isn't closed and a later one
+  indented the same, with no line between them indented less, are a math block, so a task between
+  them is math.
 - A tag is `#` then letters (Unicode letters count), digits, `_`, `-` and `/`. It is not all
   digits (`#42`), and it does not follow a word character (`a#b`) or a `\`, or sit inside a URL.
 - Frontmatter is YAML between a first line `---` and the next line `---`. Every key is a property.

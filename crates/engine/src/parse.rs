@@ -1426,7 +1426,7 @@ mod tests {
     /// Each row: a note, its items as `text start-end` lines, and its links, tags and addresses.
     #[test]
     fn each_construct_reads_as_docs_mine_says() {
-        let cases: [(&str, &[&str], &[&str]); 31] = [
+        let cases: [(&str, &[&str], &[&str]); 32] = [
             (
                 "```\n- [ ] x [[x]] #x\n```\n`[[x]] #x` $[[x]] #x$ <!-- [[x]] #x -->\n",
                 &[],
@@ -1439,6 +1439,11 @@ mod tests {
             ),
             // `$$` math: a block of its own, in a list item, in a quote, in code, never closed.
             ("$$\n- [ ] x\n$$\n- [ ] a\n", &["a 3-4"], &[]),
+            (
+                "- [ ] a\n  $$\n  - [ ] [[x]]\n\n  y\n  $$\n- [ ] b\n",
+                &["a 0-6", "b 6-7"],
+                &[],
+            ),
             (
                 "- [ ] a\n  $$ x\n\n- [ ] [[x]]\n  $$\n- [ ] b\n",
                 &["a $$ x 0-2", "[[x]] $$ 3-5", "b 5-6"],
