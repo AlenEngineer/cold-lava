@@ -23,4 +23,5 @@ jobs:
       - run: scripts/check-harness.sh
       - run: scripts/check-cli-output.sh
       - run: scripts/check-code-rules.sh
+      - run: scripts/check-css.sh
       - run: shellcheck scripts/*.sh

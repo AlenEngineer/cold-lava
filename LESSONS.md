@@ -130,6 +130,15 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   apart: nobody reads a path out of it or guesses a kind from which fields are there, and one
   function (`kept`) says where a pick goes when its row is gone. No check: JavaScript has no
   types here to hold it, so the design review looks for it (#555).
+- A change to the UI takes the CSS it leaves unused with it, and an element with an ARIA role holds
+  what that role asks for: a grid rows of cells, a listbox options, a menu items. A
+  `svelte-ignore` that can't go says why in its own comment. **(check)** `scripts/check-css.sh`
+  fails on a class or id in `style.css` or a `:global(...)` whose name appears nowhere in the UI's
+  markup or strings, and the harness's `rolesFit` fails on roles that don't fit in what it
+  screenshots. CI doesn't run the harness, and neither sees a name reused in scoped styles or
+  strings, a selector whose names never meet, a missing reason, or dropped copy, so the design
+  review looks for those. Intermediate: the New task tip (#611) and extending `CLAUDE.md`'s lint
+  rule to `svelte-ignore` wait for the owner's call (#623).
 - `docs/mine.md` states the exact syntax of every construct a mine has, and the engine follows
   it where `pulldown-cmark` or Obsidian reads otherwise: a construct a PR adds or changes gets
   its syntax there and a row in the test that covers it. No check: a script can't see an unstated
