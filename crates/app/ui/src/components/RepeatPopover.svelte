@@ -156,20 +156,22 @@
         <input type="checkbox" bind:checked={whenDone} />
         <span>After completion</span>
       </label>
-      <label class="row">
+      <label class="row until">
         <span>Until</span>
-        <input
-          class="input"
-          bind:value={untilTyped}
-          onblur={settleUntil}
-          onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), settleUntil())}
-          aria-invalid={untilDay.read === null}
-          aria-label="Repeats until"
-          placeholder="+3m, 2027-06-30"
-          spellcheck="false"
-          autocomplete="off"
-        />
-        {#if untilDay.read}<span class="read">{shortDate(untilDay.read)}</span>{/if}
+        <span class="typed">
+          <input
+            class="input"
+            bind:value={untilTyped}
+            onblur={settleUntil}
+            onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), settleUntil())}
+            aria-invalid={untilDay.read === null}
+            aria-label="Repeats until"
+            placeholder="+3m, 2027-06-30"
+            spellcheck="false"
+            autocomplete="off"
+          />
+          {#if untilDay.read}<span class="read">{shortDate(untilDay.read)}</span>{/if}
+        </span>
       </label>
       {#if untilDay.read === null}<p class="bad">Try +4w, 2027-03-31 or a weekday</p>{/if}
       <div class="next" aria-live="polite">
@@ -206,7 +208,10 @@
   .row .input { height: 28px; font-size: 12.5px; }
   .row .input[aria-invalid="true"] { border-color: var(--danger); }
   .row .every { width: 64px; }
-  .row .read { flex: none; font-size: 12px; color: var(--accent); }
+  /* The day it reads goes under the box: beside it, the box is too narrow for a date typed whole. */
+  .row.until { align-items: baseline; }
+  .row .typed { flex: 1; min-width: 0; display: grid; gap: 2px; }
+  .row .read { font-size: 12px; color: var(--accent); }
   .toggle { cursor: pointer; }
   .toggle input { accent-color: var(--accent); margin: 0; }
   .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }

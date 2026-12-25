@@ -291,6 +291,7 @@ button.pill:hover { border-color: var(--border-strong); }
 .block.selected { outline: 2px solid var(--accent); outline-offset: 1px; z-index: 2; }
 .block.dragging { cursor: grabbing; box-shadow: var(--shadow); z-index: 3; }
 .block .check { flex: none; }
+.block .problems { flex: none; display: inline-flex; align-items: center; height: 19px; color: var(--warn); }
 .block .what { flex: 1; min-width: 0; }
 .block .text { line-height: 19px; overflow: hidden; overflow-wrap: anywhere; }
 .block .when { display: flex; align-items: center; gap: 6px; margin-top: 2px; min-width: 0; font-size: 12px; color: var(--text-2);
@@ -354,7 +355,6 @@ button.chip:hover { background: var(--sel); color: var(--text); }
 .field.problem .icon { vertical-align: -2px; margin-right: 4px; }
 .field.problem .mono { font-size: 12px; white-space: nowrap; margin-right: 6px; }
 .t-text .problems, .page .task .own > .problems { display: block; margin-top: 1px; }
-.block .problems .why { display: none; }
 
 /* ---------- empty / notices ---------- */
 .empty { max-width: 460px; margin: 64px auto; text-align: center; color: var(--text-2); padding: 0 16px; }
