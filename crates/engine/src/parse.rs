@@ -271,8 +271,8 @@ enum Frame {
     /// A link or an image: the link whose display the text inside it is, if any.
     Link(Option<usize>),
     /// A link or an image out of the workspace or to nowhere, among an item's words: the mark
-    /// of the item whose words the text inside it is.
-    Marked(usize),
+    /// of the item whose words the text inside it is, and whether it is an image.
+    Marked(usize, bool),
     /// Emphasis and the like: its text belongs where the frame is.
     Inline,
     Code,
@@ -385,7 +385,17 @@ impl<'t> Walk<'t> {
                 }
                 self.word(at.end..at.end);
             }
-            Some(Frame::Marked(_) | Frame::Inline) => self.word(at.end..at.end),
+            Some(Frame::Marked(m, embed)) => {
+                if embed
+                    && let Some(i) = self.owner()
+                    && let Mark::Url(url, shown) = &mut self.found[i].marks[m].1
+                    && let (text, Some(_)) = sized(url, shown)
+                {
+                    *shown = text.to_string().into();
+                }
+                self.word(at.end..at.end);
+            }
+            Some(Frame::Inline) => self.word(at.end..at.end),
             _ => {}
         }
     }
@@ -469,7 +479,7 @@ impl<'t> Walk<'t> {
                 }
             }
             // A link out of the workspace, or to nowhere, shows the words inside it.
-            Some(Frame::Marked(m)) => {
+            Some(Frame::Marked(m, _)) => {
                 if let Some(i) = self.owner()
                     && let Mark::Url(_, shown) | Mark::Words(shown) = &mut self.found[i].marks[m].1
                 {
@@ -492,7 +502,7 @@ impl<'t> Walk<'t> {
         let frames = self.frames.iter().rev();
         match frames
             .copied()
-            .find(|f| !matches!(f, Frame::Inline | Frame::Link(_) | Frame::Marked(_)))?
+            .find(|f| !matches!(f, Frame::Inline | Frame::Link(_) | Frame::Marked(..)))?
         {
             Frame::Item(i) | Frame::FirstParagraph(i) if !self.found[i].words.done => Some(i),
             _ => None,
@@ -569,7 +579,7 @@ impl<'t> Walk<'t> {
         };
         let marks = &mut self.found[i].marks;
         marks.push((at, mark));
-        Frame::Marked(marks.len() - 1)
+        Frame::Marked(marks.len() - 1, embed)
     }
 
     /// Reads the tags and the bare addresses in the pending text.
@@ -659,16 +669,20 @@ pub(crate) fn out_of_workspace(link_type: LinkType, dest: &str) -> Option<String
 /// An embed's size in pixels, as written: its width, and its height when it has one.
 type Size<'a> = (&'a str, Option<&'a str>);
 
-/// The text of an embed of the file at `target`, and its size when its extension is an image's.
-pub(crate) fn sized<'a>(target: &str, alt: &'a str) -> (&'a str, Option<Size<'a>>) {
-    match target.rsplit_once('.') {
-        Some((_, extension)) if image_mime(extension).is_some() => split_size(alt),
-        _ => (alt, None),
+/// The text of an embed of `dest`, and its size when that is an image: a web address, whatever it
+/// ends in, or a file with an image's extension.
+pub(crate) fn sized<'a>(dest: &str, alt: &'a str) -> (&'a str, Option<Size<'a>>) {
+    let web = ADDRESS.find(dest).is_some_and(|url| url.start() == 0);
+    let extension = dest.rsplit_once('.').map(|(_, extension)| extension);
+    if web || extension.and_then(image_mime).is_some() {
+        split_size(alt)
+    } else {
+        (alt, None)
     }
 }
 
 /// An image's text and its size, written after the last `|`: `300` wide or `300x200`.
-pub(crate) fn split_size(alt: &str) -> (&str, Option<Size<'_>>) {
+fn split_size(alt: &str) -> (&str, Option<Size<'_>>) {
     let (text, size) = alt.rsplit_once('|').unwrap_or(("", alt));
     let (width, height) = size
         .split_once('x')
@@ -1412,7 +1426,7 @@ mod tests {
     /// Each row: a note, its items as `text start-end` lines, and its links, tags and addresses.
     #[test]
     fn each_construct_reads_as_docs_mine_says() {
-        let cases: [(&str, &[&str], &[&str]); 23] = [
+        let cases: [(&str, &[&str], &[&str]); 27] = [
             (
                 "```\n- [ ] x [[x]] #x\n```\n`[[x]] #x` $[[x]] #x$ <!-- [[x]] #x -->\n",
                 &[],
@@ -1494,26 +1508,51 @@ mod tests {
                 &[],
             ),
             (
-                "The area is $$\na\n+ b\n$$\n\n- [ ] pay the rent\n\n$$\ny = 2\n$$\n",
-                &["b $$ 2-4", "pay the rent 5-6"],
-                &[],
-            ),
-            (
                 "$$\na\n+ b\n$$.\n\n- [ ] keep\n\n$$\ny = 2\n$$\n",
                 &["b $$. 2-4", "keep 5-6"],
                 &[],
             ),
-            // One in a quote closes no block outside it, `\$$` is none, and a stray `$$` after
-            // words doesn't shift later blocks when a `$$` is left unclosed.
+            // One in a quote closes no block outside it, and `\$$` is none.
             ("$$\n- [ ] a\n> $$\n", &["a 1-2"], &[]),
             (
-                "- [ ] dinner \\$$\n\n$$\n- [ ] x\n$$\n- [ ] a\n",
-                &["dinner \\$$ 0-1", "a 5-6"],
+                "- [ ] dinner \\$$\n$$\n- [ ] x\n$$\n- [ ] a\n",
+                &["dinner \\$$ 0-1", "a 4-5"],
+                &[],
+            ),
+            // After a pair with a `$$` that can be a stray one, no block hides a task.
+            (
+                "- [ ] dinner $$\n\n$$\n- [ ] x\n$$\n\n- [ ] pay\n\n$$\n- [ ] y\n$$\n",
+                &["dinner $$ 0-1", "x $$ 3-5", "pay 6-7", "y $$ 9-11"],
                 &[],
             ),
             (
-                "- [ ] dinner $$\n\n$$\n- [ ] x\n$$\n\n- [ ] pay\n\n$$\n- [ ] y\n$$\n",
-                &["dinner $$ 0-1", "pay 6-7"],
+                "- [ ] solve $$\n\n  a\n\n  $$\n- [ ] call the bank\n\n$$\ny = 2\n",
+                &["solve $$ 0-5", "call the bank 5-6"],
+                &[],
+            ),
+            (
+                "- [ ] dinner $$\n\n$$\nx\n$$\n\n- [ ] pay\n- [ ] lunch $$\n",
+                &["dinner $$ 0-1", "pay 6-7", "lunch $$ 7-8"],
+                &[],
+            ),
+            (
+                "# Evening\n- [ ] dinner $$\n# Maths\n$$\ny = 2\n$$\n- [ ] call the bank\n$$\nz = 3\n$$\n",
+                &[
+                    "Evening 0-1",
+                    "dinner $$ 1-2",
+                    "Maths 2-3",
+                    "call the bank $$ z = 3 $$ 6-10",
+                ],
+                &[],
+            ),
+            (
+                "- [ ] dinner $$\n$$\ny\n$$\n- [ ] call\n\n$$\nz\n$$\n",
+                &["dinner $$ $$ y $$ 0-4", "call 4-5"],
+                &[],
+            ),
+            (
+                "- [ ] solve\n  $$\n- [ ] call\n\n$$\ny\n$$\n\n- [ ] pay\n\n$$\nz\n$$\n",
+                &["solve $$ 0-2", "call 2-3", "pay 8-9"],
                 &[],
             ),
             // `%%` is text, and on a line of its own no item's words.
@@ -1605,6 +1644,7 @@ mod tests {
             "- [ ] [`c` x](https://x.org) [[Target|`c` x]]\n",
             "- [ ] [one\n  two](https://x.org) [[Target|one\n  two]]\n",
             "- [ ] [a $x$ b](https://x.org) [[Target|a $x$ b]]\n",
+            "- [ ] ![The scale|300](https://example.com/scale) [The scale|300](https://x.org)\n",
             "# A [[Note|heading]] #h\n",
         ));
         let text = |text| Part::Text { text };
@@ -1664,9 +1704,14 @@ mod tests {
                     text(" "),
                     link("Target", "a $x$ b")
                 ],
+                vec![
+                    url("https://example.com/scale", "The scale"),
+                    text(" "),
+                    url("https://x.org", "The scale|300")
+                ],
                 vec![text("A "), link("Note", "heading"), text(" "), tag("h")],
             ],
-            "code and math hold no link or tag, a URL's # is no tag, and the words read as `text` has them"
+            "code and math hold no link or tag, a URL's # is no tag, an image's size is not shown, and the words read as `text` has them"
         );
     }
 

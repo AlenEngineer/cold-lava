@@ -35,46 +35,27 @@ impl<'t> Masked<'t> {
         if !body.contains("%%") && !body.contains("$$") {
             return None;
         }
-        let mut base = body.to_string();
+        let mut mask = body.to_string();
         for percents in PERCENTS.captures_iter(body).filter_map(|line| line.get(1)) {
-            base.replace_range(percents.range(), "##");
+            mask.replace_range(percents.range(), "##");
         }
-        let dollars: Vec<usize> = DOLLARS
-            .find_iter(body)
-            .filter(|m| m.as_str() == "$$")
-            .map(|m| m.start())
-            .collect();
-        let mut skipped = Vec::new();
-        let (mask, math) = loop {
-            let mut mask = base.clone();
-            let mut math = Vec::new();
-            // What pulldown-cmark reads in `mask`, asked only when there is a `$$`.
-            let mut read: Option<Read> = None;
-            // Every `$$` opens or closes a pair, in order, so one that closes never opens a block.
-            let mut open = None;
-            let mut stray = None;
-            for &at in &dollars {
-                if skipped.contains(&at) {
-                    continue;
-                }
-                let seen = read.get_or_insert_with(|| Read::of(&mask));
-                if seen.raw.iter().any(|raw| raw.contains(&at)) {
-                    continue;
-                }
-                let Some(start) = open.take() else {
-                    open = Some(at);
-                    continue;
-                };
-                if stray.is_none()
-                    && !starts_line(body, start)
-                    && has_blank_line(&body[start + 2..at])
-                {
-                    stray = Some(start);
-                }
-                let Some((inside, blank)) = block(body, start, at) else {
-                    continue;
-                };
-                let end = at + 2;
+        let mut math = Vec::new();
+        // What pulldown-cmark reads in `mask`, asked only when there is a `$$`.
+        let mut read: Option<Read> = None;
+        // Every `$$` opens or closes a pair, in order, so one that closes never opens a block.
+        let mut open = None;
+        let dollars = DOLLARS.find_iter(body).filter(|m| m.as_str() == "$$");
+        for at in dollars.map(|m| m.start()) {
+            let seen = read.get_or_insert_with(|| Read::of(&mask));
+            if seen.raw.iter().any(|raw| raw.contains(&at)) {
+                continue;
+            }
+            let Some(start) = open.take() else {
+                open = Some(at);
+                continue;
+            };
+            let end = at + 2;
+            if let Some((inside, blank)) = block(body, start, at) {
                 // The closing `$$` can have been read as the start of math that runs on past it.
                 let past = |at: &Range<usize>| (start..end).contains(&at.start) && at.end > end;
                 let stale = seen.math.iter().any(past);
@@ -83,15 +64,13 @@ impl<'t> Masked<'t> {
                 if stale {
                     read = None;
                 }
+            } else if !seen.math.contains(&(start..end)) || empty(&body[start + 2..at]) {
+                // Neither a block nor math within a paragraph: one of the two can be a stray `$$`,
+                // so which of those after it open and which close is a guess, and a wrong one
+                // hides the tasks between two blocks.
+                break;
             }
-            if open.is_some()
-                && let Some(at) = stray
-            {
-                skipped.push(at);
-                continue;
-            }
-            break (mask, math);
-        };
+        }
         (mask != body).then_some(Masked { body, mask, math })
     }
 
@@ -169,20 +148,21 @@ impl Read {
 }
 
 /// The math block that the pair of `$$` at `open` and `close` is: what is between them, and the
-/// block as pulldown-cmark is given it. `None` when the pair is no block, and its lines are read
-/// as any others: the first doesn't start its line, the second doesn't end a later one as many
-/// quotes deep, a line between them is out of the quotes, or code between them holds a `$$`, so
-/// that either could be a stray one.
+/// block as pulldown-cmark is given it. `None` when the pair is no block: the first doesn't start
+/// its line, the second doesn't end a later one as many quotes deep and at least as far in, a line
+/// between them is out of the quotes, or code between them holds a `$$`.
 fn block(body: &str, open: usize, close: usize) -> Option<(String, String)> {
     let line = body[..open].rfind('\n').map_or(0, |end| end + 1);
     let before = &body[line..open];
     let between = &body[open + 2..close];
     let (_, last) = between.rsplit_once('\n')?;
     let after = body[close + 2..].lines().next().unwrap_or_default();
-    let quotes = depth(before);
+    let (quotes, indent) = lead(before);
+    let (last_quotes, last_indent) = lead(last);
     if !before.trim_start_matches([' ', '\t', '>']).is_empty()
         || !after.trim().is_empty()
-        || depth(last) != quotes
+        || last_quotes != quotes
+        || last_indent < indent
         || between.contains("$$")
     {
         return None;
@@ -204,27 +184,23 @@ fn block(body: &str, open: usize, close: usize) -> Option<(String, String)> {
     Some((inside, blank))
 }
 
-/// Whether `at` starts its line, after spaces, tabs and any `>` quotes.
-fn starts_line(body: &str, at: usize) -> bool {
-    let line = body[..at].rfind('\n').map_or(0, |end| end + 1);
-    body[line..at]
-        .trim_start_matches([' ', '\t', '>'])
+/// Whether `between` holds nothing but line breaks, indentation and `>`s.
+fn empty(between: &str) -> bool {
+    between
+        .trim_start_matches(['\n', '\r', ' ', '\t', '>'])
         .is_empty()
 }
 
-/// Whether `between` holds a blank line (only spaces, tabs, `>` or `\r`) between its first and
-/// last lines.
-fn has_blank_line(between: &str) -> bool {
-    let mut lines = between.split('\n');
-    lines.next();
-    lines.next_back();
-    lines.any(|line| line.trim_matches([' ', '\t', '>', '\r']).is_empty())
-}
-
-/// How many quotes deep `line` is: the `>`s it starts with.
-fn depth(line: &str) -> usize {
+/// How many quotes deep `line` is, the `>`s it starts with, and how many columns in from the last
+/// of them its words are, a tab going on to the next multiple of four.
+fn lead(line: &str) -> (usize, usize) {
     let words = line.trim_start_matches([' ', '\t', '>']);
-    line[..line.len() - words.len()].matches('>').count()
+    let lead = line[..line.len() - words.len()].chars();
+    lead.fold((0, 0), |(quotes, indent), c| match c {
+        '>' => (quotes + 1, 0),
+        '\t' => (quotes, indent / 4 * 4 + 4),
+        _ => (quotes, indent + 1),
+    })
 }
 
 /// `line` after the `>`s of the `quotes` quotes it is in, or `None` when it is in fewer.

@@ -278,11 +278,9 @@ impl<'t> Page<'t> {
 
     /// An embed: an image in the workspace as `<img data-path>`, anything else as a link to it.
     fn image(&self, link_type: LinkType, dest: &str, alt: &str) -> String {
-        let (alt, size) = match parse::as_link(link_type, dest, true) {
-            Some((link, _)) => parse::sized(&link.target, alt),
-            // A web image is one whatever its address ends in.
-            None => parse::split_size(alt),
-        };
+        let link = parse::as_link(link_type, dest, true);
+        let to = link.as_ref().map_or(dest, |(link, _)| &link.target);
+        let (alt, size) = parse::sized(to, alt);
         let shown = escaped(if alt.is_empty() { dest } else { alt });
         match self.leads(link_type, dest) {
             Leads::File(path, _) if image_type(&path).is_some() => {

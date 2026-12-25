@@ -73,13 +73,15 @@ file and a Markdown library differ, this file is right.
   right after its first `$` or right before its last, so `$5 and $6` is text.
 - `$$` pair up in the order they are written: the first opens, the next closes it, whatever is
   between them (a list item, a quote, blank lines), and one that closes never opens another pair.
-  One in code or HTML, or written `\$$`, isn't counted. If a `$$` is left unclosed at the end of
-  the note, a `$$` after words on a line that would have paired across a blank line is text instead.
-- A math block is a pair whose first `$$` starts a line and whose second ends a later one. Both
-  whole lines are in it, and all between them, blank lines too. A pair is no block when words come
-  before the first (`solve $$`) or after the second (`$$.`, `$$ ^eq1`), when the two aren't in the
-  same `>` quote, or when code or HTML between them holds a `$$`. Its lines are then read as any
-  others, so a task there is a task. A `$$` that none closes is text.
+  One in code or HTML, or written `\$$`, isn't counted. A `$$` that none closes is text.
+- A math block is a pair whose first `$$` starts a line and whose second ends a later one, indented
+  at least as far as the first. Both whole lines are in it, and all between them, blank lines too.
+  Both are in the same `>` quote, as is every line between them, and no code or HTML between them
+  holds a `$$`.
+- A pair that is neither a math block nor inline math with something in it can have a stray `$$`:
+  `dinner $$` above a math block, or a `$$` under a task that nothing closes before the next task.
+  That pair and every `$$` after it in the note make no math block. Their lines are read as any
+  others, so a task there is a task, and `$$…$$` within one paragraph is still inline math.
 - A tag is `#` then letters (Unicode letters count), digits, `_`, `-` and `/`. It is not all
   digits (`#42`), and it does not follow a word character (`a#b`) or a `\`, or sit inside a URL.
 - Frontmatter is YAML between a first line `---` and the next line `---`. Every key is a property.
