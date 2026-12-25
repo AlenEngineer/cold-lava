@@ -51,6 +51,9 @@ pub struct MineSettingsView {
     pub set: MineSettings,
     /// What lode uses for a key `.lode.toml` leaves out: `Inbox.md` and `YYYY-MM-DD`.
     pub defaults: Defaults,
+    /// Each setting in `.lode.toml` that lode can't follow, with its key and why. Empty when
+    /// `.lode.toml` is valid.
+    pub refusing: Vec<RefusedSetting>,
     /// The mine's `.lode.toml`.
     pub file_path: PathBuf,
 }
@@ -62,14 +65,29 @@ pub struct Defaults {
     pub date: &'static str,
 }
 
+/// A setting lode can't follow: its `key` in `.lode.toml` (`inbox` or `date`), and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RefusedSetting {
+    pub key: &'static str,
+    pub why: String,
+}
+
 /// What a client's `inbox` and `date` would make of a day, shown before they're saved: the inbox
-/// note, or why lode can't follow them. Whether the inbox is a note a day is said either way, so
-/// a client can offer `date` while it is one lode can't follow.
+/// note, or each setting lode can't follow and why. Whether the inbox is a note a day is said
+/// either way, so a client can offer `date` while it is one lode can't follow.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum Preview {
     Note(InboxNote),
-    Refused { daily: bool, why: String },
+    Refused {
+        daily: bool,
+        refused: Vec<RefusedSetting>,
+    },
+}
+
+struct RefusedInbox {
+    settings: Vec<RefusedSetting>,
+    message: String,
 }
 
 /// What the mine's `.lode.toml` sets, read when the mine opens. A setting it leaves out is its
@@ -79,7 +97,7 @@ pub struct Settings {
     raw: MineSettings,
     /// Where a new task with no place goes; else, while lode can't follow `inbox` or `date`, what
     /// it refuses and why.
-    inbox: Result<Inbox, String>,
+    inbox: Result<Inbox, RefusedInbox>,
 }
 
 /// Where `.lode.toml`'s `inbox` puts a new task with no place.
@@ -97,8 +115,8 @@ impl Settings {
     pub fn inbox_on(&self, day: Day) -> Result<InboxNote, String> {
         match &self.inbox {
             // Can't fail on a day once `load` named the path with `shape()` (see `shape`).
-            Ok(inbox) => inbox.on(day).map_err(|why| refusal(&why)),
-            Err(refusing) => Err(refusing.clone()),
+            Ok(inbox) => inbox.on(day).map_err(|bad| refusal(&bad.why)),
+            Err(refusing) => Err(refusing.message.clone()),
         }
     }
 
@@ -131,7 +149,7 @@ impl Settings {
     /// What `inbox_on` refuses with on every day while lode can't follow `inbox` or `date`, for a
     /// client to say when it opens the mine.
     pub fn refusing(&self) -> Option<&str> {
-        self.inbox.as_ref().err().map(String::as_str)
+        self.inbox.as_ref().err().map(|r| r.message.as_str())
     }
 
     /// These settings as a client shows them to be changed, `file` being the mine's `.lode.toml`.
@@ -142,6 +160,12 @@ impl Settings {
                 inbox: INBOX,
                 date: DATE,
             },
+            refusing: self
+                .inbox
+                .as_ref()
+                .err()
+                .map(|r| r.settings.clone())
+                .unwrap_or_default(),
             file_path: file,
         }
     }
@@ -149,7 +173,7 @@ impl Settings {
 
 impl Inbox {
     /// The inbox note on `day`; else why `date` can't name it.
-    fn on(&self, day: Day) -> Result<InboxNote, String> {
+    fn on(&self, day: Day) -> Result<InboxNote, RefusedSetting> {
         Ok(match self {
             Inbox::Note(path) => InboxNote {
                 path: path.clone(),
@@ -168,12 +192,22 @@ fn refusal(why: &str) -> String {
     format!("new tasks in the inbox are refused until lode can follow .lode.toml: {why}")
 }
 
+fn joined(bad: &[RefusedSetting]) -> String {
+    bad.iter()
+        .map(|r| r.why.as_str())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 /// Never fails: a setting lode can't follow refuses what it sets, and `Settings::refusing` says
 /// why.
 pub(crate) fn load(lode: &Lode) -> Settings {
     Settings {
         raw: raw(lode),
-        inbox: inbox(lode).map_err(|why| refusal(&why)),
+        inbox: inbox(lode).map_err(|settings| RefusedInbox {
+            message: refusal(&joined(&settings)),
+            settings,
+        }),
     }
 }
 
@@ -214,12 +248,12 @@ pub(crate) fn held(doc: &toml_edit::DocumentMut) -> MineSettings {
 /// What `settings` would make of `day` if saved: the inbox note, or why lode can't follow them.
 pub fn preview(settings: &MineSettings, day: Day) -> Preview {
     let lode = from_mine_settings(settings);
-    match inbox(&lode).and_then(|inbox| inbox.on(day)) {
+    match inbox(&lode).and_then(|inbox| inbox.on(day).map_err(|bad| vec![bad])) {
         Ok(note) => Preview::Note(note),
-        Err(why) => Preview::Refused {
+        Err(refused) => Preview::Refused {
             // A client's `inbox` is a string, so `pattern` reads it even when `inbox` refuses it.
             daily: pattern(&lode).is_ok_and(|pattern| daily(&pattern)),
-            why,
+            refused,
         },
     }
 }
@@ -250,7 +284,7 @@ pub(crate) fn edited(
     next: &MineSettings,
 ) -> Result<(Settings, String), String> {
     let lode = from_mine_settings(next);
-    let inbox = self::inbox(&lode)?;
+    let inbox = self::inbox(&lode).map_err(|bad| joined(&bad))?;
     for (key, wanted, value) in [
         ("inbox", typed(&next.inbox), &lode.inbox),
         ("date", typed(&next.date), &lode.date),
@@ -291,7 +325,7 @@ pub(crate) fn new_mine(
     date: Option<toml::Value>,
 ) -> Result<String, String> {
     let lode = Lode { inbox, date };
-    self::inbox(&lode)?;
+    self::inbox(&lode).map_err(|bad| joined(&bad))?;
     let written = Written {
         format: crate::mine::FORMAT,
         inbox: lode.inbox.as_ref(),
@@ -301,24 +335,40 @@ pub(crate) fn new_mine(
 }
 
 /// The inbox `.lode.toml` sets: `inbox = "Inbox.md"` is one note, `inbox = "Journal/{date}.md"`
-/// one a day, its `{date}` written as `date` says. Else why lode can't follow `inbox` or `date`:
-/// a wrong type, a token `date` doesn't have, or a path a mine can't hold. The path is checked
-/// once both can be read, with the date as its tokens' names (`DateFormat::shape`), so a daily
-/// path is refused when the mine opens rather than on whichever day first writes it.
-fn inbox(lode: &Lode) -> Result<Inbox, String> {
-    let (pattern, date) = match (pattern(lode), date(lode)) {
-        (Ok(pattern), Ok(date)) => (pattern, date),
-        (pattern, date) => {
-            let whys: Vec<String> = [pattern.err(), date.err()].into_iter().flatten().collect();
-            return Err(whys.join("; "));
+/// one a day, its `{date}` written as `date` says. Else every setting lode can't follow (`inbox`,
+/// `date`, or both) and why: a wrong type, a token `date` doesn't have, or a path a mine can't
+/// hold. The path is checked once both can be read, with the date as its tokens' names
+/// (`DateFormat::shape`), so a daily path is refused when the mine opens rather than on whichever
+/// day first writes it.
+fn inbox(lode: &Lode) -> Result<Inbox, Vec<RefusedSetting>> {
+    let pat = pattern(lode).and_then(|pat| match RelPath::new(&pat) {
+        Ok(_) => Ok(pat),
+        Err(own) => Err(RefusedSetting {
+            key: "inbox",
+            why: format!("inbox {own}"),
+        }),
+    });
+    let fmt = date(lode);
+    match (pat, fmt) {
+        (Ok(pattern), Ok(date)) => {
+            let path = named(&pattern, &date, &date.shape()).map_err(|bad| vec![bad])?;
+            Ok(if daily(&pattern) {
+                Inbox::Daily { pattern, date }
+            } else {
+                Inbox::Note(path)
+            })
         }
-    };
-    let path = named(&pattern, &date, &date.shape())?;
-    Ok(if daily(&pattern) {
-        Inbox::Daily { pattern, date }
-    } else {
-        Inbox::Note(path)
-    })
+        (pat, fmt) => {
+            let mut bad = Vec::new();
+            if let Err(err) = pat {
+                bad.push(err);
+            }
+            if let Err(err) = fmt {
+                bad.push(err);
+            }
+            Err(bad)
+        }
+    }
 }
 
 /// Whether `pattern`, an inbox as `pattern` reads it, names a note a day.
@@ -327,32 +377,46 @@ fn daily(pattern: &str) -> bool {
 }
 
 /// `.lode.toml`'s `inbox` as written, `.md` added when missing: `Inbox.md` when it sets none.
-fn pattern(lode: &Lode) -> Result<String, String> {
+fn pattern(lode: &Lode) -> Result<String, RefusedSetting> {
     match &lode.inbox {
         None => Ok(INBOX.into()),
         Some(toml::Value::String(path)) if path.ends_with(".md") => Ok(path.clone()),
         Some(toml::Value::String(path)) => Ok(format!("{path}.md")),
-        Some(_) => Err("inbox is a path in quotes, like inbox = \"Inbox.md\"".into()),
+        Some(_) => Err(RefusedSetting {
+            key: "inbox",
+            why: "inbox is a path in quotes, like inbox = \"Inbox.md\"".into(),
+        }),
     }
 }
 
 /// `.lode.toml`'s `date`, how `{date}` in `inbox` is written: `YYYY-MM-DD` when it sets none.
-fn date(lode: &Lode) -> Result<DateFormat, String> {
+fn date(lode: &Lode) -> Result<DateFormat, RefusedSetting> {
+    let bad = |why| RefusedSetting { key: "date", why };
     let written = match &lode.date {
         None => DATE,
         Some(toml::Value::String(written)) => written,
-        Some(_) => return Err("date is a format in quotes, like date = \"DD.MM.YYYY\"".into()),
+        Some(_) => {
+            return Err(bad(
+                "date is a format in quotes, like date = \"DD.MM.YYYY\"".into(),
+            ));
+        }
     };
-    DateFormat::parse(written).map_err(|why| format!("date {written:?}: {why}"))
+    DateFormat::parse(written).map_err(|why| bad(format!("date {written:?}: {why}")))
 }
 
 /// The note `pattern` names with `day`, a day as `date` writes it, in place of `{date}`; else
 /// why it names none, blaming `date` when `pattern` is a path with `{date}` as it is. The same
 /// when the mine opens, with the date's shape, and on each day.
-fn named(pattern: &str, date: &DateFormat, day: &str) -> Result<RelPath, String> {
+fn named(pattern: &str, date: &DateFormat, day: &str) -> Result<RelPath, RefusedSetting> {
     RelPath::new(pattern.replace("{date}", day)).map_err(|bad| match RelPath::new(pattern) {
-        Err(own) => format!("inbox {own}"),
-        Ok(_) => format!("date {:?} can't name the inbox: {bad}", date.written),
+        Err(own) => RefusedSetting {
+            key: "inbox",
+            why: format!("inbox {own}"),
+        },
+        Ok(_) => RefusedSetting {
+            key: "date",
+            why: format!("date {:?} can't name the inbox: {bad}", date.written),
+        },
     })
 }
 
@@ -474,31 +538,48 @@ mod tests {
         std::fs::write(root.join("n.md"), "- [ ] Pack\n").unwrap();
         std::fs::create_dir(root.join(".obsidian")).unwrap();
         let day = Day::parse("2026-12-10").unwrap();
-        // What `.lode.toml` sets besides `format`, and words of why lode refuses it.
+        // What `.lode.toml` sets besides `format`, which keys lode refuses, and words of why.
         let rows = [
-            ("inbox = 3", &["inbox is a path in quotes"][..]),
+            (
+                "inbox = 3",
+                &["inbox"][..],
+                &["inbox is a path in quotes"][..],
+            ),
             (
                 "inbox = 3\ndate = 2026",
+                &["inbox", "date"],
                 &["inbox is a path in quotes", "date is a format in quotes"],
             ),
             (
                 "inbox = \"/Journal/{date}\"",
+                &["inbox"],
                 &["inbox \"/Journal/{date}.md\" isn't a path in the mine: it starts with \"/\""],
             ),
             (
+                "inbox = \"/Journal/{date}\"\ndate = \"Do MMMM\"",
+                &["inbox", "date"],
+                &["it starts with \"/\"", "\"Do\" isn't one"],
+            ),
+            (
                 "inbox = \"Journal/{date}\"\ndate = \"YYYY/MM/\"",
+                &["date"],
                 &["date \"YYYY/MM/\" can't name the inbox: \"Journal/YYYY/MM/.md\" isn't"],
             ),
-            ("date = 2026", &["date is a format in quotes"]),
+            ("date = 2026", &["date"], &["date is a format in quotes"]),
             (
                 "inbox = \"Journal/{date}\"\ndate = \"Do MMMM YYYY\"",
+                &["date"],
                 &["date \"Do MMMM YYYY\"", "\"Do\" isn't one"],
             ),
-            ("date = \"dd\"", &["\"dd\" isn't one"]),
-            ("date = \"YYYY-MM-DD hh\"", &["\"hh\" isn't one"]),
-            ("date = \"YYYY-MM-DD Daily\"", &["\"Daily\" isn't one"]),
+            ("date = \"dd\"", &["date"], &["\"dd\" isn't one"]),
+            ("date = \"YYYY-MM-DD hh\"", &["date"], &["\"hh\" isn't one"]),
+            (
+                "date = \"YYYY-MM-DD Daily\"",
+                &["date"],
+                &["\"Daily\" isn't one"],
+            ),
         ];
-        for (set, said) in rows {
+        for (set, keys, said) in rows {
             let lode = format!("format = 1\n{set}\n");
             std::fs::write(root.join(".lode.toml"), &lode).unwrap();
             let mut ws = Workspace::open(&root).unwrap();
@@ -512,6 +593,17 @@ mod tests {
             );
             assert_eq!(summary.inbox, None, "{lode}");
             assert_eq!(ws.settings().refusing(), Some(refusing.as_str()), "{lode}");
+            let view = ws.settings_view();
+            let view_keys: Vec<_> = view.refusing.iter().map(|r| r.key).collect();
+            assert_eq!(view_keys, keys, "{lode}: {:?}", view.refusing);
+            if !set.contains("= 3") && !set.contains("= 2026") {
+                let preview = super::preview(&view.set, day);
+                let super::Preview::Refused { refused, .. } = preview else {
+                    panic!("{lode}: {preview:?}");
+                };
+                let preview_keys: Vec<_> = refused.iter().map(|r| r.key).collect();
+                assert_eq!(preview_keys, keys, "{lode}: {refused:?}");
+            }
             let add = CreateRequest {
                 place: None,
                 text: "Call".into(),
@@ -687,6 +779,22 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
             "# Kept by hand\nformat = 1\n"
+        );
+
+        // An inbox that isn't a string is shown as refused, and saving lode's own over it mends it.
+        std::fs::write(root.join(".lode.toml"), "format = 1\ninbox = 5\n").unwrap();
+        let mut ws = Workspace::open(&root).unwrap();
+        let shown = ws.settings_view();
+        assert_eq!(shown.refusing.len(), 1);
+        let own = super::MineSettings {
+            inbox: Some(shown.defaults.inbox.into()),
+            date: Some(shown.defaults.date.into()),
+        };
+        ws.save_settings(&shown.set, own).unwrap();
+        assert!(ws.settings_view().refusing.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
+            "format = 1\n"
         );
     }
 }

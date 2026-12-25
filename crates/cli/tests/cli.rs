@@ -382,7 +382,8 @@ fn lode_settings_shows_previews_and_saves_the_inbox() {
         refused["daily"], true,
         "still a daily inbox's date: {refused}"
     );
-    let why = refused["why"].as_str().unwrap_or_default();
+    assert_eq!(refused["refused"][0]["key"], "date", "{refused}");
+    let why = refused["refused"][0]["why"].as_str().unwrap_or_default();
     assert!(!why.is_empty(), "a reason is given: {refused}");
 
     let unset = r#"{"inbox": null, "date": null}"#;

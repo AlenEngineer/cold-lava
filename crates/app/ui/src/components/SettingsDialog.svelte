@@ -11,7 +11,7 @@
   import { fade } from "svelte/transition";
   import * as api from "../lib/api.js";
   import { sentence, today } from "../lib/format.js";
-  import { app, closeSettings, failed, loadPrefs, mineSaved, savePrefs, switchMine, toast, VIEW_NAMES } from "../lib/store.svelte.js";
+  import { app, closeSettings, failed, loadPrefs, mineSaved, savePrefs, switchMine, toast } from "../lib/store.svelte.js";
   import Dialog from "../lib/ui/Dialog.svelte";
   import Icon from "../lib/ui/Icon.svelte";
   import Select from "../lib/ui/Select.svelte";
@@ -33,23 +33,27 @@
   let shown = { inbox: null, date: null };
   /**
    * What the engine makes of `inbox` and `date` (`Preview`, settings.rs): `{ path, daily }`, where
-   * today's new tasks would go, or `{ daily, why }`; null until it first answers.
+   * today's new tasks would go, or `{ daily, refused: [{ key, why }] }`; null until it first answers.
    */
   let check = $state(null);
   let saveError = $state("");
 
   /** The inbox is a note a day, as the engine reads what is typed. */
   const daily = $derived(Boolean(check?.daily));
-  /** The date format counts for a daily inbox, and is shown too while lode can't follow what is typed. */
-  const dated = $derived(daily || Boolean(check?.why));
+  /** The date format counts for a daily inbox, and is shown too while `date` is refused on disk or as typed. */
+  const dated = $derived(
+    daily || Boolean(check?.refused?.some((r) => r.key === "date")) || Boolean(mine?.refusing?.some((r) => r.key === "date")),
+  );
   const dirty = $derived(inbox.trim() !== saved.inbox.trim() || date.trim() !== saved.date.trim());
+  /** There is something to save: a change, or settings lode can follow over ones in the file it can't. */
+  const savable = $derived((dirty || Boolean(mine?.refusing?.length)) && !check?.refused?.length);
 
   // ---------- the app ----------
 
   /** The app's settings being changed; each change is saved at once. */
   let draft = $state(null);
-  /** The views a mine can open on (`AppSettingsView`, prefs.rs), by the sidebar's names for them. */
-  const views = $derived(app.prefs.views.map((value) => ({ value, label: VIEW_NAMES[value] })));
+  /** The views a mine can open on (`AppSettingsView`, prefs.rs). */
+  const views = $derived(app.prefs.views.map(({ id, name }) => ({ value: id, label: name })));
 
   // Each time the panel opens, both are read again.
   $effect(() => {
@@ -85,7 +89,7 @@
     const seq = ++asked;
     api.previewMineSettings(inbox, date, today()).then(
       (answer) => seq === asked && (check = answer),
-      (e) => seq === asked && (check = { daily, why: api.problem(e) }),
+      (e) => seq === asked && (check = { daily, refused: [{ key: "inbox", why: api.problem(e) }] }),
     );
   });
 
@@ -104,7 +108,7 @@
 
   async function saveMine(e) {
     e.preventDefault();
-    if (check?.why || !dirty) return;
+    if (!savable) return;
     try {
       const now = await api.saveMineSettings(shown, { inbox, date });
       put(now);
@@ -210,13 +214,19 @@
                     <span class="mono">{check.path}</span>
                   {/if}
                 </div>
-                {#if check.why || saveError}
-                  <div class="settings-err" role="alert"><Icon name="alert" size="sm" /><span>{check.why ? sentence(check.why) : saveError}</span></div>
+                {#if check.refused?.length || saveError}
+                  <div class="settings-err" role="alert">
+                    <Icon name="alert" size="sm" /><span>{check.refused?.length ? check.refused.map((r) => sentence(r.why)).join(" ") : saveError}</span>
+                  </div>
+                {:else if mine.refusing?.length}
+                  <div class="settings-err" role="alert">
+                    <Icon name="alert" size="sm" /><span>{mine.refusing.map((r) => sentence(r.why)).join(" ")} Saving replaces what the file sets with the settings shown here.</span>
+                  </div>
                 {/if}
 
                 <div class="settings-save-row">
                   <button class="btn ghost" type="button" onclick={defaults}>Defaults</button>
-                  <button class="btn primary" type="submit" disabled={!dirty || Boolean(check.why)}>Save mine settings</button>
+                  <button class="btn primary" type="submit" disabled={!savable}>Save mine settings</button>
                 </div>
               </form>
               <div class="settings-foot mono" title="Stored in {mine.file_path} · shared with the lode CLI">
@@ -234,8 +244,8 @@
               <div class="settings-row">
                 <span class="row-label" id="set-theme">Appearance</span>
                 <div class="seg settings-mode" role="group" aria-labelledby="set-theme">
-                  {#each app.prefs.themes as value (value)}
-                    <button type="button" aria-pressed={draft.theme === value} onclick={() => setTheme(value)}>{value.charAt(0).toUpperCase() + value.slice(1)}</button>
+                  {#each app.prefs.themes as { id, name } (id)}
+                    <button type="button" aria-pressed={draft.theme === id} onclick={() => setTheme(id)}>{name}</button>
                   {/each}
                 </div>
               </div>

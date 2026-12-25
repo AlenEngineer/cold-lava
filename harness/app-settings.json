@@ -6,8 +6,19 @@
     "mines_dir": null,
     "recent": []
   },
-  "themes": ["system", "light", "dark"],
-  "views": ["agenda", "day", "notes", "query", "history", "map"],
+  "themes": [
+    { "id": "system", "name": "System" },
+    { "id": "light", "name": "Light" },
+    { "id": "dark", "name": "Dark" }
+  ],
+  "views": [
+    { "id": "agenda", "name": "Agenda" },
+    { "id": "day", "name": "Day" },
+    { "id": "notes", "name": "Notes" },
+    { "id": "query", "name": "Query" },
+    { "id": "history", "name": "History" },
+    { "id": "map", "name": "Map" }
+  ],
   "xdg_mines_dir": "~/Documents",
   "config_path": "~/.config/org.lode.desktop/settings.json",
   "unreadable": null

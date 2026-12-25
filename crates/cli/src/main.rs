@@ -48,15 +48,16 @@ mine's root, wherever ROOT is.
                                   and why, and today's inbox note, or what lode refuses while it
                                   can't follow a setting
   lode settings [ROOT]            the mine's `inbox` and `date` as its .lode.toml sets them (null
-                                  when left out), lode's `defaults` for them, and the file
+                                  when left out), lode's `defaults` for them, `refusing` (each
+                                  `{key, why}` lode can't follow), and the file
       --save SETTINGS --was SHOWN  instead, write SETTINGS ({\"inbox\": ..., \"date\": ...}) to
                                    .lode.toml, keeping every other line, and print them read
                                    back; nothing is written while lode can't follow them, or when
                                    the file no longer says SHOWN, what was read before the change
   lode settings --preview SETTINGS
                                   what SETTINGS would make of today if saved, reading no mine:
-                                  the inbox note's `path`, or `why` lode can't follow them, and
-                                  whether it is `daily` either way
+                                  the inbox note's `path`, or `refused` (each `{key, why}` lode
+                                  can't follow), and whether it is `daily` either way
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
   lode places [ROOT] REQUEST      where a task can go, as the app's place picker lists them:
                                   REQUEST's `inbox` note, then its `near` note, then every

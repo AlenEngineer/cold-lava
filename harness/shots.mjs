@@ -653,6 +653,11 @@ const SCENARIOS = {
     await page.waitForFunction(() => !document.querySelector("#set-date"));
     await shot(page, "settings", theme);
 
+    // A single note lode refuses says why, and offers no date: the date isn't the trouble.
+    await page.fill("#set-inbox", "/Inbox");
+    await page.waitForFunction(() => document.querySelector(".settings-err")?.textContent.includes('it starts with "/"'));
+    assert.equal(await page.locator("#set-date").count(), 0);
+
     // The app's tab offers the themes and views the app has, from its answer.
     await page.click("[role=tab]:text-is('App')");
     const themes = page.locator("[aria-labelledby=set-theme] button");
@@ -660,6 +665,30 @@ const SCENARIOS = {
     assert.equal(await themes.first().getAttribute("aria-pressed"), "true");
     assert.equal(await page.textContent("#set-start-view .ui-select-value"), "Agenda");
     await shot(page, "settings-app", theme);
+
+    // An inbox that isn't a string: Settings says lode refuses it, and saves lode's own over it.
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".settings"));
+    writeFileSync(`${EX}/.lode.toml`, "format = 1\ninbox = 5\n");
+    await keys(page, ",");
+    await page.waitForFunction(() => document.querySelector(".settings-err")?.textContent.includes("Inbox is a path in quotes"));
+    assert.equal(await page.inputValue("#set-inbox"), "Inbox.md");
+    assert.equal(await page.locator("#set-date").count(), 0);
+    await shot(page, "settings-not-a-string", theme);
+    await page.click(".settings-save-row .btn.primary");
+    await page.waitForFunction(() => !document.querySelector(".settings-err"));
+    assert.equal(file(".lode.toml"), "format = 1\n");
+
+    // A date that isn't a string on a single-note inbox still shows the Date format row it will replace.
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".settings"));
+    writeFileSync(`${EX}/.lode.toml`, "format = 1\ndate = 5\n");
+    await keys(page, ",");
+    await page.waitForFunction(() => document.querySelector(".settings-err")?.textContent.includes("Date is a format in quotes"));
+    assert.equal(await page.locator("#set-date").count(), 1);
+    await page.click(".settings-save-row .btn.primary");
+    await page.waitForFunction(() => !document.querySelector(".settings-err"));
+    assert.equal(file(".lode.toml"), "format = 1\n");
   },
 
   async dates(theme) {

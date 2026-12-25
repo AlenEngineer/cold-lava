@@ -76,9 +76,10 @@ only the notes whose path or tags hold every word, their titles marked the same 
 `lode places '{"words": "field doing", "limit": 80}'` lists where a task can go, as the app's
 place picker does: every note and its sections, the notes by path, only those holding each
 word, case and accents aside. `lode settings` prints the mine's inbox and date format as its
-`.lode.toml` sets them, with lode's defaults: `--preview '{"inbox": "Journal/{date}", "date":
-"DD.MM.YYYY"}'` says where today's new tasks would go with those, or why lode can't follow
-them, and `--save` writes them, as the app's Settings does.
+`.lode.toml` sets them, with lode's defaults, and in `refusing` each `{key, why}` lode can't
+follow, when any is invalid: `--preview '{"inbox": "Journal/{date}", "date": "DD.MM.YYYY"}'`
+says where today's new tasks would go with those, or in `refused` each `{key, why}` lode can't
+follow, and `--save` writes them, as the app's Settings does.
 
 An item matches a query when it meets every condition the query sets. A date condition names a
 field and includes both end days, so `{"dates": {"due": {"after": "2026-12-01", "before":
