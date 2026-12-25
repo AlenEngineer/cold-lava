@@ -1707,9 +1707,9 @@ const SCENARIOS = {
         writeFileSync(`${EX}/${path}`, text);
         return page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), path);
       };
-      const fix = async (title) => {
-        const path = `Concepts/${title}.md`;
-        await changed(path, file(path).replace("[[Lode]]", "[[Concepts/Lode]]"));
+      const fix = async (title, folder = "Concepts") => {
+        const path = `${folder}/${title}.md`;
+        await changed(path, file(path).replace("[[Lode", "[[Concepts/Lode"));
         await rowToFix(title).waitFor({ state: "detached" });
       };
       await rowToFix("Hydrothermal Vent").click();
@@ -1717,6 +1717,7 @@ const SCENARIOS = {
       await fix("Hydrothermal Vent");
       assert.deepEqual(await toFix(), notes.filter((note) => note !== "Hydrothermal Vent").map((note) => `${note}: ${could}`));
       assert.equal(await page.textContent("#note h1"), "Hydrothermal Vent", "the page stays on the note whose link was fixed");
+      assert.equal(await page.evaluate(() => document.activeElement?.id), "nrows", "focus stays on the list between rows");
       await shot(page, "links-fixed", theme);
       await keys(page, "j");
       await showing("Porphyry Copper"); // j goes on to the next link to fix
@@ -1728,6 +1729,13 @@ const SCENARIOS = {
       await showing("Porphyry Copper"); // back on the note left, though its row is gone
       await keys(page, "j");
       await showing("Lode links");
+
+      await rowToFix("Kalgoorlie").click();
+      await showing("Kalgoorlie");
+      await fix("Kalgoorlie", "Mines");
+      await fix("Comstock Lode", "Mines");
+      await keys(page, "j");
+      await showing("Potosí"); // fixing an earlier link too doesn't shift j past the next one
 
       await changed("Mines/Mount St. Helens.md", "# Mount St. Helens\n");
       await rowToFix("2026-11-05").click();

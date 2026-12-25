@@ -591,7 +591,13 @@
           <span>By folder</span>
         {/if}
       </div>
-      <ul class="nrows" id="nrows" role="listbox" aria-label="Notes">
+      <ul
+        class="nrows"
+        id="nrows"
+        role="listbox"
+        aria-label="Notes"
+        tabindex={rows.length && !rows.some((row) => row.key === app.sel.notes?.key) ? 0 : -1}
+      >
         {#each rows as row (row.key)}
           {#if row.starts}
             <li class="folder-label" aria-hidden="true">

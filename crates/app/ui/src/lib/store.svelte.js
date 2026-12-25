@@ -344,6 +344,8 @@ function latest(list, history) {
   return list.filter((row) => kept.has(row.path));
 }
 
+const noteRow = (note) => ({ kind: "note", key: note.path, place: { path: note.path }, note });
+
 /**
  * The Notes list's rows in order: the links to fix, then every note; or when searching, the notes
  * found by name, then the lines found by their words. Each says its `kind` ("link", "note" or
@@ -351,7 +353,6 @@ function latest(list, history) {
  * of a link or a hit. `key` only tells rows apart.
  */
 export function notesRows({ search, list, matches, hits, ambiguous } = app) {
-  const note = (n) => ({ kind: "note", key: n.path, place: { path: n.path }, note: n });
   if (!search.trim()) {
     // A link written twice on one line is one row: two rows with one key would hold j still.
     const fix = new Map(
@@ -360,10 +361,10 @@ export function notesRows({ search, list, matches, hits, ambiguous } = app) {
         return [key, { kind: "link", key, place: { path, line: link.line }, link }];
       }),
     );
-    return [...fix.values(), ...list.map(note)];
+    return [...fix.values(), ...list.map(noteRow)];
   }
   const line = (hit) => ({ kind: "hit", key: `${hit.path}:${hit.line}`, place: { path: hit.path, line: hit.line }, hit });
-  return [...matches.map(note), ...hits.map(line)];
+  return [...matches.map(noteRow), ...hits.map(line)];
 }
 
 let pageAsked = 0;
@@ -453,8 +454,9 @@ const pickOf = ({ key, kind, place } = {}, at) => ({ key, kind, place, at });
  * gone one's place. Any other stays on its note, so the page does too:
  * - on the note's next row of the same kind (its next link to fix), or its last;
  * - else, while the list has other rows of that kind, between them: no row is picked, and `at` is
- *   where the gone one was, so `move` goes on to the rows beside it;
- * - else on the note's own row.
+ *   where the gone one sits (for links, from `list` order so earlier fixes don't shift it), so
+ *   `move` goes on to the rows beside it;
+ * - else on the note's own row (or, if search hides the note too, the row at `was.at`).
  */
 function kept(was, rows, list) {
   const pickAt = (at) => pickOf(rows[at], at);
@@ -465,8 +467,15 @@ function kept(was, rows, list) {
     const kin = [...rows.keys()].filter((i) => rows[i].kind === was.kind);
     const same = kin.filter((i) => rows[i].place.path === path);
     if (same.length) return pickAt(same.find((i) => rows[i].place.line >= was.place.line) ?? same.at(-1));
-    if (kin.length) return pickOf(was, Math.max(kin[0], Math.min(was.at ?? 0, kin.at(-1) + 1)));
-    const own = rows.findIndex((row) => row.key === path);
+    if (kin.length) {
+      const pos = (p) => list.findIndex((n) => n.path === p);
+      const at =
+        was.kind === "link"
+          ? (kin.find((i) => pos(rows[i].place.path) > pos(path)) ?? kin.at(-1) + 1)
+          : Math.max(kin[0], Math.min(was.at ?? 0, kin.at(-1) + 1));
+      return pickOf(was, at);
+    }
+    const own = rows.findIndex((row) => row.kind === "note" && row.place.path === path);
     if (own >= 0) return pickAt(own);
   }
   return pickAt(Math.max(0, Math.min(was?.at ?? 0, rows.length - 1)));
@@ -479,17 +488,17 @@ export function renamed(from, to) {
 
 /**
  * Keeps each zone's pick among the rows on screen (`kept`). The picked row of the zone the keys
- * move in holds the focus, so assistive tech reads the row a key acts on. A field, a dialog or
- * another control keeps the focus it has.
+ * move in holds the focus (or `#nrows` when a Notes pick sits between rows), so assistive tech
+ * stays on the list. A field, a dialog or another control keeps the focus it has.
  */
 export function syncSelection() {
   for (const name of ZONES) {
     if (rowKeys(name).length) app.sel[name] = kept(app.sel[name], rowsOf(name), app.list);
   }
   tick().then(() => {
-    const mine = pickedRow();
+    const mine = pickedRow() ?? (zone() === "notes" ? document.getElementById("nrows") : null);
     const at = document.activeElement;
-    const loose = !at || at === document.body || at.matches("[data-zone][data-key]");
+    const loose = !at || at === document.body || at.matches("[data-zone][data-key], #nrows");
     if (mine && loose && at !== mine && !dialogOpen() && !app.keysOpen && !app.firstRun) mine.focus({ preventScroll: true });
   });
 }
@@ -630,8 +639,8 @@ export function openNote(path, item = null) {
     if (app.view !== "notes") app.back = app.view;
     app.view = "notes";
     app.inNote = Boolean(item);
-    if (!notesRows().some((row) => row.key === path)) app.search = "";
-    app.sel.notes = pickOf({ kind: "note", key: path, place: { path } });
+    if (!notesRows().some((row) => row.kind === "note" && row.place.path === path)) app.search = "";
+    app.sel.notes = pickOf(noteRow({ path }));
     if (item) app.sel.task = { key: item };
   });
   return refresh().then(async () => {
