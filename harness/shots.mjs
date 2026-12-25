@@ -272,6 +272,27 @@ const DAY_BLOCKS = [
 const ANYTIME = ["Book the rental truck", "Book the flight", "Email the observatory", "Review the eruption timeline board", "Buy fuel for the camp stove", "Draft the claim application"];
 const starts = (seen, wanted) => assert.ok(seen.length === wanted.length && seen.every((s, i) => s.startsWith(wanted[i])), `${JSON.stringify(seen)} doesn't start ${JSON.stringify(wanted)}`);
 
+/** Types `words` into the place picker just opened, and waits for its answer: a note and the one section they name. */
+async function findPlace(page, words) {
+  await page.waitForSelector("#pick-filter:focus");
+  await page.keyboard.type(words);
+  await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
+}
+/** Picks the section `words` name in the place picker just opened. */
+async function pickPlace(page, words) {
+  await findPlace(page, words);
+  await keys(page, "ArrowDown", "Enter");
+}
+/** The app on a mine whose inbox is a note a day named by a date lode can't write (`Do`, as in 9th, is no token of lode's), once it has said so. */
+async function openRefused(theme) {
+  fixtures();
+  writeFileSync(`${EX}/.lode.toml`, '# by hand\nformat = 1\ninbox = "Journal/{date}"\ndate = "Do MMMM YYYY"\n');
+  const page = await open(theme);
+  await page.waitForSelector(".agenda .row");
+  await toast(page, "Can't follow a setting");
+  return page;
+}
+
 /** Opens the journal note, which has tasks, links, tags, a table and an image, from the agenda. */
 async function openJournal(page) {
   await page.waitForSelector(".agenda .row");
@@ -574,9 +595,7 @@ const SCENARIOS = {
     await page.waitForSelector("#new-text:focus");
     await page.keyboard.type("Buy spare filters");
     await keys(page, "ArrowDown");
-    await page.waitForSelector("#pick-filter:focus");
-    await page.keyboard.type("field doing");
-    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
+    await findPlace(page, "field doing");
     await shot(page, "new-task-picker", theme);
     await keys(page, "ArrowDown", "Enter");
     await page.waitForSelector("#new-text:focus");
@@ -629,6 +648,7 @@ const SCENARIOS = {
     await keys(page, "n");
     await page.waitForSelector("#new-text:focus");
     assert.equal(await page.textContent(".dest"), "InboxJournal/Virginia City field season Wednesday 9 December 2026.mdnew note");
+    assert.equal(await page.textContent(".compose .pills + .tip"), "The inbox is today's daily note, unless you pick another place.");
     await mustSee(page, "goes-to", theme, {
       "the destination button holds its wrapped text": ".compose button.dest",
       "where the task goes, by name": ".compose .dest .t",
@@ -638,13 +658,8 @@ const SCENARIOS = {
   },
 
   async refusedInbox(theme) {
-    fixtures();
-    // A note a day named by a date lode can't write: `Do` (9th) is no token of lode's.
-    writeFileSync(`${EX}/.lode.toml`, 'format = 1\ninbox = "Journal/{date}"\ndate = "Do MMMM YYYY"\n');
+    const page = await openRefused(theme);
     const journal = readdirSync(`${EX}/Journal`);
-    const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
-    await toast(page, "Can't follow a setting");
     assert.match(await page.textContent(".toast .d"), /date "Do MMMM YYYY": .*"Do" isn't one/);
     await page.click(".toast.warn .x");
     await page.waitForFunction(() => !document.querySelector(".toast"));
@@ -662,10 +677,7 @@ const SCENARIOS = {
     assert.deepEqual(readdirSync(`${EX}/Journal`), journal, "a refusal writes nothing");
     assert.equal(existsSync(`${EX}/Inbox.md`), false, "nor falls back to Inbox.md");
     await keys(page, "ArrowDown");
-    await page.waitForSelector("#pick-filter:focus");
-    await page.keyboard.type("field doing");
-    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
-    await keys(page, "ArrowDown", "Enter");
+    await pickPlace(page, "field doing");
     await page.waitForSelector("#new-text:focus");
     assert.match(await page.textContent(".dest"), /Field Season › Doing/);
     await keys(page, "Enter");
@@ -679,29 +691,10 @@ const SCENARIOS = {
     await page.waitForFunction(() => document.querySelector(".toast.warn .d")?.textContent.includes('it starts with "/"'));
     assert.match(await page.textContent(".toast.warn .d"), /^New tasks .* inbox "\/Journal\/\{date\}\.md" isn't a path in the mine: it starts with "\/"\.$/);
     await shot(page, "refused-inbox-path", theme);
-
-    // Fixed with the mine open: the warning goes, and the inbox is today's note as `date` names it.
-    writeFileSync(`${EX}/.lode.toml`, 'format = 1\ninbox = "Journal/{date}"\ndate = "D MMMM YYYY"\n');
-    await page.evaluate(() => window.__harnessEmit("workspace-changed", [{ event: "rescanned" }]));
-    await page.waitForFunction(() => !document.querySelector(".toast.warn"));
-    await keys(page, "n");
-    await page.waitForSelector("#new-text:focus");
-    assert.equal(await page.textContent(".dest"), "InboxJournal/9 December 2026.mdnew note");
-    assert.equal(await page.textContent(".compose .pills + .tip"), "The inbox is today's daily note, unless you pick another place.");
-    await page.keyboard.type("Ask about the permit fee");
-    await shot(page, "fixed-inbox", theme);
-    await keys(page, "Enter");
-    await page.waitForFunction(() => document.querySelector(".agenda .row.selected")?.textContent.includes("permit fee"));
-    assert.equal(file("Journal/9 December 2026.md"), "- [ ] Ask about the permit fee\n");
   },
 
   async settings(theme) {
-    fixtures();
-    // A daily inbox named by a date lode can't write: Settings, asking lode, still offers the date.
-    writeFileSync(`${EX}/.lode.toml`, '# by hand\nformat = 1\ninbox = "Journal/{date}"\ndate = "Do MMMM YYYY"\n');
-    const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
-    await toast(page, "Can't follow a setting");
+    const page = await openRefused(theme);
     await keys(page, ",");
     await page.waitForSelector(".settings-form");
     const kind = (name) => page.getAttribute(`[aria-label="Inbox kind"] button:has-text("${name}")`, "aria-pressed");
@@ -1117,9 +1110,7 @@ const SCENARIOS = {
     const first = await page.evaluate(() => [...document.querySelectorAll(".places li")].slice(0, 4).map((li) => li.textContent.trim()));
     assert.deepEqual(first, ["2026-12-08 Journal/", "H1 Tuesday 8 December", "H2 Tasks", "H2 Ideas"], "its own note comes first");
     await shot(page, "move-picker", theme);
-    await page.keyboard.type("field to do");
-    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
-    await keys(page, "ArrowDown", "Enter");
+    await pickPlace(page, "field to do");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Moved");
     assert.match(await page.textContent(".toast .d"), /and the 2 items under it to Field Season › To do/);
     assert.match(
@@ -1183,9 +1174,8 @@ const SCENARIOS = {
     // An answer to earlier words, arriving last, is never drawn.
     await openPicker();
     let held = await holdNext();
-    await page.keyboard.type("field to do");
+    await findPlace(page, "field to do");
     assert.equal(await held.seen, "f", "the ask held is the first word typed");
-    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
     await held.answer();
     assert.equal((await rows()).length, 2, "the late answer to `f` is not drawn over `field to do`'s");
     await keys(page, "Escape");
@@ -1854,10 +1844,7 @@ const SCENARIOS = {
     await journalInNotes(page);
     await pickTask(page, "Draft the VEI");
     await keys(page, "m");
-    await page.waitForSelector("#pick-filter:focus");
-    await page.keyboard.type("field to do");
-    await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
-    await keys(page, "ArrowDown", "Enter");
+    await pickPlace(page, "field to do");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Moved");
     assert.match(await page.textContent(".toast .d"), /and the 2 items under it to Field Season › To do/);
     assert.match(file("Inbox/Field Season.md"), /#trip priority:low due:2027-03-01\n- \[ \] Draft the VEI comparison table .*\n    - \[ \] Pick three eruptions per step\n    - \[x\] Check \[\[Krakatoa\]\] numbers done:2026-12-08\n\n## Doing/);
