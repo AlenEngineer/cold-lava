@@ -463,6 +463,7 @@ fn swap(
     if read_entry(staged).is_ok_and(|out| out == expected) {
         return Ok(());
     }
+    // Whichever fails, `staged` may hold another program's text, so `Kept` below names it.
     if exchange(staged, file).is_ok() && read_entry(staged).is_ok_and(|out| out == new) {
         return Err(WriteError::Changed);
     }

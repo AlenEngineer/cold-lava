@@ -96,6 +96,20 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   outside `CONTRIBUTING.md`, `scripts/labels.sh`, `scripts/check-labels.sh`, `.github/`, and
   `.claude/skills/`. It can't see prose restatements of review, merge, or pipeline rules, or
   global skills and agents in `~/.claude`, so the design review looks for those (#553).
+- A review, merge or findings rule in `CONTRIBUTING.md` covers every way its step can end, not
+  only the usual one: a PR that adds an outcome, a status or a wait says who settles it, where
+  that is recorded, and what the next round or pass does with it. No check: a script can't see
+  a missing case, so the design review looks for it (#552).
+- Matches on the engine's enums name every variant, a name means one thing in its scope (except
+  rebinding a transformed local), a module no client calls is private, and a result becomes a
+  bool or `None` only with the reason in a `//` beside it. **(check)**
+  `scripts/check-code-rules.sh` fails on `.is_ok()`, `matches!(…, Ok(…))` or `unwrap_or(false)`
+  without one, and `#![deny(clippy::wildcard_enum_match_arm)]` fails on a wildcard in
+  `history.rs`. They can't see `.ok()`, `is_ok_and`, `if let Ok`, `is_err`, a shadowed name, a
+  `pub mod` with no client caller, or a wildcard in another module, so the design review looks
+  for those. Intermediate: existing wildcards in `cli/main.rs` and `import.rs`, `is_ok_and`
+  sites in `write.rs`/`workspace.rs`/`history.rs`, `born` shadowing at `history.rs:167`, and
+  #697 remain (#648).
 - `docs/mine.md` states the exact syntax of every construct a mine has, and the engine follows
   it where `pulldown-cmark` or Obsidian reads otherwise: a construct a PR adds or changes gets
   its syntax there and a row in the test that covers it. No check: a script can't see an unstated

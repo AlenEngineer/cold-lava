@@ -383,9 +383,10 @@ fn shell(path: &Path) -> String {
 }
 
 /// Whether `dir` holds a `.lode.toml` or `.obsidian/`, which leaves it out of any mine around it,
-/// as the table's walk up from a folder in it stops there. A folder lode can't look into reads
-/// as one without either, and nothing in it can be read either.
+/// as the table's walk up from a folder in it stops there.
 pub(crate) fn leaves_out(dir: &Path) -> bool {
+    // A folder lode can't look into reads as one without either, and nothing in it can be read
+    // either.
     fs::symlink_metadata(dir.join(LODE_TOML)).is_ok() || holds_obsidian(dir).unwrap_or(false)
 }
 

@@ -17,6 +17,7 @@ use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::num::TryFromIntError;
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
@@ -885,8 +886,11 @@ fn items(
         keys.push(key);
         paths.push(heading_path);
     }
-    if !parted.is_empty() {
-        let kept = maker.made();
+    // No note's parts reach the 4 GB `Kept::new` refuses, since its text is far under it. If they
+    // did, its items would show as their text.
+    if !parted.is_empty()
+        && let Ok(kept) = maker.made()
+    {
         for (i, at) in parted {
             items[i].parts = Parts::of(&kept, at);
         }
@@ -917,7 +921,7 @@ struct Reading {
     /// keys the item, so that fixing a field doesn't change its id.
     text: String,
     /// Where `text` in parts is among its note's, empty when it is words alone (`Item::parts`).
-    parts: Range<u32>,
+    parts: Range<usize>,
     written: String,
     mask: String,
     after_checkbox: usize,
@@ -1045,7 +1049,7 @@ fn text_and_parts(
     cuts: &mut [Range<usize>],
     mut marks: Vec<(Range<usize>, Mark)>,
     parts: &mut PartsMaker,
-) -> (String, Range<u32>) {
+) -> (String, Range<usize>) {
     cuts.sort_unstable_by_key(|cut| cut.start);
     marks.retain(|(at, _)| !cuts.iter().any(|c| c.start < at.end && at.start < c.end));
     marks.sort_unstable_by_key(|(at, _)| at.start);
@@ -1092,11 +1096,10 @@ struct PartsMaker<'l> {
     /// The note's links, which `Mark::Link` names.
     links: &'l [Link],
     words: String,
-    /// Each part, its words as where they are in `words`: within a `u32`, or the item's parts are
-    /// left out when it ends (`item`).
-    parts: Vec<Part<Range<u32>>>,
-    /// Where the parts of the item being made start, and their words.
-    start: (usize, usize),
+    /// Each part, its words as where they are in `words`.
+    parts: Vec<Part<Range<usize>>>,
+    /// Where the parts of the item being made start.
+    start: usize,
 }
 
 impl<'l> PartsMaker<'l> {
@@ -1105,7 +1108,7 @@ impl<'l> PartsMaker<'l> {
             links,
             words: String::new(),
             parts: Vec::new(),
-            start: (0, 0),
+            start: 0,
         }
     }
 
@@ -1114,12 +1117,12 @@ impl<'l> PartsMaker<'l> {
         if text.is_empty() {
             return;
         }
-        if self.parts.len() > self.start.0
+        if self.parts.len() > self.start
             && let Some(Part::Text { text: last }) = self.parts.last_mut()
-            && last.end as usize == self.words.len()
+            && last.end == self.words.len()
         {
             self.words.push_str(text);
-            last.end = self.words.len() as u32;
+            last.end = self.words.len();
             return;
         }
         let text = self.add(text);
@@ -1149,7 +1152,7 @@ impl<'l> PartsMaker<'l> {
 
     /// A link in the mine, and the words it shows: its display, else its target and the heading
     /// or block it names (`Note › Heading`), a target shown with its heading kept once.
-    fn link(&mut self, link: &Link) -> Part<Range<u32>> {
+    fn link(&mut self, link: &Link) -> Part<Range<usize>> {
         let target = self.add(&link.target);
         let shown = match (link.display.as_deref(), &link.subpath) {
             (Some(display), _) if !display.is_empty() => self.add(display),
@@ -1157,7 +1160,7 @@ impl<'l> PartsMaker<'l> {
             (_, Some(sub)) => {
                 self.words.push_str(" › ");
                 self.words.push_str(sub);
-                target.start..self.words.len() as u32
+                target.start..self.words.len()
             }
             (_, None) => target.clone(),
         };
@@ -1168,29 +1171,20 @@ impl<'l> PartsMaker<'l> {
     }
 
     /// `s` added to the words: where it is.
-    fn add(&mut self, s: &str) -> Range<u32> {
-        let start = self.words.len() as u32;
+    fn add(&mut self, s: &str) -> Range<usize> {
+        let start = self.words.len();
         self.words.push_str(s);
-        start..self.words.len() as u32
+        start..self.words.len()
     }
 
-    /// Ends the item's parts: where they are, for `Parts::of`. A `u32` holds where they and their
-    /// words are, unless the note's parts reach 4 GB, which no note's text does: then the item's
-    /// parts are left out, and it shows as its text.
-    fn item(&mut self) -> Range<u32> {
-        let (parts, words) = self.start;
-        let end = (self.parts.len(), self.words.len());
-        let fits = |n: usize| u32::try_from(n).is_ok();
-        if !fits(end.0) || !fits(end.1) {
-            self.parts.truncate(parts);
-            self.words.truncate(words);
-            return parts as u32..parts as u32;
-        }
-        self.start = end;
-        parts as u32..end.0 as u32
+    /// Ends the item's parts: where they are, for `Parts::of`.
+    fn item(&mut self) -> Range<usize> {
+        let start = self.start;
+        self.start = self.parts.len();
+        start..self.start
     }
 
-    fn made(self) -> Arc<Kept> {
+    fn made(self) -> Result<Arc<Kept>, TryFromIntError> {
         Kept::new(self.words, self.parts)
     }
 }

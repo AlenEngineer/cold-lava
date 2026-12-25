@@ -1,7 +1,8 @@
 //! The lode engine: a workspace of Markdown notes read as data.
 //!
 //! Every client (the CLI, the app, any script) goes through these functions and the types in
-//! `model`. Nothing else writes to a workspace.
+//! `model`. Nothing else writes to a workspace: `write`, like every module no client calls, is
+//! private to the engine.
 
 pub mod agenda;
 pub mod backfill;
@@ -13,17 +14,17 @@ pub mod history;
 pub mod import;
 pub mod mine;
 pub mod model;
-pub mod parse;
+mod parse;
 pub mod places;
 pub mod query;
 pub mod recur;
 pub mod render;
-pub mod resolve;
+mod resolve;
 pub mod settings;
 pub mod watch;
 pub mod when;
-pub mod workspace;
-pub mod write;
+mod workspace;
+mod write;
 
 pub use model::*;
 pub use workspace::Workspace;

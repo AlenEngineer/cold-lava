@@ -5,6 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::num::TryFromIntError;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -288,19 +289,32 @@ pub struct Parts(Option<(Arc<Kept>, Range<u32>)>);
 
 /// A note's parts (`Parts`): their words one after another, and each part with its words as where
 /// they are among them. A note's text is far under 4 GB, and so are its parts, so a `u32` holds
-/// where each is.
+/// where each is: `new` checks it, once, for both ways parts are made (a note read, and JSON).
 pub(crate) struct Kept {
     words: Box<str>,
     parts: Box<[Part<Range<u32>>]>,
 }
 
 impl Kept {
-    pub(crate) fn new(words: String, parts: Vec<Part<Range<u32>>>) -> Arc<Kept> {
-        Arc::new(Kept {
+    /// `Err` when a `u32` can't hold where the parts and their words are, at 4 GB of either.
+    pub(crate) fn new(
+        words: String,
+        parts: Vec<Part<Range<usize>>>,
+    ) -> Result<Arc<Kept>, TryFromIntError> {
+        // Every part's words are among `words`, and every item's parts among `parts`, so a `u32`
+        // that holds these lengths holds each `narrow` range.
+        u32::try_from(words.len())?;
+        u32::try_from(parts.len())?;
+        Ok(Arc::new(Kept {
             words: words.into_boxed_str(),
-            parts: parts.into_boxed_slice(),
-        })
+            parts: parts.iter().map(|part| part.map(narrow)).collect(),
+        }))
     }
+}
+
+/// `at`, a range among a `Kept`'s words or parts, as a `u32` range: `Kept::new` checked it fits.
+fn narrow(at: &Range<usize>) -> Range<u32> {
+    at.start as u32..at.end as u32
 }
 
 /// `at` as a `usize` range.
@@ -310,8 +324,8 @@ fn wide(at: &Range<u32>) -> Range<usize> {
 
 impl Parts {
     /// The parts at `at` among those kept.
-    pub(crate) fn of(kept: &Arc<Kept>, at: Range<u32>) -> Parts {
-        Parts((!at.is_empty()).then(|| (kept.clone(), at)))
+    pub(crate) fn of(kept: &Arc<Kept>, at: Range<usize>) -> Parts {
+        Parts((!at.is_empty()).then(|| (kept.clone(), narrow(&at))))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -361,14 +375,9 @@ impl<'de> Deserialize<'de> for Parts {
                 start..words.len()
             }));
         }
-        // Each part's words are among `words`: a `u32` that holds its length holds where each is.
-        let narrow = |n: usize| u32::try_from(n).map_err(serde::de::Error::custom);
-        narrow(words.len())?;
-        let at = 0..narrow(parts.len())?;
-        let parts = (parts.iter())
-            .map(|part| part.map(|at| at.start as u32..at.end as u32))
-            .collect();
-        Ok(Parts::of(&Kept::new(words, parts), at))
+        let at = 0..parts.len();
+        let kept = Kept::new(words, parts).map_err(serde::de::Error::custom)?;
+        Ok(Parts::of(&kept, at))
     }
 }
 
@@ -1011,7 +1020,7 @@ pub struct NoteKey(pub String);
 /// file, so syncing the vault never merges two writers into one file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Line")]
-pub struct Moment {
+pub(crate) struct Moment {
     /// RFC 3339 with the offset where it happened.
     pub at: String,
     pub note: NoteKey,
@@ -1106,7 +1115,7 @@ impl TryFrom<Line> for Moment {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileSeen {
+pub(crate) struct FileSeen {
     /// The file's identity on the machine whose log holds the line (inode and birth time on
     /// Unix). It stays the same across a rename on one file system, and means nothing on
     /// another machine.
@@ -1122,7 +1131,7 @@ pub struct FileSeen {
 /// How lode learned of a moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Source {
+pub(crate) enum Source {
     /// lode saw it happen: its watcher, an edit, or the app opening the note.
     Live,
     /// A scan found the file newer than anything logged: it changed while lode wasn't running,
@@ -1134,7 +1143,7 @@ pub enum Source {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "what", rename_all = "kebab-case")]
-pub enum Happened {
+pub(crate) enum Happened {
     Created {
         path: RelPath,
     },
@@ -1174,8 +1183,9 @@ pub struct Activity {
     pub notes: Vec<NoteActivity>,
     /// The workspace has git history, so `lode history --backfill` can read its past.
     pub git: bool,
-    /// What lode couldn't read of the logs or write to its own, so the counts may be short. A
-    /// log it couldn't read at all leaves `days` and `notes` empty.
+    /// What lode couldn't read of the logs or write to its own, so the counts may be short, and
+    /// why git can't run when the workspace is in a repository. A log it couldn't read at all
+    /// leaves `days` and `notes` empty.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub problems: Vec<String>,
 }
