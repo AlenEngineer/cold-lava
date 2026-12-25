@@ -89,12 +89,24 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   `scripts/check-cli-output.sh` fails on a second place in the CLI that writes to stderr, prints
   with `println!`, calls `to_writer*`, or serializes JSON outside `say_json`. It can't see how
   a message is worded or check `--text-output`, so the design review looks for those (#554).
-- Matches on the engine's enums name every variant, a name means one thing in its scope, a
-  module no client calls is private, and a result becomes a bool or `None` only with the reason
-  in a `//` beside it. **(check)** `scripts/check-code-rules.sh` fails on `.is_ok()`,
-  `matches!(…, Ok(…))` or `unwrap_or(false)` without one, and clippy's `wildcard_enum_match_arm`
-  on a wildcard in `history.rs`. They can't see `.ok()`, `is_ok_and`, `if let Ok`, a shadowed
-  name, or a wildcard in another module, so the design review looks for those (#648).
+- Process rules (review sorting, merge steps, and the findings pipeline) live once in
+  `CONTRIBUTING.md`, and CI steps live once in `.github/workflows/ci.yml`; `AGENTS.md`,
+  `TODO.md`, issue templates, and skills point there instead of restating them. **(check)**
+  `scripts/check-labels.sh` fails when a hyphenated findings pipeline status label from
+  `scripts/labels.sh` is named, or a plain-word one is queried with `--label` or `label:`,
+  outside `CONTRIBUTING.md`, `scripts/labels.sh`, `scripts/check-labels.sh`, `.github/`, and
+  `.claude/skills/`. It can't see prose restatements of review, merge, or pipeline rules, or
+  global skills and agents in `~/.claude`, so the design review looks for those (#553).
+- Matches on the engine's enums name every variant, a name means one thing in its scope (except
+  rebinding a transformed local), a module no client calls is private, and a result becomes a
+  bool or `None` only with the reason in a `//` beside it. **(check)**
+  `scripts/check-code-rules.sh` fails on `.is_ok()`, `matches!(…, Ok(…))` or `unwrap_or(false)`
+  without one, and `#![deny(clippy::wildcard_enum_match_arm)]` fails on a wildcard in
+  `history.rs`. They can't see `.ok()`, `is_ok_and`, `if let Ok`, `is_err`, a shadowed name, a
+  `pub mod` with no client caller, or a wildcard in another module, so the design review looks
+  for those. Intermediate: existing wildcards in `cli/main.rs` and `import.rs`, `is_ok_and`
+  sites in `write.rs`/`workspace.rs`/`history.rs`, `born` shadowing at `history.rs:167`, and
+  #697 remain (#648).
 
 ## How the old project went wrong
 
