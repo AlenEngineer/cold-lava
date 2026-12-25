@@ -9,7 +9,9 @@ CONTRIBUTING.md has the steps to merge.
 
 ## Change
 
-<!-- How this fixes it. For a refactor, say "behaviour-identical". -->
+<!-- How this fixes it. For a refactor, say "behaviour-identical". When this reshapes a type,
+contract, or rule, list the readers (`rg` and its result), each old field (moved or dropped and
+why), and each copy its findings named (deleted or kept and why). -->
 
 ## Decided
 
