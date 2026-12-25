@@ -341,17 +341,34 @@ pub(crate) fn new_mine(
 /// (`DateFormat::shape`), so a daily path is refused when the mine opens rather than on whichever
 /// day first writes it.
 fn inbox(lode: &Lode) -> Result<Inbox, Vec<RefusedSetting>> {
-    let (pattern, date) = match (pattern(lode), date(lode)) {
-        (Ok(pattern), Ok(date)) => (pattern, date),
-        (Err(inbox), Err(date)) => return Err(vec![inbox, date]),
-        (Err(bad), Ok(_)) | (Ok(_), Err(bad)) => return Err(vec![bad]),
-    };
-    let path = named(&pattern, &date, &date.shape()).map_err(|bad| vec![bad])?;
-    Ok(if daily(&pattern) {
-        Inbox::Daily { pattern, date }
-    } else {
-        Inbox::Note(path)
-    })
+    let pat = pattern(lode).and_then(|pat| match RelPath::new(&pat) {
+        Ok(_) => Ok(pat),
+        Err(own) => Err(RefusedSetting {
+            key: "inbox",
+            why: format!("inbox {own}"),
+        }),
+    });
+    let fmt = date(lode);
+    match (pat, fmt) {
+        (Ok(pattern), Ok(date)) => {
+            let path = named(&pattern, &date, &date.shape()).map_err(|bad| vec![bad])?;
+            Ok(if daily(&pattern) {
+                Inbox::Daily { pattern, date }
+            } else {
+                Inbox::Note(path)
+            })
+        }
+        (pat, fmt) => {
+            let mut bad = Vec::new();
+            if let Err(err) = pat {
+                bad.push(err);
+            }
+            if let Err(err) = fmt {
+                bad.push(err);
+            }
+            Err(bad)
+        }
+    }
 }
 
 /// Whether `pattern`, an inbox as `pattern` reads it, names a note a day.
@@ -537,6 +554,11 @@ mod tests {
                 "inbox = \"/Journal/{date}\"",
                 &["inbox"],
                 &["inbox \"/Journal/{date}.md\" isn't a path in the mine: it starts with \"/\""],
+            ),
+            (
+                "inbox = \"/Journal/{date}\"\ndate = \"Do MMMM\"",
+                &["inbox", "date"],
+                &["it starts with \"/\"", "\"Do\" isn't one"],
             ),
             (
                 "inbox = \"Journal/{date}\"\ndate = \"YYYY/MM/\"",
