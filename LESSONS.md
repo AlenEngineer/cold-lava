@@ -98,11 +98,13 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   `.claude/skills/`. It can't see prose restatements of review, merge, or pipeline rules, or
   global skills and agents in `~/.claude`, so the design review looks for those (#553).
 - A view says what a person must see in it, one line each in its harness scenario's `mustSee`
-  list, which fails when one is cut off at 640, 900 or 1280 wide; marks and echoes give way to
-  those, and a change to the mine that takes tasks out of a view is said in that view. A PR
-  that adds a view, a mark or an echo adds its line. No check: CI doesn't run the harness, so
-  the design review looks for the line. Intermediate: Notes, Query, History, Map and Settings
-  have no list yet, and Day and Query don't say which folders are left out (#558).
+  list, which fails on horizontal/vertical clipping, clipping by a hidden-overflow ancestor, or
+  child box spill at 640, 900 or 1280 wide; marks and echoes give way to those, and a change to
+  the mine that takes tasks out of a view is said in that view. A PR that adds a view, a mark or
+  an echo adds its line. No check: CI doesn't run the harness and `mustSee` can't see sibling
+  overlap or occlusion, so the design review and visual screenshot inspection cover those.
+  Intermediate: Notes, Query, History, Map and Settings have no list yet, and Day and Query
+  don't say which folders are left out (#558).
 
 ## How the old project went wrong
 

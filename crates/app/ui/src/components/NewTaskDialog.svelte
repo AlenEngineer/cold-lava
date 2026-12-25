@@ -258,11 +258,14 @@
     text-align: left;
     cursor: pointer;
   }
+  .dest :global(.icon:first-child) { color: var(--accent); }
+  .dest .t { font-weight: 600; }
   /* Where the task goes is read before Enter: a long name takes another line, never an ellipsis. */
-  button.dest { height: auto; flex-wrap: wrap; row-gap: 2px; }
-  button.dest .t, button.dest .path { min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  button.dest { flex-wrap: wrap; row-gap: 2px; }
+  button.dest .t, button.dest .path { min-width: 0; overflow-wrap: anywhere; }
   button.dest:hover { border-color: var(--border-strong); color: var(--text); }
-  .dest.under { cursor: default; }
+  button.dest:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -1px; border-color: var(--accent); }
+  .dest.under { height: 28px; cursor: default; }
   .dest.under .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tag { flex: none; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 11px; }
   .tag.refused { background: var(--warn-soft); color: var(--warn); }
