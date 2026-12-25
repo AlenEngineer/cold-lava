@@ -259,8 +259,8 @@
     cursor: pointer;
   }
   /* Where the task goes is read before Enter: a long name takes another line, never an ellipsis. */
-  button.dest { flex-wrap: wrap; row-gap: 2px; }
-  button.dest .t, .dest .path { min-width: 0; overflow-wrap: anywhere; }
+  button.dest { height: auto; flex-wrap: wrap; row-gap: 2px; }
+  button.dest .t, button.dest .path { min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
   button.dest:hover { border-color: var(--border-strong); color: var(--text); }
   .dest.under { cursor: default; }
   .dest.under .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
