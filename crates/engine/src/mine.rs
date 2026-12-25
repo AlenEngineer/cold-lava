@@ -16,8 +16,8 @@ pub(crate) const FORMAT: i64 = 1;
 /// Obsidian's settings folder, which makes the folder holding it a vault.
 pub(crate) const OBSIDIAN: &str = ".obsidian";
 
-/// Why lode opens nothing at a folder: docs/mine.md's table, a variant for each row that opens
-/// nothing, with the words every client shows. The row that opens a mine is `find`'s answer.
+/// Why lode can't open or make a mine at a folder: docs/mine.md's table, a variant for each
+/// refusal, with the words every client shows. The row that opens a mine is `find`'s answer.
 /// The table goes by the nearest folder, at the folder or above it, that holds a `.lode.toml` or
 /// `.obsidian/`.
 #[derive(Debug)]
@@ -45,6 +45,13 @@ pub enum Unopened {
     InVault { folder: PathBuf, vault: PathBuf },
     /// `at` is a file, not a folder.
     File { at: PathBuf },
+    /// The path is empty, as an unset variable in a script or an empty input field leaves it.
+    Empty,
+    /// No mine can be made at `folder`: a `..` in it follows a folder that isn't there.
+    Climbs { folder: PathBuf },
+    /// No mine can be made at `folder`: the name of a folder to make isn't UTF-8. Kept for library
+    /// callers passing arbitrary `OsStr` paths (the CLI and app take UTF-8 strings).
+    NotText { folder: PathBuf },
     /// lode can't look: nothing is at `at` (`NotFound`, or `NotADirectory` when a folder on the
     /// way is a file), or a check on the way up failed. The app, the CLI and the harness all show
     /// these words.
@@ -113,17 +120,45 @@ impl fmt::Display for Unopened {
                 shell(vault)
             ),
             Unopened::File { at } => write!(f, "{} is a file, not a folder.", at.display()),
-            Unopened::Unreadable { at, why } => match why.kind() {
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
-                    write!(f, "There's no folder at {}.", at.display())
-                }
-                _ => write!(f, "Can't open {}: {why}.", at.display()),
-            },
+            Unopened::Empty => f.write_str("Type a folder path first."),
+            Unopened::Climbs { folder } => write!(
+                f,
+                "Can't make {}: the .. in it follows a folder that isn't there. Type the path \
+                 without it.",
+                folder.display()
+            ),
+            Unopened::NotText { folder } => write!(
+                f,
+                "Can't make {}: a folder name in it isn't UTF-8 text. Choose another name.",
+                folder.display()
+            ),
+            Unopened::Unreadable { at, why } if no_folder(why) => {
+                write!(f, "There's no folder at {}.", at.display())
+            }
+            Unopened::Unreadable { at, why } => {
+                write!(f, "Can't open {}: {why}.", at.display())
+            }
         }
     }
 }
 
 impl std::error::Error for Unopened {}
+
+/// For what refuses in words: making a mine and importing one, which can also fail to write.
+impl From<Unopened> for String {
+    fn from(why: Unopened) -> String {
+        why.to_string()
+    }
+}
+
+/// Whether `why`, from looking at a path, says nothing is there: a folder on the way is missing,
+/// or is a file.
+fn no_folder(why: &io::Error) -> bool {
+    matches!(
+        why.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
 
 /// What the nearest folder is when it holds `.obsidian/` and no mine's `.lode.toml`.
 /// `Unopened`'s words, which `makeable` says too.
@@ -170,36 +205,21 @@ pub(crate) fn root(root: &Path) -> Result<(PathBuf, Lode), Unopened> {
 /// table looks only upward, so a vault or a mine inside an existing `folder` doesn't stop it, and
 /// the new mine leaves that folder out.
 pub fn init(folder: &Path) -> Result<PathBuf, String> {
-    if folder.as_os_str().is_empty() {
-        return Err("choose a folder for the mine".into());
-    }
-    // `check` is the folder that exists, where the table is read and the write starts; `tail` the
-    // folders under it that `write::create_own` makes with `.lode.toml`, so nothing is made when
-    // the table refuses, and folders are made only the way every other file of a mine is.
-    let (check, tail) = match fs::symlink_metadata(folder) {
-        Ok(_) => (real(folder).map_err(|e| e.to_string())?, Vec::new()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let (ancestor, tail) = split_missing(folder)?;
-            (real(&ancestor).map_err(|e| e.to_string())?, tail)
-        }
-        Err(e) => return Err(format!("can't read {}: {e}", folder.display())),
-    };
-    let target = tail.iter().fold(check.clone(), |p, c| p.join(c));
-    match lookup(&check) {
+    let place = Place::of(folder)?;
+    let target = place.mine;
+    match lookup(&place.exists) {
         Ok((root, _)) => Err(Unopened::InMine {
             folder: target,
             root,
         }
-        .to_string()),
+        .into()),
         Err(Unopened::Nothing { .. }) => {
             let lode_toml = settings::new_mine(None, None)?;
-            let path = tail
-                .iter()
-                .map(String::as_str)
+            let path = (place.missing.iter().map(String::as_str))
                 .chain([LODE_TOML])
                 .collect::<Vec<_>>()
                 .join("/");
-            match write::create_own(&check, &path, lode_toml.as_bytes()) {
+            match write::create_own(&place.exists, &path, lode_toml.as_bytes()) {
                 Ok(()) => Ok(target),
                 Err(write::WriteError::Changed) => Err(format!(
                     "another program made {} first; nothing was written",
@@ -211,35 +231,65 @@ pub fn init(folder: &Path) -> Result<PathBuf, String> {
                 )),
             }
         }
-        Err(found) => Err(found.to_string()),
+        Err(found) => Err(found.into()),
     }
 }
 
-/// Splits a non-existent `folder` into its nearest existing ancestor and the missing folder names
-/// beneath it. Refuses `..` in the missing tail so a typo never climbs unexpectedly, and a name
-/// that isn't UTF-8, since a mine's paths are text.
-fn split_missing(folder: &Path) -> Result<(PathBuf, Vec<String>), String> {
-    let mut cur = folder;
-    let mut tail = Vec::new();
-    loop {
-        if cur.as_os_str().is_empty() {
-            tail.reverse();
-            return Ok((PathBuf::from("."), tail));
+/// Where a new mine goes, for `lode init` and `lode import` alike. Nothing is made to find it, so
+/// nothing is made when the table refuses.
+struct Place {
+    /// The mine's folder, symlinks resolved.
+    mine: PathBuf,
+    /// `mine`, or the nearest folder above it that exists: where the table is read.
+    exists: PathBuf,
+    /// The folders from `exists` down to `mine`, which aren't there yet.
+    missing: Vec<String>,
+}
+
+impl Place {
+    /// The place `folder` names, or why no folder can be there: a file is on the way, lode can't
+    /// look, or a missing part is `..`, so a typo never climbs, or isn't UTF-8, since a mine's
+    /// paths are text.
+    fn of(folder: &Path) -> Result<Place, Unopened> {
+        if folder.as_os_str().is_empty() {
+            return Err(Unopened::Empty);
         }
-        match fs::symlink_metadata(cur) {
-            Ok(_) => {
-                tail.reverse();
-                return Ok((cur.to_path_buf(), tail));
+        // Without a trailing `/`, which would make a file's own path one through it.
+        let folder: PathBuf = folder.components().collect();
+        let mut at = folder.as_path();
+        let mut missing = Vec::new();
+        loop {
+            if at.as_os_str().is_empty() {
+                at = Path::new(".");
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let Some(name) = cur.file_name().and_then(|name| name.to_str()) else {
-                    return Err(format!("can't create {}", folder.display()));
-                };
-                tail.push(name.to_owned());
-                cur = cur.parent().unwrap_or_else(|| Path::new(""));
+            match fs::symlink_metadata(at) {
+                Ok(_) => break,
+                // Through a file, the walk up ends at the file, which `real` names.
+                Err(e) if no_folder(&e) => {
+                    let Some(name) = at.file_name() else {
+                        return Err(Unopened::Climbs { folder });
+                    };
+                    let Some(name) = name.to_str() else {
+                        return Err(Unopened::NotText { folder });
+                    };
+                    missing.push(name.to_owned());
+                    at = at.parent().unwrap_or(Path::new(""));
+                }
+                Err(why) => {
+                    return Err(Unopened::Unreadable {
+                        at: at.to_path_buf(),
+                        why,
+                    });
+                }
             }
-            Err(e) => return Err(format!("can't read {}: {e}", cur.display())),
         }
+        missing.reverse();
+        let exists = real(at)?;
+        Ok(Place {
+            mine: missing.iter().fold(exists.clone(), |p, name| p.join(name)),
+            exists,
+            missing,
+        })
     }
 }
 
@@ -248,8 +298,8 @@ fn split_missing(folder: &Path) -> Result<(PathBuf, Vec<String>), String> {
 /// before the mine says, when it has one; else why not, in the table's words. A folder in a vault
 /// is told to import the vault.
 pub(crate) fn importable(vault: &Path) -> Result<(PathBuf, Option<toml::Table>), String> {
-    let vault = real(vault).map_err(|e| e.to_string())?;
-    match nearest(&vault).map_err(|e| e.to_string())? {
+    let vault = real(vault)?;
+    match nearest(&vault)? {
         Some(Nearest {
             dir,
             lode: Some(Format::One(_)),
@@ -258,12 +308,12 @@ pub(crate) fn importable(vault: &Path) -> Result<(PathBuf, Option<toml::Table>),
             folder: vault,
             root: dir,
         }
-        .to_string()),
+        .into()),
         Some(Nearest { dir, .. }) if dir != vault => Err(Unopened::InVault {
             folder: vault,
             vault: dir,
         }
-        .to_string()),
+        .into()),
         Some(Nearest {
             lode: Some(Format::Missing(old)),
             ..
@@ -272,25 +322,12 @@ pub(crate) fn importable(vault: &Path) -> Result<(PathBuf, Option<toml::Table>),
     }
 }
 
-/// Where `lode import` may make a mine from `vault`: `mine`, an empty folder or none yet in a
-/// folder that is, outside `vault`, for which the table finds nothing. Else why not: a `mine` in
-/// another vault is told it is in one, not to import that vault. Makes nothing.
+/// Where `lode import` may make a mine from `vault`: `mine`, an empty folder or none yet, outside
+/// `vault`, for which the table finds nothing. Else why not: a `mine` in another vault is told it
+/// is in one, not to import that vault. Makes nothing.
 pub(crate) fn makeable(mine: &Path, vault: &Path) -> Result<PathBuf, String> {
-    let made = match fs::symlink_metadata(mine) {
-        Ok(_) => real(mine).map_err(|e| e.to_string())?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let (Some(parent), Some(name)) = (mine.parent(), mine.file_name()) else {
-                return Err(format!("can't make a mine at {}", mine.display()));
-            };
-            let parent = if parent.as_os_str().is_empty() {
-                Path::new(".")
-            } else {
-                parent
-            };
-            real(parent).map_err(|e| e.to_string())?.join(name)
-        }
-        Err(e) => return Err(format!("can't read {}: {e}", mine.display())),
-    };
+    let place = Place::of(mine)?;
+    let made = place.mine;
     if made.starts_with(vault) {
         return Err(format!(
             "{} is in {}: lode import never writes into the vault it reads.",
@@ -298,17 +335,18 @@ pub(crate) fn makeable(mine: &Path, vault: &Path) -> Result<PathBuf, String> {
             vault.display()
         ));
     }
-    let at = match fs::read_dir(&made).map(|mut entries| entries.next().is_some()) {
-        Ok(true) => {
+    if place.missing.is_empty() {
+        let mut entries = fs::read_dir(&made).map_err(|why| Unopened::Unreadable {
+            at: made.clone(),
+            why,
+        })?;
+        if entries.next().is_some() {
             return Err(format!(
                 "{} isn't empty: lode import makes a mine only in an empty folder or a new one.",
                 made.display()
             ));
         }
-        Ok(false) => made.as_path(),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => made.parent().unwrap_or(&made),
-        Err(e) => return Err(format!("can't read {}: {e}", made.display())),
-    };
+    }
     let inside = |folder: &Path, what: &str, unformatted: bool| {
         format!(
             "{} is in {}, which is {}. lode import makes no mine inside one. Choose a MINE \
@@ -319,15 +357,15 @@ pub(crate) fn makeable(mine: &Path, vault: &Path) -> Result<PathBuf, String> {
             put_back(folder, unformatted)
         )
     };
-    match lookup(at) {
+    match lookup(&place.exists) {
         Err(Unopened::Nothing { .. }) => Ok(made),
-        Ok((root, _)) => Err(Unopened::InMine { folder: made, root }.to_string()),
+        Ok((root, _)) => Err(Unopened::InMine { folder: made, root }.into()),
         Err(Unopened::Vault {
             folder,
             unformatted,
         }) => Err(inside(&folder, VAULT, unformatted)),
         Err(Unopened::Unformatted { folder }) => Err(inside(&folder, UNFORMATTED, true)),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -368,6 +406,9 @@ pub(crate) fn left_out_why(folders: &[impl fmt::Display]) -> String {
 
 /// `folder` as the folders it is really in, symlinks resolved, as git takes a folder.
 fn real(folder: &Path) -> Result<PathBuf, Unopened> {
+    if folder.as_os_str().is_empty() {
+        return Err(Unopened::Empty);
+    }
     let unreadable = |why| Unopened::Unreadable {
         at: folder.to_path_buf(),
         why,
@@ -608,5 +649,44 @@ mod tests {
             let words = answer.err().map(|e| e.to_string()).unwrap_or_default();
             assert!(words.contains(said), "from {from}: {words}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_no_folder_can_be_at_is_refused_in_the_same_words_everywhere() {
+        use std::os::unix::fs::PermissionsExt;
+        let top = crate::write::tests::folder("mine-refused");
+        fs::create_dir_all(top.join("vault/.obsidian")).unwrap();
+        fs::create_dir_all(top.join("shut/in")).unwrap();
+        fs::write(top.join("f.md"), "").unwrap();
+        let (at, shut) = (top.display(), top.join("shut"));
+        let climbs = format!("Can't make {at}/new/../x: the .. in it follows a folder");
+        let file = format!("{at}/f.md is a file, not a folder.");
+        let denied = format!("Can't open {at}/shut/in: Permission denied (os error 13).");
+        // Each path, what `lode init` and `lode import` say, and whether opening it says so too.
+        let rows = [
+            (PathBuf::new(), "Type a folder path first.", true),
+            (top.join("new/../x"), climbs.as_str(), false),
+            (top.join("f.md/a/b"), file.as_str(), false),
+            (top.join("f.md/"), file.as_str(), false),
+            (top.join("shut/in"), denied.as_str(), true),
+        ];
+        fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
+        let answers = rows.each_ref().map(|(path, _, opening)| {
+            let mut answers = vec![init(path), makeable(path, &top.join("vault"))];
+            answers.extend(opening.then(|| find(path).map_err(String::from)));
+            answers
+        });
+        fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).unwrap();
+        for ((path, said, _), answers) in rows.iter().zip(answers) {
+            for answer in answers {
+                let why = answer.unwrap_err();
+                assert!(why.starts_with(said), "{path:?}: {why}");
+            }
+        }
+        assert!(
+            !top.join("new").exists(),
+            "nothing is made where it's refused"
+        );
     }
 }

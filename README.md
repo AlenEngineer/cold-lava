@@ -9,7 +9,8 @@ a repository. It opens no Obsidian vault, a folder that holds `.obsidian/` witho
 A mine leaves out every subfolder that holds its own `.obsidian/` or `.lode.toml`, so lode reads
 and writes nothing in a vault inside a mine.
 
-`lode import VAULT MINE` brings an Obsidian vault into a new mine, the folder `MINE`. It copies the
+`lode import VAULT MINE` brings an Obsidian vault into a new mine, the folder `MINE` (creating
+missing parent folders if needed). It copies the
 notes, attachments and folders, keeping when each file last changed and who may read each file
 and folder, and rewrites what a mine reads differently: the Tasks plugin's emoji and Dataview
 fields become `due:2026-12-12` words, custom statuses become todo, doing, done or cancelled, and

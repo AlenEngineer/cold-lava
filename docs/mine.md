@@ -30,8 +30,9 @@ what the importer translates.
 
   The app offers the same.
 - Two commands make a mine, and both write `format = 1`: `lode init FOLDER` and `lode import
-  VAULT MINE`. The app asks before either. Both refuse a `FOLDER` or `MINE` for which the table
-  finds anything, with that row's message (for a mine: the folder of the mine it is in). For a
+  VAULT MINE`. The app asks before either. Both make the folder, and any missing above it, when
+  it isn't there yet. Both refuse a `FOLDER` or `MINE` for which the table finds anything, with
+  that row's message (for a mine: the folder of the mine it is in). For a
   `MINE` in a vault or a workspace from before the mine, `lode import` names that folder rather
   than say to import it. `lode import` also refuses a `MINE` inside `VAULT`. So neither writes
   into a vault, and no mine is made inside another. The table looks only upward, so a vault or a

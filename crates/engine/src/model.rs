@@ -562,12 +562,6 @@ impl Day {
             .ok_or_else(|| format!("{s:?} isn't a day, YYYY-MM-DD"))
     }
 
-    /// The day a value starts with, as a field holding a day and a time (`2026-12-10T09:00`)
-    /// does; `None` when it doesn't start with one.
-    pub fn starting(s: &str) -> Option<Day> {
-        Day::parse(s.get(..10)?).ok()
-    }
-
     /// Today where lode runs, or `LODE_TODAY` when it is set, so a script or a test sees one
     /// day. An empty `LODE_TODAY` is unset, as a script that exports it empty means; one that
     /// isn't a day is an error, not the clock.
