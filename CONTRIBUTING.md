@@ -89,7 +89,8 @@ below with the `ship` skill.
      claims or changes, even when an older bug is what breaks it.
    - **Must-fix**: a finding about the PR where the PR breaks or doesn't deliver what it
      claims, makes anything worse than on `main` (a regression it introduces, however small,
-     time included), or can lose a user's data or work. It is fixed on the PR as new commits,
+     time included), goes against a recorded decision (AGENTS.md, "Where to look") without
+     saying so, or can lose a user's data or work. It is fixed on the PR as new commits,
      at its cause: the rule it breaks, on every path that reaches it, not only the case the
      review saw. A second must-fix on the same operation isn't patched a third time: the
      operation is reshaped to go through one function that holds the rule (approved by the
@@ -115,8 +116,10 @@ below with the `ship` skill.
    said a run's result would go in a comment before merge, merged 12 seconds after its last
    review, and the comment never came). Then whoever merges (for agents, the `ship` flow)
    fills in the end of its Reviews section: how many rounds the reviews took, the time from
-   opened to merged, and the finding issues filed. It becomes the merged commit's message, so a
-   later five-whys pass can measure whether rounds converge.
+   opened to merged, and the finding issues filed. It also checks that Decided holds every
+   must-fix's rule and every answer from the owner. The description becomes the merged commit's
+   message unchanged, so a later five-whys pass can measure whether rounds converge and
+   `git blame` on a line reaches its reason.
 
 ## Findings and root causes
 
@@ -127,8 +130,10 @@ aren't fixed on their PR are collected, and fixed at the cause several of them s
    Otherwise file it with the finding form: `type:finding`, `needs-5whys`, an area, a severity
    and a reach, and a body that names the PR it came from, where it was seen, how to see it
    and its scenario. A `reach:contrived` finding, one only constructed inputs reach, is not
-   filed: the PR's Findings line lists it as "contrived, not filed". Agents use the
-   `file-finding` skill.
+   filed: the PR's Findings line lists it as "contrived, not filed". A finding that a
+   recorded decision settles is not filed either: one against the owner's decision is put to
+   the owner with the decision quoted ("reopen it?"), and one against an agent's decision is
+   filed naming it. Agents use the `file-finding` skill.
 2. **Five whys** run over every open `needs-5whys` and `candidate-root` issue when ten or more
    `needs-5whys` are open, and before each release (agents: the `root-causes` skill). First a
    triage gives each of them a reach label, if it has none. A `reach:contrived` one is closed
