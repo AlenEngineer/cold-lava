@@ -179,7 +179,7 @@
 <svelte:window onkeydown={onKeydown} onmouseup={onMouseup} />
 
 {#if app.ws || app.opening}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <!-- svelte-ignore a11y_no_static_element_interactions (it only keeps a button pressed with the mouse from taking the focus off the picked row) -->
   <div class="app" id="app" onmousedown={onAppMousedown}>
     {#if app.ws}
       <Sidebar />

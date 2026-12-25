@@ -559,7 +559,7 @@
           <span>By folder</span>
         {/if}
       </div>
-      <ul class="nrows" id="nrows" role="listbox" aria-label="Notes">
+      <ul class="nrows" id="nrows" role={rows.length ? "listbox" : undefined} aria-label="Notes">
         {#each rows as row (row.key)}
           {#if row.starts}
             <li class="folder-label" aria-hidden="true">
@@ -630,7 +630,7 @@
           <div class="main-col">
             {#if props.length || note.tags?.length}{@render sect("Properties", null, null, propertiesBody)}{/if}
             {#if page.rendered?.html.trim()}
-              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (its links take Enter in pageKeys; its task lines are rows the window's keys move through) -->
+              <!-- svelte-ignore a11y_no_noninteractive_element_interactions (its links take Enter in pageKeys; its task lines are rows the window's keys move through) -->
               <article class="page" {@attach hydrate} onclick={clicked} oncontextmenu={pageMenu} onkeydown={pageKeys}></article>
             {:else}
               <p class="muted">Nothing is written in this note.</p>

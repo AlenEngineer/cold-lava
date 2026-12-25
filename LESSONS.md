@@ -119,6 +119,14 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   overlap or occlusion, so the design review and visual screenshot inspection cover those.
   Intermediate: Notes, Query, History, Map and Settings have no list yet, and Day and Query
   don't say which folders are left out (#558).
+- A change to the UI takes the CSS it leaves unused with it, and an element with an ARIA role holds
+  what that role asks for: a grid rows of cells, a listbox options, a menu items. A
+  `svelte-ignore` that can't go says why in its own comment. **(check)** `scripts/check-css.sh`
+  fails on a class or id in `style.css` or a `:global(...)` that no markup names, and the
+  harness's `rolesFit` fails on roles that don't fit in what it screenshots. CI doesn't run the
+  harness, and neither sees a selector whose names never meet, a reason left out or copy that was
+  dropped, so the design review looks for those. Intermediate: the New task tip (#611) waits for
+  the owner's call (#623).
 
 ## How the old project went wrong
 

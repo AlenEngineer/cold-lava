@@ -88,7 +88,47 @@ async function open(theme, { startup = EX, width = 1280, height = 800, clock = t
 async function shot(page, name, theme) {
   await sleep(450);
   await page.screenshot({ path: `${OUT}/${name}-${theme}.png` });
+  await rolesFit(page, name);
 }
+
+/**
+ * What on the page breaks ARIA's rule of which role holds which, so that assistive tech can't read
+ * a grid as rows of cells or a list as its options (#623). What it skips: anything hidden from
+ * assistive tech, and what an option, a cell or a tab holds. An empty listbox is fine.
+ */
+const misfits = () => {
+  const HOLDS = {
+    grid: ["row"],
+    row: ["gridcell", "columnheader", "rowheader"],
+    listbox: ["option"],
+    menu: ["menuitem", "menuitemcheckbox", "menuitemradio", "separator"],
+    tablist: ["tab"],
+  };
+  const NATIVE = { A: "link", BUTTON: "button", INPUT: "input", LI: "listitem", SELECT: "combobox", TEXTAREA: "textbox" };
+  /** Roles that group or mean nothing: what they hold counts as their parent's. */
+  const THROUGH = [null, "group", "rowgroup", "presentation", "none", "generic"];
+  const roleOf = (el) => el.getAttribute("role") ?? NATIVE[el.tagName] ?? null;
+  const told = (el) => el.checkVisibility() && !el.closest('[aria-hidden="true"]');
+  const held = (el) => [...el.children].filter(told).flatMap((kid) => (THROUGH.includes(roleOf(kid)) ? held(kid) : [kid]));
+  const named = (el) => `<${el.localName} class="${el.getAttribute("class") ?? ""}"> (${roleOf(el)})`;
+  const found = [];
+  for (const el of [...document.querySelectorAll("[role]")].filter(told)) {
+    const role = roleOf(el);
+    if (Object.hasOwn(HOLDS, role)) {
+      const kids = held(el);
+      for (const kid of kids) if (!HOLDS[role].includes(roleOf(kid))) found.push(`${named(el)} holds ${named(kid)}`);
+      if (!kids.length && role !== "listbox") found.push(`${named(el)} holds no ${HOLDS[role][0]}`);
+    }
+    const holders = Object.keys(HOLDS).filter((holder) => role !== "separator" && HOLDS[holder].includes(role));
+    if (!holders.length) continue;
+    let up = el.parentElement;
+    while (up && THROUGH.includes(roleOf(up))) up = up.parentElement;
+    if (!up || !holders.includes(roleOf(up))) found.push(`${named(el)} is in no ${holders.join(" or ")}`);
+  }
+  return [...new Set(found)];
+};
+/** Checks the roles of what is on screen: every screenshot and every pill's popover goes through it. */
+const rolesFit = async (page, name) => assert.deepEqual(await page.evaluate(misfits), [], `${name}: roles that don't fit together`);
 
 /** The window widths a view is checked at, with their heights: its narrow, middle and full layouts. */
 const WIDTHS = [[640, 720], [900, 800], [1280, 800]];
@@ -179,6 +219,7 @@ const POP = '.ui-popover[data-state="open"]';
 async function openPill(page, name, scope) {
   await pill(page, name, scope).click();
   await page.waitForFunction(() => document.querySelector('.ui-popover[data-state="open"]')?.contains(document.activeElement));
+  await rolesFit(page, `the ${name} popover`);
 }
 /** Closes the popover open with Esc, leaving the dialog open. */
 async function closePop(page) {
@@ -782,6 +823,7 @@ const SCENARIOS = {
     await keys(page, "Enter");
     await page.waitForSelector(`${POP} .typed input:focus`);
     assert.equal(await page.getAttribute(`${POP} [aria-pressed="true"]`, "data-day"), "2026-12-12", "the month shows the day it has");
+    await shot(page, "dates-month", theme);
     await page.keyboard.type("tom");
     assert.equal(await said(page), "Thu 10 Dec");
     await keys(page, "ArrowDown");
