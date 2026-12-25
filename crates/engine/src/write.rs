@@ -143,7 +143,8 @@ mod sync {
 /// A folder `lode import` makes in a mine.
 #[derive(Clone, Copy)]
 pub(crate) enum Folder<'a> {
-    /// The mine's own folder, which may be there already, empty, as `mine::makeable` allows.
+    /// The mine's own folder, made with any missing above it, or there already, empty, as
+    /// `mine::makeable` allows.
     Root,
     /// One of the vault's folders.
     In(&'a RelPath),
@@ -181,12 +182,7 @@ pub(crate) fn create_folder_as_of(
             at
         }
         None => {
-            match fs::create_dir(root) {
-                Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
-                    return Err(WriteError::Io(e));
-                }
-                _ => {}
-            }
+            fs::create_dir_all(root).map_err(WriteError::Io)?;
             root.to_path_buf()
         }
     };

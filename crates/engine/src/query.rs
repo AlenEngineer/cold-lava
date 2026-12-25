@@ -64,8 +64,8 @@ fn ranges(q: &Query) -> Result<Vec<Range<'_>>, Vec<RefusedDay>> {
 }
 
 /// Whether `item`, in `note`, holds every condition `q` sets, its date ranges as `ranges` read
-/// them. Tags compare without case and without a leading `#`; a path may end in `/`; a date is
-/// the day a value starts with.
+/// them. Tags compare without case and without a leading `#`; a path may end in `/`; a value
+/// that isn't a day, `YYYY-MM-DD` and nothing more, is no date.
 fn matches(q: &Query, ranges: &[Range], note: &Note, item: &Item) -> bool {
     let tagged = |tag: &str| {
         let tag = tag.trim_start_matches('#').to_lowercase();
@@ -88,7 +88,7 @@ fn matches(q: &Query, ranges: &[Range], note: &Note, item: &Item) -> bool {
             "day" => item.day.as_deref(),
             field => item.fields.get(field).map(String::as_str),
         };
-        match value.and_then(Day::starting) {
+        match value.and_then(|v| Day::parse(v).ok()) {
             None => range.missing,
             Some(day) => {
                 range.after.is_none_or(|after| day >= after)
@@ -112,7 +112,7 @@ fn matches(q: &Query, ranges: &[Range], note: &Note, item: &Item) -> bool {
 /// The day `item`, in `note`, starts (docs/mine.md): its own start date (`start:`), or later
 /// while it waits for a task it is under (`waits`); `None` when nothing holds it back.
 pub fn starts(note: &Note, item: &Item) -> Option<Day> {
-    let day = |name| item.fields.get(name).and_then(|s| Day::starting(s));
+    let day = |name| item.fields.get(name).and_then(|s| Day::parse(s).ok());
     let above = parent(note, item).and_then(|parent| holds(note, parent));
     day(fields::START).max(waits(above, [day(fields::DUE), day(fields::SCHEDULED)]))
 }
@@ -120,7 +120,7 @@ pub fn starts(note: &Note, item: &Item) -> Option<Day> {
 /// The day a new task with `when`'s days, added under `item` in `note`, waits until for the
 /// tasks above it (`starts`), when that is later than its own start; `None` when it isn't.
 pub fn starts_under(note: &Note, item: &Item, when: &When) -> Option<Day> {
-    let day = |day: &Option<String>| day.as_deref().and_then(Day::starting);
+    let day = |day: &Option<String>| day.as_deref().and_then(|d| Day::parse(d).ok());
     let waits = waits(holds(note, item), [day(&when.due), day(&when.scheduled)]);
     waits.filter(|waits| day(&when.start).is_none_or(|start| *waits > start))
 }
@@ -137,7 +137,11 @@ fn holds(note: &Note, item: &Item) -> Option<Day> {
     // A parse makes each item's parent an item before it, so the walk ends.
     std::iter::successors(Some(item), |it| parent(note, it))
         .filter(|it| it.done != Some(true))
-        .filter_map(|it| it.fields.get(fields::START).and_then(|s| Day::starting(s)))
+        .filter_map(|it| {
+            it.fields
+                .get(fields::START)
+                .and_then(|s| Day::parse(s).ok())
+        })
         .max()
 }
 
@@ -235,7 +239,13 @@ mod tests {
                 &[],
             )
         };
-        let pack = item(&path, ItemKind::Task, "Pack", &[("due", "someday")], &[]);
+        let pack = item(
+            &path,
+            ItemKind::Task,
+            "Pack",
+            &[("due", "2026-12-10T09:00")],
+            &[],
+        );
         let water = Item {
             problems: vec![crate::model::FieldProblem {
                 field: "due".into(),

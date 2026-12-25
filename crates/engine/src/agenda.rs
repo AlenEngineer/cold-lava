@@ -173,7 +173,7 @@ pub fn agenda(ws: &Workspace, q: &Query, today: Day) -> Result<Agenda, Vec<Refus
 
 /// The group `item` falls in on `today` by its planned day alone: `Unplanned` is the loop's.
 fn by_day(item: &Item, today: Day) -> Group {
-    let Some(planned) = item.day.as_deref().and_then(Day::starting) else {
+    let Some(planned) = item.day.as_deref().and_then(|d| Day::parse(d).ok()) else {
         return Group::Undated;
     };
     match (planned.date() - today.date()).num_days() {
@@ -221,7 +221,7 @@ impl<'a> Inbox<'a> {
         };
         let created = item.fields.get(fields::CREATED);
         let since = created
-            .and_then(|c| Day::starting(c))
+            .and_then(|c| Day::parse(c).ok())
             .or(note_day)
             .or_else(|| {
                 let unread = &mut self.unread;

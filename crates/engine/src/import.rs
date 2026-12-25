@@ -1458,9 +1458,9 @@ mod tests {
             "inbox = \"Journal/{date}\"\ndate = \"DD.MM.YYYY\"\n",
         )
         .unwrap();
-        let old = import(&vault, &top.join("Old")).unwrap();
+        let old = import(&vault, &top.join("new/deep/Old")).unwrap();
         assert_eq!(
-            fs::read_to_string(top.join("Old/.lode.toml")).unwrap(),
+            fs::read_to_string(top.join("new/deep/Old/.lode.toml")).unwrap(),
             "format = 1\ninbox = \"Journal/{date}\"\ndate = \"DD.MM.YYYY\"\n",
             "a .lode.toml from before the mine keeps its inbox and date"
         );
