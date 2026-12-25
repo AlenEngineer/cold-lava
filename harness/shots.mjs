@@ -369,6 +369,32 @@ const SCENARIOS = {
     await shot(page, "notes-no-results", theme);
     await keys(page, "Escape");
     await page.waitForFunction(() => document.querySelectorAll("#nrows .nrow").length > 20);
+
+    try {
+      const put = (name, text) => {
+        const path = `Inbox/${name}.md`;
+        writeFileSync(`${EX}/${path}`, text);
+        return page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), path);
+      };
+      for (const n of ["za", "zb", "zd"]) await put(n, `# ${n}\nquokka\n`);
+      await put("zc", "---\ntags: [quokka]\n---\n# zc\nquokka\n");
+      await page.fill("#search", "quokka");
+      await page.locator('#nrows .nrow[data-path="Inbox/zb.md"]').waitFor();
+      await page.locator('#nrows .nrow[data-path="Inbox/zb.md"]').click();
+      await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "zb");
+      await put("zb", "# zb\n");
+      await put("za", "# za\n");
+      await page.locator('#nrows .nrow[data-path="Inbox/za.md"]').waitFor({ state: "detached" });
+      await page.locator('#nrows .nrow[data-path="Inbox/zb.md"]').waitFor({ state: "detached" });
+      await keys(page, "j");
+      await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "zc");
+      await page.locator('#nrows .nrow[data-key="Inbox/zc.md"]').click();
+      await put("zc", "# zc\nquokka\n");
+      await page.locator('#nrows .nrow[data-key="Inbox/zc.md"]').waitFor({ state: "detached" });
+      assert.equal(await page.textContent("#note h1"), "zc", "losing a name match keeps the note on its text hit");
+    } finally {
+      fixtures();
+    }
   },
 
   async query(theme) {

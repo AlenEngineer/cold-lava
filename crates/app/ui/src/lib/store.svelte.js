@@ -454,9 +454,10 @@ const pickOf = ({ key, kind, place } = {}, at) => ({ key, kind, place, at });
  * gone one's place. Any other stays on its note, so the page does too:
  * - on the note's next row of the same kind (its next link to fix), or its last;
  * - else, while the list has other rows of that kind, between them: no row is picked, and `at` is
- *   where the gone one sits (for links, from `list` order so earlier fixes don't shift it), so
- *   `move` goes on to the rows beside it;
- * - else on the note's own row (or, if search hides the note too, the row at `was.at`).
+ *   where the gone one sits in `list` order (so earlier removals don't shift it), so `move` goes
+ *   on to the rows beside it;
+ * - else on any remaining row of that note (its own row, or a search hit);
+ * - else, if search hides the note too, the row at `was.at`.
  */
 function kept(was, rows, list) {
   const pickAt = (at) => pickOf(rows[at], at);
@@ -469,13 +470,10 @@ function kept(was, rows, list) {
     if (same.length) return pickAt(same.find((i) => rows[i].place.line >= was.place.line) ?? same.at(-1));
     if (kin.length) {
       const pos = (p) => list.findIndex((n) => n.path === p);
-      const at =
-        was.kind === "link"
-          ? (kin.find((i) => pos(rows[i].place.path) > pos(path)) ?? kin.at(-1) + 1)
-          : Math.max(kin[0], Math.min(was.at ?? 0, kin.at(-1) + 1));
+      const at = kin.find((i) => pos(rows[i].place.path) > pos(path)) ?? kin.at(-1) + 1;
       return pickOf(was, at);
     }
-    const own = rows.findIndex((row) => row.kind === "note" && row.place.path === path);
+    const own = rows.findIndex((row) => row.place.path === path);
     if (own >= 0) return pickAt(own);
   }
   return pickAt(Math.max(0, Math.min(was?.at ?? 0, rows.length - 1)));
