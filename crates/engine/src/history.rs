@@ -879,14 +879,28 @@ fn secs(at: &str) -> Option<i64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::model::{Change, EditRequest};
     use crate::watch::News;
+    use crate::write::tests::{folder, mine, put, rel};
     use std::time::{Duration, SystemTime};
 
-    fn rel(path: &str) -> RelPath {
-        RelPath::new(path).unwrap()
+    /// A line of a history log as it is on disk: `what` happened at `at` to the note `key`, or to
+    /// its task `text`.
+    pub(crate) fn line(
+        source: &str,
+        key: &str,
+        at: &str,
+        what: &str,
+        path: &str,
+        text: Option<&str>,
+    ) -> String {
+        let text = text.map(|text| format!(r#","text":"{text}""#));
+        format!(
+            r#"{{"at":"{at}","note":"{key}","source":"{source}","what":"{what}","path":"{path}"{}}}"#,
+            text.unwrap_or_default()
+        ) + "\n"
     }
 
     fn recording(dir: &Path) -> Workspace {
@@ -925,8 +939,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_log_lode_cant_write_is_said_and_the_notes_still_read() {
-        let dir = crate::write::tests::mine("history-unkept");
-        let elsewhere = crate::write::tests::folder("history-unkept-elsewhere");
+        let dir = mine("history-unkept");
+        let elsewhere = folder("history-unkept-elsewhere");
         std::os::unix::fs::symlink(&elsewhere, dir.join(".lode")).unwrap();
         fs::write(dir.join("a.md"), "# A\n").unwrap();
         let ws = recording(&dir);
@@ -940,7 +954,7 @@ mod tests {
 
     #[test]
     fn a_log_line_that_isnt_utf8_is_passed_over_and_a_log_lode_cant_read_shows_nothing() {
-        let dir = crate::write::tests::mine("history-utf8");
+        let dir = mine("history-utf8");
         fs::write(dir.join("a.md"), "# A\n").unwrap();
         recording(&dir);
         let log = dir.join(FOLDER).join(format!("{}.jsonl", machine()));
@@ -994,7 +1008,7 @@ mod tests {
 
     #[test]
     fn a_note_keeps_its_key_through_edits_renames_and_restarts() {
-        let dir = crate::write::tests::mine("history-key");
+        let dir = mine("history-key");
         let trip = "# Trip\n\n- [ ] Pack the tent\n- [ ] Book the ferry\n- [ ] Buy maps\n";
         fs::write(dir.join("a.md"), trip).unwrap();
         let mut ws = recording(&dir);
@@ -1060,37 +1074,33 @@ mod tests {
         let counts = (today.created, today.changed, today.opened, today.tasks_done);
         assert_eq!(counts, (2, 1, 1, 2), "{today:?}");
         assert_eq!(note(&now, "d.md").days_changed, 1);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_git_history_and_the_live_one_are_one_note_counted_once_a_day() {
-        let dir = crate::write::tests::mine("history-git");
+        let dir = mine("history-git");
         let at = |d: u32, h: u32| Local.with_ymd_and_hms(2026, 1, d, h, 0, 0).unwrap();
         let line = |key: &str, when: DateTime<Local>, what: &str, path: &str| {
             let at = when.to_rfc3339_opts(SecondsFormat::Secs, false);
-            format!(
-                r#"{{"at":"{at}","note":"{key}","source":"git","what":"{what}","path":"{path}"}}"#
-            )
+            line("git", key, &at, what, path, None)
         };
         for (path, modified) in [("n.md", at(5, 18)), ("m.md", at(9, 12))] {
             fs::write(dir.join(path), format!("# {path}\n")).unwrap();
             touch(&dir.join(path), modified.into());
         }
-        let git = dir.join(FOLDER).join(GIT);
-        fs::create_dir_all(git.parent().unwrap()).unwrap();
+        let git = format!("{FOLDER}/{GIT}");
         let before = [
             line("g1", at(2, 9), "created", "n.md"),
             line("g1", at(5, 9), "changed", "n.md"),
         ];
-        fs::write(&git, before.join("\n") + "\n").unwrap();
+        put(&dir, &[(&git, before.concat())]);
         recording(&dir);
 
         let after = [
             line("g2", at(1, 9), "created", "m.md"),
             line("g2", at(9, 9), "changed", "m.md"),
         ];
-        fs::write(&git, [before, after].concat().join("\n") + "\n").unwrap();
+        put(&dir, &[(&git, [before, after].concat().concat())]);
         let ws = recording(&dir);
         let now = activity(&ws);
         assert_eq!(note(&now, "n.md").key, NoteKey("g1".into()), "git first");
@@ -1109,6 +1119,5 @@ mod tests {
         assert_eq!(counts("2026-01-02"), (1, 0));
         assert_eq!(note(&now, "n.md").days_changed, 2);
         assert_eq!(note(&now, "n.md").first, stamp(at(2, 9).timestamp()));
-        let _ = fs::remove_dir_all(&dir);
     }
 }

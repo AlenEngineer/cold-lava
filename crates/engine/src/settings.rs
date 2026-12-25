@@ -536,12 +536,12 @@ fn unknown(word: &str) -> String {
 mod tests {
     use crate::model::{CreateRequest, Day, EditError, InboxNote, RelPath};
     use crate::workspace::Workspace;
+    use crate::write::tests::{MINE, mine, put};
 
     #[test]
     fn an_inbox_lode_cant_read_refuses_new_tasks_there_and_nothing_else() {
-        let root = crate::write::tests::mine("settings-broken");
-        std::fs::write(root.join("n.md"), "- [ ] Pack\n").unwrap();
-        std::fs::create_dir(root.join(".obsidian")).unwrap();
+        let root = mine("settings-broken");
+        put(&root, &[("n.md", "- [ ] Pack\n"), (".obsidian/", "")]);
         let day = Day::parse("2026-12-10").unwrap();
         // What `.lode.toml` sets besides `format`, which keys lode refuses, and words of why.
         let rows = [
@@ -585,8 +585,8 @@ mod tests {
             ),
         ];
         for (set, keys, said) in rows {
-            let lode = format!("format = 1\n{set}\n");
-            std::fs::write(root.join(".lode.toml"), &lode).unwrap();
+            let lode = format!("{MINE}{set}\n");
+            put(&root, &[(".lode.toml", &lode)]);
             let mut ws = Workspace::open(&root).unwrap();
             let summary = ws.summary(day);
             let [refusing] = &summary.refusing[..] else {
@@ -637,7 +637,7 @@ mod tests {
 
     #[test]
     fn the_inbox_is_lodes_setting_with_the_day_as_date_writes_it_else_inbox_md() {
-        let root = crate::write::tests::mine("settings-inbox");
+        let root = mine("settings-inbox");
         let inbox = |day: &str| {
             let day = Day::parse(day).unwrap();
             let summary = Workspace::open(&root).unwrap().summary(day);
@@ -649,7 +649,7 @@ mod tests {
             Some(InboxNote { path, daily })
         };
         assert_eq!(inbox("2026-12-09"), note("Inbox.md", false));
-        let write = |text: &str| std::fs::write(root.join(".lode.toml"), text).unwrap();
+        let write = |text: &str| put(&root, &[(".lode.toml", text)]);
         write("# mine\nformat = 1\ninbox = 'Tasks.md'\n");
         assert_eq!(inbox("2026-12-09"), note("Tasks.md", false));
         // `date`, a day, and the day as it writes it. 2027-01-03 is a Sunday in the 53rd week of
@@ -679,7 +679,7 @@ mod tests {
         for (date, day, written) in rows {
             let date = date.map(|date| format!("date = {date:?}\n"));
             let date = date.unwrap_or_default();
-            write(&format!("format = 1\ninbox = \"Todo/{{date}}\"\n{date}"));
+            write(&format!("{MINE}inbox = \"Todo/{{date}}\"\n{date}"));
             let want = format!("Todo/{written}.md");
             assert_eq!(inbox(day), note(&want, true), "{date}");
         }
@@ -687,119 +687,91 @@ mod tests {
 
     #[test]
     fn save_settings_updates_lode_toml_and_in_memory_inbox_or_refuses_without_writing() {
-        let root = crate::write::tests::mine("settings-save");
+        let root = mine("settings-save");
         let day = Day::parse("2026-12-16").unwrap();
-        let mut ws = Workspace::open(&root).unwrap();
-
-        let bad = super::MineSettings {
-            inbox: Some("Journal/{date}.md".into()),
-            date: Some("Do MMMM".into()),
+        let set = |inbox: Option<&str>, date: Option<&str>| super::MineSettings {
+            inbox: inbox.map(Into::into),
+            date: date.map(Into::into),
         };
-        assert!(
-            ws.save_settings(&super::MineSettings::default(), bad)
-                .is_err()
-        );
-        assert_eq!(
-            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
-            "format = 1\n"
-        );
-
-        let daily = super::MineSettings {
-            inbox: Some("Journal/{date}.md".into()),
-            date: Some("DD.MM.YYYY".into()),
-        };
-        ws.save_settings(&super::MineSettings::default(), daily.clone())
-            .unwrap();
-        assert_eq!(ws.settings_view().set, daily);
-        assert_eq!(
-            ws.settings().inbox_on(day).unwrap().path.as_str(),
-            "Journal/16.12.2026.md"
-        );
-
-        // Another program's change since the settings were shown is refused and kept.
+        let numbered = Some("DD.MM.YYYY");
         let theirs = "# Kept by hand\nformat = 1\ninbox = \"Theirs.md\" # mine\ndate = \"DD.MM.YYYY\" # keep\n";
-        std::fs::write(root.join(".lode.toml"), theirs).unwrap();
-        assert!(
-            ws.save_settings(&daily, super::MineSettings::default())
-                .unwrap_err()
-                .contains("another program changed")
-        );
-        assert_eq!(
-            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
-            theirs
-        );
-
-        // A file that isn't TOML any more is said as such, and kept.
-        std::fs::write(root.join(".lode.toml"), "inbox = ").unwrap();
-        let broken = ws.save_settings(&daily, super::MineSettings::default());
-        assert!(broken.unwrap_err().contains("isn't valid TOML"));
-        let kept = std::fs::read_to_string(root.join(".lode.toml")).unwrap();
-        assert_eq!(kept, "inbox = ");
-        std::fs::write(root.join(".lode.toml"), theirs).unwrap();
-
-        // A changed value keeps its comment, and one left as it was stays as written.
-        let shown = super::MineSettings {
-            inbox: Some("Theirs.md".into()),
-            date: Some("DD.MM.YYYY".into()),
-        };
-        let ours = super::MineSettings {
-            inbox: Some("Ours.md".into()),
-            ..shown.clone()
-        };
-        ws.save_settings(&shown, ours.clone()).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
-            theirs.replace("Theirs", "Ours")
-        );
-
-        // An inbox written at its default, as `lode import` writes it, stays when only the date
-        // changes.
-        let imported = "format = 1\ninbox = \"Inbox.md\" # here\n";
-        std::fs::write(root.join(".lode.toml"), imported).unwrap();
-        let shown_default = super::MineSettings {
-            inbox: Some("Inbox.md".into()),
-            date: None,
-        };
-        let dated = super::MineSettings {
-            date: Some("DD.MM.YYYY".into()),
-            ..shown_default.clone()
-        };
-        ws.save_settings(&shown_default, dated).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
-            format!("{imported}date = \"DD.MM.YYYY\"\n")
-        );
-        std::fs::write(root.join(".lode.toml"), theirs.replace("Theirs", "Ours")).unwrap();
-
-        // Resetting to defaults takes the keys out, and keeps the rest of the file as written.
-        let shown = ours;
-        ws.save_settings(
-            &shown,
-            super::MineSettings {
-                inbox: Some("Inbox.md".into()),
-                date: Some("YYYY-MM-DD".into()),
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
-            "# Kept by hand\nformat = 1\n"
-        );
-
-        // An inbox that isn't a string is shown as refused, and saving lode's own over it mends it.
-        std::fs::write(root.join(".lode.toml"), "format = 1\ninbox = 5\n").unwrap();
-        let mut ws = Workspace::open(&root).unwrap();
-        let shown = ws.settings_view();
-        assert_eq!(shown.refusing.len(), 1);
-        let own = super::MineSettings {
-            inbox: Some(shown.defaults.inbox.into()),
-            date: Some(shown.defaults.date.into()),
-        };
-        ws.save_settings(&shown.set, own).unwrap();
-        assert!(ws.settings_view().refusing.is_empty());
-        assert_eq!(
-            std::fs::read_to_string(root.join(".lode.toml")).unwrap(),
-            "format = 1\n"
-        );
+        let imported = format!("{MINE}inbox = \"Inbox.md\" # here\n");
+        // The file as another program left it once the mine was open, what the person was shown and
+        // saves, and the inbox on `day` with the file after; or words of why it's refused.
+        let rows = [
+            (
+                MINE,
+                set(None, None),
+                set(Some("Journal/{date}.md"), Some("Do MMMM")),
+                Err("\"Do\" isn't one"),
+            ),
+            (
+                MINE,
+                set(None, None),
+                set(Some("Journal/{date}.md"), numbered),
+                Ok((
+                    "Journal/16.12.2026.md",
+                    format!("{MINE}inbox = \"Journal/{{date}}.md\"\ndate = \"DD.MM.YYYY\"\n"),
+                )),
+            ),
+            (
+                theirs,
+                set(Some("Shown.md"), numbered),
+                set(None, None),
+                Err("another program changed"),
+            ),
+            (
+                "inbox = ",
+                set(None, None),
+                set(None, None),
+                Err("isn't valid TOML"),
+            ),
+            // A changed value keeps its comment, and one left as it was stays as written.
+            (
+                theirs,
+                set(Some("Theirs.md"), numbered),
+                set(Some("Ours.md"), numbered),
+                Ok(("Ours.md", theirs.replace("Theirs", "Ours"))),
+            ),
+            // So does an inbox written at its default, as `lode import` writes it.
+            (
+                imported.as_str(),
+                set(Some("Inbox.md"), None),
+                set(Some("Inbox.md"), numbered),
+                Ok(("Inbox.md", format!("{imported}date = \"DD.MM.YYYY\"\n"))),
+            ),
+            // Defaults take their keys out, and mend an inbox that isn't a string, shown as unset.
+            (
+                theirs,
+                set(Some("Theirs.md"), numbered),
+                set(Some("Inbox.md"), Some("YYYY-MM-DD")),
+                Ok(("Inbox.md", "# Kept by hand\nformat = 1\n".into())),
+            ),
+            (
+                "format = 1\ninbox = 5\n",
+                set(None, None),
+                set(Some("Inbox.md"), Some("YYYY-MM-DD")),
+                Ok(("Inbox.md", MINE.into())),
+            ),
+        ];
+        for (before, shown, next, want) in rows {
+            put(&root, &[(".lode.toml", MINE)]);
+            let mut ws = Workspace::open(&root).unwrap();
+            put(&root, &[(".lode.toml", before)]);
+            let saved = ws.save_settings(&shown, next);
+            let after = std::fs::read_to_string(root.join(".lode.toml")).unwrap();
+            match want {
+                Ok((inbox, file)) => {
+                    assert_eq!(saved, Ok(()), "{before}");
+                    assert_eq!(after, file);
+                    let now = ws.settings().inbox_on(day).unwrap();
+                    assert_eq!(now.path.as_str(), inbox, "{before}");
+                }
+                Err(why) => {
+                    assert!(saved.as_ref().is_err_and(|e| e.contains(why)), "{saved:?}");
+                    assert_eq!(after, before, "nothing written");
+                }
+            }
+        }
     }
 }

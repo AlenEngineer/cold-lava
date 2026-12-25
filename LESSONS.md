@@ -119,6 +119,12 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   overlap or occlusion, so the design review and visual screenshot inspection cover those.
   Intermediate: Notes, Query, History, Map and Settings have no list yet, and Day and Query
   don't say which folders are left out (#558).
+- A test's setup comes from its crate's shared helpers: `write::tests` in the engine (`folder`,
+  `put`, `mine`, `workspace`, `MINE`, `rel`; `history::tests::line` for a log line), the same
+  names atop `cli.rs`, the functions above `SCENARIOS` in the harness. Setup a second test needs
+  moves there, cases that differ only in data are rows that each start fresh, and a PR that
+  touches an area deletes the tests another one covers. No check: a script can't see two setups
+  that mean the same, so the test review looks for them (#564).
 
 ## How the old project went wrong
 
