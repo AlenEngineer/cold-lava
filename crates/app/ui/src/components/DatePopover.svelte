@@ -38,12 +38,12 @@
   const day = typedDay(() => typed, () => now);
   const others = $derived(new Set(otherDates.filter(Boolean)));
 
-  /** The month's days, Monday first, padded to whole weeks with the days around it. */
-  const days = $derived.by(() => {
-    const first = addDays(month, -weekdayOf(month));
+  /** The month's weeks, Monday first, the first and last filled up with the days around it. */
+  const weeks = $derived.by(() => {
     const next = addMonths(month, 1);
     const out = [];
-    for (let d = first; d < next || out.length % 7; d = addDays(d, 1)) out.push(d);
+    for (let monday = addDays(month, -weekdayOf(month)); monday < next; monday = addDays(monday, 7))
+      out.push(WEEKDAYS.map((_, i) => addDays(monday, i)));
     return out;
   });
 
@@ -156,19 +156,28 @@
         <span class="month-name">{monthOf(month)}</span>
         <button type="button" class="arrow" aria-label="Next month" title="Next month (PgDn)" onclick={() => turn(1)}>›</button>
       </div>
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions: the arrow keys move through the days, each a button -->
-      <div class="grid" role="grid" tabindex="-1" aria-label={monthOf(month)} bind:this={grid} onkeydown={gridKeys}>
-        {#each WEEKDAYS as wd (wd)}<span class="wd" aria-hidden="true">{wd.slice(0, 2)}</span>{/each}
-        {#each days as d (d)}
-          <button
-            type="button"
-            class={["day", d.slice(0, 7) !== month.slice(0, 7) && "out", d === now && "is-today", d === value && "sel", others.has(d) && "dot"]}
-            data-day={d}
-            aria-label={longDate(d)}
-            aria-pressed={d === value}
-            tabindex={d === cursor ? 0 : -1}
-            onclick={() => pick(d)}>{Number(d.slice(8))}</button
-          >
+      <!-- Each day's name says its weekday, so the letters over the columns are only for the eye. -->
+      <div class="week" aria-hidden="true">
+        {#each WEEKDAYS as wd (wd)}<span class="wd">{wd.slice(0, 2)}</span>{/each}
+      </div>
+      <div class="grid" role="grid" aria-label={monthOf(month)} bind:this={grid}>
+        {#each weeks as week (week[0])}
+          <div class="week" role="row">
+            {#each week as d (d)}
+              <div class="cell" role="gridcell">
+                <button
+                  type="button"
+                  class={["day", d.slice(0, 7) !== month.slice(0, 7) && "out", d === now && "is-today", d === value && "sel", others.has(d) && "has-other"]}
+                  data-day={d}
+                  aria-label={longDate(d)}
+                  aria-pressed={d === value}
+                  tabindex={d === cursor ? 0 : -1}
+                  onclick={() => pick(d)}
+                  onkeydown={gridKeys}>{Number(d.slice(8))}</button
+                >
+              </div>
+            {/each}
+          </div>
         {/each}
       </div>
     </div>
@@ -204,11 +213,15 @@
   .month-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; font-size: 12.5px; font-weight: 600; }
   .arrow { width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font-size: 16px; cursor: pointer; }
   .arrow:hover { background: var(--hover); color: var(--text); }
-  .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; }
-  .wd { text-align: center; font-size: 10.5px; color: var(--text-3); padding-bottom: 2px; }
+  .grid { display: grid; gap: 1px; }
+  .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; }
+  .cell { display: grid; }
+  .wd { text-align: center; font-size: 10.5px; color: var(--text-3); padding-bottom: 3px; }
   .day {
     position: relative;
+    width: 100%;
     height: 28px;
+    padding: 0;
     border: 0;
     border-radius: 6px;
     background: transparent;
@@ -222,7 +235,7 @@
   .day.out { color: var(--text-3); opacity: 0.6; }
   .day.is-today { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); font-weight: 650; }
   .day.sel { background: var(--accent); color: var(--accent-text); font-weight: 600; opacity: 1; }
-  .day.dot::after {
+  .day.has-other::after {
     content: "";
     position: absolute;
     left: 50%;
@@ -233,5 +246,5 @@
     border-radius: 2px;
     background: var(--text-3);
   }
-  .day.sel.dot::after { background: var(--accent-text); }
+  .day.sel.has-other::after { background: var(--accent-text); }
 </style>

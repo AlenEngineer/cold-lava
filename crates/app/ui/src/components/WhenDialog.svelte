@@ -112,18 +112,28 @@
 
 <style>
   .pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .writes { min-height: 20px; margin-top: 14px; font-size: 12.5px; }
+  .writes {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    min-height: 20px;
+    margin-top: 14px;
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    font-size: 12.5px;
+  }
   .writes p { margin: 0; }
-  /* style.css lays .writes out in two columns: each line here spans both, "Saves" in the first. */
-  .writes > p, .writes > details { grid-column: 1 / -1; }
   .saves { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; color: var(--text); }
   .k { color: var(--text-3); }
+  .plain { font-weight: 600; }
   .bad { color: var(--danger); }
   details { margin-top: 6px; color: var(--text-3); }
   summary { cursor: pointer; font-size: 12px; }
   .toks { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-  .tok { padding: 1px 6px; border-radius: 4px; background: var(--hover); color: var(--text-2); font-size: 12px; }
+  .tok { padding: 1px 6px; border-radius: 4px; background: var(--hover); color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
   .tok.gone { text-decoration: line-through; color: var(--text-3); }
-  .foot { display: flex; justify-content: flex-end; margin-top: 16px; }
+  .foot { display: flex; justify-content: flex-end; margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--border); }
   .foot .btn[disabled] { opacity: 0.6; }
 </style>
