@@ -11,6 +11,14 @@ CONTRIBUTING.md has the steps to merge.
 
 <!-- How this fixes it. For a refactor, say "behaviour-identical". -->
 
+## Decided
+
+<!-- Each choice this PR made that someone could have made differently: what was chosen, what
+was turned down and why, one line each, tagged (owner) with their words or a link, or (agent).
+Include each must-fix's rule (its "Fix for" comment) and every answer from the owner. Write
+"nothing beyond the Change" if there was none. It becomes part of the merged commit, so
+git blame on a line reaches its reason without GitHub. -->
+
 ## Verification
 
 <!-- What you ran and what you saw. "Tests pass" alone is not evidence. A run still going

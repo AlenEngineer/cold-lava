@@ -27,9 +27,14 @@ order, and say what each place said:
 4. [docs/mine.md](docs/mine.md), [CLAUDE.md](CLAUDE.md) and [LESSONS.md](LESSONS.md): the mine
    format, goals and non-goals, how each part works, and the design decisions.
 5. [README.md](README.md): how it behaves, as promised to its users.
-6. `git log -S "<text>"` and `git blame`: when and why the code became what it is.
+6. `git log -S "<text>"`, `git log -L` and `git blame`: when and why the code became what it
+   is. Each merged commit's **Decided** section holds the choices its PR made and why.
 7. `type:root` issues, open and closed: the structural causes already known
    (`gh issue list --state all --label type:root`).
+
+Together these are the **decision record**. Each decision says who made it: the owner (their
+words, or a link to where they said it) or an agent (the run or PR it came from). An agent may
+question an agent's decision; an owner's decision changes only when the owner says so.
 
 A new idea goes through these, in this order, before it is proposed, and is then filed with the
 feature form. The `propose-idea` skill does both. Ideas, and the talk about them, live in
