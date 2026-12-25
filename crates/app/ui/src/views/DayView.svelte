@@ -4,6 +4,8 @@
   plan.js works out where everything goes and this draws it. Moving a block, with Alt+↑/↓ or the
   mouse, rewrites the task's time: field; those keys never move a task in its note here. Today
   also lists the open tasks planned for days gone by, since today is the first day they can be done.
+  A block is short, so the field words the engine can't trust are one icon there, whose title names
+  each and why: the room is the task's own words'.
 
   The view's own keys ([ ] t Alt+↑ Alt+↓) are caught here, before the window's: in Day, Alt+↑/↓
   move a time, not a task in its note.
@@ -237,6 +239,7 @@
   {@const editing = app.rewrite?.id === item.id && selected}
   {@const prio = priorityOf(item)}
   {@const rule = item.when?.repeats}
+  {@const problems = item.problems?.map((p) => `${p.word}: ${p.why}`).join("\n")}
   <!-- svelte-ignore a11y_click_events_have_key_events (the window's keys act on the picked block: DayView's own and App's) -->
   <div
     class={["block", item.done && "done", b.end - b.start < 45 && "short", editing && "editing", dragged?.by && "dragging", selected && "selected"]}
@@ -268,6 +271,7 @@
     >
       <Icon name={item.state === "cancelled" ? "x" : "check"} />
     </button>
+    {#if problems}<span class="problems" role="img" title={problems} aria-label={problems}><Icon name="alert" size="sm" /></span>{/if}
     <div class="what">
       <div class="text">
         {#if editing}
@@ -296,15 +300,6 @@
         {#if rule}<span title="Repeats {rule}"><Icon name="repeat" size="sm" /></span>{/if}
         {#if prio}
           <span class={["prio", prio.name]} title="Priority: {prio.name}" aria-label="Priority {prio.name}"><Icon name={prio.glyph} size="sm" /></span>
-        {/if}
-        {#if item.problems?.length}
-          <span class="problems">
-            {#each item.problems as problem, i (i)}
-              <span class="field problem" title="{problem.word}: {problem.why}">
-                <Icon name="alert" size="sm" /><span class="mono">{problem.word}</span><span class="why">{problem.why}</span>
-              </span>
-            {/each}
-          </span>
         {/if}
         <span class="in">{titleOf(item.path)}</span>
       </div>
