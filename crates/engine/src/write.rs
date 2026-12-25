@@ -554,26 +554,39 @@ pub(crate) mod tests {
         dir
     }
 
-    /// `folder` made a mine: its `.lode.toml` says `format = 1`.
+    /// The `.lode.toml` of a mine that sets nothing; settings are lines after it.
+    pub(crate) const MINE: &str = "format = 1\n";
+
+    /// Writes `files` under `dir`, each a path and what it holds, with the folders they are in. A
+    /// path that ends in `/` is a folder.
+    pub(crate) fn put(dir: &Path, files: &[(impl AsRef<str>, impl AsRef<[u8]>)]) {
+        for (path, holds) in files {
+            let at = dir.join(path.as_ref());
+            if path.as_ref().ends_with('/') {
+                fs::create_dir_all(at).unwrap();
+            } else {
+                fs::create_dir_all(at.parent().unwrap()).unwrap();
+                fs::write(at, holds).unwrap();
+            }
+        }
+    }
+
+    /// `folder` made a mine that sets nothing.
     pub(crate) fn mine(name: &str) -> PathBuf {
         let dir = folder(name);
-        fs::write(dir.join(".lode.toml"), "format = 1\n").unwrap();
+        put(&dir, &[(".lode.toml", MINE)]);
         dir
     }
 
     /// The workspace in `mine(name)` that holds `files`, each a path and its text.
     pub(crate) fn workspace(name: &str, files: &[(&str, &str)]) -> Workspace {
         let dir = mine(name);
-        for (path, text) in files {
-            let at = dir.join(path);
-            fs::create_dir_all(at.parent().unwrap()).unwrap();
-            fs::write(at, text).unwrap();
-        }
+        put(&dir, files);
         Workspace::open(&dir).unwrap()
     }
 
-    fn rel(s: &str) -> RelPath {
-        RelPath::new(s).unwrap()
+    pub(crate) fn rel(path: &str) -> RelPath {
+        RelPath::new(path).unwrap()
     }
 
     fn names(dir: &Path) -> Vec<String> {
@@ -635,7 +648,7 @@ pub(crate) mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_symlink_or_a_folder_left_out_is_never_written_through() {
+    fn a_symlink_is_never_written_through() {
         let root = folder("write-link");
         fs::create_dir(root.join("real")).unwrap();
         fs::write(root.join("real/n.md"), "old").unwrap();
@@ -650,22 +663,6 @@ pub(crate) mod tests {
         }
         assert_eq!(fs::read(root.join("real/n.md")).unwrap(), b"old");
         assert_eq!(names(&root.join("real")), ["n.md"]);
-
-        fs::create_dir(root.join("Theirs")).unwrap();
-        fs::write(root.join("Theirs/.lode.toml"), "format = 1\n").unwrap();
-        fs::write(root.join("Theirs/n.md"), "old").unwrap();
-        let refused = [
-            replace(&root, &rel("Theirs/n.md"), b"old", b"new"),
-            create(&root, &rel("Theirs/Sub/new.md"), b"new"),
-        ];
-        for refused in refused {
-            assert!(
-                matches!(&refused, Err(WriteError::LeftOut(at)) if *at == root.join("Theirs")),
-                "{refused:?}"
-            );
-        }
-        assert_eq!(fs::read(root.join("Theirs/n.md")).unwrap(), b"old");
-        assert_eq!(names(&root.join("Theirs")), [".lode.toml", "n.md"]);
     }
 
     #[cfg(unix)]

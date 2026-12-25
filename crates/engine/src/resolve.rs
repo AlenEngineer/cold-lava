@@ -89,12 +89,8 @@ pub(crate) fn normalize(dir: &str, rel: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::model::{RelPath, Resolution};
-    use crate::write::tests::workspace;
-
-    fn rel(path: &str) -> RelPath {
-        RelPath::new(path).unwrap()
-    }
+    use crate::model::Resolution;
+    use crate::write::tests::{rel, workspace};
 
     #[test]
     fn a_target_leads_by_a_root_path_a_relative_path_or_a_name_only_one_file_has() {
