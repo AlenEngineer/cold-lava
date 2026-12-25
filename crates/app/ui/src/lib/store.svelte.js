@@ -89,7 +89,7 @@ function start(prefs) {
     sort: { key: "due", dir: 1 },
     /** The long lists shown whole, by `someOf` key. */
     allRows: new SvelteSet(),
-    /** Each zone's picked row: `{ key, at }`. */
+    /** Each zone's picked row, `{ key, at }`; Notes' also holds the row's `kind` and `place` (`notesRows`). */
     sel: {},
     undos: [],
     past: [],
@@ -305,7 +305,6 @@ const LOADERS = {
     return { ...sections, day: { date, items: [...open, ...done], late } };
   },
   async notes() {
-    const was = notesRows().find((row) => row.key === app.sel.notes?.key);
     const words = app.search.trim();
     const [list, matches, hits, ambiguous] = await Promise.all([
       api.notes(),
@@ -314,12 +313,8 @@ const LOADERS = {
       words ? [] : api.ambiguous(),
     ]);
     const now = notesRows({ search: app.search, list, matches, hits, ambiguous });
-    // A picked row that goes while its note stays, as a link once it is fixed, hands the pick to
-    // that note's first row: the page stays on the note instead of the row now in its place.
-    const sel = { ...app.sel.notes };
-    if (was && sel.key === was.key && !now.some((row) => row.key === was.key)) sel.key = now.find((row) => row.path === was.path)?.key ?? sel.key;
-    const notesSel = kept(sel, now.map((row) => row.key));
-    const page = await readPage(now.find((row) => row.key === notesSel.key)?.path);
+    const notesSel = kept(app.sel.notes, now, list);
+    const page = await readPage(notesSel.place?.path);
     return { list, matches, hits, ambiguous, sel: { notes: notesSel }, ...(page ?? {}) };
   },
   async query() {
@@ -349,18 +344,27 @@ function latest(list, history) {
   return list.filter((row) => kept.has(row.path));
 }
 
+const noteRow = (note) => ({ kind: "note", key: note.path, place: { path: note.path }, note });
+
 /**
- * The Notes list's rows in order, `{ key, path, note | link | hit }`: the links to fix, then every
- * note; or when searching, the notes found by name, then the lines found by their words.
+ * The Notes list's rows in order: the links to fix, then every note; or when searching, the notes
+ * found by name, then the lines found by their words. Each says its `kind` ("link", "note" or
+ * "hit"), holds what it draws under that name, and says its `place`: `{ path }`, with the `line`
+ * of a link or a hit. `key` only tells rows apart.
  */
 export function notesRows({ search, list, matches, hits, ambiguous } = app) {
-  const note = (n) => ({ key: n.path, path: n.path, note: n });
   if (!search.trim()) {
     // A link written twice on one line is one row: two rows with one key would hold j still.
-    const fix = new Map(ambiguous.map(([path, link]) => [`${path}:${link.line}:${link.target}`, { path, link }]));
-    return [...[...fix].map(([key, row]) => ({ key, ...row })), ...list.map(note)];
+    const fix = new Map(
+      ambiguous.map(([path, link]) => {
+        const key = `${path}:${link.line}:${link.target}`;
+        return [key, { kind: "link", key, place: { path, line: link.line }, link }];
+      }),
+    );
+    return [...fix.values(), ...list.map(noteRow)];
   }
-  return [...matches.map(note), ...hits.map((hit) => ({ key: `${hit.path}:${hit.line}`, path: hit.path, hit }))];
+  const line = (hit) => ({ kind: "hit", key: `${hit.path}:${hit.line}`, place: { path: hit.path, line: hit.line }, hit });
+  return [...matches.map(noteRow), ...hits.map(line)];
 }
 
 let pageAsked = 0;
@@ -376,8 +380,7 @@ async function readPage(path) {
 
 /** The picked note follows the Notes list's pick. False when a later read started meanwhile. */
 export async function showPage() {
-  const row = notesRows().find((row) => row.key === app.sel.notes?.key);
-  const read = await readPage(row?.path);
+  const read = await readPage(app.sel.notes?.place?.path);
   if (!read) return false;
   app.page = read.page;
   return true;
@@ -439,16 +442,41 @@ export function rowOf(id) {
   return mine?.dataset.item === id ? mine : document.querySelector(`[data-zone][data-key][data-item="${CSS.escape(id)}"]`);
 }
 
-/** A pick kept on its row among `keys`, or when that row is gone, on the row now in its place. */
-function kept(was, keys) {
-  const found = keys.indexOf(was?.key);
-  const at = found >= 0 ? found : Math.max(0, Math.min(was?.at ?? 0, keys.length - 1));
-  return { key: keys[at], at };
-}
+/** A zone's rows as a pick is kept among them: Notes' say their kind and place, the others' only their key. */
+const rowsOf = (name) => (name === "notes" ? notesRows() : rowKeys(name).map((key) => ({ key })));
 
-/** Keeps a zone's pick on its row among `keys`, or when that row is gone, on the row now in its place. */
-export function keep(name, keys) {
-  app.sel[name] = kept(app.sel[name], keys);
+/** What a pick holds of the row at `at`. */
+const pickOf = ({ key, kind, place } = {}, at) => ({ key, kind, place, at });
+
+/**
+ * The pick `was` kept on its row among `rows`: the one rule for where a pick goes when its row is
+ * gone. A pick with no place, or whose note isn't in `list` any more, goes to the row now in the
+ * gone one's place. Any other stays on its note, so the page does too:
+ * - on the note's next row of the same kind (its next link to fix), or its last;
+ * - else, while the list has other rows of that kind, between them: no row is picked, and `at` is
+ *   where the gone one sits in `list` order (so earlier removals don't shift it), so `move` goes
+ *   on to the rows beside it;
+ * - else on any remaining row of that note (its own row, or a search hit);
+ * - else, if search hides the note too, the row at `was.at`.
+ */
+function kept(was, rows, list) {
+  const pickAt = (at) => pickOf(rows[at], at);
+  const found = rows.findIndex((row) => row.key === was?.key);
+  if (found >= 0) return pickAt(found);
+  const path = was?.place?.path;
+  if (path && list.some((note) => note.path === path)) {
+    const kin = [...rows.keys()].filter((i) => rows[i].kind === was.kind);
+    const same = kin.filter((i) => rows[i].place.path === path);
+    if (same.length) return pickAt(same.find((i) => rows[i].place.line >= was.place.line) ?? same.at(-1));
+    if (kin.length) {
+      const pos = (p) => list.findIndex((n) => n.path === p);
+      const at = kin.find((i) => pos(rows[i].place.path) > pos(path)) ?? kin.at(-1) + 1;
+      return pickOf(was, at);
+    }
+    const own = rows.findIndex((row) => row.place.path === path);
+    if (own >= 0) return pickAt(own);
+  }
+  return pickAt(Math.max(0, Math.min(was?.at ?? 0, rows.length - 1)));
 }
 
 /** Moves each zone's pick from `from` to `to`, when a change gave its item a new id. */
@@ -457,19 +485,18 @@ export function renamed(from, to) {
 }
 
 /**
- * Keeps each zone's pick on a row on screen. The picked row of the zone the keys move in holds the
- * focus, so assistive tech reads the row a key acts on. A field, a dialog or another control keeps
- * the focus it has.
+ * Keeps each zone's pick among the rows on screen (`kept`). The picked row of the zone the keys
+ * move in holds the focus (or `#nrows` when a Notes pick sits between rows), so assistive tech
+ * stays on the list. A field, a dialog or another control keeps the focus it has.
  */
 export function syncSelection() {
   for (const name of ZONES) {
-    const keys = rowKeys(name);
-    if (keys.length) keep(name, keys);
+    if (rowKeys(name).length) app.sel[name] = kept(app.sel[name], rowsOf(name), app.list);
   }
   tick().then(() => {
-    const mine = pickedRow();
+    const mine = pickedRow() ?? (zone() === "notes" ? document.getElementById("nrows") : null);
     const at = document.activeElement;
-    const loose = !at || at === document.body || at.matches("[data-zone][data-key]");
+    const loose = !at || at === document.body || at.matches("[data-zone][data-key], #nrows");
     if (mine && loose && at !== mine && !dialogOpen() && !app.keysOpen && !app.firstRun) mine.focus({ preventScroll: true });
   });
 }
@@ -479,7 +506,7 @@ const narrow = typeof matchMedia === "function" ? matchMedia("(max-width: 720px)
 
 async function pick(name, key) {
   const moved = app.sel[name]?.key !== key;
-  app.sel[name] = { key };
+  app.sel[name] = pickOf(rowsOf(name).find((row) => row.key === key) ?? { key });
   await tick();
   syncSelection();
   if (name === "notes" && moved) await showPage();
@@ -507,13 +534,15 @@ export const stop = (run) => (e) => {
   run();
 };
 
-/** Moves the pick `by` rows in the zone the keys move in. */
+/** Moves the pick `by` rows in the zone the keys move in: from between two rows, to the one below or above. */
 export async function move(by) {
   const name = zone();
   const keys = rowKeys(name);
   if (!keys.length) return;
-  const at = keys.indexOf(app.sel[name]?.key);
-  const key = keys[Math.max(0, Math.min(keys.length - 1, at + by))];
+  const sel = app.sel[name];
+  const at = keys.indexOf(sel?.key);
+  const to = at >= 0 ? at + by : (sel?.at ?? 0) + (by > 0 ? by - 1 : by);
+  const key = keys[Math.max(0, Math.min(keys.length - 1, to))];
   await pick(name, key);
   pickedRow()?.scrollIntoView({ block: "nearest" });
 }
@@ -539,7 +568,7 @@ const here = () => ({
  * stepping into a note's tasks while the note is already in sight.
  */
 function sight({ view, search, inNote, sel, q, date }) {
-  if (view === "notes") return JSON.stringify([view, search, sel.notes?.key ?? null, narrow.matches && inNote]);
+  if (view === "notes") return JSON.stringify([view, search, sel.notes?.place?.path ?? null, narrow.matches && inNote]);
   return JSON.stringify([view, view === "query" ? q : null, view === "day" ? date : null]);
 }
 
@@ -584,7 +613,7 @@ export function placeName(place) {
   if (place.view !== "notes") return app.prefs.views.find((view) => view.id === place.view).name;
   const words = place.search.trim();
   if (words) return `the search “${words}”`;
-  const path = place.sel.notes?.key;
+  const path = place.sel.notes?.place?.path;
   return path && (!narrow.matches || place.inNote) ? `“${titleOf(path)}”` : "Notes";
 }
 
@@ -608,8 +637,8 @@ export function openNote(path, item = null) {
     if (app.view !== "notes") app.back = app.view;
     app.view = "notes";
     app.inNote = Boolean(item);
-    if (!notesRows().some((row) => row.key === path)) app.search = "";
-    app.sel.notes = { key: path };
+    if (!notesRows().some((row) => row.kind === "note" && row.place.path === path)) app.search = "";
+    app.sel.notes = pickOf(noteRow({ path }));
     if (item) app.sel.task = { key: item };
   });
   return refresh().then(async () => {

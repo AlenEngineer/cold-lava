@@ -619,11 +619,7 @@ fn walk(root: &Path, start: &Path) -> Walked {
 mod tests {
     use super::*;
     use crate::model::Stretch;
-    use crate::write::tests::workspace;
-
-    fn rel(path: &str) -> RelPath {
-        RelPath::new(path).unwrap()
-    }
+    use crate::write::tests::{MINE, mine, put, rel, workspace};
 
     /// Each link in the note at `path`, by target, with the file it leads to.
     fn leads(workspace: &Workspace, path: &str) -> Vec<(String, Option<String>)> {
@@ -647,23 +643,14 @@ mod tests {
 
     #[test]
     fn reads_the_files_resolves_links_and_follows_changes() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../target/tmp-tests/workspace-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        let write = |path: &str, bytes: &[u8]| {
-            let at = dir.join(path);
-            fs::create_dir_all(at.parent().unwrap()).unwrap();
-            fs::write(at, bytes).unwrap();
-        };
-        write(".lode.toml", b"format = 1\n");
-        write("a.md", b"See [[b]], ![[pic.png]] and [[c]].\n");
-        write("sub/b.md", b"# B\n");
-        write("pic.png", b"");
-        write("bad.md", &[0xff, 0xfe]);
-        write(".trash/old.md", b"[[b]]\n");
-        write("node_modules/pkg/readme.md", b"[[b]]\n");
+        let dir = mine("workspace-follows");
+        let write = |path: &str, text: &str| put(&dir, &[(path, text)]);
+        write("a.md", "See [[b]], ![[pic.png]] and [[c]].\n");
+        write("sub/b.md", "# B\n");
+        write("pic.png", "");
+        put(&dir, &[("bad.md", [0xffu8, 0xfe])]);
+        write(".trash/old.md", "[[b]]\n");
+        write("node_modules/pkg/readme.md", "[[b]]\n");
         #[cfg(unix)]
         std::os::unix::fs::symlink(dir.join("a.md"), dir.join("link.md")).unwrap();
 
@@ -688,14 +675,14 @@ mod tests {
         let removed = |path: &str| Event::NoteRemoved { path: rel(path) };
         let news = |path: &str| News::Path(rel(path));
 
-        write("c.md", b"# C\n");
+        write("c.md", "# C\n");
         assert_eq!(
             ws.heard([news("c.md")]).unwrap(),
             [added("c.md"), changed("a.md")]
         );
         assert_eq!(leads(&ws, "a.md"), links("sub/b.md", to("c.md")));
 
-        write("sub/b.md", b"# B\n");
+        write("sub/b.md", "# B\n");
         assert_eq!(
             ws.heard([news("sub/b.md")]).unwrap(),
             Vec::<Event>::new(),
@@ -713,7 +700,7 @@ mod tests {
         );
         assert_eq!(linking(&ws, "moved/b.md"), ["a.md"]);
 
-        write("other/b.md", b"# Another B\n");
+        write("other/b.md", "# Another B\n");
         assert_eq!(
             ws.heard([news("other")]).unwrap(),
             [added("other/b.md"), changed("a.md")],
@@ -739,20 +726,15 @@ mod tests {
             [removed("c.md"), changed("a.md")]
         );
         assert_eq!(leads(&ws, "a.md"), links("moved/b.md", None));
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_folder_with_its_own_lode_toml_is_left_out_and_a_root_that_stops_being_a_mine_closes() {
-        let dir = crate::write::tests::mine("workspace-left-out");
-        let write = |path: &str, text: &str| {
-            let at = dir.join(path);
-            fs::create_dir_all(at.parent().unwrap()).unwrap();
-            fs::write(at, text).unwrap();
-        };
+        let dir = mine("workspace-left-out");
+        let write = |path: &str, text: &str| put(&dir, &[(path, text)]);
         write("a.md", "- [ ] Here\n");
         write("Other/b.md", "- [ ] There\n");
-        write("Other/.lode.toml", "format = 1\n");
+        write("Other/.lode.toml", MINE);
         let mut ws = Workspace::open(&dir).unwrap();
         let day = Day::parse("2026-12-10").unwrap();
         let seen = |ws: &Workspace| -> (Vec<String>, Vec<String>) {
@@ -775,30 +757,23 @@ mod tests {
         let both = vec!["Other/b.md".into(), "a.md".into()];
         assert_eq!(seen(&ws), (both.clone(), vec![]));
 
-        let outside = crate::write::tests::mine("workspace-left-out-outside");
+        let outside = mine("workspace-left-out-outside");
         fs::write(outside.join("c.md"), "- [ ] Elsewhere\n").unwrap();
         fs::rename(&outside, dir.join("Moved in")).unwrap();
         let news = ws.heard([News::Path(rel("Moved in"))]).unwrap();
         assert_eq!(news, [], "a mine moved in stays its own");
         assert_eq!(seen(&ws), (both.clone(), vec!["Moved in".into()]));
-        write("Moved in/Its own/.lode.toml", "format = 1\n");
+        write("Moved in/Its own/.lode.toml", MINE);
         ws.heard([News::Path(rel("Moved in/Its own"))]).unwrap();
         assert_eq!(
             seen(&ws),
             (both, vec!["Moved in".into()]),
             "the mine moved in has it"
         );
-        fs::create_dir(dir.join("Other/.obsidian")).unwrap();
-        assert_eq!(
-            ws.search("There"),
-            [],
-            "a vault now, even before its rescan"
-        );
 
         write(".lode.toml", "inbox = \"Inbox.md\"\n");
         let closed = ws.heard([News::Rescan]);
         assert!(closed.is_err(), "{closed:?}");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

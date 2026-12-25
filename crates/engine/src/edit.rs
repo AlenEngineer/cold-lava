@@ -1287,7 +1287,7 @@ fn refused(why: impl Into<String>) -> EditError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::write::tests::workspace;
+    use crate::write::tests::{rel, workspace};
 
     fn today() -> Day {
         Day::parse("2026-12-10").unwrap()
@@ -1407,10 +1407,6 @@ mod tests {
             matches!(&item, Err(EditError::Refused { why }) if why.contains("only a task")),
             "{item:?}"
         );
-    }
-
-    fn rel(path: &str) -> RelPath {
-        RelPath::new(path).unwrap()
     }
 
     fn item(ws: &Workspace, path: &str, text: &str) -> Item {

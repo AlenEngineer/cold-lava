@@ -1373,7 +1373,8 @@ fn dataview(written: &str, mask: &str, range: Range<usize>) -> Vec<(Range<usize>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::write::tests::folder;
+    use crate::history::tests::line;
+    use crate::write::tests::{MINE, folder, put};
     use std::time::{Duration, SystemTime};
 
     /// Every file under `root` but lode's own data, by path from `root`, with its bytes.
@@ -1403,17 +1404,14 @@ mod tests {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let top = folder("import-example");
         let vault = top.join("vault");
-        for (path, bytes) in files(&repo.join("example-workspace")) {
-            fs::create_dir_all(vault.join(&path).parent().unwrap()).unwrap();
-            fs::write(vault.join(&path), bytes).unwrap();
-        }
+        put(
+            &vault,
+            &Vec::from_iter(files(&repo.join("example-workspace"))),
+        );
+        let at = "2026-12-01T12:00:00+00:00";
+        let made = line("live", "k", at, "created", "Projects/Samples.md", None);
+        put(&vault, &[(".lode/history/arco-laptop.jsonl", made)]);
         let log = vault.join(".lode/history/arco-laptop.jsonl");
-        fs::create_dir_all(log.parent().unwrap()).unwrap();
-        fs::write(
-            &log,
-            "{\"what\":\"created\",\"path\":\"Projects/Samples.md\"}\n",
-        )
-        .unwrap();
         let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000);
         for file in [&log, &vault.join("Projects/Field Kit.md")] {
             fs::File::options()
@@ -1497,7 +1495,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let top = folder("import-hand-made");
         let vault = top.join("vault");
-        for (path, text) in [
+        let files = [
             (".obsidian/app.json", "{}"),
             (".obsidian/plugins/calendar/data.json", "{}"),
             (".obsidian/daily-notes.json", "{\"folder\": "),
@@ -1514,14 +1512,12 @@ mod tests {
                 "- [ ] Pay [due:: [[2026-12-22]]]\n- [ ] Ship 📅 [[2026-12-22]]\n\
                  - [?] Ask\n- [>] Later\n- [?] Ask again\n",
             ),
-        ] {
-            fs::create_dir_all(vault.join(path).parent().unwrap()).unwrap();
-            fs::write(vault.join(path), text).unwrap();
-        }
+            ("empty/", ""),
+        ];
+        put(&vault, &files);
         let mode = |path: &str, mode| {
             fs::set_permissions(vault.join(path), fs::Permissions::from_mode(mode)).unwrap()
         };
-        fs::create_dir(vault.join("empty")).unwrap();
         for (path, set) in [
             ("", 0o700),
             ("a", 0o700),
@@ -1611,18 +1607,16 @@ mod tests {
     #[test]
     fn no_mine_is_made_where_docs_mine_md_says_none_may_be_and_nothing_is_written() {
         let top = folder("import-refused");
-        for (path, text) in [
+        let made = [
             ("vault/.obsidian/app.json", "{}"),
             ("vault/Trip.md", "- [ ] Pack 📅 2026-12-12\n"),
-            ("mine/.lode.toml", "format = 1\n"),
+            ("mine/.lode.toml", MINE),
             ("full/Note.md", ""),
             ("locked/.lode/history/m.jsonl", ""),
             ("other/.obsidian/app.json", "{}"),
             ("shut/Kept.md", ""),
-        ] {
-            fs::create_dir_all(top.join(path).parent().unwrap()).unwrap();
-            fs::write(top.join(path), text).unwrap();
-        }
+        ];
+        put(&top, &made);
         let before = files(&top);
         let rows = [
             ("vault", "full", "isn't empty"),
