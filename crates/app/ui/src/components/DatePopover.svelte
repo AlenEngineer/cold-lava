@@ -167,7 +167,7 @@
               <div class="cell" role="gridcell">
                 <button
                   type="button"
-                  class={["day", d.slice(0, 7) !== month.slice(0, 7) && "out", d === now && "is-today", d === value && "sel", others.has(d) && "dot"]}
+                  class={["day", d.slice(0, 7) !== month.slice(0, 7) && "out", d === now && "is-today", d === value && "sel", others.has(d) && "has-other"]}
                   data-day={d}
                   aria-label={longDate(d)}
                   aria-pressed={d === value}
@@ -235,7 +235,7 @@
   .day.out { color: var(--text-3); opacity: 0.6; }
   .day.is-today { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); font-weight: 650; }
   .day.sel { background: var(--accent); color: var(--accent-text); font-weight: 600; opacity: 1; }
-  .day.dot::after {
+  .day.has-other::after {
     content: "";
     position: absolute;
     left: 50%;
@@ -246,5 +246,5 @@
     border-radius: 2px;
     background: var(--text-3);
   }
-  .day.sel.dot::after { background: var(--accent-text); }
+  .day.sel.has-other::after { background: var(--accent-text); }
 </style>

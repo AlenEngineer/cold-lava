@@ -51,7 +51,8 @@ def selectors(css, path, only=None):
             text = one.group()
             start = rule.start() + one.start() + len(text) - len(text.lstrip())
             text = " ".join(only.findall(text)) if only else text.strip()
-            yield path, css.count("\n", 0, start) + 1, text
+            if text:
+                yield path, css.count("\n", 0, start) + 1, text
 
 
 exact, open_ended, found = set(), set(), []
@@ -70,6 +71,8 @@ for path in sources:
     for name, hole in (pair for string in strings for pair in names_in(string)):
         (open_ended if hole else exact).add(name)
     exact.update(re.findall(rf"\bclass:({NAME})", text))
+    for obj in re.findall(r"\bclass=\{\{([^{}]*)\}\}", text):
+        exact.update(re.findall(rf"({NAME})\s*:", obj))
 for string in re.findall(r'class=\\"([^"\\]*)', RENDER.read_text(encoding="utf-8")):
     exact.update(string.split())
 if not exact:

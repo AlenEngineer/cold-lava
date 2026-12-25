@@ -591,6 +591,7 @@
           <span>By folder</span>
         {/if}
       </div>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (tabindex is 0 only when rows.length > 0, which also sets role="listbox") -->
       <ul
         class="nrows"
         id="nrows"
