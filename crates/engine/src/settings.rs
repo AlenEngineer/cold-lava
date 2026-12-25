@@ -616,7 +616,7 @@ mod tests {
             };
             let added = crate::edit::create(&mut ws, &add, day);
             let refused =
-                |e: &EditError| matches!(e, EditError::Refused { why } if why == refusing);
+                |e: &EditError| matches!(e, EditError::Refused { why, .. } if why == refusing);
             assert!(added.as_ref().is_err_and(refused), "{lode}: {added:?}");
         }
         assert!(!root.join("Inbox.md").exists(), "not added to as Inbox.md");

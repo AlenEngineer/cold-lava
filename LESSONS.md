@@ -119,6 +119,12 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   overlap or occlusion, so the design review and visual screenshot inspection cover those.
   Intermediate: Notes, Query, History, Map and Settings have no list yet, and Day and Query
   don't say which folders are left out (#558).
+- What an item accepts, and the way past a refusal, are data in the contract: `Item::tick` comes
+  from the function `Change::Toggle` goes by, a way past that is an edit is a `Change` in `fixes`
+  (on `FieldProblem` and `EditError::Refused`), and a refusal a client acts on has a kind
+  (`Unopened`), so no client matches its words. A refusal never names an op that refuses the same
+  thing. No check: a script can't tell a remedy in prose from a reason, so the design review looks
+  for it (#557).
 
 ## How the old project went wrong
 

@@ -248,6 +248,11 @@ fn lode_init_makes_a_mine_only_where_lode_finds_nothing() {
     assert!(!missing.exists(), "nothing made where it's refused");
     let from_sub = json(&lode(&["summary", sub.to_str().unwrap()]));
     assert_eq!(from_sub["root"], root, "a folder in a mine opens it");
+    assert_eq!(json(&lode(&["find", sub.to_str().unwrap()]))["mine"], root);
+    std::fs::remove_file(dir.join(".lode.toml")).unwrap();
+    let nothing = lode(&["find", root]);
+    assert_eq!(nothing.status.code(), Some(2), "{nothing:?}");
+    assert_eq!(json(&nothing)["unopened"], "nothing", "{nothing:?}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

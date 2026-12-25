@@ -202,6 +202,10 @@ pub struct Item {
     /// Tasks only: the status `status` stands for. A symbol that stands for none is `todo`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<Status>,
+    /// Tasks only: what a tick (`Change::Toggle`) does to it, or why lode refuses one. A repeating
+    /// task whose next occurrence has no day in the calendar is found out only as it is ticked.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub tick: Option<Tick>,
     /// Tasks only: the day the task is planned for, `scheduled` when it has one, else `due`
     /// (YYYY-MM-DD). The agenda, the Day view and `Query::dates["day"]` all go by it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -391,6 +395,10 @@ pub struct FieldProblem {
     pub word: String,
     /// Why lode doesn't read it, for a person.
     pub why: String,
+    /// The changes that fix it, each alone: to set the field to the value lode reads from another
+    /// word with its name, when one has it, then to take the field out. Setting any other value
+    /// fixes it too.
+    pub fixes: Vec<Change>,
 }
 
 /// A time of day, or a span of one, as `HH:MM` (24 hours).
@@ -552,6 +560,16 @@ impl Status {
     pub fn done(self) -> bool {
         matches!(self, Status::Done | Status::Cancelled)
     }
+}
+
+/// What a tick does to a task, as `Change::Toggle` goes by it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tick {
+    /// The status it gives the task.
+    To(Status),
+    /// lode won't tick it, and why, for a person.
+    Refused(String),
 }
 
 /// A day, written `YYYY-MM-DD`: four digits, two, two, and a day the calendar has. Every day lode
@@ -968,6 +986,10 @@ pub enum EditError {
     /// The change can't be made to this item (not a task, a recurring task, an unknown status...).
     Refused {
         why: String,
+        /// The changes `why` names as the way past it, each one a client can send as it is. None
+        /// when lode has no change for it.
+        #[serde(skip_serializing_if = "Vec::is_empty", default)]
+        fixes: Vec<Change>,
     },
     /// Read back before writing, the new text didn't hold what was meant. Nothing was written.
     ReadBack {
@@ -978,12 +1000,22 @@ pub enum EditError {
     },
 }
 
+impl EditError {
+    /// A refusal lode has no change to get past.
+    pub fn refused(why: impl Into<String>) -> EditError {
+        EditError::Refused {
+            why: why.into(),
+            fixes: Vec::new(),
+        }
+    }
+}
+
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EditError::NotFound { what } => write!(f, "not found: {what}"),
             EditError::Changed { what } => write!(f, "changed since it was read: {what}"),
-            EditError::Refused { why } => write!(f, "refused: {why}"),
+            EditError::Refused { why, .. } => write!(f, "refused: {why}"),
             EditError::ReadBack { why } => write!(f, "read back wrong: {why}"),
             EditError::Io { why } => write!(f, "{why}"),
         }

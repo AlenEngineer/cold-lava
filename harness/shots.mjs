@@ -466,15 +466,17 @@ const SCENARIOS = {
     assert.equal(await page.textContent("#fr-err span"), `There's no folder at ${process.env.HOME}/No such folder.`);
     await shot(page, "first-run-error", theme);
     // docs/mine.md's rows that open nothing, each in its own words.
-    for (const [folder, says, name] of [
+    // Only the folder the engine calls `nothing` can be made a mine.
+    for (const [folder, says, name, offered = 0] of [
       [VAULT, "is an Obsidian vault", "first-run-vault"],
       [`${HERE}ws/broken`, "/.lode.toml:2 isn't valid TOML", "first-run-broken"],
       [`${HERE}ws/old`, "put back format = 1", "first-run-old"],
-      [`${HERE}ws/plain`, "Run lode init on it", "first-run-plain"],
+      [`${HERE}ws/plain`, "Run lode init on it", "first-run-plain", 1],
     ]) {
       await page.fill("#fr-path", folder);
       await keys(page, "Enter");
       await page.waitForFunction((says) => document.getElementById("fr-err").textContent.includes(says), says);
+      assert.equal(await page.locator('#fr-err button:text-is("Make it a mine")').count(), offered, name);
       await shot(page, name, theme);
     }
     await page.fill("#fr-path", EMPTY);
@@ -1409,6 +1411,15 @@ const SCENARIOS = {
     const before = file(ASH);
     const page = await open(theme);
     await page.waitForSelector(".agenda .row");
+    const box = '.agenda .row:has-text("Add photos of the 2010 ash plume") .check';
+    assert.equal(await page.textContent(box), "?", "the box shows its symbol, not an empty todo box");
+    assert.match(await page.getAttribute(box, "title"), /^Todo\. lode can't know what \[\?\] means/, "and says why before a tick");
+    await mustSee(page, "refused-symbol-box", theme, { "the symbol of a box lode won't tick": `${box} .symbol` });
+    await page.click(box, { button: "right" });
+    await page.waitForSelector(".menu");
+    assert.equal((await menuLabels(page))[0], "Add subtaska", "no Tick in the menu of a task lode won't tick");
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".menu"));
     await pickRow(page, "Add photos of the 2010 ash plume");
     await keys(page, "x");
     await page.waitForSelector(".toast.warn");
@@ -1427,22 +1438,22 @@ const SCENARIOS = {
     await page.waitForSelector(".agenda .row");
     const mine = readFileSync(`${EX}/.lode.toml`, "utf8");
     writeFileSync(`${EX}/.lode.toml`, "format = 2\n");
-    const refused = spawnSync(LODE, ["summary", EX], { encoding: "utf8" });
+    const refused = spawnSync(LODE, ["find", EX], { encoding: "utf8" });
     writeFileSync(`${EX}/.lode.toml`, mine);
-    assert.equal(refused.status, 1, "a mine whose .lode.toml says format = 2 opens nothing");
-    const why = refused.stderr.trim().replace(/^lode: /, "");
+    assert.equal(refused.status, 2, "a mine whose .lode.toml says format = 2 opens nothing");
+    const unopened = JSON.parse(refused.stdout);
     // The app drops the mine before it says so, so a change still being read as it closes fails:
     // that says nothing over the first-run screen.
     await fetch(`${ORIGIN}/harness/reset`, { method: "POST", body: "{}" });
-    await page.evaluate((why) => {
+    await page.evaluate((unopened) => {
       window.__harnessEmit("workspace-changed", []);
-      window.__harnessEmit("workspace-closed", why);
-    }, why);
+      window.__harnessEmit("workspace-closed", unopened);
+    }, unopened);
     await page.waitForSelector("#firstrun:not([hidden])");
     await sleep(300);
     assert.deepEqual(await toastTitles(page), [], "no toast over the closed mine's words");
     assert.equal(await page.inputValue("#fr-path"), EX, "the folder is there to open again once it's fixed");
-    assert.equal(await page.textContent("#fr-err"), why);
+    assert.equal(await page.textContent("#fr-err"), unopened.why);
     assert.equal(await page.isHidden("#app"), true, "nothing of the closed mine stays on screen");
     assert.equal(await page.isHidden("#fr-cancel"), true, "no way back into a closed mine");
     await shot(page, "closed", theme);
@@ -1493,7 +1504,14 @@ const SCENARIOS = {
     assert.equal(file(SEASON), before, "a refusal writes nothing");
     await mark.evaluate((m) => m.scrollIntoView({ block: "center" }));
     await shot(page, "refused-field", theme);
-    await page.click(".toast.warn .x");
+    // The refusal offers the engine's fix, and undo puts the word back.
+    assert.deepEqual(await toastActs(page), ["Remove every", "Open in editore"]);
+    await page.click('.toast.warn button:text-is("Remove every")');
+    await toast(page, "Removed every");
+    assert.equal(file(SEASON), before.replace(" every:fortnightly", ""));
+    await keys(page, "u");
+    await toast(page, "Put back");
+    assert.equal(file(SEASON), before);
 
     await keys(page, "g", "q");
     await page.click(".presets button:text-is('Problems')");
@@ -1505,6 +1523,25 @@ const SCENARIOS = {
       'Test the camp stovepriority:urgentpriority is highest, high, medium, low or lowestdue:fridaydue is a day, YYYY-MM-DD, and "friday" isn\'t one',
     ]);
     await shot(page, "refused-field-query", theme);
+    // Two fields to fix: one from the row menu, with undo; then both offered by the refusal.
+    const planned = file(PLAN);
+    await page.locator(".results tbody tr", { hasText: "Test the camp stove" }).click({ button: "right" });
+    await page.waitForSelector(".menu");
+    assert.deepEqual((await menuLabels(page)).slice(0, 3), ["Remove priority", "Remove due", "Add subtaska"], "the fixes first, and no Tick");
+    await page.click('.menu [role="menuitem"]:has-text("Remove priority")');
+    await toast(page, "Removed priority");
+    assert.equal(file(PLAN), planned.replace(" priority:urgent", ""), "one field fixed, the other left as written");
+    await keys(page, "u");
+    await toast(page, "Put back");
+    assert.equal(file(PLAN), planned);
+    await pickRow(page, "Test the camp stove");
+    await keys(page, "x");
+    await page.waitForSelector(".toast.warn");
+    await mustSee(page, "refused-field-fixes", theme, {
+      "why lode refused": ".toast.warn .d",
+      "every way past it": ".toast.warn .acts",
+    });
+    await page.click(".toast.warn .x");
     await keys(page, "g", "d");
     await page.waitForSelector(".dayview .block");
     const block = '.dayview .block:has-text("Test the camp stove")';
@@ -1616,6 +1653,7 @@ const SCENARIOS = {
     await page.waitForSelector(".toast.warn");
     assert.deepEqual(await toastTitles(page), ["Not ticked: lode can't make this change"]);
     assert.match(await page.textContent(".toast.warn .d"), /can't know what \[\?\] means/);
+    assert.equal(await checkOf(page, "Add photos of the 2010 ash plume").textContent(), "?", "the page's box shows its symbol too");
     assert.equal(file(ASH), before, "a refusal writes nothing");
     await shot(page, "render-refused", theme);
   },

@@ -19,11 +19,13 @@ import {
   SHOWN_PLACES,
   addDays,
   dateOf,
+  fixWord,
   plain,
   plural,
   sentence,
   shortDate,
   tasksOf,
+  tickWord,
   titleOf,
   today,
   told,
@@ -692,10 +694,17 @@ export function joinFolder(dir, name) {
 /** The mines opened before, newest first, but the one open. */
 export const recentMines = () => (app.prefs.settings?.recent ?? []).filter((p) => p && p !== app.ws?.root);
 
-/** Shows the first-run screen: open a mine (`tab` "open") or make one ("new"), saying `why` when the last try failed. */
-export function openFirstRun({ path = "", why = "", tab = "open" } = {}) {
-  app.firstRun = { path, why, tab, canInit: Boolean(why.includes("Run lode init on it") && path.trim()) };
+/**
+ * Shows the first-run screen: open a mine (`tab` "open") or make one ("new"), saying `why` when
+ * the last try failed. `unopened`: which refusal of the engine's that was (mine.rs `Unopened`),
+ * `nothing` being the folder that can be made a mine.
+ */
+export function openFirstRun({ path = "", why = "", unopened = null, tab = "open" } = {}) {
+  app.firstRun = { path, why, tab, canInit: unopened === "nothing" };
 }
+
+/** Shows the first-run screen with why the mine at `path` didn't open: `error`, as the app's commands reject. */
+const notOpened = (path, error) => openFirstRun({ path, why: api.problem(error), unopened: error?.unopened });
 
 export const closeFirstRun = () => (app.firstRun = null);
 
@@ -705,12 +714,12 @@ function reset(ws) {
   Object.assign(app, start(app.prefs), { ws, summary: null, contextMenu: null });
 }
 
-/** The open mine stopped opening, as when its .lode.toml lost `format = 1`: the first-run screen says why. */
+/** The open mine stopped opening, as when its .lode.toml lost `format = 1`: the first-run screen says why (an `Unopened`). */
 function closed(why) {
   const root = app.ws?.root ?? "";
   reset(null);
   dismissWarnings();
-  openFirstRun({ path: root, why });
+  notOpened(root, why);
 }
 
 async function finishOpen(ws) {
@@ -729,7 +738,7 @@ export async function openFolder(path) {
     await finishOpen(await api.openWorkspace(path));
   } catch (error) {
     app.opening = null;
-    openFirstRun({ path, why: api.problem(error), tab: "open" });
+    notOpened(path, error);
   }
 }
 
@@ -744,9 +753,8 @@ export async function createMine(path) {
     toast({ glyph: "check", title: `Created mine “${ws.name}”`, detail: [{ mono: ws.root }], timeout: 3500 });
     return null;
   } catch (error) {
-    const why = api.problem(error);
-    if (app.firstRun?.tab !== "new") openFirstRun({ path, why, tab: "open" });
-    return { error: why };
+    if (app.firstRun?.tab !== "new") notOpened(path, error);
+    return { error: api.problem(error) };
   }
 }
 
@@ -866,7 +874,8 @@ const step = (by, word, side) => ({
 /**
  * Every action, in the order the keymap and the row menu list them. One with `run` stands alone;
  * the others act on a task: `ask` (when there is one) gets what the change needs, or null to drop
- * it; `change` makes the `Change`, or several written as one; `said` is the toast and what
+ * it; `change` makes the `Change`, or several written as one; `menu` is its label in the row
+ * menu when that isn't `label`, null to leave it out; `said` is the toast and what
  * Undo calls the change. `keys` name keys as `keysOf` (format.js) reads them.
  */
 export const ACTIONS = {
@@ -874,7 +883,7 @@ export const ACTIONS = {
   tick: {
     keys: ["x", " "],
     label: "Tick or untick",
-    menu: (item) => (item.done ? "Untick" : "Tick"),
+    menu: (item) => (item.tick?.refused ? null : tickWord(item)),
     verb: "ticked",
     change: () => ({ op: "toggle" }),
     said: (before, { item, created }) => ({
@@ -959,11 +968,33 @@ export const ACTIONS = {
   undo: { keys: ["u"], label: "Undo the last change, then the one before", run: () => undo() },
 };
 
-/** The row menu's entries for `item`: every action on a task, `{ name, label, key, danger }`. */
-export const menuEntries = (item) =>
-  Object.entries(ACTIONS)
+/** The engine's fixes for the fields of `item` it can't trust (`FieldProblem::fixes`), each once: two problems of one field have the same. */
+const fixesOf = (item) => [...new Map((item.problems ?? []).flatMap((p) => p.fixes).map((fix) => [fixWord(fix), fix])).values()];
+
+/**
+ * The row menu's entries for `item`: its fields' fixes, `{ name, label, fix }`, then every action
+ * the task takes, `{ name, label, key, danger }`.
+ */
+export const menuEntries = (item) => [
+  ...fixesOf(item).map((fix) => ({ name: `fix ${fixWord(fix)}`, label: fixWord(fix), fix })),
+  ...Object.entries(ACTIONS)
     .filter(([, action]) => action.change || action.onTask)
-    .map(([name, action]) => ({ name, label: action.menu?.(item) ?? action.label, key: action.keys[0], danger: Boolean(action.danger) }));
+    .map(([name, action]) => ({ name, label: action.menu ? action.menu(item) : action.label, key: action.keys[0], danger: Boolean(action.danger) }))
+    .filter((entry) => entry.label),
+];
+
+/** Makes `fix`, a change the engine named as the way past a refusal, to `item`, as the view holds it now. */
+export const fixTask = (item, fix) =>
+  edit(
+    snap(findItem(item.id) ?? item),
+    snap(fix),
+    ({ item: after }) => ({
+      title: fix.value === null ? `Removed ${fix.name}` : fixWord(fix),
+      detail: [quoted(after), " in ", mono(after.path)],
+      undid: `changing ${fix.name} of`,
+    }),
+    "changed",
+  );
 
 const UNDO = { label: "Undo", key: "u", glyph: "undo", run: () => undo() };
 
@@ -1296,7 +1327,11 @@ const REFUSALS = {
     detail: "Another program changed or removed it, so lode wrote nothing.",
     reread: true,
   }),
-  refused: (e, item) => ({ reason: "lode can't make this change", detail: sentence(e.why), actions: item.path ? [inEditor(item)] : [] }),
+  refused: (e, item) => ({
+    reason: "lode can't make this change",
+    detail: sentence(e.why),
+    actions: [...(e.fixes ?? []).map((fix) => ({ label: fixWord(fix), run: () => fixTask(item, fix) })), ...(item.path ? [inEditor(item)] : [])],
+  }),
   "read-back": (e) => ({ reason: "the change didn't read back as meant", detail: `${sentence(e.why)} lode wrote nothing.` }),
   io: (e) => ({ reason: "lode couldn't read or write the note", detail: sentence(e.why) }),
 };

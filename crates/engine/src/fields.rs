@@ -2,7 +2,7 @@
 //! and editing one both go by this table and this word rule, so a field and its value are known
 //! in one place.
 
-use crate::model::{Day, FieldProblem, Slot};
+use crate::model::{Change, Day, FieldProblem, Slot};
 use crate::parse::HIDDEN;
 use crate::recur::Recurrence;
 use std::collections::BTreeMap;
@@ -173,17 +173,23 @@ impl Word {
     }
 
     /// What the task lists for this word when it doesn't hold the field. `line` is the text its
-    /// place counts in.
-    pub fn problem(&self, line: &str) -> Option<FieldProblem> {
+    /// place counts in, and `held` the fields the task holds.
+    pub fn problem(&self, line: &str, held: &BTreeMap<String, String>) -> Option<FieldProblem> {
         let why = match &self.outcome {
             Outcome::Held => return None,
             Outcome::Unreadable(why) => why.clone(),
             Outcome::Repeated => format!("{} is written more than once", self.name),
         };
+        let set = |value| Change::SetField {
+            name: self.name.to_string(),
+            value,
+        };
+        let keep = held.get(self.name).map(|value| set(Some(value.clone())));
         Some(FieldProblem {
             field: self.name.to_string(),
             word: line[self.at.clone()].to_string(),
             why,
+            fixes: keep.into_iter().chain([set(None)]).collect(),
         })
     }
 }

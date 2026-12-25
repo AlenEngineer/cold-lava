@@ -11,7 +11,7 @@
   import { tick, untrack } from "svelte";
   import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
   import * as api from "../lib/api.js";
-  import { STATUS, could, pageChipsOf, plain, plural, priorityOf, titleOf } from "../lib/format.js";
+  import { boxOf, could, pageChipsOf, plural, priorityOf, titleOf } from "../lib/format.js";
   import {
     FLASH_MS,
     app,
@@ -160,19 +160,11 @@
 
   /** A task's checkbox, as a row's. */
   function checkbox(task) {
-    const status = STATUS[task.state] ?? STATUS.todo;
-    const words = plain(task);
+    const { check, checked, label, title, symbol, glyph } = boxOf(task);
     const box = h(
       "button",
-      {
-        class: `check ${status.check}`.trim(),
-        type: "button",
-        role: "checkbox",
-        "aria-checked": task.done ? "true" : task.state === "doing" ? "mixed" : "false",
-        "aria-label": task.state === "todo" || task.state === "done" ? words : `${words} (${status.name})`,
-        title: `${status.name}. ${task.done ? "Untick" : "Tick"} (x)`,
-      },
-      icon(task.state === "cancelled" ? "x" : "check"),
+      { class: check, type: "button", role: "checkbox", "aria-checked": checked, "aria-label": label, title },
+      symbol ? h("span", { class: "symbol", text: symbol }) : icon(glyph),
     );
     box.addEventListener("click", (e) => {
       e.stopPropagation();

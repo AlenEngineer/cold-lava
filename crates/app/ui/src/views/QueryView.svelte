@@ -8,7 +8,7 @@
 -->
 <script>
   import { CANCELLED, FIRST_QUERY, app, cutShort, flashOf, openContextMenu, openFirstRun, openNote, refresh, selectRow, settleRewrite, showAllRows, someOf, stop, tickTask, toast } from "../lib/store.svelte.js";
-  import { GROUPS, STATUS, addDays, dateCellOf, dateOf, folderOf, plain, plural, priorityOf, priorityRank, titleOf, today, weekStart, wireQuery } from "../lib/format.js";
+  import { GROUPS, STATUS, addDays, boxOf, dateCellOf, dateOf, folderOf, plural, priorityOf, priorityRank, titleOf, today, weekStart, wireQuery } from "../lib/format.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
   import Select from "../lib/ui/Select.svelte";
@@ -401,7 +401,6 @@
                 {@const selected = app.sel.query?.key === item.id}
                 {@const date = dateCellOf(item)}
                 {@const prio = priorityOf(item)}
-                {@const s = STATUS[item.state] ?? STATUS.todo}
                 <tr
                   class:selected
                   data-zone="query"
@@ -418,17 +417,17 @@
                 >
                   <td class="c">
                     {#if item.kind === "task"}
-                      {@const words = plain(item)}
+                      {@const box = boxOf(item)}
                       <button
-                        class={["check", s.check]}
+                        class={box.check}
                         type="button"
                         role="checkbox"
-                        aria-checked={item.done ? "true" : item.state === "doing" ? "mixed" : "false"}
-                        aria-label={item.state === "todo" || item.state === "done" ? words : `${words} (${s.name})`}
-                        title="{s.name}. {item.done ? 'Untick' : 'Tick'} (x)"
+                        aria-checked={box.checked}
+                        aria-label={box.label}
+                        title={box.title}
                         onclick={stop(() => tickTask(item.id))}
                       >
-                        <Icon name={item.state === "cancelled" ? "x" : "check"} />
+                        {#if box.symbol}<span class="symbol">{box.symbol}</span>{:else}<Icon name={box.glyph} />{/if}
                       </button>
                     {:else}
                       <span class="kindtag">{item.kind === "heading" ? `H${item.level}` : "•"}</span>

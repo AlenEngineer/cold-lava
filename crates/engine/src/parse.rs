@@ -817,6 +817,7 @@ fn items(
             status: parts.task,
             done: state.map(Status::done),
             state,
+            tick: None,
             day: parts.task.and(
                 (parts.fields.get(fields::SCHEDULED))
                     .or(parts.fields.get(fields::DUE))
@@ -834,6 +835,7 @@ fn items(
         });
         if let Some(item) = items.last_mut() {
             item.when = crate::when::When::of(item);
+            item.tick = crate::edit::tick(item);
         }
         keys.push(key);
         paths.push(heading_path);
@@ -924,11 +926,14 @@ impl Reading {
             .map(|(at, mark)| (words.in_written(at.start)..words.in_written(at.end), mark))
             .collect();
         let (text, parts) = text_and_parts(&written, &mut cuts, marks, maker);
+        let problems = (found.iter())
+            .filter_map(|f| f.problem(&written, &fields))
+            .collect();
         Reading {
             task,
             block_id,
             fields,
-            problems: found.iter().filter_map(|f| f.problem(&written)).collect(),
+            problems,
             text,
             parts,
             line_end: mask[..first].trim_end().len().max(from.min(first)),
