@@ -1412,7 +1412,7 @@ mod tests {
     /// Each row: a note, its items as `text start-end` lines, and its links, tags and addresses.
     #[test]
     fn each_construct_reads_as_docs_mine_says() {
-        let cases: [(&str, &[&str], &[&str]); 22] = [
+        let cases: [(&str, &[&str], &[&str]); 23] = [
             (
                 "```\n- [ ] x [[x]] #x\n```\n`[[x]] #x` $[[x]] #x$ <!-- [[x]] #x -->\n",
                 &[],
@@ -1503,11 +1503,17 @@ mod tests {
                 &["b $$. 2-4", "keep 5-6"],
                 &[],
             ),
-            // One in a quote closes no block outside it, and `\$$` is none.
+            // One in a quote closes no block outside it, `\$$` is none, and a stray `$$` after
+            // words doesn't shift later blocks when a `$$` is left unclosed.
             ("$$\n- [ ] a\n> $$\n", &["a 1-2"], &[]),
             (
                 "- [ ] dinner \\$$\n\n$$\n- [ ] x\n$$\n- [ ] a\n",
                 &["dinner \\$$ 0-1", "a 5-6"],
+                &[],
+            ),
+            (
+                "- [ ] dinner $$\n\n$$\n- [ ] x\n$$\n\n- [ ] pay\n\n$$\n- [ ] y\n$$\n",
+                &["dinner $$ 0-1", "pay 6-7"],
                 &[],
             ),
             // `%%` is text, and on a line of its own no item's words.

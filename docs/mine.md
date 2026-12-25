@@ -73,7 +73,8 @@ file and a Markdown library differ, this file is right.
   right after its first `$` or right before its last, so `$5 and $6` is text.
 - `$$` pair up in the order they are written: the first opens, the next closes it, whatever is
   between them (a list item, a quote, blank lines), and one that closes never opens another pair.
-  One in code or HTML, or written `\$$`, isn't counted.
+  One in code or HTML, or written `\$$`, isn't counted. If a `$$` is left unclosed at the end of
+  the note, a `$$` after words on a line that would have paired across a blank line is text instead.
 - A math block is a pair whose first `$$` starts a line and whose second ends a later one. Both
   whole lines are in it, and all between them, blank lines too. A pair is no block when words come
   before the first (`solve $$`) or after the second (`$$.`, `$$ ^eq1`), when the two aren't in the

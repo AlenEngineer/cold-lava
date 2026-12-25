@@ -35,38 +35,63 @@ impl<'t> Masked<'t> {
         if !body.contains("%%") && !body.contains("$$") {
             return None;
         }
-        let mut mask = body.to_string();
+        let mut base = body.to_string();
         for percents in PERCENTS.captures_iter(body).filter_map(|line| line.get(1)) {
-            mask.replace_range(percents.range(), "##");
+            base.replace_range(percents.range(), "##");
         }
-        let mut math = Vec::new();
-        // What pulldown-cmark reads in `mask`, asked only when there is a `$$`.
-        let mut read: Option<Read> = None;
-        // Every `$$` opens or closes a pair, in order, so one that closes never opens a block.
-        let mut open = None;
-        let dollars = DOLLARS.find_iter(body).filter(|m| m.as_str() == "$$");
-        for at in dollars.map(|m| m.start()) {
-            let seen = read.get_or_insert_with(|| Read::of(&mask));
-            if seen.raw.iter().any(|raw| raw.contains(&at)) {
+        let dollars: Vec<usize> = DOLLARS
+            .find_iter(body)
+            .filter(|m| m.as_str() == "$$")
+            .map(|m| m.start())
+            .collect();
+        let mut skipped = Vec::new();
+        let (mask, math) = loop {
+            let mut mask = base.clone();
+            let mut math = Vec::new();
+            // What pulldown-cmark reads in `mask`, asked only when there is a `$$`.
+            let mut read: Option<Read> = None;
+            // Every `$$` opens or closes a pair, in order, so one that closes never opens a block.
+            let mut open = None;
+            let mut stray = None;
+            for &at in &dollars {
+                if skipped.contains(&at) {
+                    continue;
+                }
+                let seen = read.get_or_insert_with(|| Read::of(&mask));
+                if seen.raw.iter().any(|raw| raw.contains(&at)) {
+                    continue;
+                }
+                let Some(start) = open.take() else {
+                    open = Some(at);
+                    continue;
+                };
+                if stray.is_none()
+                    && !starts_line(body, start)
+                    && has_blank_line(&body[start + 2..at])
+                {
+                    stray = Some(start);
+                }
+                let Some((inside, blank)) = block(body, start, at) else {
+                    continue;
+                };
+                let end = at + 2;
+                // The closing `$$` can have been read as the start of math that runs on past it.
+                let past = |at: &Range<usize>| (start..end).contains(&at.start) && at.end > end;
+                let stale = seen.math.iter().any(past);
+                mask.replace_range(start..end, &blank);
+                math.push((start..end, inside.into()));
+                if stale {
+                    read = None;
+                }
+            }
+            if open.is_some()
+                && let Some(at) = stray
+            {
+                skipped.push(at);
                 continue;
             }
-            let Some(start) = open.take() else {
-                open = Some(at);
-                continue;
-            };
-            let Some((inside, blank)) = block(body, start, at) else {
-                continue;
-            };
-            let end = at + 2;
-            // The closing `$$` can have been read as the start of math that runs on past it.
-            let past = |at: &Range<usize>| (start..end).contains(&at.start) && at.end > end;
-            let stale = seen.math.iter().any(past);
-            mask.replace_range(start..end, &blank);
-            math.push((start..end, inside.into()));
-            if stale {
-                read = None;
-            }
-        }
+            break (mask, math);
+        };
         (mask != body).then_some(Masked { body, mask, math })
     }
 
@@ -177,6 +202,23 @@ fn block(body: &str, open: usize, close: usize) -> Option<(String, String)> {
     }
     blank.push_str("  ");
     Some((inside, blank))
+}
+
+/// Whether `at` starts its line, after spaces, tabs and any `>` quotes.
+fn starts_line(body: &str, at: usize) -> bool {
+    let line = body[..at].rfind('\n').map_or(0, |end| end + 1);
+    body[line..at]
+        .trim_start_matches([' ', '\t', '>'])
+        .is_empty()
+}
+
+/// Whether `between` holds a blank line (only spaces, tabs, `>` or `\r`) between its first and
+/// last lines.
+fn has_blank_line(between: &str) -> bool {
+    let mut lines = between.split('\n');
+    lines.next();
+    lines.next_back();
+    lines.any(|line| line.trim_matches([' ', '\t', '>', '\r']).is_empty())
 }
 
 /// How many quotes deep `line` is: the `>`s it starts with.
