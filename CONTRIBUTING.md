@@ -150,14 +150,15 @@ aren't fixed on their PR are collected, and fixed at the cause several of them s
    hold on `main`. A finding whose cause is below that bar stays open: it moves from
    `needs-5whys` to `candidate-root`, with a comment naming its cause. It no longer counts
    toward the ten, and each later pass reads it again, so a second finding with the same cause
-   can lift it over the bar.
+   can lift it over the bar. Any change to the findings pipeline's state labels moves every
+   open finding to the new labels in the same PR.
 3. **Ranking.** Root causes are ranked in the [roadmap](TODO.md#root-causes), and labelled
    `scheduled` once there; the first is next. A finding scores its severity's points times its
    reach's weight. The worst severity scores as many points as there are levels, the least 1
    (3, 2 and 1 for three). The weights are 2 for `reach:normal`, 1 for `reach:unusual` and 0
-   for `reach:contrived`. A root's score is the sum over its findings, and the higher score
-   ranks first. A tie goes to the root with the most severe finding, then to the one with more
-   findings, then to the older issue. Roots with no scored finding (usually `cause:process`,
+   for `reach:contrived`. A root's score is the sum over its open (unticked) findings, and the
+   higher score ranks first. A tie goes to the root with the most severe finding, then to the
+   one with more findings, then to the older issue. Roots with no scored finding (usually `cause:process`,
    found from how the work went) rank after every scored root, the one seen in more PRs
    first, then the older issue.
 4. **A root's fix** is an ordinary PR. It writes the rule that keeps the class away as one
