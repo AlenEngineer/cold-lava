@@ -12,7 +12,7 @@ use crate::model::{
     FieldProblem, Item, ItemId, ItemKind, Kept, Link, LinkForm, Note, Part, Parts, RelPath, Rev,
     Slot, Status,
 };
-use crate::render::image_type;
+use crate::render::image_mime;
 use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag};
 use regex::Regex;
 use serde_json::Value;
@@ -655,13 +655,16 @@ pub(crate) fn out_of_workspace(link_type: LinkType, dest: &str) -> Option<String
     })
 }
 
-/// The text of an embed of `target` and, when that is an image, its size in pixels, written after
-/// the last `|`: `300` wide or `300x200`.
+/// The text of an embed of `target`, a path or a web address, and, when its extension is an
+/// image's, its size in pixels, written after the last `|`: `300` wide or `300x200`.
 pub(crate) fn sized<'a>(
     target: &str,
     alt: &'a str,
 ) -> (&'a str, Option<(&'a str, Option<&'a str>)>) {
-    if !RelPath::new(target).is_ok_and(|path| image_type(&path).is_some()) {
+    // A web address can go on after its extension: `a.png?raw=true`.
+    let extension = target.rsplit_once('.').map(|(_, end)| end);
+    let extension = extension.and_then(|end| end.split(['?', '#']).next());
+    if extension.and_then(image_mime).is_none() {
         return (alt, None);
     }
     let (text, size) = alt.rsplit_once('|').unwrap_or(("", alt));
@@ -1414,7 +1417,7 @@ mod tests {
     /// Each row: a note, its items as `text start-end` lines, and its links, tags and addresses.
     #[test]
     fn each_construct_reads_as_docs_mine_says() {
-        let cases: [(&str, &[&str], &[&str]); 11] = [
+        let cases: [(&str, &[&str], &[&str]); 16] = [
             (
                 "```\n- [ ] x [[x]] #x\n```\n`[[x]] #x` $[[x]] #x$ <!-- [[x]] #x -->\n",
                 &[],
@@ -1432,13 +1435,47 @@ mod tests {
                 &["a 0-5", "b 5-6"],
                 &[],
             ),
-            ("> $$\n> - [ ] x\n> $$\n> - [ ] a\n", &["a 3-4"], &[]),
+            (
+                "> > $$\n> > - [ ] x\n> > $$\n> > - [ ] a\n",
+                &["a 3-4"],
+                &[],
+            ),
+            (
+                "> $$\n> - [ ] x\n\n- [ ] a\n\n$$\n",
+                &["x 1-2", "a 3-4"],
+                &[],
+            ),
             (
                 "```\n$$\n```\n- [ ] a $$x$$\n\n$$\n- [ ] x\n$$\n",
                 &["a $$x$$ 3-4"],
                 &[],
             ),
             ("$$ x\n- [ ] a\n", &["a 1-2"], &[]),
+            // A `$$` line that ends math among words, or a stray one, hides no task below it.
+            (
+                "- [ ] solve $$\n  x\n  $$\n- [ ] call the bank\n- [ ] solve again $$\n  y\n  $$\n",
+                &[
+                    "solve $$ x $$ 0-3",
+                    "call the bank 3-4",
+                    "solve again $$ y $$ 4-7",
+                ],
+                &[],
+            ),
+            (
+                "The area is $$\nx = 1\n$$\n\n- [ ] pay\n\n$$\ny = 2\n$$\n",
+                &["pay 4-5"],
+                &[],
+            ),
+            (
+                "$$\n- [ ] a\n\n`echo $$`\n\n$$\n- [ ] b\n\n```\n$$\n```\n\n$$\n- [ ] c\n\n$$5\n",
+                &["a 1-2", "b 6-7", "c 13-14"],
+                &[],
+            ),
+            (
+                "- [ ] b\n$$x$$\n\n- [ ] a\n\n$$y$$\n",
+                &["b $$x$$ 0-2", "a 3-4"],
+                &[],
+            ),
             // `%%` is text, and on a line of its own no item's words.
             (
                 "%%\n- [ ] a [[b]] #c\n%%\n",
@@ -1597,7 +1634,7 @@ mod tests {
     fn an_embedded_images_size_is_not_its_display() {
         let note = read(concat!(
             "![[scale.png|360]] ![[map.jpg|Map|360x200]] ![Chart|120](chart.svg)\n",
-            "![[Other note|360]] [[scale.png|360]] ![[photo.png|Big]]\n",
+            "![[Other note|360]] [[scale.png|360]] ![[photo.png|Big]] ![[../Maps/map.png|300]]\n",
         ));
         let displays: Vec<_> = note.links.iter().map(|l| l.display.as_deref()).collect();
         assert_eq!(
@@ -1608,7 +1645,8 @@ mod tests {
                 Some("Chart"),
                 Some("360"),
                 Some("360"),
-                Some("Big")
+                Some("Big"),
+                None
             ]
         );
     }

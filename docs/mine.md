@@ -69,11 +69,13 @@ lode reads CommonMark, with tables, `~~strikethrough~~` and the constructs below
 file and a Markdown library differ, this file is right.
 
 - Code blocks, inline code, math and HTML comments hold no links, tags or tasks.
-- Inline math is `$…$` or `$$…$$` within one paragraph, the way inline code is.
-- A math block starts at a line that starts with `$$` and holds no other `$$`, and ends with the
-  next line that holds `$$`, blank lines and all. Both whole lines are in it. With no such line,
-  the `$$` is text, so a stray one hides no task. In a `>` quote the block ends inside the quote
-  or is text too. A `$$` in a code block or in HTML starts nothing.
+- Inline math is `$…$` or `$$…$$` within one paragraph, the way inline code is. `$…$` has no space
+  right after its first `$` or right before its last, so `$5 and $6` is text.
+- A math block starts at a line that starts with `$$` and holds no other `$$`, and goes on, blank
+  lines and all, to the next `$$`, which ends its line. Both whole lines are in it. When more words
+  follow that next `$$` (`$$5`), or there is none, the first `$$` is text, so a stray one hides no
+  task. In a `>` quote the block ends inside the quote or is text too. A `$$` that ends inline math
+  starts no block, and one in code or HTML starts and ends none.
 - A tag is `#` then letters (Unicode letters count), digits, `_`, `-` and `/`. It is not all
   digits (`#42`), and it does not follow a word character (`a#b`) or a `\`, or sit inside a URL.
 - Frontmatter is YAML between a first line `---` and the next line `---`. Every key is a property.
@@ -84,10 +86,11 @@ file and a Markdown library differ, this file is right.
   paragraph above it. In a line with other words, `%%` is one of them.
 - A line right after a list item, indented or not, goes on with the item's words, unless it starts
   a block: a list item (nested, one with words, numbered from 1 if at all), a heading, a quote, a
-  code block, a rule, an HTML block, a math block or a `%%` line. A block indented to the item's
-  words is inside the item, and is moved and deleted with it. Any other block but a list item ends
-  the list. A line's start is after its indentation, less than four spaces past the words around
-  it, and any `>`.
+  code block, a rule, an HTML block, a math block or a `%%` line. A line of only `---` or `===`,
+  indented to the item's words, ends them too: it underlines them as a heading. A block indented
+  to the item's words is inside the item, and is moved and deleted with it. Any other block but a
+  list item ends the list. A line's start is after its indentation, less than four spaces past the
+  words around it, and any `>`.
 - `^block-id` at the end of a line names that line. An edit to the line keeps it. Moving the line
   carries it, and deleting the line deletes it.
 
@@ -105,9 +108,10 @@ or an embed of any other file, `300` is shown text.
 A link out of the mine is `[text](https://example.com)`, `<https://example.com>`,
 `<me@example.com>`, or a bare address, `https://example.com`. A bare address starts with `http://`
 or `https://`, case aside, then a letter or a digit, and doesn't follow a letter or a digit. It
-goes on to a space or a `<`. Any of `. , : ; ! ? ' " * _ ~` at its end isn't part of it, nor is a
-`)` or `]` that closes nothing opened in it. No other address is a link when bare:
-`www.example.com` and `me@example.com` are text.
+goes on to a space or a `<`, or to where inline code, math, a link, emphasis or a `\` escape starts
+or ends. Any of `. , : ; ! ? ' " * _ ~` at its end isn't part of it, nor is a `)` or `]` that closes
+nothing opened in it. No other address is a link when bare: `www.example.com` and `me@example.com`
+are text.
 
 lode resolves `target` in this order, ignoring case:
 
@@ -177,7 +181,8 @@ line, before a `^block-id`, and changes an existing field where it is.
   | `MONTHS[-on-the-DAYS]` | Every year in those months, on those days or on its date's. It takes no `N`. |
   | `N-years` | As `N-months`, 12 to a year. |
 
-  - A unit is written with or without its `s`, a weekday or month whole or as three letters.
+  - A unit or a weekday is written with or without an `s` (`mondays`), a weekday or month whole or
+    as three letters.
   - `WEEKDAYS`, `MONTHS` and `DAYS` are one or more, with `,`, `-and-` or `-or-` between.
   - A day is `1st` to `31st` or `last`, with or without `-day` after it, or a weekday of the
     month, `1st-tuesday` to `5th-tuesday` or `last-friday`. `2nd-last` counts from the month's

@@ -63,8 +63,12 @@ const IMAGES: [(&str, &str); 8] = [
 
 /// The MIME type of the file at `path`, when a page shows it as an image.
 pub fn image_type(path: &RelPath) -> Option<&'static str> {
-    let extension = path.extension()?.to_ascii_lowercase();
-    let image = IMAGES.iter().find(|(e, _)| *e == extension);
+    image_mime(path.extension()?)
+}
+
+/// The MIME type of the images with this extension, case aside.
+pub(crate) fn image_mime(extension: &str) -> Option<&'static str> {
+    let image = (IMAGES.iter()).find(|(e, _)| e.eq_ignore_ascii_case(extension));
     image.map(|(_, mime)| *mime)
 }
 
@@ -276,7 +280,7 @@ impl<'t> Page<'t> {
     fn image(&self, link_type: LinkType, dest: &str, alt: &str) -> String {
         let (alt, size) = match parse::as_link(link_type, dest, true) {
             Some((link, _)) => parse::sized(&link.target, alt),
-            None => (alt, None),
+            None => parse::sized(dest, alt),
         };
         let shown = escaped(if alt.is_empty() { dest } else { alt });
         match self.leads(link_type, dest) {
@@ -503,7 +507,7 @@ mod tests {
     fn a_link_leads_where_the_note_says_and_an_image_shows() {
         let text = concat!(
             "See [[Gear|the gear]], [[Nowhere]], [[Tent]] and [the site](https://example.com).\n\n",
-            "![[map.png|300]] ![[Gear]] https://a.org/b_c.\n",
+            "![[map.png|300]] ![[Gear|300]] ![The scale|300](https://x.org/a.png) https://a.org/b_c.\n",
         );
         let ws = workspace(
             "render-links",
@@ -540,6 +544,10 @@ mod tests {
         assert!(
             html.contains("href=\"https://a.org/b_c\">https://a.org/b_c</a>."),
             "an address written bare: {html}"
+        );
+        assert!(
+            html.contains(">The scale</a>") && html.contains(">300</a>"),
+            "a web image's size is not shown, and a note's embed has none: {html}"
         );
         let img = tags_with(&html, "data-path=\"map.png\"");
         assert!(

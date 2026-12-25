@@ -16,9 +16,9 @@ use std::sync::LazyLock;
 static PERCENTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^[ \t>]*(%%)[ \t\r]*$").expect("the %% pattern"));
 
-/// A line that starts with `$$`, after its indentation and a quote's `>`.
+/// A `$$` that starts a line, after its indentation and a quote's `>`.
 static DOLLARS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^[ \t>]*\$\$.*$").expect("the $$ pattern"));
+    LazyLock::new(|| Regex::new(r"(?m)^[ \t>]*\$\$").expect("the $$ pattern"));
 
 /// A note's body that holds one of these blocks.
 pub(crate) struct Masked<'t> {
@@ -40,31 +40,27 @@ impl<'t> Masked<'t> {
             mask.replace_range(percents.range(), "##");
         }
         let mut math = Vec::new();
-        let mut raw = verbatim(&mask);
+        // What pulldown-cmark reads in `mask`, asked only when a `$$` could start a block.
+        let mut read: Option<Read> = None;
         let mut from = 0;
         while let Some(line) = DOLLARS.find_at(body, from) {
             from = line.end();
-            let block = line.as_str().trim_start_matches([' ', '\t', '>']);
-            let start = line.end() - block.len();
-            let quoted = body[line.start()..start].contains('>');
-            // `$$x$$` on one line is math among words, which pulldown-cmark reads.
-            if block[2..].contains("$$") || raw.iter().any(|at| at.contains(&start)) {
+            let start = line.end() - 2;
+            let quotes = line.as_str().matches('>').count();
+            let Some((end, inside, blank)) = block(body, start, quotes) else {
+                continue;
+            };
+            let seen = read.get_or_insert_with(|| Read::of(&mask));
+            if !seen.starts_block(start) || seen.verbatim(end - 2) {
                 continue;
             }
-            let Some(end) = closed(body, line.end(), quoted) else {
-                continue;
-            };
-            mask.replace_range(start..end, &blank(&body[start..end], quoted));
-            let inside = &body[start + 2..end];
-            let inside = inside.strip_suffix("$$").unwrap_or(inside);
-            let inside: CowStr<'t> = match quoted {
-                true => inside.replace("\n>", "\n").into(),
-                false => inside.into(),
-            };
-            math.push((start..end, inside));
-            // Code that seemed to start inside the math may have run on past it.
-            if raw.iter().any(|at| (start..end).contains(&at.start)) {
-                raw = verbatim(&mask);
+            // The closing `$$` can have been read as the start of math that runs on past it.
+            let past = |at: &Range<usize>| (start..end).contains(&at.start) && at.end > end;
+            let stale = seen.math.iter().any(past);
+            mask.replace_range(start..end, &blank);
+            math.push((start..end, inside.into()));
+            if stale {
+                read = None;
             }
             from = end;
         }
@@ -120,53 +116,73 @@ impl<'t> Masked<'t> {
     }
 }
 
-/// Where pulldown-cmark reads code blocks and HTML in `text`, in which `$$` starts no math.
-fn verbatim(text: &str) -> Vec<Range<usize>> {
-    let events = Parser::new_ext(text, OPTIONS).into_offset_iter();
-    let raw = events.filter(|(event, _)| {
-        matches!(
-            event,
-            Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock) | Event::InlineHtml(_)
-        )
-    });
-    raw.map(|(_, at)| at).collect()
+/// Where pulldown-cmark reads what a `$$` line can be part of.
+struct Read {
+    /// Code and HTML, in which `$$` starts and ends no block.
+    raw: Vec<Range<usize>>,
+    /// `$$` math within a paragraph.
+    math: Vec<Range<usize>>,
 }
 
-/// The end of the math block whose first line ends at `first`: that of the next line that holds
-/// `$$`. `None` when no line does, or the quote the block is in ends before it.
-fn closed(body: &str, first: usize, quoted: bool) -> Option<usize> {
-    let mut lines = body[first..].split_inclusive('\n');
-    let mut at = first + lines.next()?.len();
-    for line in lines {
-        if quoted && !line.trim_start().starts_with('>') {
-            return None;
+impl Read {
+    fn of(text: &str) -> Read {
+        let (mut raw, mut math) = (Vec::new(), Vec::new());
+        for (event, at) in Parser::new_ext(text, OPTIONS).into_offset_iter() {
+            match event {
+                Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock)
+                | Event::Code(_)
+                | Event::InlineHtml(_) => raw.push(at),
+                Event::DisplayMath(_) => math.push(at),
+                _ => {}
+            }
         }
-        if line.contains("$$") {
-            return Some(at + line.trim_end().len());
-        }
-        at += line.len();
+        Read { raw, math }
     }
-    None
+
+    fn verbatim(&self, dollars: usize) -> bool {
+        self.raw.iter().any(|at| at.contains(&dollars))
+    }
+
+    /// Whether the `$$` at `dollars` can start a block: not when it ends math that starts among a
+    /// paragraph's words.
+    fn starts_block(&self, dollars: usize) -> bool {
+        let ends = |at: &Range<usize>| at.start < dollars && dollars < at.end;
+        !self.verbatim(dollars) && !self.math.iter().any(ends)
+    }
 }
 
-/// A math block as pulldown-cmark is given it: `##`, then spaces, with its line breaks and the
-/// `>`s that keep its lines in a quote.
-fn blank(block: &str, quoted: bool) -> String {
-    let mut out = String::with_capacity(block.len());
-    out.push_str("##");
-    let mut quote = false;
-    for c in block.chars().skip(2) {
-        match c {
-            '\n' => {
-                quote = quoted;
-                out.push(c);
-            }
-            '>' if quote => out.push(c),
-            _ => {
-                quote &= c.is_whitespace();
-                out.extend(std::iter::repeat_n(' ', c.len_utf8()));
-            }
-        }
+/// The math block that the `$$` at `start` opens, `quotes` quotes deep: its end, what is between
+/// its `$$`, and the block as pulldown-cmark is given it. `None` when the next `$$` is on the same
+/// line (math among words, which pulldown-cmark reads), isn't the end of its line, or is out of
+/// the quotes.
+fn block(body: &str, start: usize, quotes: usize) -> Option<(usize, String, String)> {
+    let first = start + 2;
+    let close = first + body[first..].find("$$")?;
+    let end = close + 2;
+    let after = body[end..].lines().next().unwrap_or_default();
+    if !after.trim().is_empty() || !body[first..close].contains('\n') {
+        return None;
     }
-    out
+    // `##`, then spaces, with the line breaks and the `>`s that keep the lines in their quotes.
+    let (mut inside, mut blank) = (String::new(), String::from("##"));
+    for (n, line) in body[first..close].split('\n').enumerate() {
+        let mut words = line;
+        if n > 0 {
+            words = unquoted(line, quotes)?;
+            inside.push('\n');
+            blank.push('\n');
+        }
+        inside.push_str(words);
+        blank.push_str(&line[..line.len() - words.len()]);
+        blank.extend(std::iter::repeat_n(' ', words.len()));
+    }
+    blank.push_str("  ");
+    Some((end, inside, blank))
+}
+
+/// `line` after the `>`s of the `quotes` quotes it is in, or `None` when it is in fewer.
+fn unquoted(line: &str, quotes: usize) -> Option<&str> {
+    (0..quotes).try_fold(line, |rest, _| {
+        rest.trim_start_matches([' ', '\t']).strip_prefix('>')
+    })
 }

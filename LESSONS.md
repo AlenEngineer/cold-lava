@@ -34,9 +34,8 @@ on `main` (`git show main:crates/engine/src/<file>`); read it for the rule, port
 
 ## Markdown, the way Obsidian reads it
 
-What the importer will translate from a vault (see Direction in CLAUDE.md). The engine reads a
-task's fields (`name:value` words), links and `%%` as docs/mine.md says; the rest of this list
-it still reads as Obsidian does, until the mine's own rules for it land.
+What the importer translates from a vault (see Direction in CLAUDE.md). The engine reads a mine
+as docs/mine.md says: where this list differs, that file is right.
 
 - Code blocks, inline code, math, HTML comments and `%%comments%%` hold no links, tags or
   tasks.
@@ -99,8 +98,8 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   global skills and agents in `~/.claude`, so the design review looks for those (#553).
 - `docs/mine.md` states the exact syntax of every construct a mine has, and the engine follows
   it where `pulldown-cmark` or Obsidian reads otherwise: a construct a PR adds or changes gets
-  its syntax there and a row in `each_construct_reads_as_docs_mine_says`. No check: a script
-  can't see an unstated default, so the design review looks for it (#565).
+  its syntax there and a row in the test that covers it. No check: a script can't see an unstated
+  default, so the design review looks for it (#565).
 
 ## How the old project went wrong
 
