@@ -754,18 +754,12 @@ mod tests {
                 Ok(("Inbox.md", MINE.into())),
             ),
         ];
+        let refused = format!("{MINE}inbox = 5\n");
         for (before, shown, next, want) in rows {
+            // Open on an inbox lode refuses, so every save must read the disk and mend memory.
+            put(&root, &[(".lode.toml", refused.as_str())]);
+            let mut ws = Workspace::open(&root).unwrap();
             put(&root, &[(".lode.toml", before)]);
-            let mut ws = match Workspace::open(&root) {
-                Ok(ws) => ws,
-                // Invalid TOML can't open directly; open on `MINE` then write the broken file.
-                Err(_) => {
-                    put(&root, &[(".lode.toml", MINE)]);
-                    let ws = Workspace::open(&root).unwrap();
-                    put(&root, &[(".lode.toml", before)]);
-                    ws
-                }
-            };
             let saved = ws.save_settings(&shown, next);
             let after = std::fs::read_to_string(root.join(".lode.toml")).unwrap();
             match want {
