@@ -90,6 +90,63 @@ async function shot(page, name, theme) {
   await page.screenshot({ path: `${OUT}/${name}-${theme}.png` });
 }
 
+/** The window widths a view is checked at, with their heights: its narrow, middle and full layouts. */
+const WIDTHS = [[640, 720], [900, 800], [1280, 800]];
+/** Why a person can't read all of `el`, or null when they can: part of it is cut off or spills out. */
+const cutOff = (el) => {
+  el.scrollIntoView({ block: "nearest", behavior: "instant" });
+  const box = el.getBoundingClientRect();
+  if (!box.width || !box.height) return "it takes no room";
+  const hidden = (e) => {
+    const s = getComputedStyle(e);
+    return s.overflowX === "hidden" || s.overflowX === "clip" || s.overflowY === "hidden" || s.overflowY === "clip";
+  };
+  const clips = (e) => {
+    if (e.matches("input")) return true;
+    const s = getComputedStyle(e);
+    return s.overflowX !== "visible" || s.overflowY !== "visible";
+  };
+  const outside = (inner, room) =>
+    inner.left < room.left - 1 || inner.top < room.top - 1 || inner.right > room.right + 1 || inner.bottom > room.bottom + 1;
+  for (const e of [el, ...el.querySelectorAll("*")]) {
+    if (!(e instanceof HTMLElement)) continue;
+    if ((clips(e) || e.clientWidth > 0) && e.scrollWidth > e.clientWidth + 1)
+      return `${e.scrollWidth} px of “${e.value || e.textContent}” in ${e.clientWidth} px`;
+    if ((clips(e) || e.clientHeight > 0) && e.scrollHeight > e.clientHeight + 1)
+      return `${e.scrollHeight} px tall of “${e.value || e.textContent}” in ${e.clientHeight} px`;
+    if (e !== el) {
+      const cb = e.getBoundingClientRect();
+      if (cb.width && cb.height && outside(cb, box))
+        return `<${e.localName} class="${e.className}"> spills out of <${el.localName} class="${el.className}">`;
+    }
+  }
+  if (outside(box, { left: 0, top: 0, right: innerWidth, bottom: innerHeight })) return "it runs out of the window";
+  for (let up = el.parentElement; up; up = up.parentElement) {
+    if (hidden(up) && (up.scrollLeft > 0 || up.scrollTop > 0))
+      return `it was clipped inside <${up.localName} class="${up.className}">`;
+    if (clips(up) && outside(box, up.getBoundingClientRect()))
+      return `it runs out of <${up.localName} class="${up.className}">`;
+  }
+  return null;
+};
+/**
+ * What a person must see in a view, checked at each of WIDTHS with a screenshot (#558). `must` is
+ * the view's own list, kept in its scenario: a line for each thing, in words, and where it is. The
+ * marks and echoes beside them give way first. Whatever a change adds that a person must see gets a
+ * line. Restores the previous viewport size when done.
+ */
+async function mustSee(page, name, theme, must) {
+  const prev = page.viewportSize();
+  const entries = Object.entries(must);
+  for (const [width, height] of WIDTHS) {
+    await page.setViewportSize({ width, height });
+    if (entries.length) await page.locator(entries[0][1]).first().scrollIntoViewIfNeeded();
+    await shot(page, `${name}-${width}`, theme);
+    for (const [what, where] of entries) assert.equal(await page.locator(where).first().evaluate(cutOff), null, `${name} at ${width}: ${what}`);
+  }
+  if (prev) await page.setViewportSize(prev);
+}
+
 const keys = async (page, ...list) => {
   for (const key of list) await page.keyboard.press(key);
 };
@@ -564,6 +621,22 @@ const SCENARIOS = {
     await page.waitForFunction(() => !document.querySelector(".compose"));
   },
 
+  async goesTo(theme) {
+    fixtures();
+    writeFileSync(`${EX}/.lode.toml`, 'format = 1\ninbox = "Journal/Virginia City field season {date}"\ndate = "dddd D MMMM YYYY"\n');
+    const page = await open(theme);
+    await page.waitForSelector(".agenda .row");
+    await keys(page, "n");
+    await page.waitForSelector("#new-text:focus");
+    assert.equal(await page.textContent(".dest"), "InboxJournal/Virginia City field season Wednesday 9 December 2026.mdnew note");
+    await mustSee(page, "goes-to", theme, {
+      "the destination button holds its wrapped text": ".compose button.dest",
+      "where the task goes, by name": ".compose .dest .t",
+      "the whole path of the note it goes in": ".compose .dest .path",
+      "that the note is a new one": ".compose .dest .tag",
+    });
+  },
+
   async refusedInbox(theme) {
     fixtures();
     // A note a day named by a date lode can't write: `Do` (9th) is no token of lode's.
@@ -747,10 +820,10 @@ const SCENARIOS = {
     assert.deepEqual(await nextOnes(page, ending), ending);
     await typeUntil(page, "2027-01-31");
     assert.deepEqual(await nextOnes(page, weekly), weekly);
-    await shot(page, "dates-picker", theme);
-    await page.setViewportSize({ width: 640, height: 720 });
-    await shot(page, "dates-picker-640", theme);
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await mustSee(page, "dates-picker", theme, {
+      "the Until date as typed": `${POP} input[aria-label="Repeats until"]`,
+      "the day lode reads it as": `${POP} .row .read`,
+    });
     await closePop(page);
     assert.equal(await pillShows(page, "Repeat"), "every week on Monday, Thursday", "the rule in lode's words");
     await saveWhen(page);
@@ -1376,6 +1449,8 @@ const SCENARIOS = {
   },
 
   async leftOut(theme) {
+    fixtures();
+    writeFileSync(`${NESTED}/Plans/Week.md`, "# Week\n\n- [ ] Weigh the samples due:2026-12-10\n");
     // Opened from a folder in the mine, it is the mine that opens, as in the app.
     const page = await open(theme, { startup: `${NESTED}/Plans` });
     await page.waitForSelector(".agenda .row");
@@ -1386,12 +1461,24 @@ const SCENARIOS = {
     const sub = "2 notes in 1 folder · Their notes, Their vault have their own .lode.toml or .obsidian/, so they're left out";
     assert.equal(await page.textContent(".view-head .sub"), sub);
     await shot(page, "left-out", theme);
+
+    // A folder that leaves the mine while Agenda shows its task.
+    await keys(page, "g", "a");
+    await page.waitForFunction(() => document.querySelector(".agenda")?.textContent.includes("Weigh the samples"));
+    writeFileSync(`${NESTED}/Plans/.lode.toml`, "format = 1\n");
+    await page.evaluate(() => window.__harnessEmit("workspace-changed", [{ event: "rescanned" }]));
+    await page.waitForFunction(() => document.querySelector(".agenda")?.textContent.includes("Weigh the samples") === false);
+    const left = "Plans, Their notes, Their vault have their own .lode.toml or .obsidian/, so they're left out";
+    assert.equal(await page.textContent(".view-head .sub"), `Wednesday 9 December 2026 · ${left}`);
+    await mustSee(page, "left-out-agenda", theme, {
+      "which folders' tasks aren't here, and why": ".view-head .sub",
+    });
   },
 
   async refusedField(theme) {
     fixtures();
     writeFileSync(`${EX}/${SEASON}`, file(SEASON).replace("#trip due:2026-12-12", "#trip every:fortnightly due:2026-12-12"));
-    writeFileSync(`${EX}/${PLAN}`, file(PLAN).replace("time:16:00-16:30 scheduled:2026-12-09", "time:16:00-16:30 scheduled:2026-12-09 priority:urgent"));
+    writeFileSync(`${EX}/${PLAN}`, file(PLAN).replace("time:16:00-16:30 scheduled:2026-12-09", "time:16:00-16:30 scheduled:2026-12-09 priority:urgent due:friday"));
     const before = file(SEASON);
     const why = `lode can't follow the repeat rule "every fortnightly": lode doesn't read "fortnightly" there`;
     const page = await open(theme);
@@ -1415,14 +1502,19 @@ const SCENARIOS = {
     assert.deepEqual(found.sort(), [
       'Find the tide tables [source:: almanac]due:fridaydue is a day, YYYY-MM-DD, and "friday" isn\'t one',
       `Pack the gas masks #tripevery:fortnightly${why}`,
-      "Test the camp stovepriority:urgentpriority is highest, high, medium, low or lowest",
+      'Test the camp stovepriority:urgentpriority is highest, high, medium, low or lowestdue:fridaydue is a day, YYYY-MM-DD, and "friday" isn\'t one',
     ]);
     await shot(page, "refused-field-query", theme);
     await keys(page, "g", "d");
     await page.waitForSelector(".dayview .block");
-    const block = page.locator(".dayview .block", { hasText: "Test the camp stove" });
-    assert.equal(await block.locator(".problems").innerText(), "priority:urgent", "a block has room for the word, and its title says why");
-    await shot(page, "refused-field-day", theme);
+    const block = '.dayview .block:has-text("Test the camp stove")';
+    const whys = 'priority:urgent: priority is highest, high, medium, low or lowest\ndue:friday: due is a day, YYYY-MM-DD, and "friday" isn\'t one';
+    assert.equal(await page.getAttribute(`${block} .problems`, "title"), whys, "one icon for both words, whose title says them and why");
+    await mustSee(page, "refused-field-day", theme, {
+      "a half-hour block's own words": `${block} .text`,
+      "its time": `${block} .when .mono`,
+      "that lode can't trust a field of it": `${block} .problems`,
+    });
 
     await keys(page, "g", "a");
     await page.waitForSelector(".agenda .row");

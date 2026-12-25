@@ -245,24 +245,31 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 28px;
+    min-height: 28px;
     max-width: 100%;
     margin-left: auto;
-    padding: 0 10px;
+    padding: 4px 10px;
     border: 1px solid var(--border);
     border-radius: 14px;
     background: transparent;
     color: var(--text-2);
     font: inherit;
     font-size: 12.5px;
+    text-align: left;
     cursor: pointer;
   }
+  .dest :global(.icon:first-child) { color: var(--accent); }
+  .dest .t { font-weight: 600; }
+  /* Where the task goes is read before Enter: a long name takes another line, never an ellipsis. */
+  button.dest { flex-wrap: wrap; row-gap: 2px; }
+  button.dest .t, button.dest .path { min-width: 0; overflow-wrap: anywhere; }
   button.dest:hover { border-color: var(--border-strong); color: var(--text); }
-  .dest.under { cursor: default; }
-  .dest .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tag { padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 11px; }
+  button.dest:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -1px; border-color: var(--accent); }
+  .dest.under { height: 28px; cursor: default; }
+  .dest.under .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tag { flex: none; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 11px; }
   .tag.refused { background: var(--warn-soft); color: var(--warn); }
-  .dest .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 11.5px; }
+  .dest .path { color: var(--text-3); font-size: 11.5px; }
   .tip { margin: 8px 2px 0; color: var(--text-3); font-size: 12px; }
   .tip.refused { color: var(--warn); }
   .err { display: flex; gap: 6px; align-items: flex-start; margin-top: 12px; color: var(--danger); font-size: 12.5px; }

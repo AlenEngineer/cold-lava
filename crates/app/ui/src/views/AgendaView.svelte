@@ -1,7 +1,8 @@
 <!--
   The agenda: every open task that has started, by the day it is planned for (agenda.rs's groups).
   Tasks that start after today wait out of sight until asked for. The pills at the top go to a
-  group and mark it for a moment, so the jump is seen even when it barely scrolls.
+  group and mark it for a moment, so the jump is seen even when it barely scrolls. The line under
+  the title says which folders the mine leaves out, as Notes does: their tasks aren't here.
 -->
 <script>
   import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
@@ -37,6 +38,7 @@
       .filter((g) => g.bucket && g.tasks.length),
   );
 
+  const sub = $derived([now && longDate(now), app.summary?.left_out_why].filter(Boolean).join(" · "));
   const line = $derived(`“- [ ] Call the observatory due:${now}”`);
 
   function jump(key) {
@@ -72,7 +74,7 @@
 <header class="view-head">
   <div class="grow">
     <h1>Agenda</h1>
-    <div class="sub">{now ? longDate(now) : ""}</div>
+    <div class="sub">{sub}</div>
     {#if app.summary?.notes}
       <div class="summary">
         {#if n.overdue}{@render pill(n.overdue, "overdue", "overdue", "overdue")}{/if}
