@@ -164,8 +164,9 @@ impl Unopened {
     }
 }
 
-/// As a client gets it: `unopened`, which refusal it is (`nothing` is the one `lode init` gets
-/// past), and `why`, its words.
+/// As a client gets it: `unopened`, which refusal it is, and `why`, its words. `nothing` is a
+/// folder that is there and in no mine, which `lode init` makes one; a folder that isn't there is
+/// `unreadable`, though `lode init` can make it too.
 impl Serialize for Unopened {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut out = s.serialize_struct("Unopened", 2)?;

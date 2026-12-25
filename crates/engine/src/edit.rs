@@ -964,13 +964,17 @@ fn retext(src: &Source, i: usize, text: &str) -> Result<Step, EditError> {
     let read = read.filter(|r| r.kind == item.kind && r.status == item.status);
     let read =
         read.ok_or_else(|| refused(format!("{text:?} would make it another kind of item")))?;
-    let set = (read.fields.iter()).filter(|(name, value)| item.fields.get(*name) != Some(*value));
-    let fixes: Vec<Change> = set
-        .map(|(name, value)| Change::SetField {
-            name: name.clone(),
-            value: Some(value.clone()),
-        })
-        .collect();
+    let mut fixes = Vec::new();
+    for (name, value) in &read.fields {
+        if item.fields.get(name) != Some(value) {
+            // `set-field` is the way past only when the item's own problems let it through.
+            untrusted(item, Some(name))?;
+            fixes.push(Change::SetField {
+                name: name.clone(),
+                value: Some(value.clone()),
+            });
+        }
+    }
     if !fixes.is_empty() {
         let why = format!("{text:?} holds a field: set it with set-field");
         return Err(EditError::Refused { why, fixes });
@@ -1718,21 +1722,31 @@ mod tests {
     #[test]
     fn new_words_that_set_a_field_are_refused_with_the_change_that_sets_it_and_a_block_id_with_none()
      {
-        let mut ws = workspace("edit-retext-refused", &[("n.md", "- [ ] Book\n")]);
-        let book = item(&ws, "n.md", "Book");
-        let mut refusal = |typed: &str| {
+        let before = "- [ ] Book\n- [ ] Pack priority:urgent\n- [ ] Call due:friday\n";
+        let mut ws = workspace("edit-retext-refused", &[("n.md", before)]);
+        let [book, pack, call] = ["Book", "Pack", "Call"].map(|words| item(&ws, "n.md", words));
+        let mut refusal = |item: &Item, typed: &str| {
             let text = Change::SetText { text: typed.into() };
-            match apply(&mut ws, &change(&book, text), today()) {
+            match apply(&mut ws, &change(item, text), today()) {
                 Err(EditError::Refused { why, fixes }) => (why, fixes),
                 other => panic!("{typed}: {other:?}"),
             }
         };
-        let (_, fixes) = refusal("Book every:week due:2026-12-24");
-        let (why, none) = refusal("Book ^book");
+        let (_, fixes) = refusal(&book, "Book every:week due:2026-12-24");
+        let (why, none) = refusal(&book, "Book ^book");
         assert!(none.is_empty(), "no change writes a block id: {none:?}");
         assert!(why.contains("block id") && !why.contains("set-"), "{why}");
-        apply(&mut ws, &changes(&book, fixes), today()).unwrap();
-        assert_eq!(text(&ws, "n.md"), "- [ ] Book due:2026-12-24 every:week\n");
+        let (why, first) = refusal(&pack, "Pack due:2026-12-28");
+        assert!(why.starts_with("fix priority:urgent first"), "{why}");
+        assert_eq!(first, [field("priority", None)], "not a due lode refuses");
+        let (_, due) = refusal(&call, "Call due:2026-12-28");
+        for (item, fixes) in [(&book, fixes), (&pack, first), (&call, due)] {
+            apply(&mut ws, &changes(item, fixes), today()).unwrap();
+        }
+        assert_eq!(
+            text(&ws, "n.md"),
+            "- [ ] Book due:2026-12-24 every:week\n- [ ] Pack\n- [ ] Call due:2026-12-28\n"
+        );
     }
 
     #[test]

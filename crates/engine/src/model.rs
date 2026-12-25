@@ -987,7 +987,8 @@ pub enum EditError {
     Refused {
         why: String,
         /// The changes `why` names as the way past it, each one a client can send as it is. None
-        /// when lode has no change for it.
+        /// when lode has no change for it. Fixes naming one field are alternatives, so one of them
+        /// is enough; fixes naming different fields are all needed, one for each field.
         #[serde(skip_serializing_if = "Vec::is_empty", default)]
         fixes: Vec<Change>,
     },

@@ -465,6 +465,12 @@ const SCENARIOS = {
     // The engine's words, as the app shows them: the CLI adds none of its own.
     assert.equal(await page.textContent("#fr-err span"), `There's no folder at ${process.env.HOME}/No such folder.`);
     await shot(page, "first-run-error", theme);
+    // The app goes by the refusal's kind, not its words.
+    const release = await hold(page, "open_workspace", () => true, { unopened: "nothing", why: "Reworded." });
+    await keys(page, "Enter");
+    await shows(page, "#fr-err span", "Reworded.", "the engine's words, whatever they are");
+    assert.equal(await page.locator('#fr-err button:text-is("Make it a mine")').count(), 1, "offered by kind, not by words");
+    await release();
     // docs/mine.md's rows that open nothing, each in its own words.
     // Only the folder the engine calls `nothing` can be made a mine.
     for (const [folder, says, name, offered = 0] of [
@@ -1541,6 +1547,7 @@ const SCENARIOS = {
       "why lode refused": ".toast.warn .d",
       "every way past it": ".toast.warn .acts",
     });
+    assert.deepEqual(await toastActs(page), ["Remove priority", "Remove due", "Open in editore"], "a fix for each field, in the order written");
     await page.click(".toast.warn .x");
     await keys(page, "g", "d");
     await page.waitForSelector(".dayview .block");

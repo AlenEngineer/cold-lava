@@ -124,7 +124,8 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   (on `FieldProblem` and `EditError::Refused`), and a refusal a client acts on has a kind
   (`Unopened`), so no client matches its words. A refusal never names an op that refuses the same
   thing. No check: a script can't tell a remedy in prose from a reason, so the design review looks
-  for it (#557).
+  for it. Intermediate: `typed` (`edit.rs`) still says its way past, writing the word inside inline
+  code, only in prose: no `Change` in `fixes` does it (#557).
 
 ## How the old project went wrong
 

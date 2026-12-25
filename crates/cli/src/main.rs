@@ -31,8 +31,9 @@ mine's root, wherever ROOT is.
                                   .lode.toml or .obsidian/
   lode find [FOLDER]              the root of the mine FOLDER is in, or why lode opens nothing
                                   there: prints {unopened, why} and exits 2, `unopened` naming
-                                  which refusal it is: `nothing` when `lode init` would make
-                                  FOLDER a mine
+                                  which refusal it is: `nothing` when FOLDER is there and in
+                                  no mine, so `lode init` would make it one, `unreadable` when
+                                  FOLDER isn't there or lode can't look
   lode import VAULT MINE          copy the Obsidian vault, or lode workspace from before the
                                   mine, at VAULT into a new mine at MINE, an empty folder or a
                                   new one, translating task lines, links and settings as

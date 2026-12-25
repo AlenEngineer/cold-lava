@@ -39,8 +39,9 @@ where a new mine goes. A new mine can be made from the first screen.
 
 An extension is any program that runs `lode` and reads its JSON. `lode help` lists the
 commands. Errors go to stderr with exit code 1; a refused edit, query or `lode find` prints its
-JSON and exits with 2. `lode find` says which refusal it is in `unopened`: `nothing` is the folder
-`lode init` would make a mine. Every day lode is given is `YYYY-MM-DD` and a day the calendar has: `lode day TEXT`
+JSON and exits with 2. `lode find` says which refusal it is in `unopened`: `nothing` is a folder
+that is there and in no mine, which `lode init` would make one, and `unreadable` is one that isn't
+there or that lode can't look in. Every day lode is given is `YYYY-MM-DD` and a day the calendar has: `lode day TEXT`
 prints TEXT as one, or says why it isn't. The app reads a day typed in it the same way, and its
 Query view says why under a box whose day the query was refused for.
 This script, run in your notes folder, lists the open tasks due by Sunday and ticks the first:
@@ -153,7 +154,8 @@ lode writes the value at the first word with that name and takes out the others.
 out removes every word with its name. Each problem's `fixes` are changes to send as they are: one
 that keeps the value lode reads from another word with that name, when there is one, and one that
 takes the field out. A refused edit lists the same in its `fixes`, and the app offers them in the
-task's menu and on the refusal. Changing the task's words keeps its field words, and deleting
+task's menu and on the refusal. One fix is enough for each field, and every field named needs one.
+Changing the task's words keeps its field words, and deleting
 or moving it works as usual. `lode add` and `set-text` refuse to write such a word, and say to write
 it inside inline code to keep it as text.
 

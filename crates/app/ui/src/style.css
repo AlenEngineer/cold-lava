@@ -339,6 +339,8 @@ button.pill:hover { border-color: var(--border-strong); }
 .check.refused { border-style: dashed; cursor: help; }
 .check.refused:hover { border-color: var(--border-strong); }
 .check.refused:active { transform: none; }
+/* A done one: its fill is the accent under the border too, so the dashes are the check's colour. */
+.check.on.refused, .check.on.refused:hover { border-color: var(--accent-text); }
 .check .symbol { color: var(--text-2); font: 600 11px/14px var(--mono); }
 
 /* ---------- inline pieces of item text ---------- */
