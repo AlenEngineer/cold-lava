@@ -8,9 +8,9 @@
 
 export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-/** Words as a sentence: a capital first, and a full stop unless one ends it. */
+/** Words as a sentence: a capital first (keeping `lode` lowercase), and a full stop unless one ends it. */
 export const sentence = (words) => {
-  const s = words.charAt(0).toUpperCase() + words.slice(1);
+  const s = /^lode\b/.test(words) ? words : words.charAt(0).toUpperCase() + words.slice(1);
   return /[.!?]$/.test(s) ? s : `${s}.`;
 };
 

@@ -87,8 +87,8 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   CLI, and is worded once: an error with `Display`, never `{:?}`, lode's own sentence before a
   library's words, one helper for a message two places say (the app's `told`). **(check)**
   `scripts/check-cli-output.sh` fails on a second place in the CLI that writes to stderr, prints
-  with `println!` or writes JSON past `say_json`. It can't see how a message is worded, so the
-  design review looks for that (#554).
+  with `println!`, calls `to_writer*`, or serializes JSON outside `say_json`. It can't see how
+  a message is worded or check `--text-output`, so the design review looks for those (#554).
 
 ## How the old project went wrong
 

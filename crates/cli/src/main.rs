@@ -763,7 +763,7 @@ fn watch(folder: &Path) -> Result<ExitCode> {
     while let Ok(first) = news.recv() {
         let burst: Vec<_> = std::iter::once(first).chain(news.try_iter()).collect();
         for event in ws.heard(burst)? {
-            say_json(&mut out, &serde_json::to_string(&event)?)?;
+            say_json(&mut out, &event, JsonStyle::Compact)?;
             out.flush()?;
         }
         kept(&ws, &mut said);
@@ -775,20 +775,39 @@ fn watch(folder: &Path) -> Result<ExitCode> {
 /// object's keys in order either way.
 fn print<T: Serialize + ?Sized>(value: &T) -> Result<ExitCode> {
     let out = io::stdout();
-    let json = if out.is_terminal() {
-        // Through a `Value`, which orders the keys: a person reading doesn't wait on the copy.
-        serde_json::to_string_pretty(&serde_json::to_value(value)?)?
+    let style = if out.is_terminal() {
+        JsonStyle::Pretty
     } else {
-        String::from_utf8(sorted::to_vec(value)?)?
+        JsonStyle::Sorted
     };
-    say_json(&mut out.lock(), &json)?;
+    say_json(&mut out.lock(), value, style)?;
     Ok(ExitCode::SUCCESS)
 }
 
-/// Writes one JSON document and its line end: the one way JSON leaves the CLI, so none holds a
-/// character a terminal would act on.
-fn say_json(out: &mut impl Write, json: &str) -> io::Result<()> {
-    writeln!(out, "{}", shown_json(json))
+enum JsonStyle {
+    Pretty,
+    Sorted,
+    Compact,
+}
+
+/// Serializes and writes one JSON document and its line end: the sole place in the CLI that
+/// turns values into JSON (`scripts/check-cli-output.sh`), so none leaves with a character a
+/// terminal would act on.
+fn say_json<T: Serialize + ?Sized>(
+    out: &mut impl Write,
+    value: &T,
+    style: JsonStyle,
+) -> Result<()> {
+    let json = match style {
+        JsonStyle::Pretty => {
+            // Through a `Value`, which orders the keys: a person reading doesn't wait on the copy.
+            serde_json::to_string_pretty(&serde_json::to_value(value)?)?
+        }
+        JsonStyle::Sorted => String::from_utf8(sorted::to_vec(value)?)?,
+        JsonStyle::Compact => serde_json::to_string(value)?,
+    };
+    writeln!(out, "{}", shown_json(&json))?;
+    Ok(())
 }
 
 /// Says `text` on stderr: the one way a message leaves the CLI (`scripts/check-cli-output.sh`).

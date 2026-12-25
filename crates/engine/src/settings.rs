@@ -242,7 +242,7 @@ pub(crate) fn document(text: &str) -> Result<toml_edit::DocumentMut, String> {
 /// What a `.lode.toml` that isn't TOML is told, after its name: lode's own words first, then the
 /// TOML reader's `detail`. The mine that won't open and the settings that won't save both say it.
 pub(crate) fn not_toml(detail: &str) -> String {
-    format!("isn't valid TOML: check its quotes, brackets and = signs ({detail})")
+    format!("isn't valid TOML, so lode can't read its settings ({detail})")
 }
 
 /// The strings `doc` holds for `inbox` and `date`.

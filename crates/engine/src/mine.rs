@@ -601,7 +601,7 @@ mod tests {
             (
                 "broken",
                 "broken broken/.lode.toml:2",
-                "lode.toml:2 isn't valid TOML: check its quotes",
+                "lode.toml:2 isn't valid TOML, so lode can't read its settings",
             ),
             ("broken/sub", "broken broken/.lode.toml:2", "Fix that line"),
             (
