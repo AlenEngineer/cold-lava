@@ -1701,16 +1701,40 @@ const SCENARIOS = {
       assert.equal(await property("aliases"), "VeinMother Lode", "aliases are a property like any other");
       await shot(page, "links-by-path", theme);
 
-      const VENT = "Concepts/Hydrothermal Vent.md";
-      const ventToFix = page.locator("#nrows .nrow", { hasText: could }).filter({ hasText: "Hydrothermal Vent" });
-      await ventToFix.click();
-      await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Hydrothermal Vent");
-      writeFileSync(`${EX}/${VENT}`, file(VENT).replace("[[Lode]]", "[[Concepts/Lode]]"));
-      await page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), VENT);
-      await ventToFix.waitFor({ state: "detached" });
+      const rowToFix = (title) => page.locator("#nrows .nrow", { hasText: "could be" }).filter({ hasText: title });
+      const showing = (title) => page.waitForFunction((title) => document.querySelector("#note h1")?.textContent === title, title);
+      const changed = (path, text) => {
+        writeFileSync(`${EX}/${path}`, text);
+        return page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), path);
+      };
+      const fix = async (title) => {
+        const path = `Concepts/${title}.md`;
+        await changed(path, file(path).replace("[[Lode]]", "[[Concepts/Lode]]"));
+        await rowToFix(title).waitFor({ state: "detached" });
+      };
+      await rowToFix("Hydrothermal Vent").click();
+      await showing("Hydrothermal Vent");
+      await fix("Hydrothermal Vent");
       assert.deepEqual(await toFix(), notes.filter((note) => note !== "Hydrothermal Vent").map((note) => `${note}: ${could}`));
       assert.equal(await page.textContent("#note h1"), "Hydrothermal Vent", "the page stays on the note whose link was fixed");
       await shot(page, "links-fixed", theme);
+      await keys(page, "j");
+      await showing("Porphyry Copper"); // j goes on to the next link to fix
+
+      await page.click('#note .links .either button:text-is("Concepts/Lode.md")');
+      await showing("Lode");
+      await fix("Porphyry Copper");
+      await page.click("#note .back");
+      await showing("Porphyry Copper"); // back on the note left, though its row is gone
+      await keys(page, "j");
+      await showing("Lode links");
+
+      await changed("Mines/Mount St. Helens.md", "# Mount St. Helens\n");
+      await rowToFix("2026-11-05").click();
+      await showing("2026-11-05");
+      await page.click('#note .links .either button:text-is("Mines/Mount St. Helens.md")');
+      await showing("Mount St. Helens");
+      assert.match(await page.textContent("#note .back"), /Back to “2026-11-05”/);
 
       await keys(page, "g", "q");
       await page.waitForSelector(".results tbody tr");
