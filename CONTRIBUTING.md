@@ -81,7 +81,8 @@ below with the `ship` skill.
    Whoever wants a heavy build or run (a second release build, a benchmark), author or
    reviewer, first says what it would settle and about how long it takes, and skips it when a
    build or result already there settles that.
-4. **Two reviews by two different agents, neither the PR's author**, posted on the PR:
+4. **Two reviews by two different agents, neither the PR's author** (plus a test review when
+   tests change), posted on the PR:
    behaviour (the PR's `lode` and app built in a worktree beside `main`'s, since CI uploads no
    builds yet, run on the same workspace, and the harness for the app, trying to break what
    the PR claims) and design (the `design-reviewer` agent, against `CLAUDE.md`, `LESSONS.md`
@@ -105,11 +106,11 @@ below with the `ship` skill.
      - Settled by the owner's answer, when it needs their call.
    - **The owner's call.** A must-fix, or any choice the PR makes, needs it when it would
      change what lode does or promises its users (the CLI's JSON and the mine's format
-     included) beyond what the owner asked for, reverse a decision of theirs, or leave a
-     regression or another known cost in place. The PR waits for the answer, which is posted
-     on it in the owner's words, recorded in Decided, and settles the finding: "accept it as
-     is" needs no commit, and "later" files it as a finding. No later round raises it again
-     unless a later commit makes it worse.
+     included) beyond what the owner asked for, or reverse a decision of theirs. So does a
+     must-fix whose handling would leave a regression or another known cost in place. The PR
+     waits for the answer, which is posted on it in the owner's words, recorded in Decided,
+     and settles the finding: "accept it as is" needs no commit, and "later" files it as a
+     finding. No later round raises it again unless a later commit makes it worse.
    - **Calls the owner can overturn.** Every other choice is the author's: it goes in Decided
      as (agent) and stands until overturned. One that knowingly leaves something wrong, or
      asks the owner a question still unanswered at the merge, also gets an issue, linked from
@@ -128,16 +129,17 @@ below with the `ship` skill.
      change) of one commit, the PR's head when the round starts, and each report names it.
      Nothing is pushed until all reports for the round are in; a push before that voids the
      round. The rerun is a new round: it covers the lines changed since the last non-voided
-     round, and findings from a voided round's report count as earlier-round findings. Each
-     report is saved to a file as soon as it comes in, then posted. Round 1 reviews the whole
-     PR. When a round has must-fixes, once all are dealt with, push any fixes, wait for CI,
-     and run all reviews again. From round 2 each review checks that findings from its own
-     earlier rounds were dealt with (behaviour re-checks behaviour's, design re-checks
-     design's, test re-checks test's), reviews the lines changed since the last non-voided
-     round, and raises any must-fix it sees in the PR; nothing else.
+     round (or the whole PR when there is none), and findings from a voided round's report
+     count as earlier-round findings. Each report is saved to a file as soon as it comes in,
+     then posted. Round 1 reviews the whole PR. When a round has must-fixes, once all are
+     dealt with, push any fixes, wait for CI, and run all reviews again. From round 2 each
+     review checks that findings from its own earlier rounds were dealt with (behaviour
+     re-checks behaviour's, design re-checks design's, test re-checks test's), reviews the
+     lines changed since the last non-voided round (or the whole PR when there is none), and
+     raises any must-fix it sees in the PR; nothing else.
 
    A pushed branch is never rebased or force-pushed; bring `main` in with a merge commit.
-5. **Merge** with a squash once CI is green and a round of both reviews has no must-fix. No
+5. **Merge** with a squash once CI is green and a round has no must-fix. No
    one else has to approve it. The owner can say "hold" on any PR, and then it waits. Before
    merging, re-check every finding issue filed or commented on in earlier rounds against the
    final head, closing any that later commits fixed and updating moved line references. Read
@@ -161,9 +163,8 @@ aren't fixed on their PR are collected, and fixed at the cause several of them s
    and a reach, and a body that names the PR it came from, where it was seen, how to see it
    and its scenario. A `reach:contrived` finding, one only constructed inputs reach, is not
    filed: the PR's Findings line lists it as "contrived, not filed". A finding that a
-   recorded decision settles is not filed either (unless the owner's "later" answer put it off
-   to file): one against the owner's decision is put to the owner with the decision quoted
-   ("reopen it?"), and one against an agent's decision is filed naming it. Agents use the
+   recorded decision settles is not filed either (unless the owner answered "later"): one
+   against the owner's decision is put to the owner with the decision quoted ("reopen it?"), and one against an agent's decision is filed naming it. Agents use the
    `file-finding` skill.
 2. **Five whys** run over every open `needs-5whys` and `candidate-root` issue when ten or more
    `needs-5whys` are open, and before each release (agents: the `root-causes` skill). First a
