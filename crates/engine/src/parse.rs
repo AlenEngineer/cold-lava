@@ -1,9 +1,12 @@
 //! A note's text read into a `Note`: frontmatter, tags, links, items with their ids and revs.
 //!
-//! One walk over pulldown-cmark's events finds where each item's lines and words are, the
-//! links and the inline tags. Then each item's words are read (checkbox, block id, a task's
-//! fields as `fields` names them) and the item is keyed.
+//! docs/mine.md says how each construct is written. pulldown-cmark reads them, but for the
+//! frontmatter (`frontmatter`), the blocks it doesn't have (`blocks`), and tags and bare web
+//! addresses (`tags`, `addresses`). One walk over its events finds where each item's lines and
+//! words are, the links and the inline tags. Then each item's words are read (checkbox, block
+//! id, a task's fields as `fields` names them) and the item is keyed.
 
+use crate::blocks::Masked;
 use crate::fields;
 use crate::model::{
     FieldProblem, Item, ItemId, ItemKind, Kept, Link, LinkForm, Note, Part, Parts, RelPath, Rev,
@@ -85,7 +88,7 @@ pub(crate) fn read(path: &RelPath, text: &str) -> (Note, Vec<Layout>) {
 
 /// How notes are read as Markdown. `render` reads them the same way, so that both find the
 /// same items, links and tags.
-const OPTIONS: Options = Options::ENABLE_WIKILINKS
+pub(crate) const OPTIONS: Options = Options::ENABLE_WIKILINKS
     .union(Options::ENABLE_TASKLISTS)
     .union(Options::ENABLE_TABLES)
     .union(Options::ENABLE_STRIKETHROUGH)
@@ -94,9 +97,13 @@ const OPTIONS: Options = Options::ENABLE_WIKILINKS
 /// The Markdown events of a note's body (after its frontmatter), each with where it is in the
 /// whole text.
 pub(crate) fn events(text: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
-    let (_, body) = frontmatter(text);
-    let parser = Parser::new_ext(&text[body..], OPTIONS).into_offset_iter();
-    parser.map(move |(event, at)| (event, at.start + body..at.end + body))
+    let (_, start) = frontmatter(text);
+    let body = &text[start..];
+    let masked = Masked::of(body);
+    let plain = (masked.is_none()).then(|| Parser::new_ext(body, OPTIONS).into_offset_iter());
+    let masked = masked.map(|masked| masked.events()).unwrap_or_default();
+    let events = plain.into_iter().flatten().chain(masked);
+    events.map(move |(event, at)| (event, at.start + start..at.end + start))
 }
 
 /// Where each line starts, so that a byte offset gives its 0-based line. A line ends at `\n`;
@@ -206,8 +213,8 @@ struct Walk<'t> {
     /// The open headings, outermost first: those a new heading may be under.
     headings: Vec<usize>,
     section: Option<usize>,
-    /// Text not yet searched for tags, and the item whose words it is. pulldown-cmark cuts text
-    /// at `_`, `[` and entities, so each stretch of it is searched whole.
+    /// Text not yet searched for tags and addresses, and the item whose words it is.
+    /// pulldown-cmark cuts text at `_`, `[` and entities, so each stretch of it is searched whole.
     pending: Option<(Range<usize>, Option<usize>)>,
 }
 
@@ -564,12 +571,18 @@ impl<'t> Walk<'t> {
         Frame::Marked(marks.len() - 1)
     }
 
-    /// Reads the tags in the pending text.
+    /// Reads the tags and the bare addresses in the pending text.
     fn flush(&mut self) {
         let Some((at, owner)) = self.pending.take() else {
             return;
         };
         let src = self.src;
+        if let Some(owner) = owner {
+            for url in addresses(src, at.clone()) {
+                let mark = Mark::Url(src[url.clone()].to_string(), CowStr::Borrowed(""));
+                self.found[owner].marks.push((url, mark));
+            }
+        }
         for tag in tags(src, at) {
             let name = &src[tag.start + 1..tag.end];
             if let Some(owner) = owner {
@@ -582,15 +595,11 @@ impl<'t> Walk<'t> {
     }
 }
 
-/// An embedded image's text after its last `|`, when it is a number or `NxM`, is its size, not
-/// its display.
+/// Takes an embedded image's size out of its display.
 fn unsize(link: &mut Link) {
-    let image = RelPath::new(link.target.as_str()).is_ok_and(|path| image_type(&path).is_some());
-    if !link.embed || !image {
-        return;
-    }
-    if let Some(display) = &link.display
-        && let (text, Some(_)) = sized(display)
+    if link.embed
+        && let Some(display) = &link.display
+        && let (text, Some(_)) = sized(&link.target, display)
     {
         link.display = (!text.is_empty()).then(|| text.to_string());
     }
@@ -646,9 +655,15 @@ pub(crate) fn out_of_workspace(link_type: LinkType, dest: &str) -> Option<String
     })
 }
 
-/// An image's text and Obsidian's size for it, written after its last `|`: `300` wide or
-/// `300x200`.
-pub(crate) fn sized(alt: &str) -> (&str, Option<(&str, Option<&str>)>) {
+/// The text of an embed of `target` and, when that is an image, its size in pixels, written after
+/// the last `|`: `300` wide or `300x200`.
+pub(crate) fn sized<'a>(
+    target: &str,
+    alt: &'a str,
+) -> (&'a str, Option<(&'a str, Option<&'a str>)>) {
+    if !RelPath::new(target).is_ok_and(|path| image_type(&path).is_some()) {
+        return (alt, None);
+    }
     let (text, size) = alt.rsplit_once('|').unwrap_or(("", alt));
     let (width, height) = size
         .split_once('x')
@@ -678,6 +693,36 @@ pub(crate) fn tags(src: &str, at: Range<usize>) -> impl Iterator<Item = Range<us
         is_tag(name).then(|| start..start + 1 + name.len())
     })
 }
+
+/// Where the web addresses written bare in `src[at]` are: `http://` or `https://`, case aside,
+/// not after a letter or a digit, up to a space or a `<`, without the punctuation at the end.
+pub(crate) fn addresses(src: &str, at: Range<usize>) -> impl Iterator<Item = Range<usize>> {
+    ADDRESS
+        .find_iter(&src[at.clone()])
+        .filter_map(move |found| {
+            let start = at.start + found.start();
+            let before = src[..start].chars().next_back();
+            if before.is_some_and(char::is_alphanumeric) {
+                return None;
+            }
+            let mut url = found.as_str();
+            // A `)` or a `]` is the address's own when it closes one opened in it.
+            let closes = |url: &str, open: char, close: char| {
+                url.ends_with(close) && url.matches(close).count() > url.matches(open).count()
+            };
+            while url.ends_with(['.', ',', ':', ';', '!', '?', '\'', '"', '*', '_', '~'])
+                || closes(url, '(', ')')
+                || closes(url, '[', ']')
+            {
+                url = &url[..url.len() - 1];
+            }
+            Some(start..start + url.len())
+        })
+}
+
+static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)https?://[\p{L}\p{N}][^\s<]*").expect("the web address pattern")
+});
 
 static URL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z][A-Za-z0-9+.-]*://\S*").expect("the URL pattern"));
@@ -1366,26 +1411,71 @@ mod tests {
         assert_eq!((note.items.len(), ids.len()), (6, 6));
     }
 
+    /// Each row: a note, its items as `text start-end` lines, and its links, tags and addresses.
     #[test]
-    fn code_math_and_html_comments_hold_no_links_tags_or_tasks_and_double_percent_is_text() {
-        let note = read(concat!(
-            "```\n- [ ] fenced [[Fenced]] #fenced\n```\n\n",
-            "`[[Inline]] #inline` $[[Math]] #math$ <!-- [[Html]] #html -->\n\n",
-            "%%\n- [ ] Planned in a comment [[Aside]] #aside\n\n%%\n\n",
-            "- [ ] Real task `set due:2026-12-12 here`\n",
-        ));
-        let texts: Vec<&str> = note.items.iter().map(|i| i.text.as_str()).collect();
-        assert_eq!(
-            texts,
-            [
-                "Planned in a comment [[Aside]] #aside",
-                "Real task `set due:2026-12-12 here`"
-            ]
-        );
-        assert!(note.items[1].fields.is_empty());
-        let targets: Vec<&str> = note.links.iter().map(|l| l.target.as_str()).collect();
-        assert_eq!(targets, ["Aside"]);
-        assert_eq!(note.tags, ["aside"]);
+    fn each_construct_reads_as_docs_mine_says() {
+        let cases: [(&str, &[&str], &[&str]); 11] = [
+            (
+                "```\n- [ ] x [[x]] #x\n```\n`[[x]] #x` $[[x]] #x$ <!-- [[x]] #x -->\n",
+                &[],
+                &[],
+            ),
+            (
+                "- [ ] a `due:2026-12-12 #x`\n",
+                &["a `due:2026-12-12 #x` 0-1"],
+                &[],
+            ),
+            // `$$` math: a block of its own, in a list item, in a quote, in code, never closed.
+            ("$$\n- [ ] x\n$$\n- [ ] a\n", &["a 3-4"], &[]),
+            (
+                "- [ ] a\n  $$ x\n\n- [ ] [[x]]\n  $$\n- [ ] b\n",
+                &["a 0-5", "b 5-6"],
+                &[],
+            ),
+            ("> $$\n> - [ ] x\n> $$\n> - [ ] a\n", &["a 3-4"], &[]),
+            (
+                "```\n$$\n```\n- [ ] a $$x$$\n\n$$\n- [ ] x\n$$\n",
+                &["a $$x$$ 3-4"],
+                &[],
+            ),
+            ("$$ x\n- [ ] a\n", &["a 1-2"], &[]),
+            // `%%` is text, and on a line of its own no item's words.
+            (
+                "%%\n- [ ] a [[b]] #c\n%%\n",
+                &["a [[b]] #c 1-2"],
+                &["b", "#c"],
+            ),
+            (
+                "- [ ] a\n  %%\n- [ ] b\n  c %%\n",
+                &["a 0-2", "b c %% 2-4"],
+                &[],
+            ),
+            (
+                "- [ ] a https://x.org/a_b(c)#d. (HTTP://y.org)\n",
+                &["a https://x.org/a_b(c)#d. (HTTP://y.org) 0-1"],
+                &["https://x.org/a_b(c)#d", "HTTP://y.org"],
+            ),
+            (
+                "- [ ] a xhttps://x.org https://\n",
+                &["a xhttps://x.org https:// 0-1"],
+                &[],
+            ),
+        ];
+        for (text, items, found) in cases {
+            let note = read(text);
+            let line = |i: &Item| format!("{} {}-{}", i.text, i.line, i.end_line);
+            let read: Vec<String> = note.items.iter().map(line).collect();
+            assert_eq!(read, items, "{text}");
+            let links = note.links.iter().map(|l| l.target.clone());
+            let tags = note.tags.iter().map(|t| format!("#{t}"));
+            let parts = note.items.iter().flat_map(|i| i.parts.iter());
+            let urls = parts.filter_map(|part| match part {
+                Part::Url { url, .. } => Some(url.to_string()),
+                _ => None,
+            });
+            let read: Vec<String> = links.chain(tags).chain(urls).collect();
+            assert_eq!(read, found, "{text}");
+        }
     }
 
     #[test]
@@ -1477,7 +1567,9 @@ mod tests {
                     text(" gone"),
                 ],
                 vec![
-                    text("$[[m]]$ https://y.org/#frag "),
+                    text("$[[m]]$ "),
+                    url("https://y.org/#frag", "https://y.org/#frag"),
+                    text(" "),
                     link("My Note.md", "md"),
                 ],
                 vec![

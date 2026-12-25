@@ -30,8 +30,8 @@ notice.
 ## Crates
 
 - `crates/engine` (`lode-engine`): `model.rs` is the contract every client sees as JSON;
-  `parse` (text → `Note`), `fields` (a mine's task fields, docs/mine.md, which `parse` and
-  `edit` both go by), `resolve` (a mine's link rules, docs/mine.md), `mine` (the mine a folder is
+  `parse` (text → `Note`), `blocks` (the `$$` and `%%` blocks pulldown-cmark doesn't have),
+  `fields` (a mine's task fields, docs/mine.md, which `parse` and `edit` both go by), `resolve` (a mine's link rules, docs/mine.md), `mine` (the mine a folder is
   in, or why none opens, and `lode init`), `import` (`lode import`: a vault copied into a new
   mine, translated as docs/mine.md says), `workspace` (scan, backlinks, reload, summary,
   full-text search), `watch`, `settings` (`.lode.toml`), `write` (the only write),
