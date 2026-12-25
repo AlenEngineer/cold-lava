@@ -13,8 +13,37 @@ use tauri::{AppHandle, Manager};
 const SETTINGS_FILE: &str = "settings.json";
 const MAX_RECENT: usize = 8;
 
-const THEMES: &[&str] = &["system", "light", "dark"];
-const VIEWS: &[&str] = &["agenda", "day", "notes", "query", "history", "map"];
+/// One of the values a setting can be: `id` as the settings file holds it, `name` as the UI
+/// shows it.
+#[derive(Serialize)]
+pub struct NamedChoice {
+    pub id: &'static str,
+    pub name: &'static str,
+}
+
+const fn choice(id: &'static str, name: &'static str) -> NamedChoice {
+    NamedChoice { id, name }
+}
+
+const THEMES: &[NamedChoice] = &[
+    choice("system", "System"),
+    choice("light", "Light"),
+    choice("dark", "Dark"),
+];
+/// The app's views, in the sidebar's order.
+const VIEWS: &[NamedChoice] = &[
+    choice("agenda", "Agenda"),
+    choice("day", "Day"),
+    choice("notes", "Notes"),
+    choice("query", "Query"),
+    choice("history", "History"),
+    choice("map", "Map"),
+];
+
+/// Whether `id` is one of `choices`.
+fn offered(choices: &[NamedChoice], id: &str) -> bool {
+    choices.iter().any(|choice| choice.id == id)
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -48,9 +77,9 @@ impl Default for AppSettings {
 pub struct AppSettingsView {
     pub settings: AppSettings,
     /// The themes `settings.theme` can be, for Settings to offer.
-    pub themes: &'static [&'static str],
-    /// The views `settings.start_view` can be, for Settings to offer.
-    pub views: &'static [&'static str],
+    pub themes: &'static [NamedChoice],
+    /// The app's views, for the sidebar to list and Settings to offer as `settings.start_view`.
+    pub views: &'static [NamedChoice],
     /// XDG Documents directory (e.g. `~/Documents`), used when `settings.mines_dir` is unset.
     pub xdg_mines_dir: String,
     /// Where app settings are saved on disk, shortened with `~` when under `$HOME`.
@@ -86,10 +115,10 @@ fn read(file: &Path) -> Result<AppSettings, String> {
 }
 
 pub fn save(app: &AppHandle, mut next: AppSettings) -> Result<AppSettingsView, String> {
-    if !THEMES.contains(&next.theme.as_str()) {
+    if !offered(THEMES, &next.theme) {
         return Err(format!("Unknown theme {:?}.", next.theme));
     }
-    if !VIEWS.contains(&next.start_view.as_str()) {
+    if !offered(VIEWS, &next.start_view) {
         return Err(format!("Unknown start view {:?}.", next.start_view));
     }
     next.mines_dir = next
@@ -178,10 +207,10 @@ pub fn expand_tilde(app: &AppHandle, typed: &str) -> Result<PathBuf, String> {
 /// name.
 fn normalize(settings: &mut AppSettings) {
     let defaults = AppSettings::default();
-    if !THEMES.contains(&settings.theme.as_str()) {
+    if !offered(THEMES, &settings.theme) {
         settings.theme = defaults.theme;
     }
-    if !VIEWS.contains(&settings.start_view.as_str()) {
+    if !offered(VIEWS, &settings.start_view) {
         settings.start_view = defaults.start_view;
     }
 }

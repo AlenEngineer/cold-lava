@@ -38,8 +38,6 @@ export const FIRST_QUERY = Object.freeze({ kind: "task", done: false });
 /** Every cancelled task: each stays in its note, out of the open lists, and is found here. */
 export const CANCELLED = Object.freeze({ kind: "task", state: "cancelled" });
 
-export const VIEW_NAMES = { agenda: "Agenda", day: "Day", notes: "Notes", query: "Query", history: "History", map: "Map" };
-
 /** The parts of the window the keys move through, each a list of rows (see the head of this file). */
 export const ZONES = ["agenda", "day", "notes", "task", "query", "history"];
 
@@ -582,7 +580,7 @@ export function travel(by) {
 
 /** A place as the way back to it names it. */
 export function placeName(place) {
-  if (place.view !== "notes") return VIEW_NAMES[place.view];
+  if (place.view !== "notes") return app.prefs.views.find((view) => view.id === place.view).name;
   const words = place.search.trim();
   if (words) return `the search “${words}”`;
   const path = place.sel.notes?.key;

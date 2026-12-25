@@ -4,7 +4,7 @@
   is watching the mine for changes, Settings and the list of keys.
 -->
 <script>
-  import { app, go, openFirstRun, openNewTask, openSettings, VIEW_NAMES } from "../lib/store.svelte.js";
+  import { app, go, openFirstRun, openNewTask, openSettings } from "../lib/store.svelte.js";
   import { plural } from "../lib/format.js";
   import Icon from "../lib/ui/Icon.svelte";
 
@@ -40,7 +40,7 @@
     <Icon name="plus" /><span class="label">New task</span><kbd>n</kbd>
   </button>
   <nav class="nav" aria-label="Views">
-    {#each Object.entries(VIEW_NAMES) as [view, name] (view)}
+    {#each app.prefs.views as { id: view, name } (view)}
       <button
         type="button"
         title="{name} (g {KEYS[view]})"
