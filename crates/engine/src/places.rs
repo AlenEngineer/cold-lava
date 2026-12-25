@@ -6,36 +6,35 @@ use crate::fold::search_key;
 use crate::model::{
     At, Item, ItemKind, Note, Place, PlaceHeading, PlaceRow, Places, PlacesRequest,
 };
-use crate::workspace::Workspace;
+use crate::workspace::{Workspace, by_path};
 
-/// The places `req` asks for, at most `req.limit`, in the picker's order: notes by path, case
-/// and accents aside. A place holds a word when its note's path does, or a section's heading,
-/// both folded by `search_key`; a section listed has its note listed above it. A heading 1 that
-/// only says the note's title is left out, since last under it is the note's end.
+/// What today's inbox is called, as a place a task can go.
+pub(crate) const INBOX_LABEL: &str = "Inbox";
+
+/// The places `req` asks for, at most `req.limit`, in the picker's order: the note `req.near`
+/// names, then the others `by_path`. A place holds a word when its note's path does, or a
+/// section's heading, both folded by `search_key`; a section listed has its note listed above it.
+/// A heading 1 that only says the note's title is left out, since last under it is the note's end.
 pub fn places(ws: &Workspace, req: &PlacesRequest) -> Places {
     let words = search_key(&req.words);
     let words: Vec<&str> = words.split_whitespace().collect();
     let inbox = (req.inbox.iter())
         .filter(|inbox| {
-            let key = search_key(&format!("inbox {inbox}"));
+            let key = search_key(&format!("{INBOX_LABEL} {inbox}"));
             words.iter().all(|word| key.contains(word))
         })
         .map(|inbox| PlaceRow {
             to: None,
-            label: "the inbox".into(),
+            label: INBOX_LABEL.into(),
             path: inbox.clone(),
             heading: None,
         });
-    let mut notes: Vec<(bool, String, &Note)> = (ws.notes())
-        .map(|note| {
-            let far = req.near.as_ref() != Some(&note.path);
-            (far, search_key(note.path.as_str()), note)
-        })
-        .collect();
-    notes.sort_unstable_by(|a, b| (a.0, &a.1, &a.2.path).cmp(&(b.0, &b.1, &b.2.path)));
+    let mut notes = by_path(ws.notes());
+    // Stable: the others stay in that order.
+    notes.sort_by_key(|(_, note)| req.near.as_ref() != Some(&note.path));
     let listed = notes
         .iter()
-        .flat_map(|(_, path, note)| rows(note, path, &words));
+        .flat_map(|(path, note)| rows(note, path, &words));
     // One past the limit, to know whether there are more.
     let limit = req.limit.unwrap_or(usize::MAX);
     let mut places: Vec<PlaceRow> = inbox.chain(listed).take(limit.saturating_add(1)).collect();
@@ -148,7 +147,7 @@ mod tests {
             assert_eq!(got.more, more, "{words}");
         };
         let all = [
-            "the inbox: Inbox.md",
+            "Inbox: Inbox.md",
             "Tromsø",
             "H1 Packing",
             "apple",
@@ -162,10 +161,16 @@ mod tests {
             None,
             "",
             Some(3),
-            &["the inbox: Inbox.md", "apple", "Field Season"],
+            &["Inbox: Inbox.md", "apple", "Field Season"],
             true,
         );
         // The section holds `pack`, its note's path `tromso`.
         check(None, "TROMSO pack", None, &["Tromsø", "H1 Packing"], false);
+        let listed: Vec<String> = ws.note_rows("").into_iter().map(|row| row.title).collect();
+        assert_eq!(
+            listed,
+            ["apple", "Field Season", "Tromsø"],
+            "the notes list has the picker's order"
+        );
     }
 }

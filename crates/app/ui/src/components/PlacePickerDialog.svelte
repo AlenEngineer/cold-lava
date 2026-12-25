@@ -38,9 +38,7 @@
 
   /** Whether the engine's answer to the words typed last is the one drawn; false when its ask failed. */
   async function answered() {
-    let now;
-    // Undefined: more was typed while the engine answered; wait for the answer to that.
-    while ((now = await asked.settled()) === undefined);
+    const now = await asked.latest();
     await tick();
     return Boolean(now.value);
   }
@@ -95,7 +93,7 @@
           <span class="t">{place.heading.text}</span>
         {:else}
           <Icon name={place.to ? "notes" : "inbox"} size="sm" />
-          <span class="t">{place.to ? place.label : "Inbox"}</span>
+          <span class="t">{place.label}</span>
           <span class="where mono">{place.to ? folderOf(place.path) : place.path}</span>
         {/if}
       </li>

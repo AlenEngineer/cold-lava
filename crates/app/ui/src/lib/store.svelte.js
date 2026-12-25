@@ -124,7 +124,7 @@ export const app = $state({
   firstRun: null,
   /** The settings panel: `{ tab }`, "mine" or "app" or null for the default. */
   settings: null,
-  /** The new-task dialog: `{ parent, parentStart, inbox, daily, refusing, fresh, near }`. */
+  /** The new-task dialog: `{ parent, parentStart, inbox, inboxLabel, daily, refusing, fresh, near }`. */
   newTask: null,
   /** The place picker: `{ title, places, resolve }`. */
   placePicker: null,
@@ -812,19 +812,19 @@ export function closeWhenPicker(when = null) {
 /**
  * Opens the new-task dialog; with `parent` (a task), in Subtasks mode under it. The dialog gets
  * `inbox` (today's inbox's path, null while lode refuses new tasks there and `refusing` says why),
- * `daily` (the inbox is a daily note), `fresh` (it doesn't exist yet), `parentStart` and `near`
- * (the note in sight, where the place picker starts).
+ * `inboxLabel` (what the engine calls it), `daily` (the inbox is a daily note), `fresh` (it doesn't
+ * exist yet), `parentStart` and `near` (the note in sight, where the place picker starts).
  */
 export async function openNewTask({ parent = null } = {}) {
   if (dialogOpen() || !app.summary) return;
-  const { inbox: todays, refusing: refused = [] } = app.summary;
+  const { inbox: todays, inbox_label: inboxLabel, refusing: refused = [] } = app.summary;
   const inbox = todays?.path ?? null;
   // Only the engine saying there's no note there makes it new: a failed read is said, not guessed.
   const fresh = !parent && inbox !== null && (await api.note(inbox).catch(failed)) === null;
   // A start the engine couldn't give is said; the dialog then shows none.
   const parentStart = parent ? await api.startsUnder(parent.path, parent.id, NONE).catch(failed) ?? null : null;
   if (dialogOpen()) return;
-  app.newTask = { parent: parent && snap(parent), parentStart, inbox, daily: Boolean(todays?.daily), refusing: [...refused], fresh, near: hereNote() ?? null };
+  app.newTask = { parent: parent && snap(parent), parentStart, inbox, inboxLabel, daily: Boolean(todays?.daily), refusing: [...refused], fresh, near: hereNote() ?? null };
 }
 
 export const closeNewTask = () => (app.newTask = null);
@@ -1111,7 +1111,7 @@ async function done(said, before, { item: after, undo }, op) {
  * the place in the toast. Resolves `{ item }`, or `{ error: { reason, detail?, actions? } }` saying
  * what to tell the person.
  */
-export async function addTask({ text, place = null, label = "the inbox", when = NONE, priority = "" }) {
+export async function addTask({ text, place = null, label, when = NONE, priority = "" }) {
   if (busy) return { error: { reason: "lode is still writing the last change", detail: "Try again in a moment." } };
   busy = true;
   try {

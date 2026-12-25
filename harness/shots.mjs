@@ -563,6 +563,7 @@ const SCENARIOS = {
     await shot(page, "new-task", theme);
     await keys(page, "Enter");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Added");
+    assert.match(await page.textContent(".toast .d"), / to Inbox /, "the inbox by the name the picker gives it");
     assert.equal(file("Inbox.md"), "- [ ] Call the observatory about the permit due:2026-12-10 #trip\n");
     await page.waitForFunction(() => document.querySelector(".agenda .row.selected")?.textContent.includes("about the permit"));
     await shot(page, "new-task-added", theme);
@@ -575,6 +576,7 @@ const SCENARIOS = {
     await page.keyboard.type("Buy spare filters");
     await keys(page, "ArrowDown");
     await page.waitForSelector("#pick-filter:focus");
+    assert.equal((await page.textContent(".places li")).trim(), "Inbox Inbox.md");
     await page.keyboard.type("field doing");
     await page.waitForFunction(() => document.querySelectorAll(".places li").length === 2);
     await shot(page, "new-task-picker", theme);
@@ -865,14 +867,18 @@ const SCENARIOS = {
       assert.deepEqual(await tokens(page), [rule], unit);
       assert.deepEqual(await nextOnes(page, next), next, unit);
     }
-    // The pill's words answer the rule on screen: none while the engine's answer is out, nor once it can't.
-    const release = await hold(page, "when_writes", (asked) => asked.item === null);
+    // The pill's words answer the rule on screen: none while the engine's answer is out, nor once it
+    // can't. One ask gives them and what saving writes (#671).
+    const asks = async () => (await calls()).filter(([command]) => command === "when_writes").length;
+    const before = await asks();
+    const release = await hold(page, "when_writes", () => true);
     await page.click(`${POP} .units button:text-is("Monthly")`);
-    assert.deepEqual(await tokens(page), ["every:month"]);
     await shows(page, pillAt("Repeat"), "…", "no words of the rule before while lode words this one");
     await release();
     await shows(page, pillAt("Repeat"), "every month");
-    const failing = await hold(page, "when_writes", (asked) => asked.item === null, { error: "io", why: "No mine is open" });
+    assert.deepEqual(await tokens(page), ["every:month"]);
+    assert.equal(await asks(), before + 1, "one ask for the pill and the Saves line");
+    const failing = await hold(page, "when_writes", () => true, { error: "io", why: "No mine is open" });
     await page.click(`${POP} .units button:text-is("Yearly")`);
     await shows(page, pillAt("Repeat"), "No mine is open", "the pill says lode couldn't word it");
     await failing();
@@ -917,8 +923,12 @@ const SCENARIOS = {
     assert.deepEqual(await nextOnes(page, twiceMonthly), twiceMonthly, "lode follows the rule the picker can't build");
     await closePop(page);
     await openPill(page, "Deadline");
+    const dayOut = await hold(page, "when_writes", () => true);
     await page.keyboard.type("+3");
     await keys(page, "Enter");
+    await shows(page, pillAt("Deadline"), "Sat 12 Dec");
+    assert.equal(await pillShows(page, "Repeat"), "every month on the 1st and 15th", "the rule's words stand while only a day changes");
+    await dayOut();
     assert.deepEqual(await tokens(page), ["due:2026-12-12"], "a rule kept as written isn't written again");
     await shot(page, "dates-raw-rule", theme);
     await keys(page, "Escape");
