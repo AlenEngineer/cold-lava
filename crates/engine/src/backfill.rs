@@ -325,7 +325,7 @@ impl Drop for Blobs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::write::tests::folder;
+    use crate::write::tests::{MINE, folder, put, rel};
 
     fn git_in(repo: &Path, args: &[&str], day: u32) {
         let date = format!("2026-01-{day:02}T09:00:00-05:00");
@@ -351,12 +351,6 @@ mod tests {
         git_in(repo, &["commit", "-qm", "c"], day);
     }
 
-    fn put(repo: &Path, path: &str, text: &str) {
-        let file = repo.join(path);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, text).unwrap();
-    }
-
     fn read(root: &Path) -> (Vec<u8>, Vec<Moment>) {
         let bytes = fs::read(root.join(file())).unwrap();
         let moments = String::from_utf8(bytes.clone())
@@ -367,10 +361,6 @@ mod tests {
         (bytes, moments)
     }
 
-    fn rel(s: &str) -> RelPath {
-        RelPath::new(s).unwrap()
-    }
-
     #[test]
     fn a_folders_git_history_reads_as_moments_that_follow_a_note_across_a_rename() {
         let repo = folder("backfill");
@@ -378,33 +368,30 @@ mod tests {
         let body = "# Ideas\n\nA line about the garden that stays.\nAnother that stays.\n\
                     And one more that stays the same through the rename.\n";
         git_in(&repo, &["init", "-q"], 1);
-        put(&repo, "notes/.lode.toml", "format = 1\n");
-        put(&repo, "outside.md", "- [ ] not in the folder\n");
-        put(&repo, "notes/.trash/Scrap.md", "- [ ] thrown away\n");
-        put(&repo, "notes/Other/.lode.toml", "format = 1\n");
         put(
             &repo,
-            "notes/Other/Theirs.md",
-            "- [ ] in a mine of its own\n",
-        );
-        put(&repo, "notes/pic.png", "png");
-        put(&repo, "notes/Old.md", "old\n");
-        put(
-            &repo,
-            "notes/Ideas.md",
-            &format!("{body}- [ ] water plants\n"),
+            &[
+                ("notes/.lode.toml", MINE),
+                ("outside.md", "- [ ] not in the folder\n"),
+                ("notes/.trash/Scrap.md", "- [ ] thrown away\n"),
+                ("notes/Other/.lode.toml", MINE),
+                ("notes/Other/Theirs.md", "- [ ] in a mine of its own\n"),
+                ("notes/pic.png", "png"),
+                ("notes/Old.md", "old\n"),
+                (
+                    "notes/Ideas.md",
+                    format!("{body}- [ ] water plants\n").as_str(),
+                ),
+            ],
         );
         commit(&repo, 1);
         fs::remove_file(repo.join("notes/Ideas.md")).unwrap();
-        put(
-            &repo,
-            "notes/Garden.md",
-            &format!("{body}- [x] water plants done:2026-01-02\n- [ ] buy seeds\n"),
-        );
+        let garden = format!("{body}- [x] water plants done:2026-01-02\n- [ ] buy seeds\n");
+        put(&repo, &[("notes/Garden.md", garden)]);
         commit(&repo, 2);
         fs::remove_file(repo.join("notes/Old.md")).unwrap();
         commit(&repo, 3);
-        put(&repo, "notes/Draft.md", "not committed yet\n");
+        put(&repo, &[("notes/Draft.md", "not committed yet\n")]);
 
         let first = run(&root).unwrap();
         let summary = Backfilled {
@@ -496,11 +483,8 @@ mod tests {
         assert!(!again.written, "the same history writes nothing");
         assert_eq!(read(&root).0, bytes, "and leaves the file as it was");
 
-        put(
-            &repo,
-            "notes/Garden.md",
-            &format!("{body}- [x] water plants\n- [ ] buy tomato seeds\n"),
-        );
+        let reworded = format!("{body}- [x] water plants\n- [ ] buy tomato seeds\n");
+        put(&repo, &[("notes/Garden.md", reworded)]);
         commit(&repo, 4);
         assert_eq!(run(&root).unwrap().commits, 4);
         let (longer, moments) = read(&root);
