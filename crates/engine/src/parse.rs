@@ -656,18 +656,19 @@ pub(crate) fn out_of_workspace(link_type: LinkType, dest: &str) -> Option<String
     })
 }
 
-/// The text of an embed of `target`, a path or a web address, and, when its extension is an
-/// image's, its size in pixels, written after the last `|`: `300` wide or `300x200`.
-pub(crate) fn sized<'a>(
-    target: &str,
-    alt: &'a str,
-) -> (&'a str, Option<(&'a str, Option<&'a str>)>) {
-    // A web address can go on after its extension: `a.png?raw=true`.
-    let extension = target.rsplit_once('.').map(|(_, end)| end);
-    let extension = extension.and_then(|end| end.split(['?', '#']).next());
-    if extension.and_then(image_mime).is_none() {
-        return (alt, None);
+/// An embed's size in pixels, as written: its width, and its height when it has one.
+type Size<'a> = (&'a str, Option<&'a str>);
+
+/// The text of an embed of the file at `target`, and its size when its extension is an image's.
+pub(crate) fn sized<'a>(target: &str, alt: &'a str) -> (&'a str, Option<Size<'a>>) {
+    match target.rsplit_once('.') {
+        Some((_, extension)) if image_mime(extension).is_some() => split_size(alt),
+        _ => (alt, None),
     }
+}
+
+/// An image's text and its size, written after the last `|`: `300` wide or `300x200`.
+pub(crate) fn split_size(alt: &str) -> (&str, Option<Size<'_>>) {
     let (text, size) = alt.rsplit_once('|').unwrap_or(("", alt));
     let (width, height) = size
         .split_once('x')
@@ -1411,7 +1412,7 @@ mod tests {
     /// Each row: a note, its items as `text start-end` lines, and its links, tags and addresses.
     #[test]
     fn each_construct_reads_as_docs_mine_says() {
-        let cases: [(&str, &[&str], &[&str]); 16] = [
+        let cases: [(&str, &[&str], &[&str]); 22] = [
             (
                 "```\n- [ ] x [[x]] #x\n```\n`[[x]] #x` $[[x]] #x$ <!-- [[x]] #x -->\n",
                 &[],
@@ -1468,6 +1469,45 @@ mod tests {
             (
                 "- [ ] b\n$$x$$\n\n- [ ] a\n\n$$y$$\n",
                 &["b $$x$$ 0-2", "a 3-4"],
+                &[],
+            ),
+            // The `$$` that closes a pair opens no block, whatever is between or after the two.
+            (
+                "- [ ] solve $$\n  a\n  - b\n  $$\n- [ ] call the bank\n- [ ] solve again $$\n  y\n  $$\n- [ ] b\n",
+                &[
+                    "solve $$ a 0-2",
+                    "b $$ 2-4",
+                    "call the bank 4-5",
+                    "solve again $$ y $$ 5-8",
+                    "b 8-9",
+                ],
+                &[],
+            ),
+            (
+                "- [ ] solve $$\n\n  a\n\n  $$\n- [ ] call the bank\n- [ ] solve again $$\n  y\n  $$\n- [ ] b\n",
+                &[
+                    "solve $$ 0-5",
+                    "call the bank 5-6",
+                    "solve again $$ y $$ 6-9",
+                    "b 9-10",
+                ],
+                &[],
+            ),
+            (
+                "The area is $$\na\n+ b\n$$\n\n- [ ] pay the rent\n\n$$\ny = 2\n$$\n",
+                &["b $$ 2-4", "pay the rent 5-6"],
+                &[],
+            ),
+            (
+                "$$\na\n+ b\n$$.\n\n- [ ] keep\n\n$$\ny = 2\n$$\n",
+                &["b $$. 2-4", "keep 5-6"],
+                &[],
+            ),
+            // One in a quote closes no block outside it, and `\$$` is none.
+            ("$$\n- [ ] a\n> $$\n", &["a 1-2"], &[]),
+            (
+                "- [ ] dinner \\$$\n\n$$\n- [ ] x\n$$\n- [ ] a\n",
+                &["dinner \\$$ 0-1", "a 5-6"],
                 &[],
             ),
             // `%%` is text, and on a line of its own no item's words.

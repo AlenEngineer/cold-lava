@@ -71,11 +71,14 @@ file and a Markdown library differ, this file is right.
 - Code blocks, inline code, math and HTML comments hold no links, tags or tasks.
 - Inline math is `$…$` or `$$…$$` within one paragraph, the way inline code is. `$…$` has no space
   right after its first `$` or right before its last, so `$5 and $6` is text.
-- A math block starts at a line that starts with `$$` and holds no other `$$`, and goes on, blank
-  lines and all, to the next `$$`, which ends its line. Both whole lines are in it. When more words
-  follow that next `$$` (`$$5`), or there is none, the first `$$` is text, so a stray one hides no
-  task. In a `>` quote the block ends inside the quote or is text too. A `$$` that ends inline math
-  starts no block, and one in code or HTML starts and ends none.
+- `$$` pair up in the order they are written: the first opens, the next closes it, whatever is
+  between them (a list item, a quote, blank lines), and one that closes never opens another pair.
+  One in code or HTML, or written `\$$`, isn't counted.
+- A math block is a pair whose first `$$` starts a line and whose second ends a later one. Both
+  whole lines are in it, and all between them, blank lines too. A pair is no block when words come
+  before the first (`solve $$`) or after the second (`$$.`, `$$ ^eq1`), when the two aren't in the
+  same `>` quote, or when code or HTML between them holds a `$$`. Its lines are then read as any
+  others, so a task there is a task. A `$$` that none closes is text.
 - A tag is `#` then letters (Unicode letters count), digits, `_`, `-` and `/`. It is not all
   digits (`#42`), and it does not follow a word character (`a#b`) or a `\`, or sit inside a URL.
 - Frontmatter is YAML between a first line `---` and the next line `---`. Every key is a property.
@@ -102,8 +105,10 @@ note. In a table, `|` is written `\|`.
 
 An embedded image can end with its size in pixels after a `|`: `![[scale.png|300]]` is 300 wide,
 `![[scale.png|300x200]]` is 300 by 200, and `![[scale.png|The scale|300]]` and
-`![The scale|300](scale.png)` have shown text too. The size is no part of the shown text. In a link,
-or an embed of any other file, `300` is shown text.
+`![The scale|300](scale.png)` have shown text too. The size is no part of the shown text. A file is
+an image when its name ends in `.avif`, `.bmp`, `.gif`, `.jpeg`, `.jpg`, `.png`, `.svg` or `.webp`,
+case aside. A web image, `![The scale|300](https://example.com/scale)`, is always one, whatever its
+address ends in. In a link, or an embed of any other file, `300` is shown text.
 
 A link out of the mine is `[text](https://example.com)`, `<https://example.com>`,
 `<me@example.com>`, or a bare address, `https://example.com`. A bare address starts with `http://`

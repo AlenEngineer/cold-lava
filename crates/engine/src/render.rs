@@ -280,7 +280,8 @@ impl<'t> Page<'t> {
     fn image(&self, link_type: LinkType, dest: &str, alt: &str) -> String {
         let (alt, size) = match parse::as_link(link_type, dest, true) {
             Some((link, _)) => parse::sized(&link.target, alt),
-            None => parse::sized(dest, alt),
+            // A web image is one whatever its address ends in.
+            None => parse::split_size(alt),
         };
         let shown = escaped(if alt.is_empty() { dest } else { alt });
         match self.leads(link_type, dest) {
@@ -508,6 +509,7 @@ mod tests {
         let text = concat!(
             "See [[Gear|the gear]], [[Nowhere]], [[Tent]] and [the site](https://example.com).\n\n",
             "![[map.png|300]] ![[Gear|300]] ![The scale|300](https://x.org/a.png) https://a.org/b_c.\n",
+            "![The scale|300](https://github.com/user-attachments/assets/1a2b)\n",
         );
         let ws = workspace(
             "render-links",
@@ -546,7 +548,7 @@ mod tests {
             "an address written bare: {html}"
         );
         assert!(
-            html.contains(">The scale</a>") && html.contains(">300</a>"),
+            html.matches(">The scale</a>").count() == 2 && html.contains(">300</a>"),
             "a web image's size is not shown, and a note's embed has none: {html}"
         );
         let img = tags_with(&html, "data-path=\"map.png\"");
