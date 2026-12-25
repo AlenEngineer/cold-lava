@@ -119,6 +119,11 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   overlap or occlusion, so the design review and visual screenshot inspection cover those.
   Intermediate: Notes, Query, History, Map and Settings have no list yet, and Day and Query
   don't say which folders are left out (#558).
+- A list row says its kind and its place (`kind`, `place: { path, line }`) where it is built,
+  and what outlives the row (the pick, the history) keeps both. A key only tells rows apart:
+  nobody reads a path out of it or guesses a kind from which fields are there, and one function
+  (`kept`) says where a pick goes when its row is gone. No check: JavaScript has no types here
+  to hold it, so the design review looks for it (#555).
 
 ## How the old project went wrong
 
