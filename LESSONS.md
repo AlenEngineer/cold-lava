@@ -89,11 +89,14 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   `scripts/check-cli-output.sh` fails on a second place in the CLI that writes to stderr, prints
   with `println!`, calls `to_writer*`, or serializes JSON outside `say_json`. It can't see how
   a message is worded or check `--text-output`, so the design review looks for those (#554).
-- Process rules (review sorting, merge steps, CI steps, and the findings pipeline) live once in
-  `CONTRIBUTING.md`; `AGENTS.md`, issue templates, and skills point there instead of restating
-  them. **(check)** `scripts/check-labels.sh` fails when a findings pipeline status label is
-  named outside `CONTRIBUTING.md`, `scripts/labels.sh`, and `.github/`. It can't see prose
-  restatements of review or merge rules, so the design review looks for those (#553).
+- Process rules (review sorting, merge steps, and the findings pipeline) live once in
+  `CONTRIBUTING.md`, and CI steps live once in `.github/workflows/ci.yml`; `AGENTS.md`,
+  `TODO.md`, issue templates, and skills point there instead of restating them. **(check)**
+  `scripts/check-labels.sh` fails when a hyphenated findings pipeline status label from
+  `scripts/labels.sh` is named, or a plain-word one is queried with `--label` or `label:`,
+  outside `CONTRIBUTING.md`, `scripts/labels.sh`, `scripts/check-labels.sh`, `.github/`, and
+  `.claude/skills/`. It can't see prose restatements of review, merge, or pipeline rules, or
+  global skills and agents in `~/.claude`, so the design review looks for those (#553).
 
 ## How the old project went wrong
 

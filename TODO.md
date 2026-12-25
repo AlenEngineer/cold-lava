@@ -7,7 +7,7 @@ live in the engine so every client agrees.
 ## Root causes
 
 Ranked for fixing, the first is next, as CONTRIBUTING.md's "Findings and root causes" orders
-them. Each is a `type:root` issue, labelled `scheduled` once it is listed here.
+them. Each is a `type:root` issue; see CONTRIBUTING.md's Ranking step.
 
 1. #553 — `process-rule-copies` (`cause:rule-duplicated`, score 19: 10 dev)
 2. #554 — `person-text-no-single-path` (`cause:rule-duplicated`, score 16: 6 ux, 1 dev)

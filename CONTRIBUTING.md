@@ -103,10 +103,10 @@ below with the `ship` skill.
      the PR's new lines, is never fixed on the PR. It is filed as
      [Findings and root causes](#findings-and-root-causes) says, and listed in the PR's
      Findings line.
-   - **Rounds.** Round 1 reviews the whole PR. When a round has must-fixes, push the fixes,
-     wait for CI, and run both reviews again. From round 2 a review checks that each earlier
-     finding was dealt with, reviews the lines changed since the last round, and raises any
-     must-fix it sees in the PR; nothing else.
+   - **Rounds.** Round 1 reviews the whole PR. When a round has must-fixes, once all are dealt
+     with, push any fixes, wait for CI, and run both reviews again. From round 2 a review
+     checks that each earlier finding was dealt with, reviews the lines changed since the last
+     round, and raises any must-fix it sees in the PR; nothing else.
 
    A pushed branch is never rebased or force-pushed; bring `main` in with a merge commit.
 5. **Merge** with a squash once CI is green and a round of both reviews has no must-fix. No

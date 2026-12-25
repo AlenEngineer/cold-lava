@@ -8,8 +8,10 @@
 # reach:, area: and cause: lines, in its order. Every tracked file is in an
 # area or on labels.sh's unmapped list, each area has paths, and each path and
 # unmapped pattern matches a file, so a new or moved directory can't quietly
-# go unlabelled. Findings pipeline status labels stay in CONTRIBUTING.md,
-# scripts/labels.sh and .github/. CI runs it; it prints each difference and fails.
+# go unlabelled. Hyphenated findings pipeline status labels stay in
+# CONTRIBUTING.md, scripts/labels.sh, .github/, and .claude/skills/, and
+# plain-word ones stay out of --label/label: queries elsewhere. CI runs it;
+# it prints each difference and fails.
 #
 #   scripts/check-labels.sh
 set -euo pipefail
@@ -142,10 +144,11 @@ for file in "${files[@]}"; do
     fails=1
 done
 
-# Findings pipeline status labels live only in CONTRIBUTING.md, scripts/labels.sh
-# and .github/ (so AGENTS.md and other docs cannot restate or drift from them).
-# Hyphenated labels (needs-5whys, candidate-root) are checked as whole words;
-# plain-word labels (rooted, scheduled) are checked in --label / label: queries.
+# Findings pipeline status labels from scripts/labels.sh: hyphenated labels
+# (needs-5whys, candidate-root) must not appear outside CONTRIBUTING.md,
+# scripts/labels.sh, scripts/check-labels.sh, .github/, and .claude/skills/;
+# plain-word labels (rooted, scheduled) must not appear in --label / label:
+# queries outside those paths.
 mapfile -t status_labels < <(
     awk '
         /^# Where a finding or a root cause stands\./ { in_sec = 1; next }
@@ -158,27 +161,45 @@ if ((${#status_labels[@]} == 0)); then
     fails=1
 else
     hyphen_re=""
-    all_re=""
+    plain_re=""
     for lbl in "${status_labels[@]}"; do
-        all_re="${all_re:+${all_re}|}${lbl}"
         if [[ $lbl == *-* ]]; then
             hyphen_re="${hyphen_re:+${hyphen_re}|}${lbl}"
+        else
+            plain_re="${plain_re:+${plain_re}|}${lbl}"
         fi
     done
-    for file in "${files[@]}"; do
-        case $file in
-            CONTRIBUTING.md|scripts/labels.sh|scripts/check-labels.sh|.github/*) continue ;;
-        esac
-        if [[ -n $hyphen_re ]] && grep -InE "(^|[^[:alnum:]_-])(${hyphen_re})([^[:alnum:]_-]|$)" "$file" >&2; then
-            echo "$file names a findings pipeline status label outside CONTRIBUTING.md, scripts/labels.sh, and .github/" >&2
+    exempt=(
+        .
+        ':!CONTRIBUTING.md'
+        ':!scripts/labels.sh'
+        ':!scripts/check-labels.sh'
+        ':!.github/*'
+        ':!.claude/skills/*'
+    )
+    if [[ -n $hyphen_re ]]; then
+        rc=0
+        git grep -InE -e "(^|[^[:alnum:]_-])(${hyphen_re})([^[:alnum:]_-]|$)" -- "${exempt[@]}" >&2 || rc=$?
+        if ((rc == 0)); then
+            echo "findings pipeline status label named outside CONTRIBUTING.md, scripts/labels.sh, .github/, and .claude/skills/" >&2
+            fails=1
+        elif ((rc > 1)); then
+            echo "git grep failed while checking hyphenated status labels (exit $rc)" >&2
             fails=1
         fi
-        if grep -InE "(--label[= ]|label:)['\"]?(${all_re})([^[:alnum:]_-]|$)" "$file" >&2; then
-            echo "$file queries a findings pipeline status label outside CONTRIBUTING.md, scripts/labels.sh, and .github/" >&2
+    fi
+    if [[ -n $plain_re ]]; then
+        rc=0
+        git grep -InE -e "(--label(=|[[:space:]]+)|label:)['\"]?([^[:space:]'\",]*,)?(${plain_re})([^[:alnum:]_-]|$)" -- "${exempt[@]}" >&2 || rc=$?
+        if ((rc == 0)); then
+            echo "findings pipeline status label queried outside CONTRIBUTING.md, scripts/labels.sh, .github/, and .claude/skills/" >&2
+            fails=1
+        elif ((rc > 1)); then
+            echo "git grep failed while checking plain-word status label queries (exit $rc)" >&2
             fails=1
         fi
-    done
+    fi
 fi
 
-((fails == 0)) && echo "the forms copy scripts/labels.sh, every file is in an area or unmapped, and status labels stay in CONTRIBUTING.md"
+((fails == 0)) && echo "the forms copy scripts/labels.sh, every file is in an area or unmapped, and status-label guards pass"
 exit $fails
