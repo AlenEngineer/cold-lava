@@ -14,7 +14,7 @@
   import * as api from "../lib/api.js";
   import { answerTo } from "../lib/answer.svelte.js";
   import { addTask, app, closeNewTask, failed, openPlacePicker } from "../lib/store.svelte.js";
-  import { DAY_MEANS, NONE, PRIORITIES, plain, priorityGlyph, sentence, shortDate, today } from "../lib/format.js";
+  import { DAY_MEANS, NONE, PRIORITIES, plain, priorityGlyph, sentence, shortDate, today, told } from "../lib/format.js";
   import Dialog from "../lib/ui/Dialog.svelte";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
@@ -192,7 +192,7 @@
   {#if error}
     <div class="err" role="alert">
       <Icon name="alert" size="sm" /><span>
-        <b>{error.reason ? `Not added: ${error.reason}.` : ""}</b>
+        <b>{error.reason ? sentence(told("added", error)) : ""}</b>
         {error.detail ?? ""}
         {#each error.actions ?? [] as action, i (i)}
           <button type="button" class="btn ghost" onclick={action.run}>{action.label}</button>

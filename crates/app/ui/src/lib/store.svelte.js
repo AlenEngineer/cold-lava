@@ -26,6 +26,7 @@ import {
   tasksOf,
   titleOf,
   today,
+  told,
   whenOf,
   whenSummary,
   wireQuery,
@@ -1129,7 +1130,7 @@ export async function addTask({ text, place = null, label = "the inbox", when = 
     });
     return { item };
   } catch (error) {
-    const said = told(error, { path: place?.path ?? app.summary?.inbox?.path });
+    const said = meaning(error, { path: place?.path ?? app.summary?.inbox?.path });
     if (said.reread) refresh();
     return { error: said };
   } finally {
@@ -1199,7 +1200,7 @@ function stale(error, last) {
         " after that change, and putting the note back would lose what it wrote. lode wrote nothing.",
         gone.length ? ` The ${plural(gone.length, "older change")} to it can't be undone either.` : "",
       ]
-    : [told(error, { path }).reason, "."];
+    : sentence(meaning(error, { path }).reason);
   // The toast of the change offers to undo it, and its button would now undo an older one instead.
   remove((t) => t.kind === "ok");
   toast({
@@ -1301,11 +1302,11 @@ const REFUSALS = {
 };
 
 /** What to tell the person about a rejected change to `item` (a task, or `{ path }` for a new one). */
-const told = (error, item) => REFUSALS[error?.error]?.(error, item) ?? { reason: api.problem(error) };
+const meaning = (error, item) => REFUSALS[error?.error]?.(error, item) ?? { reason: api.problem(error) };
 
 function refused(error, item, verb) {
-  const said = told(error, item);
-  toast({ kind: "warn", glyph: "alert", title: `Not ${verb}: ${said.reason}`, detail: said.detail, actions: said.actions });
+  const said = meaning(error, item);
+  toast({ kind: "warn", glyph: "alert", title: told(verb, said), detail: said.detail, actions: said.actions });
   if (!said.reread) return nudge(item.id);
   if (item.id) flash(item.id);
   refresh();

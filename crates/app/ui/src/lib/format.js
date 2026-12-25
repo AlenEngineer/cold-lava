@@ -8,10 +8,20 @@
 
 export const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-/** Words as a sentence: a capital first, and a full stop unless one ends it. */
+/** Words as a sentence: a capital first (keeping `lode` lowercase), and a full stop unless one ends it. */
 export const sentence = (words) => {
-  const s = words.charAt(0).toUpperCase() + words.slice(1);
+  const s = /^lode\b/.test(words) ? words : words.charAt(0).toUpperCase() + words.slice(1);
   return /[.!?]$/.test(s) ? s : `${s}.`;
+};
+
+/**
+ * What a refusal's title says, such as `Not added: type what needs doing first`: `verb` is what
+ * wasn't done and `said.reason` why, as a clause whichever way it was worded: no capital on a plain
+ * first word, no full stop. `sentence` makes it one.
+ */
+export const told = (verb, said) => {
+  const why = said.reason.replace(/^[A-Z][a-z']*(?= )/, (word) => word.toLowerCase()).replace(/\.$/, "");
+  return `Not ${verb}: ${why}`;
 };
 
 /** A list as said in a sentence: `a`, `a or b`, `a, b or c`. */

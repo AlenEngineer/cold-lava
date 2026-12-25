@@ -130,7 +130,7 @@ fn store(written: Result<(), write::WriteError>) -> io::Result<bool> {
             "{} changed while it was written; run again",
             file()
         ))),
-        Err(e) => Err(io::Error::other(format!("can't write {}: {e:?}", file()))),
+        Err(e) => Err(io::Error::other(format!("can't write {}: {e}", file()))),
     }
 }
 

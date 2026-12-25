@@ -2,6 +2,7 @@
 //! Changing a field's name or meaning changes the wire for every client.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
@@ -23,7 +24,9 @@ pub struct BadPath {
 
 impl fmt::Display for BadPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?} isn't a path in the mine: {}", self.path, self.why)
+        // As written: `{:?}` would double a backslash.
+        let path = shown(&self.path);
+        write!(f, "\"{path}\" isn't a path in the mine: {}", self.why)
     }
 }
 
@@ -1202,13 +1205,39 @@ pub struct NoteActivity {
     pub days_changed: u32,
 }
 
-/// `text`, which may hold file names and contents, without what a terminal would act on: control
-/// characters other than tab, and the line and paragraph separators (LESSONS.md, "Text from
-/// outside"). Every message or line a client prints to a terminal goes through it.
+/// Whether a terminal would act on `c`: a control character (C0, DEL or C1), or the line or
+/// paragraph separator (LESSONS.md, "Text from outside").
+fn acted_on(c: char) -> bool {
+    c.is_control() || c == '\u{2028}' || c == '\u{2029}'
+}
+
+/// `text`, one line that may hold file names and contents, without what a terminal would act on;
+/// a tab stays. The CLI's messages on stderr and its `--text-output` lines go through it, and so
+/// do the path a `BadPath` quotes and `write.rs`'s own message on stderr. The CLI's JSON goes
+/// through `shown_json` instead, which loses nothing. The app draws text in its window, not a
+/// terminal, so it uses neither.
 pub fn shown(text: &str) -> String {
     text.chars()
-        .filter(|&c| c == '\t' || !(c.is_control() || c == '\u{2028}' || c == '\u{2029}'))
+        .filter(|&c| c == '\t' || !acted_on(c))
         .collect()
+}
+
+/// `json`, a JSON document, with what a terminal would act on written as `\uXXXX`: the same
+/// document to a program. serde_json escapes only U+0000 to U+001F. A string is the only place
+/// the rest can be, and a line break is the only one of them between a document's values.
+pub fn shown_json(json: &str) -> Cow<'_, str> {
+    let mut out = String::new();
+    let mut from = 0;
+    for (at, found) in json.match_indices(|c: char| c != '\n' && acted_on(c)) {
+        out.push_str(&json[from..at]);
+        out.extend(found.chars().map(|c| format!("\\u{:04x}", u32::from(c))));
+        from = at + found.len();
+    }
+    if from == 0 {
+        return Cow::Borrowed(json);
+    }
+    out.push_str(&json[from..]);
+    Cow::Owned(out)
 }
 
 #[cfg(test)]
@@ -1235,5 +1264,9 @@ mod tests {
                 "{path:?}"
             );
         }
+        // The path is quoted as the person wrote it.
+        let said = RelPath::new("a\\b.md").map_err(|bad| bad.to_string());
+        let backslash = r#""a\b.md" isn't a path in the mine: it holds a backslash"#;
+        assert_eq!(said, Err(backslash.into()));
     }
 }

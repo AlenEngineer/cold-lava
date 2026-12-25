@@ -10,7 +10,7 @@
 //! only ever made or appended to, and the `.lode.toml` that makes a folder a mine is only ever made.
 
 use crate::mine;
-use crate::model::RelPath;
+use crate::model::{RelPath, shown};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -65,7 +65,8 @@ fn discard(staged: &Path) {
     if let Err(e) = fs::remove_file(staged)
         && e.kind() != std::io::ErrorKind::NotFound
     {
-        eprintln!("lode: couldn't take away {}: {e}", staged.display());
+        let staged = shown(&staged.display().to_string());
+        eprintln!("lode: couldn't take away {staged}: {e}");
     }
 }
 
