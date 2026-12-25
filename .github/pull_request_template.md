@@ -38,4 +38,5 @@ are filled in (CONTRIBUTING.md, "Merge"). -->
 - Rounds:
 - Opened → merged:
 - Findings: <!-- the issues filed or commented on from the reviews, one per finding, or "none";
-  and the findings not filed (CONTRIBUTING.md, "Findings and root causes", step 1). -->
+  the should-fixes fixed on this PR instead (CONTRIBUTING.md, "Every other finding"); and the
+  findings not filed (CONTRIBUTING.md, "Findings and root causes", step 1). -->
