@@ -64,10 +64,10 @@ impl<'t> Masked<'t> {
                 if stale {
                     read = None;
                 }
-            } else if !seen.math.contains(&(start..end)) || empty(&body[start + 2..at]) {
-                // Neither a block nor math within a paragraph: one of the two can be a stray `$$`,
-                // so which of those after it open and which close is a guess, and a wrong one
-                // hides the tasks between two blocks.
+            } else if !(one_line(&body[start + 2..at]) && seen.math.contains(&(start..end))) {
+                // Neither a block nor math on one line: one of the two can be a stray `$$`, so
+                // which of those after it open and which close is a guess, and a wrong one hides
+                // the tasks between two blocks.
                 break;
             }
         }
@@ -149,8 +149,9 @@ impl Read {
 
 /// The math block that the pair of `$$` at `open` and `close` is: what is between them, and the
 /// block as pulldown-cmark is given it. `None` when the pair is no block: the first doesn't start
-/// its line, the second doesn't end a later one as many quotes deep and at least as far in, a line
-/// between them is out of the quotes, or code between them holds a `$$`.
+/// its line, the second doesn't end a later one as many quotes deep and exactly as far in, a line
+/// between them is out of the quotes or less far in, only blank lines are between them, or code
+/// between them holds a `$$`.
 fn block(body: &str, open: usize, close: usize) -> Option<(String, String)> {
     let line = body[..open].rfind('\n').map_or(0, |end| end + 1);
     let before = &body[line..open];
@@ -158,11 +159,9 @@ fn block(body: &str, open: usize, close: usize) -> Option<(String, String)> {
     let (_, last) = between.rsplit_once('\n')?;
     let after = body[close + 2..].lines().next().unwrap_or_default();
     let (quotes, indent) = lead(before);
-    let (last_quotes, last_indent) = lead(last);
     if !before.trim_start_matches([' ', '\t', '>']).is_empty()
         || !after.trim().is_empty()
-        || last_quotes != quotes
-        || last_indent < indent
+        || lead(last) != (quotes, indent)
         || between.contains("$$")
     {
         return None;
@@ -173,6 +172,11 @@ fn block(body: &str, open: usize, close: usize) -> Option<(String, String)> {
         let mut words = line;
         if n > 0 {
             words = unquoted(line, quotes)?;
+            // A `>` past the block's quotes is one of the line's words, not its indentation.
+            let space = words.len() - words.trim_start_matches([' ', '\t']).len();
+            if !words.trim().is_empty() && lead(&words[..space]).1 < indent {
+                return None;
+            }
             inside.push('\n');
             blank.push('\n');
         }
@@ -181,14 +185,12 @@ fn block(body: &str, open: usize, close: usize) -> Option<(String, String)> {
         blank.extend(std::iter::repeat_n(' ', words.len()));
     }
     blank.push_str("  ");
-    Some((inside, blank))
+    (!inside.trim().is_empty()).then_some((inside, blank))
 }
 
-/// Whether `between` holds nothing but line breaks, indentation and `>`s.
-fn empty(between: &str) -> bool {
-    between
-        .trim_start_matches(['\n', '\r', ' ', '\t', '>'])
-        .is_empty()
+/// Whether `between`, what a pair of `$$` holds, is on one line and not blank.
+fn one_line(between: &str) -> bool {
+    !between.contains('\n') && !between.trim().is_empty()
 }
 
 /// How many quotes deep `line` is, the `>`s it starts with, and how many columns in from the last

@@ -74,14 +74,15 @@ file and a Markdown library differ, this file is right.
 - `$$` pair up in the order they are written: the first opens, the next closes it, whatever is
   between them (a list item, a quote, blank lines), and one that closes never opens another pair.
   One in code or HTML, or written `\$$`, isn't counted. A `$$` that none closes is text.
-- A math block is a pair whose first `$$` starts a line and whose second ends a later one, indented
-  at least as far as the first. Both whole lines are in it, and all between them, blank lines too.
-  Both are in the same `>` quote, as is every line between them, and no code or HTML between them
-  holds a `$$`.
-- A pair that is neither a math block nor inline math with something in it can have a stray `$$`:
+- A math block is a pair whose first `$$` starts a line and whose second ends a later one, with
+  something between them. Both are in the same `>` quote and indented the same. Every line between
+  them is in that quote too and, unless blank, indented at least as far. No code or HTML between
+  them holds a `$$`. All of both lines and of those between them is in the block.
+- Any pair but a math block, or inline math on one line with something in it, can have a stray `$$`:
   `dinner $$` above a math block, or a `$$` under a task that nothing closes before the next task.
   That pair and every `$$` after it in the note make no math block. Their lines are read as any
-  others, so a task there is a task, and `$$…$$` within one paragraph is still inline math.
+  others, so a task there is a task, and `$$…$$` within one paragraph, on one line or more, is still
+  inline math.
 - A tag is `#` then letters (Unicode letters count), digits, `_`, `-` and `/`. It is not all
   digits (`#42`), and it does not follow a word character (`a#b`) or a `\`, or sit inside a URL.
 - Frontmatter is YAML between a first line `---` and the next line `---`. Every key is a property.

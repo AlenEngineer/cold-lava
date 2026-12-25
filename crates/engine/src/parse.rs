@@ -1426,7 +1426,7 @@ mod tests {
     /// Each row: a note, its items as `text start-end` lines, and its links, tags and addresses.
     #[test]
     fn each_construct_reads_as_docs_mine_says() {
-        let cases: [(&str, &[&str], &[&str]); 27] = [
+        let cases: [(&str, &[&str], &[&str]); 31] = [
             (
                 "```\n- [ ] x [[x]] #x\n```\n`[[x]] #x` $[[x]] #x$ <!-- [[x]] #x -->\n",
                 &[],
@@ -1441,8 +1441,8 @@ mod tests {
             ("$$\n- [ ] x\n$$\n- [ ] a\n", &["a 3-4"], &[]),
             (
                 "- [ ] a\n  $$ x\n\n- [ ] [[x]]\n  $$\n- [ ] b\n",
-                &["a 0-5", "b 5-6"],
-                &[],
+                &["a $$ x 0-2", "[[x]] $$ 3-5", "b 5-6"],
+                &["x"],
             ),
             (
                 "> > $$\n> > - [ ] x\n> > $$\n> > - [ ] a\n",
@@ -1553,6 +1553,32 @@ mod tests {
             (
                 "- [ ] solve\n  $$\n- [ ] call\n\n$$\ny\n$$\n\n- [ ] pay\n\n$$\nz\n$$\n",
                 &["solve $$ 0-2", "call 2-3", "pay 8-9"],
+                &[],
+            ),
+            (
+                "- [ ] dinner $$ tip\n$$\ny\n$$\n- [ ] call\n\n$$\nz\n$$\n",
+                &["dinner $$ tip $$ y $$ 0-4", "call 4-5"],
+                &[],
+            ),
+            (
+                "- [ ] dinner\n$$\n$$\ny\n$$\n- [ ] call\n\n$$\nz\n$$\n",
+                &["dinner $$ $$ y $$ 0-5", "call 5-6"],
+                &[],
+            ),
+            // An unclosed `$$` under a task isn't closed by one under a later or a nested task.
+            (
+                "- [ ] solve\n  $$\n  x = 1\n- [ ] call the bank\n- [ ] solve again\n  $$\n  y = 2\n  $$\n- [ ] pay\n",
+                &[
+                    "solve $$ x = 1 0-3",
+                    "call the bank 3-4",
+                    "solve again $$ y = 2 $$ 4-8",
+                    "pay 8-9",
+                ],
+                &[],
+            ),
+            (
+                "- [ ] solve\n  $$\n  x = 1\n  - [ ] sub\n    $$\n    y = 2\n    $$\n",
+                &["solve $$ x = 1 0-3", "sub $$ y = 2 $$ 3-7"],
                 &[],
             ),
             // `%%` is text, and on a line of its own no item's words.
