@@ -671,9 +671,21 @@ const SCENARIOS = {
     await page.waitForFunction(() => !document.querySelector(".settings"));
     writeFileSync(`${EX}/.lode.toml`, "format = 1\ninbox = 5\n");
     await keys(page, ",");
-    await page.waitForFunction(() => document.querySelector(".settings-err")?.textContent.includes("inbox is a path in quotes"));
+    await page.waitForFunction(() => document.querySelector(".settings-err")?.textContent.includes("Inbox is a path in quotes"));
     assert.equal(await page.inputValue("#set-inbox"), "Inbox.md");
+    assert.equal(await page.locator("#set-date").count(), 0);
     await shot(page, "settings-not-a-string", theme);
+    await page.click(".settings-save-row .btn.primary");
+    await page.waitForFunction(() => !document.querySelector(".settings-err"));
+    assert.equal(file(".lode.toml"), "format = 1\n");
+
+    // A date that isn't a string on a single-note inbox still shows the Date format row it will replace.
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".settings"));
+    writeFileSync(`${EX}/.lode.toml`, "format = 1\ndate = 5\n");
+    await keys(page, ",");
+    await page.waitForFunction(() => document.querySelector(".settings-err")?.textContent.includes("Date is a format in quotes"));
+    assert.equal(await page.locator("#set-date").count(), 1);
     await page.click(".settings-save-row .btn.primary");
     await page.waitForFunction(() => !document.querySelector(".settings-err"));
     assert.equal(file(".lode.toml"), "format = 1\n");

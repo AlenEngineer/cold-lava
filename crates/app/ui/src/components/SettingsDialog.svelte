@@ -33,19 +33,20 @@
   let shown = { inbox: null, date: null };
   /**
    * What the engine makes of `inbox` and `date` (`Preview`, settings.rs): `{ path, daily }`, where
-   * today's new tasks would go, or `{ daily, key, why }`, `key` the setting it refuses;
-   * null until it first answers.
+   * today's new tasks would go, or `{ daily, refused: [{ key, why }] }`; null until it first answers.
    */
   let check = $state(null);
   let saveError = $state("");
 
   /** The inbox is a note a day, as the engine reads what is typed. */
   const daily = $derived(Boolean(check?.daily));
-  /** The date format counts for a daily inbox, and is shown too while it is what lode can't follow. */
-  const dated = $derived(daily || check?.key === "date");
+  /** The date format counts for a daily inbox, and is shown too while `date` is refused on disk or as typed. */
+  const dated = $derived(
+    daily || Boolean(check?.refused?.some((r) => r.key === "date")) || Boolean(mine?.refusing?.some((r) => r.key === "date")),
+  );
   const dirty = $derived(inbox.trim() !== saved.inbox.trim() || date.trim() !== saved.date.trim());
   /** There is something to save: a change, or settings lode can follow over ones in the file it can't. */
-  const savable = $derived((dirty || Boolean(mine?.refusing)) && !check?.why);
+  const savable = $derived((dirty || Boolean(mine?.refusing?.length)) && !check?.refused?.length);
 
   // ---------- the app ----------
 
@@ -88,7 +89,7 @@
     const seq = ++asked;
     api.previewMineSettings(inbox, date, today()).then(
       (answer) => seq === asked && (check = answer),
-      (e) => seq === asked && (check = { daily, why: api.problem(e) }),
+      (e) => seq === asked && (check = { daily, refused: [{ key: "inbox", why: api.problem(e) }] }),
     );
   });
 
@@ -213,11 +214,13 @@
                     <span class="mono">{check.path}</span>
                   {/if}
                 </div>
-                {#if check.why || saveError}
-                  <div class="settings-err" role="alert"><Icon name="alert" size="sm" /><span>{check.why ? sentence(check.why) : saveError}</span></div>
-                {:else if mine.refusing}
+                {#if check.refused?.length || saveError}
                   <div class="settings-err" role="alert">
-                    <Icon name="alert" size="sm" /><span>{sentence(mine.refusing)} Saving replaces what the file sets with the settings shown here.</span>
+                    <Icon name="alert" size="sm" /><span>{check.refused?.length ? check.refused.map((r) => sentence(r.why)).join(" ") : saveError}</span>
+                  </div>
+                {:else if mine.refusing?.length}
+                  <div class="settings-err" role="alert">
+                    <Icon name="alert" size="sm" /><span>{mine.refusing.map((r) => sentence(r.why)).join(" ")} Saving replaces what the file sets with the settings shown here.</span>
                   </div>
                 {/if}
 
