@@ -152,10 +152,15 @@ fn an_obsidian_vault_is_refused_and_nothing_is_written_into_it() {
         assert!(said.contains("is an Obsidian vault"), "{args:?}: {said}");
     }
 
-    // A mine leaves out a vault inside it.
-    let files = [("Vault/.obsidian/app.json", "{}"), ("Vault/Trip.md", trip)];
-    let around = mine("cli-vault-inside", &files);
+    // A mine leaves out a vault inside it, and `lode init` succeeds on a folder holding one.
+    let around = folder("cli-vault-inside");
+    put(
+        &around,
+        &[("Vault/.obsidian/app.json", "{}"), ("Vault/Trip.md", trip)],
+    );
     let root = around.to_str().unwrap();
+    let init = lode(&["init", root]);
+    assert_eq!(init.status.code(), Some(0), "{init:?}");
     let why = "Vault has its own .lode.toml or .obsidian/, so it's left out";
     let summary = json(&lode_on(today, &["summary", root]));
     assert_eq!(summary["left_out"], serde_json::json!(["Vault"]));
@@ -165,6 +170,10 @@ fn an_obsidian_vault_is_refused_and_nothing_is_written_into_it() {
     let render = lode(&["render", root, "Vault/Trip.md"]);
     assert_eq!(render.status.code(), Some(1), "{render:?}");
     assert!(render.stdout.is_empty(), "{render:?}");
+    assert!(
+        String::from_utf8_lossy(&render.stderr).contains("no note Vault/Trip.md"),
+        "{render:?}"
+    );
     for to in ["Vault/Trip.md", "Vault/New.md"] {
         let add = lode_on(today, &["add", root, "Call Ana", "--to", to]);
         assert_eq!(add.status.code(), Some(2), "{to}: {add:?}");
@@ -212,8 +221,9 @@ fn a_control_character_in_a_folder_name_or_a_note_never_reaches_the_terminal() {
 #[test]
 fn lode_init_makes_a_mine_only_where_lode_finds_nothing() {
     let dir = folder("cli-init").canonicalize().unwrap();
+    // A folder that already holds content, or isn't there yet, can be made a mine.
+    put(&dir, &[("Sub/n.md", ""), ("f.md", "")]);
     let fresh = folder("cli-init-fresh").canonicalize().unwrap();
-    // A folder that isn't there yet is made, with the folders above it.
     for made in [dir.clone(), fresh.join("New/Nested")] {
         let init = lode(&["init", made.to_str().unwrap()]);
         assert_eq!(init.status.code(), Some(0), "{init:?}");
@@ -222,7 +232,6 @@ fn lode_init_makes_a_mine_only_where_lode_finds_nothing() {
         assert_eq!(lode_toml, "format = 1\n");
     }
     // A path through a file names nothing, so it isn't the file it goes through.
-    put(&dir, &[("Sub/n.md", ""), ("f.md", "")]);
     let (root, sub) = (dir.to_str().unwrap(), dir.join("Sub"));
     let missing = sub.join("Child");
     let gone = format!("lode: There's no folder at {}.\n", missing.display());

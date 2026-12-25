@@ -755,15 +755,24 @@ mod tests {
             ),
         ];
         for (before, shown, next, want) in rows {
-            put(&root, &[(".lode.toml", MINE)]);
-            let mut ws = Workspace::open(&root).unwrap();
             put(&root, &[(".lode.toml", before)]);
+            let mut ws = match Workspace::open(&root) {
+                Ok(ws) => ws,
+                // Invalid TOML can't open directly; open on `MINE` then write the broken file.
+                Err(_) => {
+                    put(&root, &[(".lode.toml", MINE)]);
+                    let ws = Workspace::open(&root).unwrap();
+                    put(&root, &[(".lode.toml", before)]);
+                    ws
+                }
+            };
             let saved = ws.save_settings(&shown, next);
             let after = std::fs::read_to_string(root.join(".lode.toml")).unwrap();
             match want {
                 Ok((inbox, file)) => {
                     assert_eq!(saved, Ok(()), "{before}");
                     assert_eq!(after, file);
+                    assert!(ws.settings_view().refusing.is_empty(), "{before}");
                     let now = ws.settings().inbox_on(day).unwrap();
                     assert_eq!(now.path.as_str(), inbox, "{before}");
                 }
