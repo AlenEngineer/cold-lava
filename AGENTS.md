@@ -45,5 +45,6 @@ feature form. The `propose-idea` skill does both. Ideas, and the talk about them
 - Skills: `ship` (CONTRIBUTING's merge steps), `file-finding` (one issue per finding, or a
   comment on its duplicate), `propose-idea` (is it planned, decided or turned down; then a
   feature issue), `root-causes` (five whys over the `needs-5whys` issues, filing `type:root`
-  issues) and `whats-next` (where the tracked work stands, and what to do next). A copy in
-  `.claude/skills/` is the one followed: a global skill of the same name checks for it first.
+  issues) and `whats-next` (where the tracked work stands, and what to do next). These
+  currently run from the global skills (`~/.claude/skills/`); a copy in `.claude/skills/` is
+  followed instead if added, since each global skill checks for it first.
