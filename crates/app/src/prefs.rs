@@ -191,9 +191,6 @@ pub fn tilde(app: &AppHandle, path: &Path) -> String {
 /// Expands a leading `~` to the user's home directory without requiring the path to exist.
 pub fn expand_tilde(app: &AppHandle, typed: &str) -> Result<PathBuf, String> {
     let typed = typed.trim();
-    if typed.is_empty() {
-        return Err("Type a folder path first.".into());
-    }
     match typed.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
             let home = app.path().home_dir().map_err(|e| e.to_string())?;

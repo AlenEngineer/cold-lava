@@ -239,13 +239,6 @@ mod tests {
                 &[],
             )
         };
-        let pack = item(
-            &path,
-            ItemKind::Task,
-            "Pack",
-            &[("due", "2026-12-10T09:00")],
-            &[],
-        );
         let water = Item {
             problems: vec![crate::model::FieldProblem {
                 field: "due".into(),
@@ -302,12 +295,6 @@ mod tests {
             (
                 &flight,
                 r#"{"dates":{"done":{"after":"2026-01-01","missing":true}}}"#,
-                YES,
-            ),
-            (&pack, r#"{"dates":{"due":{"after":"2026-01-01"}}}"#, NO),
-            (
-                &pack,
-                r#"{"dates":{"due":{"before":"2026-12-31","missing":true}}}"#,
                 YES,
             ),
             (

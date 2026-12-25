@@ -16,8 +16,8 @@ pub(crate) const FORMAT: i64 = 1;
 /// Obsidian's settings folder, which makes the folder holding it a vault.
 pub(crate) const OBSIDIAN: &str = ".obsidian";
 
-/// Why lode opens nothing at a folder: docs/mine.md's table, a variant for each row that opens
-/// nothing, with the words every client shows. The row that opens a mine is `find`'s answer.
+/// Why lode can't open or make a mine at a folder: docs/mine.md's table, a variant for each
+/// refusal, with the words every client shows. The row that opens a mine is `find`'s answer.
 /// The table goes by the nearest folder, at the folder or above it, that holds a `.lode.toml` or
 /// `.obsidian/`.
 #[derive(Debug)]
@@ -45,11 +45,12 @@ pub enum Unopened {
     InVault { folder: PathBuf, vault: PathBuf },
     /// `at` is a file, not a folder.
     File { at: PathBuf },
-    /// The path is empty, as an unset variable in a script leaves it. The app's words for it too.
+    /// The path is empty, as an unset variable in a script or an empty input field leaves it.
     Empty,
     /// No mine can be made at `folder`: a `..` in it follows a folder that isn't there.
     Climbs { folder: PathBuf },
-    /// No mine can be made at `folder`: the name of a folder to make isn't UTF-8.
+    /// No mine can be made at `folder`: the name of a folder to make isn't UTF-8. Kept for library
+    /// callers passing arbitrary `OsStr` paths (the CLI and app take UTF-8 strings).
     NotText { folder: PathBuf },
     /// lode can't look: nothing is at `at` (`NotFound`, or `NotADirectory` when a folder on the
     /// way is a file), or a check on the way up failed. The app, the CLI and the harness all show
