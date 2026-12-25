@@ -23,10 +23,10 @@ git blame on a line reaches its reason without GitHub. -->
 
 ## Verification
 
-<!-- What you ran and what you saw. "Tests pass" alone is not evidence. A run still going
-is not evidence either: wait for its result, or list it as not checked. Put the numbers or
-log lines and the commit they ran on here, or in a comment this section links, not only a
-path on your machine. Say what you could not check. A UI change shows the screen before and after. -->
+<!-- What you ran and what you saw. "Tests pass" alone is not evidence. For unfinished runs
+and what must be waited for, see CONTRIBUTING.md ("Open the PR"). Put the numbers or log lines
+and the commit they ran on here, or in a comment this section links, not only a path on your
+machine. Say what you could not check. A UI change shows the screen before and after. -->
 
 ## Reviews
 
