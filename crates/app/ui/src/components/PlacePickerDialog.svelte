@@ -23,7 +23,7 @@
   // The engine's places for the words typed, first those it listed before the picker opened.
   const asked = answerTo(() => ({ ...request, words }), api.places, { to: request, value: listed });
   // The list drawn: the answer to the words typed, or, while that is out, the last one drawn, which
-  // the keys never act on (they wait for `settled`).
+  // the keys never act on (they wait for `latest`).
   let drawn = $state(listed);
   $effect(() => {
     const now = asked.now;
@@ -36,11 +36,11 @@
   });
   const shown = $derived(drawn.places);
 
-  /** Whether the engine's answer to the words typed last is the one drawn; false when its ask failed. */
+  /** Whether the engine's answer to the words typed last is the one drawn; false when its ask failed or the picker closed meanwhile. */
   async function answered() {
     const now = await asked.latest();
     await tick();
-    return Boolean(now.value);
+    return Boolean(now?.value);
   }
 
   async function moveBy(n) {

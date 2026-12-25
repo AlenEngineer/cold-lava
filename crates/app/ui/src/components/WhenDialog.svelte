@@ -52,17 +52,23 @@
   const cannot = $derived(writes.last?.error && api.problem(writes.last.error));
   const changed = $derived(Boolean(answer && (answer.set.length || answer.out.length)));
 
-  // The repeat as the engine worded it, first as the task's own When says: still so while only a
-  // day, a time or the until day changes, and out once the rule or "when done" does.
+  // The repeat as the engine last worded it, first as the task's own When says: still so while only
+  // a day, a time or the until day changes, even when that ask fails, and out once the rule or
+  // "when done" does.
+  let good = $state.raw({ sent: was, when: was });
+  $effect(() => {
+    if (answer) good = answer;
+  });
   const repeat = ({ rule, when_done }) => JSON.stringify([rule, when_done]);
   const worded = $derived.by(() => {
-    const { sent, when: said } = answer ?? { sent: was, when: was };
+    const { sent, when: said } = answer ?? good;
     return repeat(sent) === repeat(when) ? { value: said } : writes.now;
   });
 
   async function save() {
     const now = await writes.latest();
-    if (now.value) closeWhenPicker(now.value.when);
+    // Undefined: the dialog was closed while the engine answered, so nothing is saved.
+    if (now?.value) closeWhenPicker(now.value.when);
   }
 
   function keys(e) {

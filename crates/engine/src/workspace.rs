@@ -448,13 +448,21 @@ impl Workspace {
     }
 }
 
-/// `notes`, each with its path folded by `search_key`, in the one order a person is listed notes
-/// in: by path, case and accents aside, and as written where those are all that differ.
+/// `notes`, each with its path folded by `search_key`, in the order `note_rows`, `search`,
+/// `ambiguous`, `backlinks` and `places` list them: folder by folder, the mine's top level first,
+/// and by name in each, case and accents aside. As written where those are all that differ, so a
+/// folder's own notes are always together.
 pub(crate) fn by_path<'n>(notes: impl Iterator<Item = &'n Note>) -> Vec<(String, &'n Note)> {
+    fn order<'k>(
+        (folded, note): &'k (String, &Note),
+    ) -> (&'k str, Option<&'k str>, &'k str, &'k RelPath) {
+        let (folder, name) = folded.rsplit_once('/').unwrap_or(("", folded));
+        (folder, note.path.parent(), name, &note.path)
+    }
     let mut notes: Vec<(String, &Note)> = notes
         .map(|note| (search_key(note.path.as_str()), note))
         .collect();
-    notes.sort_unstable_by(|(a, x), (b, y)| (a, &x.path).cmp(&(b, &y.path)));
+    notes.sort_unstable_by(|a, b| order(a).cmp(&order(b)));
     notes
 }
 

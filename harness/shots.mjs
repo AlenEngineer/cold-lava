@@ -898,6 +898,13 @@ const SCENARIOS = {
     assert.deepEqual(await tokens(page), ["every:2-weeks-when-done"]);
     await shows(page, pillAt("Repeat"), "every 2 weeks when done", "when done in lode's words too");
     await closePop(page);
+    const dayFails = await hold(page, "when_writes", () => true, { error: "io", why: "No mine is open" });
+    await openPill(page, "Deadline");
+    await page.keyboard.type("+3");
+    await keys(page, "Enter");
+    await shows(page, ".when .writes .bad", "No mine is open");
+    assert.equal(await pillShows(page, "Repeat"), "every 2 weeks when done", "the rule's words stand when the ask for a day fails");
+    await dayFails();
     await openPill(page, "Time");
     for (const [typed, line] of [
       ["22-6", "From 22:00 to 06:00 the next day · 8 h"],
@@ -921,6 +928,11 @@ const SCENARIOS = {
     assert.equal(await page.textContent(`${POP} .written`), "Repeats “every month on the 1st and 15th”, as written. Pick how it repeats to change it.");
     const twiceMonthly = ["Tue 15 Dec", "Fri 1 Jan 2027", "Fri 15 Jan 2027"];
     assert.deepEqual(await nextOnes(page, twiceMonthly), twiceMonthly, "lode follows the rule the picker can't build");
+    await closePop(page);
+    const nextOut = await hold(page, "preview_repeat", () => true);
+    await openPill(page, "Repeat");
+    assert.deepEqual(await nextOnes(page, twiceMonthly), twiceMonthly, "opened again, the next days stand while lode answers");
+    await nextOut();
     await closePop(page);
     await openPill(page, "Deadline");
     const dayOut = await hold(page, "when_writes", () => true);
@@ -1032,7 +1044,11 @@ const SCENARIOS = {
     await keys(page, "Enter");
     await page.waitForSelector(`${POP} .typed input:focus`);
     await page.keyboard.type("tom");
+    const saving = await hold(page, "when_writes", () => true);
     await keys(page, "Enter", "Enter");
+    await shows(page, pillAt("Deadline"), "Thu 10 Dec");
+    assert.equal(await page.locator(".dialog.when").count(), 1, "Save waits for the engine's answer to the day just put");
+    await saving();
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Deadline Thu 10 Dec");
     assert.match(file(JOURNAL), /\n- \[ \] Find a source for the 1980 death toll #source due:2026-12-10\n/);
     await keys(page, "u");
@@ -1047,6 +1063,17 @@ const SCENARIOS = {
     assert.equal(await pillShows(page, "Deadline"), "Sat 5 Dec");
     await keys(page, "Escape");
     await page.waitForFunction(() => !document.querySelector(".dialog.when"));
+    // Save, then Esc while the engine's answer is out: closed, and the app goes on once it comes.
+    const late = await hold(page, "when_writes", () => true);
+    await pickRow(page, "Renew the travel insurance");
+    await keys(page, "d");
+    await page.waitForSelector(".dialog.when");
+    await saveWhen(page);
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".dialog.when"));
+    await late();
+    await sleep(200);
+    await page.waitForFunction(() => true, null, { timeout: 2000 });
   },
 
   async whenRoundTrip(theme) {

@@ -801,7 +801,7 @@ export function openWhenPicker(was, { item = null, words = "" } = {}) {
   });
 }
 
-/** Closes the dates picker with the When the engine last answered for, or null. */
+/** Closes the dates picker with the When on screen, as the engine answered for it, or null. */
 export function closeWhenPicker(when = null) {
   const open = app.whenPicker;
   if (!open) return;

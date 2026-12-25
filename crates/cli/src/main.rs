@@ -46,8 +46,9 @@ mine's root, wherever ROOT is.
   lode note [ROOT] PATH           one note and the links to it
   lode render [ROOT] PATH         one note as HTML for reading
   lode summary [ROOT]             the mine's root, counts, tags, folders, the folders left out
-                                  and why, and today's inbox note, or what lode refuses while it
-                                  can't follow a setting
+                                  and why, today's inbox note, or what lode refuses while it
+                                  can't follow a setting, and in `inbox_label` what the inbox
+                                  is called where a task can go
   lode settings [ROOT]            the mine's `inbox` and `date` as its .lode.toml sets them (null
                                   when left out), lode's `defaults` for them, `refusing` (each
                                   `{key, why}` lode can't follow), and the file
@@ -62,9 +63,10 @@ mine's root, wherever ROOT is.
   lode search [ROOT] TEXT         lines of notes that hold TEXT, case and accents aside
   lode places [ROOT] REQUEST      where a task can go, as the app's place picker lists them:
                                   REQUEST's `inbox` note, then its `near` note, then every
-                                  note by path, each followed by its sections; only those
-                                  holding each of its `words`, case and accents aside, at
-                                  most its `limit`, with `more` when there are others
+                                  note, folder by folder with the top level first, each
+                                  followed by its sections; only those holding each of its
+                                  `words`, case and accents aside, at most its `limit`, with
+                                  `more` when there are others
   lode query [ROOT] [QUERY]       items matching a Query, as JSON; a DAY is YYYY-MM-DD. A query
                                   with an end of a date range that isn't a day is refused: lode
                                   prints each such end, as {field, end, text, why}, and exits 2

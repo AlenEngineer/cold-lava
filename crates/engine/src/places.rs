@@ -1,5 +1,5 @@
 //! Where a task can go, as the place picker lists it: today's inbox when the task can go there,
-//! then every note, the one it is near first and the rest by path, each followed by its
+//! then every note, the one it is near first and the rest `by_path`, each followed by its
 //! sections; only the places that hold each word typed.
 
 use crate::fold::search_key;
@@ -166,11 +166,29 @@ mod tests {
         );
         // The section holds `pack`, its note's path `tromso`.
         check(None, "TROMSO pack", None, &["Tromsø", "H1 Packing"], false);
-        let listed: Vec<String> = ws.note_rows("").into_iter().map(|row| row.title).collect();
-        assert_eq!(
-            listed,
-            ["apple", "Field Season", "Tromsø"],
-            "the notes list has the picker's order"
-        );
+    }
+
+    #[test]
+    fn the_picker_the_notes_list_and_search_keep_each_folder_together_in_one_order() {
+        let order = [
+            "budget.md",
+            "groceries.md",
+            "archive/c.md",
+            "Field/a.md",
+            "Journal/b.md",
+        ];
+        let ws = workspace("places-order", &order.map(|path| (path, "A line\n")));
+        let req = PlacesRequest {
+            near: None,
+            inbox: None,
+            words: String::new(),
+            limit: None,
+        };
+        let picker = places(&ws, &req).places.into_iter().map(|row| row.path);
+        let list = ws.note_rows("").into_iter().map(|row| row.path);
+        let search = ws.search("n").into_iter().map(|hit| hit.path);
+        assert_eq!(picker.collect::<Vec<_>>(), order.map(rel), "the picker");
+        assert_eq!(list.collect::<Vec<_>>(), order.map(rel), "the notes list");
+        assert_eq!(search.collect::<Vec<_>>(), order.map(rel), "search");
     }
 }
