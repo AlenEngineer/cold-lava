@@ -156,9 +156,10 @@ aren't fixed on their PR are collected, and fixed at the cause several of them s
    `scheduled` once there; the first is next. A finding scores its severity's points times its
    reach's weight. The worst severity scores as many points as there are levels, the least 1
    (3, 2 and 1 for three). The weights are 2 for `reach:normal`, 1 for `reach:unusual` and 0
-   for `reach:contrived`. A root's score is the sum over its open (unticked) findings, and the
-   higher score ranks first. A tie goes to the root with the most severe finding, then to the
-   one with more findings, then to the older issue. Roots with no scored finding (usually `cause:process`,
+   for `reach:contrived`. A root's score is the sum over its open (unticked) findings (a box is
+   ticked only once its fix is on `main`), and the higher score ranks first. A tie goes to the
+   root with the most severe open finding, then to the one with more open findings, then to the
+   older issue. Roots with no scored finding (usually `cause:process`,
    found from how the work went) rank after every scored root, the one seen in more PRs
    first, then the older issue.
 4. **A root's fix** is an ordinary PR. It writes the rule that keeps the class away as one

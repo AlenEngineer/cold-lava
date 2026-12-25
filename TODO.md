@@ -10,7 +10,7 @@ Ranked for fixing, the first is next, as CONTRIBUTING.md's "Findings and root ca
 them. Each is a `type:root` issue, labelled `scheduled` once it is listed here.
 
 1. #553 — `process-rule-copies` (`cause:rule-duplicated`, score 21: 11 dev)
-2. #556 — `contract-omits-engine-fact` (`cause:rule-duplicated`, score 17: 4 ux, 5 dev; open-only)
+2. #556 — `contract-omits-engine-fact` (`cause:rule-duplicated`, score 17: 3 ux, 6 dev)
 3. #551 — `engine-rule-restated-locally` (`cause:rule-duplicated`, score 16: 4 ux, 4 dev)
 4. #554 — `person-text-no-single-path` (`cause:rule-duplicated`, score 16: 6 ux, 1 dev)
 5. #552 — `review-rules-leave-cases-open` (`cause:unstated-assumption`, score 16: 10 dev)
