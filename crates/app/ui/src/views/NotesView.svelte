@@ -583,10 +583,11 @@
           <span>By folder</span>
         {/if}
       </div>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (tabindex is 0 only when rows.length > 0, which also sets role="listbox") -->
       <ul
         class="nrows"
         id="nrows"
-        role="listbox"
+        role={rows.length ? "listbox" : undefined}
         aria-label="Notes"
         tabindex={rows.length && !rows.some((row) => row.key === app.sel.notes?.key) ? 0 : -1}
       >
@@ -645,7 +646,7 @@
           <div class="main-col">
             {#if props.length || note.tags?.length}{@render sect("Properties", null, null, propertiesBody)}{/if}
             {#if page.rendered?.html.trim()}
-              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (its links take Enter in pageKeys; its task lines are rows the window's keys move through) -->
+              <!-- svelte-ignore a11y_no_noninteractive_element_interactions (its links take Enter in pageKeys; its task lines are rows the window's keys move through) -->
               <article class="page" {@attach hydrate} onclick={clicked} oncontextmenu={pageMenu} onkeydown={pageKeys}></article>
             {:else}
               <p class="muted">Nothing is written in this note.</p>

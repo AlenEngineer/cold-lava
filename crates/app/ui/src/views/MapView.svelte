@@ -523,8 +523,7 @@
   </div>
 {:else}
   <div class="map" bind:this={wrap}>
-    <!-- The map is a picture to assistive tech, its label saying what it shows; the keys work from the window. -->
-    <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
+    <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role (the map is a picture to assistive tech, its label saying what it shows; the keys work from the window) -->
     <canvas
       bind:this={canvas}
       class="mapcanvas"

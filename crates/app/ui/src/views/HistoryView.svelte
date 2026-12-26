@@ -237,13 +237,13 @@
             {/if}
           </div>
         {/if}
-        <div class="year" role="grid" aria-label="Writing by day, a column a week">
+        <!-- The calendar is a picture to assistive tech: the line under it says the picked day's writing. -->
+        <div class="year" role="img" aria-label="Writing by day, a column a week">
           {#each WEEKDAY_NAMES as name, i (i)}
             {#if name}<span class="wd" style:grid-column="1" style:grid-row={i + 2}>{name}</span>{/if}
           {/each}
           {#each cells as cell (cell.date)}
             {#if cell.mo}<span class="mo" style:grid-column={cell.col} style:grid-row="1">{cell.mo}</span>{/if}
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div
               class="cell lv{cell.lv}"
               class:picked={cell.date === picked}
@@ -303,8 +303,7 @@
   <ul class="qrows" role="listbox" aria-label={label}>
     {#each list as row (row.key)}
       {@const selected = app.sel.history?.key === row.key}
-      <!-- The window's keymap moves through these rows and opens the picked one: a row needs no keys of its own. -->
-      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <!-- svelte-ignore a11y_click_events_have_key_events (the window's keys move through these rows and open the picked one) -->
       <li
         class="qrow"
         class:selected
