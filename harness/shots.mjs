@@ -659,6 +659,7 @@ const SCENARIOS = {
     await shot(page, "new-task", theme);
     await keys(page, "Enter");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Added");
+    assert.match(await page.textContent(".toast .d"), / to Inbox /, "the inbox by the name the picker gives it");
     assert.equal(file("Inbox.md"), "- [ ] Call the observatory about the permit due:2026-12-10 #trip\n");
     await page.waitForFunction(() => document.querySelector(".agenda .row.selected")?.textContent.includes("about the permit"));
     await shot(page, "new-task-added", theme);
@@ -670,6 +671,8 @@ const SCENARIOS = {
     await page.waitForSelector("#new-text:focus");
     await page.keyboard.type("Buy spare filters");
     await keys(page, "ArrowDown");
+    await page.waitForSelector("#pick-filter:focus");
+    assert.equal((await page.textContent(".places li")).trim(), "Inbox Inbox.md");
     await findPlace(page, "field doing");
     await shot(page, "new-task-picker", theme);
     await keys(page, "ArrowDown", "Enter");
@@ -934,14 +937,18 @@ const SCENARIOS = {
       assert.deepEqual(await tokens(page), [rule], unit);
       assert.deepEqual(await nextOnes(page, next), next, unit);
     }
-    // The pill's words answer the rule on screen: none while the engine's answer is out, nor once it can't.
-    const release = await hold(page, "when_writes", (asked) => asked.item === null);
+    // The pill's words answer the rule on screen: none while the engine's answer is out, nor once it
+    // can't. One ask gives them and what saving writes (#671).
+    const asks = async () => (await calls()).filter(([command]) => command === "when_writes").length;
+    const before = await asks();
+    const release = await hold(page, "when_writes", () => true);
     await page.click(`${POP} .units button:text-is("Monthly")`);
-    assert.deepEqual(await tokens(page), ["every:month"]);
     await shows(page, pillAt("Repeat"), "…", "no words of the rule before while lode words this one");
     await release();
     await shows(page, pillAt("Repeat"), "every month");
-    const failing = await hold(page, "when_writes", (asked) => asked.item === null, { error: "io", why: "No mine is open" });
+    assert.deepEqual(await tokens(page), ["every:month"]);
+    assert.equal(await asks(), before + 1, "one ask for the pill and the Saves line");
+    const failing = await hold(page, "when_writes", () => true, { error: "io", why: "No mine is open" });
     await page.click(`${POP} .units button:text-is("Yearly")`);
     await shows(page, pillAt("Repeat"), "No mine is open", "the pill says lode couldn't word it");
     await failing();
@@ -961,6 +968,13 @@ const SCENARIOS = {
     assert.deepEqual(await tokens(page), ["every:2-weeks-when-done"]);
     await shows(page, pillAt("Repeat"), "every 2 weeks when done", "when done in lode's words too");
     await closePop(page);
+    const dayFails = await hold(page, "when_writes", () => true, { error: "io", why: "No mine is open" });
+    await openPill(page, "Deadline");
+    await page.keyboard.type("+3");
+    await keys(page, "Enter");
+    await shows(page, ".when .writes .bad", "No mine is open");
+    assert.equal(await pillShows(page, "Repeat"), "every 2 weeks when done", "the rule's words stand when the ask for a day fails");
+    await dayFails();
     await openPill(page, "Time");
     for (const [typed, line] of [
       ["22-6", "From 22:00 to 06:00 the next day · 8 h"],
@@ -985,9 +999,18 @@ const SCENARIOS = {
     const twiceMonthly = ["Tue 15 Dec", "Fri 1 Jan 2027", "Fri 15 Jan 2027"];
     assert.deepEqual(await nextOnes(page, twiceMonthly), twiceMonthly, "lode follows the rule the picker can't build");
     await closePop(page);
+    const nextOut = await hold(page, "preview_repeat", () => true);
+    await openPill(page, "Repeat");
+    assert.deepEqual(await nextOnes(page, twiceMonthly), twiceMonthly, "opened again, the next days stand while lode answers");
+    await nextOut();
+    await closePop(page);
     await openPill(page, "Deadline");
+    const dayOut = await hold(page, "when_writes", () => true);
     await page.keyboard.type("+3");
     await keys(page, "Enter");
+    await shows(page, pillAt("Deadline"), "Sat 12 Dec");
+    assert.equal(await pillShows(page, "Repeat"), "every month on the 1st and 15th", "the rule's words stand while only a day changes");
+    await dayOut();
     assert.deepEqual(await tokens(page), ["due:2026-12-12"], "a rule kept as written isn't written again");
     await shot(page, "dates-raw-rule", theme);
     await keys(page, "Escape");
@@ -1091,7 +1114,11 @@ const SCENARIOS = {
     await keys(page, "Enter");
     await page.waitForSelector(`${POP} .typed input:focus`);
     await page.keyboard.type("tom");
+    const saving = await hold(page, "when_writes", () => true);
     await keys(page, "Enter", "Enter");
+    await shows(page, pillAt("Deadline"), "Thu 10 Dec");
+    assert.equal(await page.locator(".dialog.when").count(), 1, "Save waits for the engine's answer to the day just put");
+    await saving();
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Deadline Thu 10 Dec");
     assert.match(file(JOURNAL), /\n- \[ \] Find a source for the 1980 death toll #source due:2026-12-10\n/);
     await keys(page, "u");
@@ -1106,6 +1133,17 @@ const SCENARIOS = {
     assert.equal(await pillShows(page, "Deadline"), "Sat 5 Dec");
     await keys(page, "Escape");
     await page.waitForFunction(() => !document.querySelector(".dialog.when"));
+    // Save, then Esc while the engine's answer is out: closed, and the app goes on once it comes.
+    const late = await hold(page, "when_writes", () => true);
+    await pickRow(page, "Renew the travel insurance");
+    await keys(page, "d");
+    await page.waitForSelector(".dialog.when");
+    await saveWhen(page);
+    await keys(page, "Escape");
+    await page.waitForFunction(() => !document.querySelector(".dialog.when"));
+    await late();
+    await sleep(200);
+    await page.waitForFunction(() => true, null, { timeout: 2000 });
   },
 
   async whenRoundTrip(theme) {

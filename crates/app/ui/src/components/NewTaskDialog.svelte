@@ -24,7 +24,7 @@
   import TimePopover from "./TimePopover.svelte";
 
   const opened = app.newTask;
-  const { inbox, daily, fresh, refusing } = opened;
+  const { inbox, inboxLabel, daily, fresh, refusing } = opened;
 
   /** The tasks being added under, outermost first: `{ id, path, text, children }`. */
   let parents = $state(opened.parent ? [{ id: opened.parent.id, path: opened.parent.path, text: plain(opened.parent), children: [] }] : []);
@@ -62,6 +62,11 @@
     const error = inheritance.now?.error;
     if (error) untrack(() => failed(error));
   });
+  /** The repeat picked, as the engine words it for its pill (when.rs `When`). */
+  const worded = answerTo(
+    () => (rule ? { ...NONE, rule: $state.snapshot(rule), when_done: whenDone } : null),
+    (picked) => api.whenWrites(null, picked).then(({ when }) => when),
+  );
   const priorities = PRIORITIES.map((p) => ({ value: p, label: p ? p[0].toUpperCase() + p.slice(1) : "Priority", icon: priorityGlyph(p), muted: !p }));
 
   const focus = () => tick().then(() => input?.focus());
@@ -91,7 +96,7 @@
     }
     const when = { ...NONE, scheduled, due, start, times: $state.snapshot(times), rule: $state.snapshot(rule), when_done: Boolean(rule) && whenDone, until: rule ? until : null };
     const to = cur ? { path: cur.path, at: { at: "under", item: cur.id } } : (place?.to ?? null);
-    const label = cur ? `“${cur.text}”` : (place?.label ?? "the inbox");
+    const label = cur ? `“${cur.text}”` : (place?.label ?? inboxLabel);
     adding = true;
     const result = await addTask({ text: words, place: to, label, when, priority });
     adding = false;
@@ -168,13 +173,13 @@
     <DatePopover bind:value={due} label="Deadline" means={DAY_MEANS.due} iconName="alert" tone="danger" otherDates={[scheduled, start]} onput={focus} />
     <DatePopover bind:value={start} label="Hide until" means={DAY_MEANS.start} iconName="start" tone="warn" otherDates={[scheduled, due]} onput={focus} />
     <TimePopover bind:times onput={focus} />
-    <RepeatPopover bind:rule bind:whenDone bind:until anchorDay={due ?? scheduled ?? start ?? today()} {times} />
+    <RepeatPopover bind:rule bind:whenDone bind:until worded={worded.now} anchorDay={due ?? scheduled ?? start ?? today()} {times} />
     <Select bind:value={priority} options={priorities} compact ariaLabel="Priority" />
     {#if cur}
       <span class="dest under" title={cur.path}><Icon name="notes" size="sm" /><span class="t">under {cur.text}</span></span>
     {:else}
       <button type="button" class="dest" title="Goes to (↓)" onclick={choosePlace}
-        ><Icon name={place ? "notes" : "inbox"} size="sm" /><span class="t">{place ? place.label : "Inbox"}</span
+        ><Icon name={place ? "notes" : "inbox"} size="sm" /><span class="t">{place?.label ?? inboxLabel}</span
         >{#if place || inbox}<span class="path mono">{place ? place.to.path : inbox}</span>{/if}{#if !place && fresh}<span class="tag">new note</span
           >{/if}{#if !place && !inbox}<span class="tag refused">refused</span>{/if}</button
       >

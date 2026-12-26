@@ -71,14 +71,14 @@ refuses one of them: `[{"op": "set-field", "name": "due", "value": "2026-12-24"}
 `lode delete ITEM_ID` cancel or take out an item that way. `lode watch` prints one JSON line
 per change, for a program that keeps running. `lode summary` names the mine's root, even when
 run from a folder in it, counts the notes, tasks and tags, and lists the folders, and the ones
-left out with why; `lode search TEXT` finds the lines of notes that hold TEXT, case and accents
-aside: `dvorak` finds Dvořák, and `tromso` Tromsø. Each line comes with `found`, its words cut
+left out with why, and says in `inbox_label` what the inbox is called where a task can go;
+`lode search TEXT` finds the lines of notes that hold TEXT, case and accents aside: `dvorak` finds Dvořák, and `tromso` Tromsø. Each line comes with `found`, its words cut
 into `{"text": …}` and `{"found": …}` pieces, so a program can mark what matched. `lode notes`
 lists every note with its title, folder, tags and open tasks, and `lode notes --search WORDS`
 only the notes whose path or tags hold every word, their titles marked the same way.
 `lode places '{"words": "field doing", "limit": 80}'` lists where a task can go, as the app's
-place picker does: every note and its sections, the notes by path, only those holding each
-word, case and accents aside. `lode settings` prints the mine's inbox and date format as its
+place picker does: every note and its sections, the notes folder by folder with the top level
+first, only those holding each word, case and accents aside. `lode settings` prints the mine's inbox and date format as its
 `.lode.toml` sets them, with lode's defaults, and in `refusing` each `{key, why}` lode can't
 follow, when any is invalid: `--preview '{"inbox": "Journal/{date}", "date": "DD.MM.YYYY"}'`
 says where today's new tasks would go with those, or in `refused` each `{key, why}` lode can't

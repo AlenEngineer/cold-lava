@@ -730,6 +730,9 @@ pub struct Summary {
     /// own .lode.toml or .obsidian/, so it's left out`. None when no folder is left out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub left_out_why: Option<String>,
+    /// What today's inbox is called where a task can go: its `PlaceRow::label`. Given while lode
+    /// refuses new tasks there too.
+    pub inbox_label: String,
     /// Where a task with no place goes today. None while lode refuses new tasks in the inbox,
     /// and `refusing` says why.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -871,7 +874,8 @@ pub struct Places {
 pub struct PlaceRow {
     /// None for today's inbox, where a new task goes when it names no place.
     pub to: Option<Place>,
-    /// How it is named once picked: the note's title, the title › the heading, or "the inbox".
+    /// How it is named once picked: the note's title, the title › the heading, or what the
+    /// inbox is called (`Summary::inbox_label`).
     pub label: String,
     /// The note's path, or the inbox note's.
     pub path: RelPath,

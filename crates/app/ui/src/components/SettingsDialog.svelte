@@ -10,6 +10,7 @@
   import { untrack } from "svelte";
   import { fade } from "svelte/transition";
   import * as api from "../lib/api.js";
+  import { answerTo } from "../lib/answer.svelte.js";
   import { sentence, today } from "../lib/format.js";
   import { app, closeSettings, failed, loadPrefs, mineSaved, savePrefs, switchMine, toast } from "../lib/store.svelte.js";
   import Dialog from "../lib/ui/Dialog.svelte";
@@ -31,11 +32,17 @@
   let saved = $state({ inbox: "", date: "" });
   /** What `.lode.toml` said when read, as the engine gave it, so a save refuses another program's change since. */
   let shown = { inbox: null, date: null };
+  // The engine reads every change to the inbox or the date format, as a save would write them.
+  const preview = answerTo(
+    () => (mine && !mine.error ? [inbox, date, today()] : null),
+    ([inbox, date, day]) =>
+      api.previewMineSettings(inbox, date, day).catch((e) => ({ daily, refused: [{ key: "inbox", why: api.problem(e) }] })),
+  );
   /**
-   * What the engine makes of `inbox` and `date` (`Preview`, settings.rs): `{ path, daily }`, where
-   * today's new tasks would go, or `{ daily, refused: [{ key, why }] }`; null until it first answers.
+   * What it made of them last (`Preview`, settings.rs): `{ path, daily }`, where today's new tasks
+   * would go, or `{ daily, refused: [{ key, why }] }`; undefined until it first answers.
    */
-  let check = $state(null);
+  const check = $derived(preview.last?.value);
   let saveError = $state("");
 
   /** The inbox is a note a day, as the engine reads what is typed. */
@@ -62,7 +69,6 @@
 
   async function load() {
     mine = null;
-    check = null;
     saveError = "";
     const [prefs, view] = await Promise.all([
       loadPrefs(),
@@ -80,18 +86,6 @@
     date = view.date ?? view.defaults.date;
     saved = { inbox, date };
   }
-
-  // The engine reads every change to the inbox or the date format; only the last answer counts.
-  // What it reads is what a save would write.
-  let asked = 0;
-  $effect(() => {
-    if (!mine || mine.error) return;
-    const seq = ++asked;
-    api.previewMineSettings(inbox, date, today()).then(
-      (answer) => seq === asked && (check = answer),
-      (e) => seq === asked && (check = { daily, refused: [{ key: "inbox", why: api.problem(e) }] }),
-    );
-  });
 
   function single() {
     if (daily) inbox = mine.defaults.inbox;

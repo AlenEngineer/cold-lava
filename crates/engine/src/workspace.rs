@@ -8,6 +8,7 @@ use crate::model::{
     TagCount,
 };
 use crate::parse;
+use crate::places::INBOX_LABEL;
 use crate::resolve::Resolver;
 use crate::settings::{self, Settings};
 use crate::watch::News;
@@ -142,19 +143,22 @@ impl Workspace {
         self.resolver.resolve(from, link)
     }
 
-    /// Every link in another note (or this one) that resolves to `path`, with the note it is in.
+    /// Every link in another note (or this one) that resolves to `path`, with the note it is in,
+    /// `by_path`.
     pub fn backlinks(&self, path: &RelPath) -> Vec<(RelPath, Link)> {
         self.links_where(|link| link.resolved() == Some(path))
     }
 
     /// Every link that leads to no file because two or more have the name it gives, with the note
-    /// it is in: by note, then as written.
+    /// it is in: the notes `by_path`, each one's links as written.
     pub fn ambiguous(&self) -> Vec<(RelPath, Link)> {
         self.links_where(|link| matches!(link.resolution, Some(Resolution::Ambiguous(_))))
     }
 
     fn links_where(&self, keep: impl Fn(&Link) -> bool) -> Vec<(RelPath, Link)> {
-        let links = self.notes.values().flat_map(|note| {
+        let holds = |note: &&Note| note.links.iter().any(&keep);
+        let notes = by_path(self.notes.values().filter(holds));
+        let links = notes.into_iter().flat_map(|(_, note)| {
             let here = note.links.iter().filter(|link| keep(link));
             here.map(|link| (note.path.clone(), link.clone()))
         });
@@ -209,22 +213,24 @@ impl Workspace {
             folders: folders.into_iter().map(String::from).collect(),
             left_out,
             left_out_why,
+            inbox_label: INBOX_LABEL.into(),
             inbox,
             refusing,
         }
     }
 
     /// The notes list: every note, or those whose path and tags hold each word of `search`, both
-    /// folded by `search_key`, by path. Each title has the words it holds found.
+    /// folded by `search_key`, in the order of `by_path`. Each title has the words it holds found.
     pub fn note_rows(&self, search: &str) -> Vec<NoteRow> {
         let words = search_key(search);
         let words: Vec<&str> = words.split_whitespace().collect();
-        let holds = |note: &Note| {
-            let key = search_key(&format!("{}\n{}", note.path, note.tags.join("\n")));
-            words.iter().all(|word| key.contains(word))
+        let holds = |path: &str, note: &Note| {
+            let tags = search_key(&note.tags.join("\n"));
+            (words.iter()).all(|word| path.contains(word) || tags.contains(word))
         };
-        (self.notes().filter(|note| holds(note)))
-            .map(|note| NoteRow {
+        (by_path(self.notes()).into_iter())
+            .filter(|(path, note)| holds(path, note))
+            .map(|(_, note)| NoteRow {
                 path: note.path.clone(),
                 title: note.title.clone(),
                 found: found_in(&note.title, &words),
@@ -237,7 +243,7 @@ impl Workspace {
             .collect()
     }
 
-    /// The lines of notes that hold `text`, both folded by `search_key`, by path then line: at
+    /// The lines of notes that hold `text`, both folded by `search_key`, `by_path` then line: at
     /// most 200, and none for blank `text`, each with `text` found in it. Each note is read from
     /// disk now, as the scan reads it, since the workspace keeps no note's text; one that is gone
     /// or no longer a note is passed over.
@@ -247,7 +253,8 @@ impl Workspace {
         if key.is_empty() {
             return hits;
         }
-        let paths: Vec<&RelPath> = self.notes.keys().collect();
+        let notes = by_path(self.notes()).into_iter();
+        let paths: Vec<&RelPath> = notes.map(|(_, note)| &note.path).collect();
         let shut = shut(&self.root, self.notes.keys());
         // Some notes at a time, on several threads, so that a common word stops early.
         'notes: for some in paths.chunks(1024) {
@@ -439,6 +446,30 @@ impl Workspace {
         }
         relinked
     }
+}
+
+/// `notes`, each with its path folded by `search_key`, in the order `note_rows`, `search`,
+/// `ambiguous`, `backlinks` and `places` list them: folder by folder, the mine's top level first,
+/// and by name in each, case and accents aside. As written where those are all that differ, so a
+/// folder's own notes are always together.
+pub(crate) fn by_path<'n>(notes: impl Iterator<Item = &'n Note>) -> Vec<(String, &'n Note)> {
+    fn split(folded: &str) -> (&str, &str) {
+        folded.rsplit_once('/').unwrap_or(("", folded))
+    }
+    let mut notes: Vec<(String, &Note)> = notes
+        .map(|note| (search_key(note.path.as_str()), note))
+        .collect();
+    notes.sort_unstable_by(|(a_fold, a), (b_fold, b)| {
+        let (a_dir, a_name) = split(a_fold);
+        let (b_dir, b_name) = split(b_fold);
+        a_dir
+            .split('/')
+            .cmp(b_dir.split('/'))
+            .then_with(|| a.path.parent().cmp(&b.path.parent()))
+            .then_with(|| a_name.cmp(b_name))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    notes
 }
 
 /// What the scan finds at a workspace path.

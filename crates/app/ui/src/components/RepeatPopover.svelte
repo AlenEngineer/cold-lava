@@ -1,25 +1,24 @@
 <!--
   How a task repeats as a pill that opens a small picker. `rule` (format.js's When rule, null when
-  it doesn't), `whenDone` and `until` are bindable; `repeats` is the rule it opens with as the
-  engine words it (its When's `repeats`); `anchorDay` is the day it repeats from, whose weekday a
+  it doesn't), `whenDone` and `until` are bindable; `worded` is the engine's answer for the rule on
+  screen, asked by the dialog the pill is in: `{ value }`, the When it worded (`api.whenWrites`),
+  `{ error }`, or undefined while it is out; `anchorDay` is the day it repeats from, whose weekday a
   weekly rule falls on when it names none; `times` go into the preview. The pill shows the rule in
-  the engine's words, "when done" included: `repeats`, then the engine's for each change
-  (`api.whenWrites`), "…" while that answer is out, and why when the engine can't give one. While
-  open, it gives the next days up to `until`, and whether the repeat ends after them
-  (`api.previewRepeat`). A monthly rule falls on the anchor's day of the month, or its weekday in
+  the engine's words, "when done" included (`worded`'s `repeats`), "…" while that answer is out, and
+  why when the engine can't give one. While open, it gives the next days up to `until`, and whether
+  the repeat ends after them (`api.previewRepeat`). A monthly rule falls on the anchor's day of the month, or its weekday in
   the month (the 2nd Wednesday, the last Wednesday); a rule the picker can't build is kept as
   written. The until box reads a day typed in `dayFrom`'s words (`+3m`) or as the engine reads
   one (`2027-06-30`, `api.readDay`).
 -->
 <script>
-  import { untrack } from "svelte";
   import * as api from "../lib/api.js";
   import { answerTo } from "../lib/answer.svelte.js";
   import { typedDay } from "../lib/day.svelte.js";
-  import { NONE, WEEKDAYS, dayOf, monthDay, sameOn, shortDate, today, weekdayOf, writtenRule } from "../lib/format.js";
+  import { WEEKDAYS, dayOf, monthDay, sameOn, shortDate, today, weekdayOf, writtenRule } from "../lib/format.js";
   import Pill from "./Pill.svelte";
 
-  let { rule = $bindable(null), whenDone = $bindable(false), until = $bindable(null), repeats = null, anchorDay = null, times = [] } = $props();
+  let { rule = $bindable(null), whenDone = $bindable(false), until = $bindable(null), worded = undefined, anchorDay = null, times = [] } = $props();
 
   let open = $state(false);
   let untilTyped = $state("");
@@ -88,27 +87,22 @@
     until = null;
   }
 
-  // The engine words the rule, for the pill (when.rs `When.repeats`), first as the task's own
-  // `repeats` says; then, while open, says the next days the rule it worded lands on from the
-  // anchor, up to `until`, and whether it ends there.
-  const worded = answerTo(
-    () => (rule ? [$state.snapshot(rule), whenDone] : null),
-    ([rule, when_done]) => api.whenWrites(null, { ...NONE, rule, when_done }).then(({ when }) => when),
-    untrack(() => (repeats ? { to: [$state.snapshot(rule), whenDone], value: { rule, repeats } } : null)),
-  );
+  // While open, the engine says the next days the rule it worded lands on from the anchor, up to
+  // `until`, and whether it ends there.
+  const written = $derived(rule ? worded?.value?.rule?.text : null);
   const previewed = answerTo(
-    () => (open && worded.now?.value ? [worded.now.value.rule.text, $state.snapshot(times), from, until] : null),
+    () => (open && written ? [written, $state.snapshot(times), from, until] : null),
     ([text, times, from, until]) => api.previewRepeat(text, times, from, until, 3),
   );
-  const failed = $derived(worded.now?.error ?? previewed.now?.error);
+  const failed = $derived(worded?.error ?? previewed.now?.error);
   const cannot = $derived(failed && api.problem(failed));
-  const words = $derived(!rule ? null : worded.now === undefined ? "…" : worded.now.error ? api.problem(worded.now.error) : worded.now.value.repeats);
+  const words = $derived(!rule ? null : worded === undefined ? "…" : worded.error ? api.problem(worded.error) : worded.value.repeats);
   const next = $derived(previewed.now?.value ?? null);
   const kept = $derived(next?.next ?? []);
   const ends = $derived(next?.ends ?? false);
 </script>
 
-<Pill bind:open icon="repeat" label="Repeat" shown={words} tone={worded.now?.error ? "danger" : "accent"} onclear={clear}>
+<Pill bind:open icon="repeat" label="Repeat" shown={words} tone={worded?.error ? "danger" : "accent"} onclear={clear}>
   <div class="repeat-pop">
     {#if writtenRule(rule)}<p class="written">Repeats “{rule.text}”, as written. Pick how it repeats to change it.</p>{/if}
     <div class="units">
