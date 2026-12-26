@@ -1,15 +1,18 @@
 //! A note's text read into a `Note`: frontmatter, tags, links, items with their ids and revs.
 //!
-//! One walk over pulldown-cmark's events finds where each item's lines and words are, the
-//! links and the inline tags. Then each item's words are read (checkbox, block id, a task's
-//! fields as `fields` names them) and the item is keyed.
+//! docs/mine.md says how each construct is written. pulldown-cmark reads them, but for the
+//! frontmatter (`frontmatter`), the blocks it doesn't have (`blocks`), and tags and bare web
+//! addresses (`tags`, `addresses`). One walk over its events finds where each item's lines and
+//! words are, the links and the inline tags. Then each item's words are read (checkbox, block
+//! id, a task's fields as `fields` names them) and the item is keyed.
 
+use crate::blocks::Masked;
 use crate::fields;
 use crate::model::{
     FieldProblem, Item, ItemId, ItemKind, Kept, Link, LinkForm, Note, Part, Parts, RelPath, Rev,
     Slot, Status,
 };
-use crate::render::image_type;
+use crate::render::image_mime;
 use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag};
 use regex::Regex;
 use serde_json::Value;
@@ -86,7 +89,7 @@ pub(crate) fn read(path: &RelPath, text: &str) -> (Note, Vec<Layout>) {
 
 /// How notes are read as Markdown. `render` reads them the same way, so that both find the
 /// same items, links and tags.
-const OPTIONS: Options = Options::ENABLE_WIKILINKS
+pub(crate) const OPTIONS: Options = Options::ENABLE_WIKILINKS
     .union(Options::ENABLE_TASKLISTS)
     .union(Options::ENABLE_TABLES)
     .union(Options::ENABLE_STRIKETHROUGH)
@@ -95,9 +98,13 @@ const OPTIONS: Options = Options::ENABLE_WIKILINKS
 /// The Markdown events of a note's body (after its frontmatter), each with where it is in the
 /// whole text.
 pub(crate) fn events(text: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
-    let (_, body) = frontmatter(text);
-    let parser = Parser::new_ext(&text[body..], OPTIONS).into_offset_iter();
-    parser.map(move |(event, at)| (event, at.start + body..at.end + body))
+    let (_, start) = frontmatter(text);
+    let body = &text[start..];
+    let masked = Masked::of(body);
+    let plain = (masked.is_none()).then(|| Parser::new_ext(body, OPTIONS).into_offset_iter());
+    let masked = masked.map(|masked| masked.events()).unwrap_or_default();
+    let events = plain.into_iter().flatten().chain(masked);
+    events.map(move |(event, at)| (event, at.start + start..at.end + start))
 }
 
 /// Where each line starts, so that a byte offset gives its 0-based line. A line ends at `\n`;
@@ -207,8 +214,8 @@ struct Walk<'t> {
     /// The open headings, outermost first: those a new heading may be under.
     headings: Vec<usize>,
     section: Option<usize>,
-    /// Text not yet searched for tags, and the item whose words it is. pulldown-cmark cuts text
-    /// at `_`, `[` and entities, so each stretch of it is searched whole.
+    /// Text not yet searched for tags and addresses, and the item whose words it is.
+    /// pulldown-cmark cuts text at `_`, `[` and entities, so each stretch of it is searched whole.
     pending: Option<(Range<usize>, Option<usize>)>,
 }
 
@@ -264,8 +271,8 @@ enum Frame {
     /// A link or an image: the link whose display the text inside it is, if any.
     Link(Option<usize>),
     /// A link or an image out of the workspace or to nowhere, among an item's words: the mark
-    /// of the item whose words the text inside it is.
-    Marked(usize),
+    /// of the item whose words the text inside it is, and whether it is an image.
+    Marked(usize, bool),
     /// Emphasis and the like: its text belongs where the frame is.
     Inline,
     Code,
@@ -378,7 +385,17 @@ impl<'t> Walk<'t> {
                 }
                 self.word(at.end..at.end);
             }
-            Some(Frame::Marked(_) | Frame::Inline) => self.word(at.end..at.end),
+            Some(Frame::Marked(m, embed)) => {
+                if embed
+                    && let Some(i) = self.owner()
+                    && let Mark::Url(url, shown) = &mut self.found[i].marks[m].1
+                    && let (text, Some(_)) = sized(url, shown)
+                {
+                    *shown = text.to_string().into();
+                }
+                self.word(at.end..at.end);
+            }
+            Some(Frame::Inline) => self.word(at.end..at.end),
             _ => {}
         }
     }
@@ -462,7 +479,7 @@ impl<'t> Walk<'t> {
                 }
             }
             // A link out of the workspace, or to nowhere, shows the words inside it.
-            Some(Frame::Marked(m)) => {
+            Some(Frame::Marked(m, _)) => {
                 if let Some(i) = self.owner()
                     && let Mark::Url(_, shown) | Mark::Words(shown) = &mut self.found[i].marks[m].1
                 {
@@ -485,7 +502,7 @@ impl<'t> Walk<'t> {
         let frames = self.frames.iter().rev();
         match frames
             .copied()
-            .find(|f| !matches!(f, Frame::Inline | Frame::Link(_) | Frame::Marked(_)))?
+            .find(|f| !matches!(f, Frame::Inline | Frame::Link(_) | Frame::Marked(..)))?
         {
             Frame::Item(i) | Frame::FirstParagraph(i) if !self.found[i].words.done => Some(i),
             _ => None,
@@ -562,15 +579,21 @@ impl<'t> Walk<'t> {
         };
         let marks = &mut self.found[i].marks;
         marks.push((at, mark));
-        Frame::Marked(marks.len() - 1)
+        Frame::Marked(marks.len() - 1, embed)
     }
 
-    /// Reads the tags in the pending text.
+    /// Reads the tags and the bare addresses in the pending text.
     fn flush(&mut self) {
         let Some((at, owner)) = self.pending.take() else {
             return;
         };
         let src = self.src;
+        if let Some(owner) = owner {
+            for url in addresses(src, at.clone()) {
+                let mark = Mark::Url(src[url.clone()].to_string(), CowStr::Borrowed(""));
+                self.found[owner].marks.push((url, mark));
+            }
+        }
         for tag in tags(src, at) {
             let name = &src[tag.start + 1..tag.end];
             if let Some(owner) = owner {
@@ -583,15 +606,11 @@ impl<'t> Walk<'t> {
     }
 }
 
-/// An embedded image's text after its last `|`, when it is a number or `NxM`, is its size, not
-/// its display.
+/// Takes an embedded image's size out of its display.
 fn unsize(link: &mut Link) {
-    let image = RelPath::new(link.target.as_str()).is_ok_and(|path| image_type(&path).is_some());
-    if !link.embed || !image {
-        return;
-    }
-    if let Some(display) = &link.display
-        && let (text, Some(_)) = sized(display)
+    if link.embed
+        && let Some(display) = &link.display
+        && let (text, Some(_)) = sized(&link.target, display)
     {
         link.display = (!text.is_empty()).then(|| text.to_string());
     }
@@ -647,9 +666,23 @@ pub(crate) fn out_of_workspace(link_type: LinkType, dest: &str) -> Option<String
     })
 }
 
-/// An image's text and Obsidian's size for it, written after its last `|`: `300` wide or
-/// `300x200`.
-pub(crate) fn sized(alt: &str) -> (&str, Option<(&str, Option<&str>)>) {
+/// An embed's size in pixels, as written: its width, and its height when it has one.
+type Size<'a> = (&'a str, Option<&'a str>);
+
+/// The text of an embed of `dest`, and its size when that is an image: a web address, whatever it
+/// ends in, or a file with an image's extension.
+pub(crate) fn sized<'a>(dest: &str, alt: &'a str) -> (&'a str, Option<Size<'a>>) {
+    let web = ADDRESS.find(dest).is_some_and(|url| url.start() == 0);
+    let extension = dest.rsplit_once('.').map(|(_, extension)| extension);
+    if web || extension.and_then(image_mime).is_some() {
+        split_size(alt)
+    } else {
+        (alt, None)
+    }
+}
+
+/// An image's text and its size, written after the last `|`: `300` wide or `300x200`.
+fn split_size(alt: &str) -> (&str, Option<Size<'_>>) {
     let (text, size) = alt.rsplit_once('|').unwrap_or(("", alt));
     let (width, height) = size
         .split_once('x')
@@ -679,6 +712,36 @@ pub(crate) fn tags(src: &str, at: Range<usize>) -> impl Iterator<Item = Range<us
         is_tag(name).then(|| start..start + 1 + name.len())
     })
 }
+
+/// Where the web addresses written bare in `src[at]` are: `http://` or `https://`, case aside,
+/// not after a letter or a digit, up to a space or a `<`, without the punctuation at the end.
+pub(crate) fn addresses(src: &str, at: Range<usize>) -> impl Iterator<Item = Range<usize>> {
+    ADDRESS
+        .find_iter(&src[at.clone()])
+        .filter_map(move |found| {
+            let start = at.start + found.start();
+            let before = src[..start].chars().next_back();
+            if before.is_some_and(char::is_alphanumeric) {
+                return None;
+            }
+            let mut url = found.as_str();
+            // A `)` or a `]` is the address's own when it closes one opened in it.
+            let closes = |url: &str, open: char, close: char| {
+                url.ends_with(close) && url.matches(close).count() > url.matches(open).count()
+            };
+            while url.ends_with(['.', ',', ':', ';', '!', '?', '\'', '"', '*', '_', '~'])
+                || closes(url, '(', ')')
+                || closes(url, '[', ']')
+            {
+                url = &url[..url.len() - 1];
+            }
+            Some(start..start + url.len())
+        })
+}
+
+static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)https?://[\p{L}\p{N}][^\s<]*").expect("the web address pattern")
+});
 
 static URL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z][A-Za-z0-9+.-]*://\S*").expect("the URL pattern"));
@@ -1360,26 +1423,206 @@ mod tests {
         assert_eq!((note.items.len(), ids.len()), (6, 6));
     }
 
+    /// Each row: a note, its items as `text start-end` lines, and its links, tags and addresses.
     #[test]
-    fn code_math_and_html_comments_hold_no_links_tags_or_tasks_and_double_percent_is_text() {
-        let note = read(concat!(
-            "```\n- [ ] fenced [[Fenced]] #fenced\n```\n\n",
-            "`[[Inline]] #inline` $[[Math]] #math$ <!-- [[Html]] #html -->\n\n",
-            "%%\n- [ ] Planned in a comment [[Aside]] #aside\n\n%%\n\n",
-            "- [ ] Real task `set due:2026-12-12 here`\n",
-        ));
-        let texts: Vec<&str> = note.items.iter().map(|i| i.text.as_str()).collect();
-        assert_eq!(
-            texts,
-            [
-                "Planned in a comment [[Aside]] #aside",
-                "Real task `set due:2026-12-12 here`"
-            ]
-        );
-        assert!(note.items[1].fields.is_empty());
-        let targets: Vec<&str> = note.links.iter().map(|l| l.target.as_str()).collect();
-        assert_eq!(targets, ["Aside"]);
-        assert_eq!(note.tags, ["aside"]);
+    fn each_construct_reads_as_docs_mine_says() {
+        let cases: [(&str, &[&str], &[&str]); 32] = [
+            (
+                "```\n- [ ] x [[x]] #x\n```\n`[[x]] #x` $[[x]] #x$ <!-- [[x]] #x -->\n",
+                &[],
+                &[],
+            ),
+            (
+                "- [ ] a `due:2026-12-12 #x`\n",
+                &["a `due:2026-12-12 #x` 0-1"],
+                &[],
+            ),
+            // `$$` math: a block of its own, in a list item, in a quote, in code, never closed.
+            ("$$\n- [ ] x\n$$\n- [ ] a\n", &["a 3-4"], &[]),
+            (
+                "- [ ] a\n  $$\n  - [ ] [[x]]\n\n  y\n  $$\n- [ ] b\n",
+                &["a 0-6", "b 6-7"],
+                &[],
+            ),
+            (
+                "- [ ] a\n  $$ x\n\n- [ ] [[x]]\n  $$\n- [ ] b\n",
+                &["a $$ x 0-2", "[[x]] $$ 3-5", "b 5-6"],
+                &["x"],
+            ),
+            (
+                "> > $$\n> > - [ ] x\n> > $$\n> > - [ ] a\n",
+                &["a 3-4"],
+                &[],
+            ),
+            (
+                "> $$\n> - [ ] x\n\n- [ ] a\n\n$$\n",
+                &["x 1-2", "a 3-4"],
+                &[],
+            ),
+            (
+                "```\n$$\n```\n- [ ] a $$x$$\n\n$$\n- [ ] x\n$$\n",
+                &["a $$x$$ 3-4"],
+                &[],
+            ),
+            ("$$ x\n- [ ] a\n", &["a 1-2"], &[]),
+            // A `$$` line that ends math among words, or a stray one, hides no task below it.
+            (
+                "- [ ] solve $$\n  x\n  $$\n- [ ] call the bank\n- [ ] solve again $$\n  y\n  $$\n",
+                &[
+                    "solve $$ x $$ 0-3",
+                    "call the bank 3-4",
+                    "solve again $$ y $$ 4-7",
+                ],
+                &[],
+            ),
+            (
+                "The area is $$\nx = 1\n$$\n\n- [ ] pay\n\n$$\ny = 2\n$$\n",
+                &["pay 4-5"],
+                &[],
+            ),
+            (
+                "$$\n- [ ] a\n\n`echo $$`\n\n$$\n- [ ] b\n\n```\n$$\n```\n\n$$\n- [ ] c\n\n$$5\n",
+                &["a 1-2", "b 6-7", "c 13-14"],
+                &[],
+            ),
+            (
+                "- [ ] b\n$$x$$\n\n- [ ] a\n\n$$y$$\n",
+                &["b $$x$$ 0-2", "a 3-4"],
+                &[],
+            ),
+            // The `$$` that closes a pair opens no block, whatever is between or after the two.
+            (
+                "- [ ] solve $$\n  a\n  - b\n  $$\n- [ ] call the bank\n- [ ] solve again $$\n  y\n  $$\n- [ ] b\n",
+                &[
+                    "solve $$ a 0-2",
+                    "b $$ 2-4",
+                    "call the bank 4-5",
+                    "solve again $$ y $$ 5-8",
+                    "b 8-9",
+                ],
+                &[],
+            ),
+            (
+                "- [ ] solve $$\n\n  a\n\n  $$\n- [ ] call the bank\n- [ ] solve again $$\n  y\n  $$\n- [ ] b\n",
+                &[
+                    "solve $$ 0-5",
+                    "call the bank 5-6",
+                    "solve again $$ y $$ 6-9",
+                    "b 9-10",
+                ],
+                &[],
+            ),
+            (
+                "$$\na\n+ b\n$$.\n\n- [ ] keep\n\n$$\ny = 2\n$$\n",
+                &["b $$. 2-4", "keep 5-6"],
+                &[],
+            ),
+            // One in a quote closes no block outside it, and `\$$` is none.
+            ("$$\n- [ ] a\n> $$\n", &["a 1-2"], &[]),
+            (
+                "- [ ] dinner \\$$\n$$\n- [ ] x\n$$\n- [ ] a\n",
+                &["dinner \\$$ 0-1", "a 4-5"],
+                &[],
+            ),
+            // After a pair with a `$$` that can be a stray one, no block hides a task.
+            (
+                "- [ ] dinner $$\n\n$$\n- [ ] x\n$$\n\n- [ ] pay\n\n$$\n- [ ] y\n$$\n",
+                &["dinner $$ 0-1", "x $$ 3-5", "pay 6-7", "y $$ 9-11"],
+                &[],
+            ),
+            (
+                "- [ ] solve $$\n\n  a\n\n  $$\n- [ ] call the bank\n\n$$\ny = 2\n",
+                &["solve $$ 0-5", "call the bank 5-6"],
+                &[],
+            ),
+            (
+                "- [ ] dinner $$\n\n$$\nx\n$$\n\n- [ ] pay\n- [ ] lunch $$\n",
+                &["dinner $$ 0-1", "pay 6-7", "lunch $$ 7-8"],
+                &[],
+            ),
+            (
+                "# Evening\n- [ ] dinner $$\n# Maths\n$$\ny = 2\n$$\n- [ ] call the bank\n$$\nz = 3\n$$\n",
+                &[
+                    "Evening 0-1",
+                    "dinner $$ 1-2",
+                    "Maths 2-3",
+                    "call the bank $$ z = 3 $$ 6-10",
+                ],
+                &[],
+            ),
+            (
+                "- [ ] dinner $$\n$$\ny\n$$\n- [ ] call\n\n$$\nz\n$$\n",
+                &["dinner $$ $$ y $$ 0-4", "call 4-5"],
+                &[],
+            ),
+            (
+                "- [ ] solve\n  $$\n- [ ] call\n\n$$\ny\n$$\n\n- [ ] pay\n\n$$\nz\n$$\n",
+                &["solve $$ 0-2", "call 2-3", "pay 8-9"],
+                &[],
+            ),
+            (
+                "- [ ] dinner $$ tip\n$$\ny\n$$\n- [ ] call\n\n$$\nz\n$$\n",
+                &["dinner $$ tip $$ y $$ 0-4", "call 4-5"],
+                &[],
+            ),
+            (
+                "- [ ] dinner\n$$\n$$\ny\n$$\n- [ ] call\n\n$$\nz\n$$\n",
+                &["dinner $$ $$ y $$ 0-5", "call 5-6"],
+                &[],
+            ),
+            // An unclosed `$$` under a task isn't closed by one under a later or a nested task.
+            (
+                "- [ ] solve\n  $$\n  x = 1\n- [ ] call the bank\n- [ ] solve again\n  $$\n  y = 2\n  $$\n- [ ] pay\n",
+                &[
+                    "solve $$ x = 1 0-3",
+                    "call the bank 3-4",
+                    "solve again $$ y = 2 $$ 4-8",
+                    "pay 8-9",
+                ],
+                &[],
+            ),
+            (
+                "- [ ] solve\n  $$\n  x = 1\n  - [ ] sub\n    $$\n    y = 2\n    $$\n",
+                &["solve $$ x = 1 0-3", "sub $$ y = 2 $$ 3-7"],
+                &[],
+            ),
+            // `%%` is text, and on a line of its own no item's words.
+            (
+                "%%\n- [ ] a [[b]] #c\n%%\n",
+                &["a [[b]] #c 1-2"],
+                &["b", "#c"],
+            ),
+            (
+                "- [ ] a\n  %%\n- [ ] b\n  c %%\n",
+                &["a 0-2", "b c %% 2-4"],
+                &[],
+            ),
+            (
+                "- [ ] a https://x.org/a_b(c)#d. (HTTP://y.org)\n",
+                &["a https://x.org/a_b(c)#d. (HTTP://y.org) 0-1"],
+                &["https://x.org/a_b(c)#d", "HTTP://y.org"],
+            ),
+            (
+                "- [ ] a xhttps://x.org https://\n",
+                &["a xhttps://x.org https:// 0-1"],
+                &[],
+            ),
+        ];
+        for (text, items, found) in cases {
+            let note = read(text);
+            let line = |i: &Item| format!("{} {}-{}", i.text, i.line, i.end_line);
+            let read: Vec<String> = note.items.iter().map(line).collect();
+            assert_eq!(read, items, "{text}");
+            let links = note.links.iter().map(|l| l.target.clone());
+            let tags = note.tags.iter().map(|t| format!("#{t}"));
+            let parts = note.items.iter().flat_map(|i| i.parts.iter());
+            let urls = parts.filter_map(|part| match part {
+                Part::Url { url, .. } => Some(url.to_string()),
+                _ => None,
+            });
+            let read: Vec<String> = links.chain(tags).chain(urls).collect();
+            assert_eq!(read, found, "{text}");
+        }
     }
 
     #[test]
@@ -1432,6 +1675,7 @@ mod tests {
             "- [ ] [`c` x](https://x.org) [[Target|`c` x]]\n",
             "- [ ] [one\n  two](https://x.org) [[Target|one\n  two]]\n",
             "- [ ] [a $x$ b](https://x.org) [[Target|a $x$ b]]\n",
+            "- [ ] ![The scale|300](https://example.com/scale) [The scale|300](https://x.org)\n",
             "# A [[Note|heading]] #h\n",
         ));
         let text = |text| Part::Text { text };
@@ -1471,7 +1715,9 @@ mod tests {
                     text(" gone"),
                 ],
                 vec![
-                    text("$[[m]]$ https://y.org/#frag "),
+                    text("$[[m]]$ "),
+                    url("https://y.org/#frag", "https://y.org/#frag"),
+                    text(" "),
                     link("My Note.md", "md"),
                 ],
                 vec![
@@ -1489,9 +1735,14 @@ mod tests {
                     text(" "),
                     link("Target", "a $x$ b")
                 ],
+                vec![
+                    url("https://example.com/scale", "The scale"),
+                    text(" "),
+                    url("https://x.org", "The scale|300")
+                ],
                 vec![text("A "), link("Note", "heading"), text(" "), tag("h")],
             ],
-            "code and math hold no link or tag, a URL's # is no tag, and the words read as `text` has them"
+            "code and math hold no link or tag, a URL's # is no tag, an image's size is not shown, and the words read as `text` has them"
         );
     }
 
@@ -1499,7 +1750,7 @@ mod tests {
     fn an_embedded_images_size_is_not_its_display() {
         let note = read(concat!(
             "![[scale.png|360]] ![[map.jpg|Map|360x200]] ![Chart|120](chart.svg)\n",
-            "![[Other note|360]] [[scale.png|360]] ![[photo.png|Big]]\n",
+            "![[Other note|360]] [[scale.png|360]] ![[photo.png|Big]] ![[../Maps/map.png|300]]\n",
         ));
         let displays: Vec<_> = note.links.iter().map(|l| l.display.as_deref()).collect();
         assert_eq!(
@@ -1510,7 +1761,8 @@ mod tests {
                 Some("Chart"),
                 Some("360"),
                 Some("360"),
-                Some("Big")
+                Some("Big"),
+                None
             ]
         );
     }

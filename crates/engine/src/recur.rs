@@ -1,5 +1,5 @@
-//! Repeating tasks. A task repeats by its `every` rule (`every:week-on-monday`), the Tasks
-//! plugin's rules as lode reads them; `time:09:00,21:00` makes it recur at several times a day,
+//! Repeating tasks. A task repeats by its `every` rule (`every:week-on-monday`), whose
+//! grammar is in docs/mine.md; `time:09:00,21:00` makes it recur at several times a day,
 //! and `until:2027-03-01` ends it. Completing a task and previewing a rule both step through
 //! `Occurrence::next`.
 
@@ -10,7 +10,7 @@ use chrono::{Datelike, Days, Month, Months, NaiveDate, Weekday};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-/// How a task repeats: a rule of the Tasks plugin's, read.
+/// How a task repeats: an `every` rule, read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recurrence {
     every: Every,
@@ -18,8 +18,7 @@ pub struct Recurrence {
     when_done: bool,
 }
 
-/// The days a rule lands on, counted from the day it starts, as the Tasks plugin (and the rrule
-/// library under it) counts them.
+/// The days a rule lands on, counted from the day it starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Every {
     Days(u32),
@@ -45,10 +44,10 @@ enum MonthDay {
 }
 
 impl Recurrence {
-    /// A rule as the Tasks plugin reads it: `every 3 days`, `every weekday`, `every week on
-    /// Tuesday, Friday`, `every Sunday`, `every 2 weeks`, `every month on the last Friday`,
-    /// `every 6 months on the 2nd Wednesday`, `every January on the 15th`, `every year`, each
-    /// with or without `when done` at the end. `Err` says what lode can't follow in it.
+    /// A rule in docs/mine.md's grammar, with spaces: `every 3 days`, `every weekday`, `every
+    /// week on Tuesday, Friday`, `every Sunday`, `every 2 weeks`, `every month on the last
+    /// Friday`, `every 6 months on the 2nd Wednesday`, `every January on the 15th`, `every year`,
+    /// each with or without `when done` at the end. `Err` says what lode can't follow in it.
     pub fn parse(rule: &str) -> Result<Recurrence, String> {
         let rule = rule.to_lowercase().replace(',', " , ");
         let mut words: Vec<&str> = rule.split_whitespace().collect();
@@ -63,9 +62,10 @@ impl Recurrence {
             Some("until") => {
                 Err("a rule doesn't end on a day: write the end as until:YYYY-MM-DD".into())
             }
-            Some("for") => {
-                Err("the Tasks plugin's rules don't stop after a number of times".into())
-            }
+            Some("for") => Err(
+                "a rule doesn't end after a number of times: write its last day as until:YYYY-MM-DD"
+                    .into(),
+            ),
             Some(word) => Err(unread(word)),
         }
     }
@@ -280,12 +280,10 @@ impl<'r> Words<'r> {
     }
 
     /// Days of a month: `the 1st and 24th`, `the last`, `the 2nd last Friday`, `the 2nd Tuesday
-    /// and 4th Tuesday`. Two lists the rrule library the Tasks plugin hands rules to reads
-    /// otherwise than they say are refused: in `the 2nd and 4th Tuesday` it takes the 2nd for a
-    /// day of the month that must also be the 4th Tuesday, and in `the 2nd Tuesday and the 4th
-    /// Tuesday` it stops reading at the second `the`.
+    /// and 4th Tuesday`. docs/mine.md has one `the`, before the first day, and either a weekday
+    /// with each day or none: in `the 2nd and 4th Tuesday` the 2nd could be a day of the month.
     fn days(&mut self) -> Result<Vec<MonthDay>, String> {
-        let as_in = "as in \"the 2nd Tuesday and 4th Tuesday\"";
+        let as_in = "as in every:month-on-the-2nd-tuesday-and-4th-tuesday";
         self.eat("the");
         let mut days = Vec::new();
         loop {
@@ -294,17 +292,14 @@ impl<'r> Words<'r> {
                 break;
             }
             if self.peek() == Some("the") {
-                return Err(format!(
-                    "the Tasks plugin stops reading the days at a second \"the\": write it once, {as_in}"
-                ));
+                return Err(format!("\"the\" goes once, before the first day, {as_in}"));
             }
         }
         let weekdays = days.iter().filter(|d| matches!(d, MonthDay::Weekday(..)));
         if (1..days.len()).contains(&weekdays.count()) {
             return Err(format!(
-                "the Tasks plugin reads a number with no weekday after it as a day of the month, \
-                 and here that day would also have to be the weekday named, which it almost \
-                 never is: name the weekday each time, {as_in}"
+                "a number with no weekday after it is a day of the month, and a rule doesn't mix \
+                 those with weekdays: name the weekday each time, {as_in}"
             ));
         }
         Ok(days)
@@ -342,7 +337,7 @@ fn unread(word: &str) -> String {
     format!("lode doesn't read {word:?} there")
 }
 
-/// `1st`, `2nd`, `24th`, read as the rrule library does: any of the endings after any number.
+/// `1st`, `2nd`, `24th`: any of the endings after any number.
 fn ordinal(word: &str) -> Option<i32> {
     let n = ["st", "nd", "rd", "th"]
         .iter()
@@ -372,7 +367,7 @@ pub struct Occurrence {
     pub slot: usize,
 }
 
-/// The dates an occurrence moves, in the order the Tasks plugin picks the one it counts from.
+/// The dates an occurrence moves, the first a task has being the one it counts from.
 const DATES: [&str; 3] = [fields::DUE, fields::SCHEDULED, fields::START];
 
 impl Occurrence {
@@ -494,7 +489,7 @@ mod tests {
     }
 
     #[test]
-    fn each_rule_lands_where_the_tasks_plugin_puts_it() {
+    fn each_rule_lands_where_docs_mine_says() {
         // 2026-12-09 is a Wednesday; 2027-01-01 a Friday; 2028 is a leap year.
         let cases = [
             ("every 3 days", "2026-12-09", "2026-12-12"),

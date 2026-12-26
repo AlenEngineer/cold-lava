@@ -63,8 +63,12 @@ const IMAGES: [(&str, &str); 8] = [
 
 /// The MIME type of the file at `path`, when a page shows it as an image.
 pub fn image_type(path: &RelPath) -> Option<&'static str> {
-    let extension = path.extension()?.to_ascii_lowercase();
-    let image = IMAGES.iter().find(|(e, _)| *e == extension);
+    image_mime(path.extension()?)
+}
+
+/// The MIME type of the images with this extension, case aside.
+pub(crate) fn image_mime(extension: &str) -> Option<&'static str> {
+    let image = (IMAGES.iter()).find(|(e, _)| e.eq_ignore_ascii_case(extension));
     image.map(|(_, mime)| *mime)
 }
 
@@ -106,7 +110,7 @@ struct Page<'t> {
     items: Peekable<slice::Iter<'t, Item>>,
     out: Vec<Event<'t>>,
     /// The text read since the last other event, each piece with where it is written: searched
-    /// for tags as one, as `parse` searches it.
+    /// for tags and addresses as one, as `parse` searches it.
     text: Vec<(CowStr<'t>, Range<usize>)>,
     /// Inside a code block or a link, whose text holds no tags.
     verbatim: usize,
@@ -157,7 +161,8 @@ impl Leads {
 /// field holds a tag in it.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Mark<'t> {
-    TagEnd,
+    /// A tag or an address ends.
+    LinkEnd,
     FieldEnd,
     CutEnd,
     /// A checkbox written as text starts.
@@ -166,6 +171,8 @@ enum Mark<'t> {
     Field(&'t str),
     /// A tag, `#name`, starts.
     Tag(&'t str),
+    /// A web address written bare starts.
+    Address(&'t str),
 }
 
 impl<'t> Page<'t> {
@@ -271,7 +278,9 @@ impl<'t> Page<'t> {
 
     /// An embed: an image in the workspace as `<img data-path>`, anything else as a link to it.
     fn image(&self, link_type: LinkType, dest: &str, alt: &str) -> String {
-        let (alt, size) = parse::sized(alt);
+        let link = parse::as_link(link_type, dest, true);
+        let to = link.as_ref().map_or(dest, |(link, _)| &link.target);
+        let (alt, size) = parse::sized(to, alt);
         let shown = escaped(if alt.is_empty() { dest } else { alt });
         match self.leads(link_type, dest) {
             Leads::File(path, _) if image_type(&path).is_some() => {
@@ -302,8 +311,8 @@ impl<'t> Page<'t> {
         self.text.push((text, at));
     }
 
-    /// Writes the text read since the last other event: each tag in it as a link to the tag,
-    /// and without a checkbox written as text.
+    /// Writes the text read since the last other event: each tag in it as a link to the tag, each
+    /// bare address as a link to it, and without a checkbox written as text.
     fn flush(&mut self) {
         let src = self.src;
         let (Some((_, first)), Some((_, last))) = (self.text.first(), self.text.last()) else {
@@ -312,7 +321,11 @@ impl<'t> Page<'t> {
         let mut marks = Vec::new();
         for tag in parse::tags(src, first.start..last.end) {
             marks.push((tag.start, Mark::Tag(&src[tag.start + 1..tag.end])));
-            marks.push((tag.end, Mark::TagEnd));
+            marks.push((tag.end, Mark::LinkEnd));
+        }
+        for url in parse::addresses(src, first.start..last.end) {
+            marks.push((url.start, Mark::Address(&src[url.clone()])));
+            marks.push((url.end, Mark::LinkEnd));
         }
         if let Some(cut) = self.cut.take() {
             marks.push((cut.start, Mark::Cut));
@@ -360,7 +373,8 @@ impl<'t> Page<'t> {
                 let a = format!("<a class=\"tag\" data-tag=\"{}\">", escaped(name));
                 self.raw(a);
             }
-            Mark::TagEnd => self.raw("</a>".into()),
+            Mark::Address(url) => self.raw(Leads::Out(url.to_string()).link()),
+            Mark::LinkEnd => self.raw("</a>".into()),
             Mark::Field(name) => {
                 let span = format!(
                     "<span class=\"task-field\" data-field=\"{}\">",
@@ -492,7 +506,8 @@ mod tests {
     fn a_link_leads_where_the_note_says_and_an_image_shows() {
         let text = concat!(
             "See [[Gear|the gear]], [[Nowhere]], [[Tent]] and [the site](https://example.com).\n\n",
-            "![[map.png|300]] ![[Gear]]\n",
+            "![[map.png|300]] ![[Gear|300]] ![The scale|300](https://x.org/a.png) https://a.org/b_c.\n",
+            "![The scale|300](https://github.com/user-attachments/assets/1a2b)\n",
         );
         let ws = workspace(
             "render-links",
@@ -526,6 +541,14 @@ mod tests {
         );
         let out = tags_with(&html, "href=\"https://example.com\"");
         assert!(out[0].contains("class=\"external\""), "{html}");
+        assert!(
+            html.contains("href=\"https://a.org/b_c\">https://a.org/b_c</a>."),
+            "an address written bare: {html}"
+        );
+        assert!(
+            html.matches(">The scale</a>").count() == 2 && html.contains(">300</a>"),
+            "a web image's size is not shown, and a note's embed has none: {html}"
+        );
         let img = tags_with(&html, "data-path=\"map.png\"");
         assert!(
             img[0].starts_with("<img") && img[0].contains("width=\"300\""),

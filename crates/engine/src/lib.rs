@@ -6,6 +6,7 @@
 
 pub mod agenda;
 pub mod backfill;
+mod blocks;
 pub mod edit;
 pub mod fields;
 mod fold;

@@ -65,12 +65,41 @@ lands in a note the person didn't set.
 
 ## Notes are Markdown
 
+lode reads CommonMark, with tables, `~~strikethrough~~` and the constructs below. Where this
+file and a Markdown library differ, this file is right.
+
 - Code blocks, inline code, math and HTML comments hold no links, tags or tasks.
+- Inline math is `$…$` or `$$…$$` within one paragraph, the way inline code is. `$…$` has no space
+  right after its first `$` or right before its last, so `$5 and $6` is text.
+- `$$` pair up in the order they are written: the first opens, the next closes it, whatever is
+  between them (a list item, a quote, blank lines), and one that closes never opens another pair.
+  One in code or HTML, or written `\$$`, isn't counted. A `$$` that none closes is text.
+- A math block is a pair whose first `$$` starts a line and whose second ends a later one, with
+  something between them. Both are in the same `>` quote and indented the same. Every line between
+  them is in that quote too and, unless blank, indented at least as far. No code or HTML between
+  them holds a `$$`. All of both lines and of those between them is in the block.
+- Any pair but a math block, or inline math on one line with something in it, can have a stray `$$`:
+  `dinner $$` above a math block, or a `$$` indented under a task that nothing closes before the
+  next task, which is indented less. That pair and every `$$` after it in the note make no math
+  block. Their lines are read as any others, so a task there is a task, and `$$…$$` within one
+  paragraph, on one line or more, is still inline math. A `$$` that isn't closed and a later one
+  indented the same, with no line between them indented less, are a math block, so a task between
+  them is math.
 - A tag is `#` then letters (Unicode letters count), digits, `_`, `-` and `/`. It is not all
   digits (`#42`), and it does not follow a word character (`a#b`) or a `\`, or sit inside a URL.
-- Frontmatter is YAML between `---` lines at the top. Every key is a property. `tags` also adds
-  tags.
-- `%%` is text. Obsidian's `%%comments%%` mean nothing in a mine.
+- Frontmatter is YAML between a first line `---` and the next line `---`. Every key is a property.
+  `tags`, a list or one string split at commas and spaces, also adds tags. A `---` that isn't on
+  the first line, or that no later `---` closes, is Markdown's.
+- `%%` is text. Obsidian's `%%comments%%` mean nothing in a mine, so a task between two `%%` is a
+  task. A line that holds only `%%` is a paragraph of its own, never the words of the task or
+  paragraph above it. In a line with other words, `%%` is one of them.
+- A line right after a list item, indented or not, goes on with the item's words, unless it starts
+  a block: a list item (nested, one with words, numbered from 1 if at all), a heading, a quote, a
+  code block, a rule, an HTML block, a math block or a `%%` line. A line of only `---` or `===`,
+  indented to the item's words, ends them too: it underlines them as a heading. A block indented
+  to the item's words is inside the item, and is moved and deleted with it. Any other block but a
+  list item ends the list. A line's start is after its indentation, less than four spaces past the
+  words around it, and any `>`.
 - `^block-id` at the end of a line names that line. An edit to the line keeps it. Moving the line
   carries it, and deleting the line deletes it.
 
@@ -78,7 +107,22 @@ lands in a note the person didn't set.
 
 A link is `[[target]]`, `[[target|shown text]]`, `[[target#Heading]]`, `[[target#^block-id]]`,
 an embed `![[target]]`, or a Markdown link `[text](path)`. `[[#Heading]]` links into the same
-note.
+note. In a table, `|` is written `\|`.
+
+An embedded image can end with its size in pixels after a `|`: `![[scale.png|300]]` is 300 wide,
+`![[scale.png|300x200]]` is 300 by 200, and `![[scale.png|The scale|300]]` and
+`![The scale|300](scale.png)` have shown text too. The size is no part of the shown text. A file is
+an image when its name ends in `.avif`, `.bmp`, `.gif`, `.jpeg`, `.jpg`, `.png`, `.svg` or `.webp`,
+case aside. A web image, `![The scale|300](https://example.com/scale)`, is always one, whatever its
+address ends in. In a link, or an embed of any other file, `300` is shown text.
+
+A link out of the mine is `[text](https://example.com)`, `<https://example.com>`,
+`<me@example.com>`, or a bare address, `https://example.com`. A bare address starts with `http://`
+or `https://`, case aside, then a letter or a digit, and doesn't follow a letter or a digit. It
+goes on to a space or a `<`, or to where inline code, math, a link, emphasis or a `\` escape starts
+or ends. Any of `. , : ; ! ? ' " * _ ~` at its end isn't part of it, nor is a `)` or `]` that closes
+nothing opened in it. No other address is a link when bare: `www.example.com` and `me@example.com`
+are text.
 
 lode resolves `target` in this order, ignoring case:
 
@@ -134,8 +178,32 @@ line, before a `^block-id`, and changes an existing field where it is.
 - A task hasn't started until its `start` day, nor until the `start` day of any task it is
   under that isn't done or cancelled: a subtask waits for its parent. It never waits past its own
   `due` or `scheduled` day, whichever is earlier: from that day it has started.
-- `every` takes the rules `lode repeat` follows, without the leading "every": `every:day`,
-  `every:2-weeks`, `every:weekday`, `every:month-on-the-last-friday`, `every:week-when-done`.
+- `every` takes one of these rules. `lode repeat` takes the same with spaces for `-` and "every"
+  in front. `N` is a number from 1, and can be left out, as can what is in `[ ]`:
+
+  | Rule | Comes back |
+  | --- | --- |
+  | `N-days` | Every N days. |
+  | `weekday` | Monday to Friday. It takes no `N`. |
+  | `N-weeks[-on-WEEKDAYS]` | Every N weeks, a week starting on Monday, on those weekdays, or on its date's. |
+  | `N-WEEKDAYS` | The same: `sunday` is `week-on-sunday`. |
+  | `N-months` | Every N months on its date's day, or on the month's last when the month is shorter. |
+  | `N-months-on-the-DAYS` | Every N months on those days. A month with none of them is skipped. |
+  | `MONTHS[-on-the-DAYS]` | Every year in those months, on those days or on its date's. It takes no `N`. |
+  | `N-years` | As `N-months`, 12 to a year. |
+
+  - A unit or a weekday is written with or without an `s` (`mondays`), a weekday or month whole or
+    as three letters.
+  - `WEEKDAYS`, `MONTHS` and `DAYS` are one or more, with `,`, `-and-` or `-or-` between.
+  - A day is `1st` to `31st` or `last`, with or without `-day` after it, or a weekday of the
+    month, `1st-tuesday` to `5th-tuesday` or `last-friday`. `2nd-last` counts from the month's
+    end. `first`, `second` and `third` are words for `1st`, `2nd` and `3rd`.
+  - `the` can be left out, and goes only before the first day. Either every day has a weekday or
+    none has: `month-on-the-2nd-tuesday-and-4th-tuesday`, not `month-on-the-2nd-and-4th-tuesday`,
+    where the 2nd could be a day of the month.
+  - `-when-done` at the end counts from the day the task is done, not from its date.
+  - A rule has no end in it. `until:` is the last day, and nothing ends it after a number of times.
+
   lode writes rules lowercase, with nothing after a comma: `every:week-on-tuesday,friday`.
 - Ticking a task with `every` works as it does today: lode writes the next occurrence above it
   and marks this one done.
