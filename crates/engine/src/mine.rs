@@ -3,7 +3,8 @@
 
 use crate::settings::{self, Lode};
 use crate::write;
-use serde::Deserialize;
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Serialize, Serializer};
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
@@ -143,6 +144,37 @@ impl fmt::Display for Unopened {
 }
 
 impl std::error::Error for Unopened {}
+
+impl Unopened {
+    /// Which refusal it is, as a client tells them apart.
+    fn kind(&self) -> &'static str {
+        match self {
+            Unopened::Broken { .. } => "broken",
+            Unopened::InMine { .. } => "in-mine",
+            Unopened::Vault { .. } => "vault",
+            Unopened::Unformatted { .. } => "unformatted",
+            Unopened::Nothing { .. } => "nothing",
+            Unopened::InVault { .. } => "in-vault",
+            Unopened::File { .. } => "file",
+            Unopened::Empty => "empty",
+            Unopened::Climbs { .. } => "climbs",
+            Unopened::NotText { .. } => "not-text",
+            Unopened::Unreadable { .. } => "unreadable",
+        }
+    }
+}
+
+/// As a client gets it: `unopened`, which refusal it is, and `why`, its words. `nothing` is a
+/// folder that is there and in no mine, which `lode init` makes one; a folder that isn't there is
+/// `unreadable`, though `lode init` can make it too.
+impl Serialize for Unopened {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut out = s.serialize_struct("Unopened", 2)?;
+        out.serialize_field("unopened", self.kind())?;
+        out.serialize_field("why", &self.to_string())?;
+        out.end()
+    }
+}
 
 /// For what refuses in words: making a mine and importing one, which can also fail to write.
 impl From<Unopened> for String {
@@ -649,6 +681,11 @@ mod tests {
                 Err(e) => format!("{e:?}"),
             };
             assert_eq!(got, found, "from {from}");
+            if let Err(unopened) = &answer {
+                let sent = serde_json::to_value(unopened).unwrap();
+                let kind = found.split(' ').next().unwrap();
+                assert_eq!(sent["unopened"], kind, "from {from}, what a client goes by");
+            }
             let words = answer.err().map(|e| e.to_string()).unwrap_or_default();
             assert!(words.contains(said), "from {from}: {words}");
         }

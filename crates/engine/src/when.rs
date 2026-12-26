@@ -331,7 +331,7 @@ pub fn writes(item: Option<&Item>, now: When) -> Result<Writes, EditError> {
     changes.sort_by_key(|change| !item.is_some_and(|item| edit::fixes(item, &change.name)));
     let word = |name: &str, value: &str| match fields::write(name, value) {
         Ok(value) => Ok(value.word),
-        Err(why) => Err(EditError::Refused { why }),
+        Err(why) => Err(EditError::refused(why)),
     };
     let (mut set, mut out) = (Vec::new(), Vec::new());
     for change in &changes {

@@ -165,6 +165,32 @@ export const plain = (item) =>
     .join("");
 
 /**
+ * A task's checkbox, the same in every view: its look (`check`, style.css), what it says to a
+ * screen reader (`checked`, `label`) and to the pointer (`title`), and what is in it: `symbol`, a
+ * todo box's as written (`?` for `[?]`, none for `[ ]`), else the icon `glyph`. `Item::tick`
+ * (model.rs) says what a tick does, or why lode refuses one.
+ */
+export function boxOf(item) {
+  const status = STATUS[item.state] ?? STATUS.todo;
+  const words = plain(item);
+  const refused = item.tick?.refused;
+  return {
+    check: ["check", status.check, refused && "refused"].filter(Boolean).join(" "),
+    checked: item.done ? "true" : item.state === "doing" ? "mixed" : "false",
+    label: item.state === "todo" || item.state === "done" ? words : `${words} (${status.name})`,
+    title: `${status.name}. ${refused ? sentence(refused) : `${tickWord(item)} (x)`}`,
+    symbol: item.state === "todo" ? item.status.trim() : "",
+    glyph: item.state === "cancelled" ? "x" : "check",
+  };
+}
+
+/** What ticking the task is called, by the status it gives (`Item::tick`). */
+export const tickWord = (item) => (item.tick?.to === "todo" ? "Untick" : "Tick");
+
+/** What the engine's fix for a task's field (`FieldProblem::fixes`, a `set-field` Change) is called. */
+export const fixWord = ({ name, value }) => (value === null ? `Remove ${name}` : `Set ${name}: ${value}`);
+
+/**
  * The date a row shows: `{ label, sched, late, today, tip }`, or null for none. `sched`: the day
  * is a planned one, not a deadline, and shows with a clock. In an agenda `group`, or the Day view's
  * (`day`), it is the day the task is planned for and says only what the group doesn't.

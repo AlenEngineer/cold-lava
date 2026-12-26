@@ -12,7 +12,7 @@
 -->
 <script>
   import { FLASH_MS, app, openContextMenu, openNote, selectRow, settleRewrite, stop, tickTask } from "../store.svelte.js";
-  import { STATUS, chipsOf, dateCellOf, plain, priorityOf, titleOf } from "../format.js";
+  import { boxOf, chipsOf, dateCellOf, priorityOf, titleOf } from "../format.js";
   import Icon from "./Icon.svelte";
   import Kbd from "./Kbd.svelte";
   import Words from "./Words.svelte";
@@ -21,9 +21,7 @@
 
   let row = $state(null);
 
-  const status = $derived(STATUS[item.state] ?? STATUS.todo);
-  const words = $derived(plain(item));
-  const label = $derived(item.state === "todo" || item.state === "done" ? words : `${words} (${status.name})`);
+  const box = $derived(boxOf(item));
   const chips = $derived(chipsOf(item, { where, group, unstarted }));
   const date = $derived(dateCellOf(item, group));
   const prio = $derived(priorityOf(item));
@@ -79,15 +77,15 @@
   onanimationend={(e) => e.animationName === "flash" && row?.classList.remove("flash")}
 >
   <button
-    class={["check", status.check]}
+    class={box.check}
     type="button"
     role="checkbox"
-    aria-checked={item.done ? "true" : item.state === "doing" ? "mixed" : "false"}
-    aria-label={label}
-    title="{status.name}. {item.done ? 'Untick' : 'Tick'} (x)"
+    aria-checked={box.checked}
+    aria-label={box.label}
+    title={box.title}
     onclick={stop(() => tickTask(item.id))}
   >
-    <Icon name={item.state === "cancelled" ? "x" : "check"} />
+    {#if box.symbol}<span class="symbol">{box.symbol}</span>{:else}<Icon name={box.glyph} />{/if}
   </button>
   <div class="body">
     <div class="text">

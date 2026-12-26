@@ -5,7 +5,7 @@ use crate::fields::{self, Value};
 use crate::mine;
 use crate::model::{
     At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, FieldProblem, FileBefore,
-    Item, ItemId, ItemKind, Note, Place, RelPath, Rev, Status, Undo,
+    Item, ItemId, ItemKind, Note, Place, RelPath, Rev, Status, Tick, Undo,
 };
 use crate::parse::{self, Layout};
 use crate::recur::{Occurrence, Recurrence};
@@ -657,25 +657,42 @@ pub(crate) fn fixes(item: &Item, name: &str) -> bool {
 
 /// Refuses a change to the status or fields of `item` while it has a problem, unless `setting`
 /// is a field that `fixes` it.
-fn untrusted(item: &Item, setting: Option<&str>) -> Result<(), EditError> {
+fn untrusted(item: &Item, setting: Option<&str>) -> Result<(), Refusal> {
     let problems = &item.problems;
     if problems.is_empty() || setting.is_some_and(|name| fixes(item, name)) {
         return Ok(());
     }
     let mut names: Vec<&str> = Vec::new();
+    let mut fixes = Vec::new();
     for p in problems {
+        // Every problem of one field has the same fixes.
         if !names.contains(&p.field.as_str()) {
             names.push(&p.field);
+            fixes.extend(p.fixes.iter().cloned());
         }
     }
     let words: Vec<&str> = problems.iter().map(|p| p.word.as_str()).collect();
     let whys: Vec<&str> = problems.iter().map(|p| p.why.as_str()).collect();
-    Err(refused(format!(
+    let why = format!(
         "fix {} first, by setting or removing {}: {}",
         joined(&words),
         joined(&names),
         whys.join("; ")
-    )))
+    );
+    Err(Refusal { why, fixes })
+}
+
+/// Why lode won't make a change to an item, and the changes that get past it: an
+/// `EditError::Refused`, before it is one.
+struct Refusal {
+    why: String,
+    fixes: Vec<Change>,
+}
+
+impl From<Refusal> for EditError {
+    fn from(Refusal { why, fixes }: Refusal) -> EditError {
+        EditError::Refused { why, fixes }
+    }
 }
 
 /// `a`, `a and b`, `a, b and c`.
@@ -947,9 +964,24 @@ fn retext(src: &Source, i: usize, text: &str) -> Result<Step, EditError> {
     let read = read.filter(|r| r.kind == item.kind && r.status == item.status);
     let read =
         read.ok_or_else(|| refused(format!("{text:?} would make it another kind of item")))?;
-    if read.fields != item.fields || read.block_id != item.block_id {
+    let mut fixes = Vec::new();
+    for (name, value) in &read.fields {
+        if item.fields.get(name) != Some(value) {
+            // `set-field` is the way past only when the item's own problems let it through.
+            untrusted(item, Some(name))?;
+            fixes.push(Change::SetField {
+                name: name.clone(),
+                value: Some(value.clone()),
+            });
+        }
+    }
+    if !fixes.is_empty() {
+        let why = format!("{text:?} holds a field: set it with set-field");
+        return Err(EditError::Refused { why, fixes });
+    }
+    if read.block_id != item.block_id {
         return Err(refused(format!(
-            "{text:?} holds a field or a block id: set those with set-field"
+            "{text:?} ends in a block id, and lode adds or changes none: write it in the note itself"
         )));
     }
     typed(&read, &item.problems)?;
@@ -1218,16 +1250,31 @@ fn columns(s: &str) -> usize {
         .fold(0, |c, ch| if ch == '\t' { c + 4 - c % 4 } else { c + 1 })
 }
 
-fn ticked(item: &Item) -> Result<Status, EditError> {
-    let symbol = item.status.ok_or_else(|| refused("not a task"))?;
-    match Status::of(symbol) {
-        Some(from) if from.done() => Ok(Status::Todo),
-        Some(_) => Ok(Status::Done),
-        None => Err(refused(format!(
+/// The status a tick gives `item`, or why lode won't tick it.
+fn ticked(item: &Item) -> Result<Status, Refusal> {
+    let no = |why| Refusal {
+        why,
+        fixes: Vec::new(),
+    };
+    let symbol = item.status.ok_or_else(|| no("not a task".into()))?;
+    let from = Status::of(symbol).ok_or_else(|| {
+        no(format!(
             "lode can't know what [{symbol}] means, so it doesn't tick the task: it ticks only \
              [ ] todo, [/] doing, [x] done and [-] cancelled"
-        ))),
-    }
+        ))
+    })?;
+    untrusted(item, None)?;
+    Ok(if from.done() {
+        Status::Todo
+    } else {
+        Status::Done
+    })
+}
+
+/// `ticked` as `Item::tick` says it; `None` for an item that isn't a task.
+pub(crate) fn tick(item: &Item) -> Option<Tick> {
+    item.status?;
+    Some(ticked(item).map_or_else(|refusal| Tick::Refused(refusal.why), Tick::To))
 }
 
 /// With one space beside it, the one before else the one after, so no double space is left.
@@ -1281,7 +1328,7 @@ fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
 }
 
 fn refused(why: impl Into<String>) -> EditError {
-    EditError::Refused { why: why.into() }
+    EditError::refused(why)
 }
 
 #[cfg(test)]
@@ -1399,12 +1446,12 @@ mod tests {
         }
         let owner = edited(a, set("owner", Some("Ana")));
         assert!(
-            matches!(&owner, Err(EditError::Refused { why }) if why.contains("a task's fields are")),
+            matches!(&owner, Err(EditError::Refused { why, .. }) if why.contains("a task's fields are")),
             "{owner:?}"
         );
         let item = edited("- Call Ana\n", set("due", Some("2026-12-10")));
         assert!(
-            matches!(&item, Err(EditError::Refused { why }) if why.contains("only a task")),
+            matches!(&item, Err(EditError::Refused { why, .. }) if why.contains("only a task")),
             "{item:?}"
         );
     }
@@ -1552,7 +1599,9 @@ mod tests {
         let mut ws = workspace("edit-statuses", &[("n.md", before)]);
         for task in ["a", "b", "c", "d", "e"] {
             let it = item(&ws, "n.md", task);
-            apply(&mut ws, &change(&it, Change::Toggle), today()).unwrap();
+            let done = apply(&mut ws, &change(&it, Change::Toggle), today()).unwrap();
+            let to = done.item.state.map(Tick::To);
+            assert_eq!(it.tick, to, "{task} says what a tick does before one");
         }
         let ticked = "- [x] a done:2026-12-10\n- [x] b done:2026-12-10\n- [ ] c\n- [ ] d\n- [ ] e\n- [?] f\n";
         assert_eq!(text(&ws, "n.md"), ticked);
@@ -1560,8 +1609,9 @@ mod tests {
         let odd = item(&ws, "n.md", "f");
         let refused = apply(&mut ws, &change(&odd, Change::Toggle), today());
         assert!(
-            matches!(&refused, Err(EditError::Refused { why }) if why.contains("[?]")),
-            "{refused:?}"
+            matches!(&refused, Err(EditError::Refused { why, .. }) if why.contains("[?]")
+                && odd.tick == Some(Tick::Refused(why.clone()))),
+            "refused, as the item says before a tick: {refused:?}"
         );
         assert_eq!(text(&ws, "n.md"), ticked, "nothing written");
         let retext = Change::SetText {
@@ -1581,6 +1631,19 @@ mod tests {
         let mut ws = workspace("edit-untrusted", &[("n.md", &format!("{fern}{ana}"))]);
         let water = item(&ws, "n.md", "Water the fern");
         let before = text(&ws, "n.md");
+        let every = [field("every", None)];
+        let due = [field("due", Some("2026-12-12")), field("due", None)];
+        let of_each: Vec<_> = water.problems.iter().map(|p| &p.fixes[..]).collect();
+        assert_eq!(of_each, [&every[..], &due[..]]);
+        for problem in &water.problems {
+            for fix in &problem.fixes {
+                let fixed = apply(&mut ws, &change(&water, fix.clone()), today()).unwrap();
+                let left = &fixed.item.problems;
+                assert!(left.iter().all(|p| p.field != problem.field), "{fix:?}");
+                undo(&mut ws, &fixed.undo).unwrap();
+            }
+        }
+        let offered = [&every[..], &due[..]].concat();
         for refused in [
             Change::Toggle,
             Change::SetStatus {
@@ -1592,7 +1655,9 @@ mod tests {
             let fix = "fix every:fortnightly and due:2026-12-13 first, by setting or removing every \
                        and due: lode can't follow the repeat rule";
             assert!(
-                matches!(&refused, Err(EditError::Refused { why }) if why.starts_with(fix)),
+                matches!(&refused, Err(EditError::Refused { why, fixes }) if why.starts_with(fix)
+                    && water.tick == Some(Tick::Refused(why.clone()))
+                    && *fixes == offered),
                 "{refused:?}"
             );
         }
@@ -1607,7 +1672,7 @@ mod tests {
         );
         let tick = apply(&mut ws, &change(&due.item, Change::Toggle), today());
         assert!(
-            matches!(&tick, Err(EditError::Refused { why }) if why.starts_with("fix every:")),
+            matches!(&tick, Err(EditError::Refused { why, .. }) if why.starts_with("fix every:")),
             "one field fixed at a time: {tick:?}"
         );
         let fixed = apply(&mut ws, &change(&due.item, field("every", None)), today()).unwrap();
@@ -1647,6 +1712,36 @@ mod tests {
             text(&ws, "n.md"),
             format!("- [ ] Call Ana back\n{done}"),
             "a task lode can't trust moves, and taking out its due takes out every due"
+        );
+    }
+
+    #[test]
+    fn new_words_that_set_a_field_are_refused_with_the_change_that_sets_it_and_a_block_id_with_none()
+     {
+        let before = "- [ ] Book\n- [ ] Pack priority:urgent\n- [ ] Call due:friday\n";
+        let mut ws = workspace("edit-retext-refused", &[("n.md", before)]);
+        let [book, pack, call] = ["Book", "Pack", "Call"].map(|words| item(&ws, "n.md", words));
+        let mut refusal = |item: &Item, typed: &str| {
+            let text = Change::SetText { text: typed.into() };
+            match apply(&mut ws, &change(item, text), today()) {
+                Err(EditError::Refused { why, fixes }) => (why, fixes),
+                other => panic!("{typed}: {other:?}"),
+            }
+        };
+        let (_, fixes) = refusal(&book, "Book every:week due:2026-12-24");
+        let (why, none) = refusal(&book, "Book ^book");
+        assert!(none.is_empty(), "no change writes a block id: {none:?}");
+        assert!(why.contains("block id") && !why.contains("set-"), "{why}");
+        let (why, first) = refusal(&pack, "Pack due:2026-12-28");
+        assert!(why.starts_with("fix priority:urgent first"), "{why}");
+        assert_eq!(first, [field("priority", None)], "not a due lode refuses");
+        let (_, due) = refusal(&call, "Call due:2026-12-28");
+        for (item, fixes) in [(&book, fixes), (&pack, first), (&call, due)] {
+            apply(&mut ws, &changes(item, fixes), today()).unwrap();
+        }
+        assert_eq!(
+            text(&ws, "n.md"),
+            "- [ ] Book due:2026-12-24 every:week\n- [ ] Pack\n- [ ] Call due:2026-12-28\n"
         );
     }
 
@@ -1733,7 +1828,7 @@ mod tests {
         let booked = item(&ws, "a.md", "Book");
         let typed = |text: &str| Change::SetText { text: text.into() };
         let as_text = |e: &Result<EditResult, EditError>| match e {
-            Err(EditError::Refused { why }) => why.contains("inside inline code"),
+            Err(EditError::Refused { why, .. }) => why.contains("inside inline code"),
             _ => false,
         };
         for unread in [
@@ -1803,7 +1898,7 @@ mod tests {
         };
         let twice = create(&mut ws, &req, today());
         assert!(
-            matches!(&twice, Err(EditError::Refused { why }) if why.contains("^bo")),
+            matches!(&twice, Err(EditError::Refused { why, .. }) if why.contains("^bo")),
             "a block id the note has is refused: {twice:?}"
         );
     }

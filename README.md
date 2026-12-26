@@ -5,7 +5,7 @@ Your Markdown notes as data. lode reads a mine, the folder you keep your notes i
 the CLI and the desktop app can query them and make small, safe edits like ticking a task. Keep
 writing the notes in your editor. `lode init FOLDER` makes a folder a mine, making the
 folder first when there's none yet: it writes a `.lode.toml` that says `format = 1`. lode opens the mine a folder is in, found the way git finds
-a repository. It opens no Obsidian vault, a folder that holds `.obsidian/` without being a mine.
+a repository, and `lode find FOLDER` prints which mine that is. It opens no Obsidian vault, a folder that holds `.obsidian/` without being a mine.
 A mine leaves out every subfolder that holds its own `.obsidian/` or `.lode.toml`, so lode reads
 and writes nothing in a vault inside a mine.
 
@@ -38,8 +38,10 @@ where a new mine goes. A new mine can be made from the first screen.
 ## Writing an extension
 
 An extension is any program that runs `lode` and reads its JSON. `lode help` lists the
-commands. Errors go to stderr with exit code 1; a refused edit or query prints its JSON and
-exits with 2. Every day lode is given is `YYYY-MM-DD` and a day the calendar has: `lode day TEXT`
+commands. Errors go to stderr with exit code 1; a refused edit, query or `lode find` prints its
+JSON and exits with 2. `lode find` says which refusal it is in `unopened`: `nothing` is a folder
+that is there and in no mine, which `lode init` would make one, and `unreadable` is one that isn't
+there or that lode can't look in. Every day lode is given is `YYYY-MM-DD` and a day the calendar has: `lode day TEXT`
 prints TEXT as one, or says why it isn't. The app reads a day typed in it the same way, and its
 Query view says why under a box whose day the query was refused for.
 This script, run in your notes folder, lists the open tasks due by Sunday and ticks the first:
@@ -103,7 +105,9 @@ Every list item that starts with a checkbox is a task, and the symbol in the box
 `[ ]` todo, `[/]` doing, `[x]` done (`[X]` too) and `[-]` cancelled. Ticking a todo or doing task
 makes it done, and ticking a done or cancelled one makes it todo. A box with any other symbol,
 like `[?]`, is a todo task that lode refuses to tick, because it can't know what the symbol
-means; every other edit works on it.
+means; every other edit works on it. A task's `tick` says what a tick does before you send one:
+`{"to": "done"}`, or `{"refused": WHY}`. The app shows a box lode won't tick dashed, with its
+symbol, and leaves Tick out of its menu.
 
 Besides `toggle`, an edit can `set-status` (`{"op": "set-status", "state": "doing"}`, with the
 word an item's `state` holds), `set-field`, `set-text` or `delete` an item, or `move` it with
@@ -147,7 +151,11 @@ listed in the task's `problems`, each with the reason. `--problems` (`"problems"
 tasks, and `lode summary` counts them. Until they are fixed, lode refuses to change the task's
 status or fields, so a tick can't drop a repeat rule lode couldn't read. Setting the field fixes it:
 lode writes the value at the first word with that name and takes out the others. Taking the field
-out removes every word with its name. Changing the task's words keeps its field words, and deleting
+out removes every word with its name. Each problem's `fixes` are changes to send as they are: one
+that keeps the value lode reads from another word with that name, when there is one, and one that
+takes the field out. A refused edit lists the same in its `fixes`, and the app offers them in the
+task's menu and on the refusal. One fix is enough for each field, and every field named needs one.
+Changing the task's words keeps its field words, and deleting
 or moving it works as usual. `lode add` and `set-text` refuse to write such a word, and say to write
 it inside inline code to keep it as text.
 

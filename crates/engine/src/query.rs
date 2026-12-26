@@ -181,6 +181,7 @@ mod tests {
             status: task.then_some(' '),
             done: task.then_some(false),
             state: None,
+            tick: None,
             day: None,
             times: vec![],
             slot: None,
@@ -244,6 +245,7 @@ mod tests {
                 field: "due".into(),
                 word: "due:friday".into(),
                 why: "due is a day, YYYY-MM-DD, and \"friday\" isn't one".into(),
+                fixes: Vec::new(),
             }],
             ..item(&path, ItemKind::Task, "Water", &[], &[])
         };

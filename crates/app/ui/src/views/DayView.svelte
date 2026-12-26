@@ -19,8 +19,8 @@
   import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
   import * as api from "../lib/api.js";
   import {
-    STATUS,
     addDays,
+    boxOf,
     daysFrom,
     longDate,
     plain,
@@ -231,7 +231,7 @@
 
 {#snippet block(b)}
   {@const item = b.item}
-  {@const status = STATUS[item.state] ?? STATUS.todo}
+  {@const box = boxOf(item)}
   {@const words = plain(item)}
   {@const dragged = drag?.key === b.key ? drag : null}
   {@const slot = dragged ? dragged.slots[b.slot] : item.times[b.slot]}
@@ -261,15 +261,15 @@
     onpointerdown={(e) => grab(e, b)}
   >
     <button
-      class={["check", status.check]}
+      class={box.check}
       type="button"
       role="checkbox"
-      aria-checked={item.done ? "true" : item.state === "doing" ? "mixed" : "false"}
-      aria-label={item.state === "todo" || item.state === "done" ? words : `${words} (${status.name})`}
-      title="{status.name}. {item.done ? 'Untick' : 'Tick'} (x)"
+      aria-checked={box.checked}
+      aria-label={box.label}
+      title={box.title}
       onclick={stop(() => tickTask(item.id))}
     >
-      <Icon name={item.state === "cancelled" ? "x" : "check"} />
+      {#if box.symbol}<span class="symbol">{box.symbol}</span>{:else}<Icon name={box.glyph} />{/if}
     </button>
     {#if problems}<span class="problems" role="img" title={problems} aria-label={problems}><Icon name="alert" size="sm" /></span>{/if}
     <div class="what">

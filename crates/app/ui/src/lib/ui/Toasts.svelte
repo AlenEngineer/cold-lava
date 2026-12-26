@@ -16,7 +16,7 @@
 
 <div class="toasts" id="toasts" aria-live="polite">
   {#each toasts as t (t.id)}
-    <div class={["toast", t.kind, t.out && "out"]} role={t.kind === "warn" ? "alert" : "status"} data-glyph={t.glyph}>
+    <div class={["toast", t.kind, t.out && "out", t.actions.length > 2 && "many"]} role={t.kind === "warn" ? "alert" : "status"} data-glyph={t.glyph}>
       <Icon name={t.glyph} />
       <div>
         <div class="t">{t.title}</div>

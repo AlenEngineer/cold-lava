@@ -6,7 +6,7 @@ mod live;
 mod prefs;
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
-use live::{Live, Opened, folder_name};
+use live::{Live, NotOpened, Opened, folder_name};
 use lode_engine::agenda::Agenda;
 use lode_engine::settings::{self, MineSettings, MineSettingsView, Preview};
 use lode_engine::when::{When, Writes};
@@ -83,16 +83,17 @@ async fn startup(app: AppHandle) -> Option<String> {
     named.or_else(|| prefs::last_opened(&app))
 }
 
-/// Opens the mine the folder `path` is in, or says why lode opens nothing there, in the engine's
-/// words: `~` is the person's home, and a relative path is from where the app started.
+/// Opens the mine the folder `path` is in, or says why lode opens nothing there, as the engine
+/// refused it (`lode find`): `~` is the person's home, and a relative path is from where the app
+/// started.
 #[tauri::command]
 async fn open_workspace(
     app: AppHandle,
     live: State<'_, Live>,
     path: String,
-) -> Result<Opened, String> {
+) -> Result<Opened, NotOpened> {
     let folder = prefs::expand_tilde(&app, &path)?;
-    let root = mine::find(&folder).map_err(|e| e.to_string())?;
+    let root = mine::find(&folder)?;
     open_root(&app, &live, &root)
 }
 
@@ -103,13 +104,13 @@ async fn create_mine(
     app: AppHandle,
     live: State<'_, Live>,
     path: String,
-) -> Result<Opened, String> {
+) -> Result<Opened, NotOpened> {
     let target = prefs::expand_tilde(&app, &path)?;
     let root = mine::init(&target)?;
     open_root(&app, &live, &root)
 }
 
-fn open_root(app: &AppHandle, live: &State<'_, Live>, root: &Path) -> Result<Opened, String> {
+fn open_root(app: &AppHandle, live: &State<'_, Live>, root: &Path) -> Result<Opened, NotOpened> {
     let mut opened = live.open(app, root)?;
     opened.unremembered = prefs::record_recent(app, root).err();
     Ok(opened)
@@ -360,14 +361,14 @@ async fn agenda(live: State<'_, Live>, q: Query, today: Day) -> Result<Agenda, U
 
 #[tauri::command]
 async fn edit(live: State<'_, Live>, req: EditRequest) -> Result<EditResult, EditError> {
-    let today = Day::today().map_err(|why| EditError::Refused { why })?;
+    let today = Day::today().map_err(EditError::refused)?;
     live.with(|ws| lode_engine::edit::apply(ws, &req, today))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
 #[tauri::command]
 async fn create(live: State<'_, Live>, req: CreateRequest) -> Result<EditResult, EditError> {
-    let today = Day::today().map_err(|why| EditError::Refused { why })?;
+    let today = Day::today().map_err(EditError::refused)?;
     live.with(|ws| lode_engine::edit::create(ws, &req, today))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }

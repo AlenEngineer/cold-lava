@@ -6,6 +6,7 @@ const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
 const listen = (event, handler) => window.__TAURI__.event.listen(event, handler);
 
 export const startup = () => invoke("startup");
+/** Rejects with why no mine opens at `path`: an `Unopened` (mine.rs: `{ unopened, why }`), or words. */
 export const openWorkspace = (path) => invoke("open_workspace", { path });
 export const createMine = (path) => invoke("create_mine", { path });
 export const pickFolder = (title = null, start = null) => invoke("pick_folder", { title, start });
@@ -48,7 +49,7 @@ export const historyBackfill = () => invoke("history_backfill");
 /** Calls `handler` whenever another program changes the workspace. */
 export const onChanged = (handler) => listen("workspace-changed", handler);
 
-/** Calls `handler` with why, as `payload`, when the open workspace stops opening and is closed. */
+/** Calls `handler` with why, an `Unopened` as `payload` (mine.rs: `{ unopened, why }`), when the open workspace stops opening and is closed. */
 export const onClosed = (handler) => listen("workspace-closed", handler);
 
 /** Files dragged over the window: `enter`, `leave`, and `drop` with their paths. */

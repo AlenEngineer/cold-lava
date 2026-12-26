@@ -1,5 +1,6 @@
 //! The open workspace, and the thread that keeps it in step with its files.
 
+use lode_engine::mine::Unopened;
 use lode_engine::watch::{News, Watcher};
 use lode_engine::{Event, Workspace};
 use serde::Serialize;
@@ -13,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager};
 /// Sent to the UI with the `Event`s the watcher's news made.
 const CHANGED: &str = "workspace-changed";
 
-/// Sent to the UI with why, in words, when the open workspace stops opening (its `.lode.toml`
+/// Sent to the UI with why, an `Unopened`, when the open workspace stops opening (its `.lode.toml`
 /// broke, went, or lost `format = 1`). It is closed: nothing more is read from it or written to it.
 const CLOSED: &str = "workspace-closed";
 
@@ -26,6 +27,27 @@ pub struct Opened {
     pub unwatched: Option<String>,
     /// Why the next start won't open this workspace by itself.
     pub unremembered: Option<String>,
+}
+
+/// Why a mine didn't open: the engine's refusal, whose kind the UI goes by to offer a way on, or
+/// anything else, in words.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum NotOpened {
+    Unopened(Unopened),
+    Failed(String),
+}
+
+impl From<Unopened> for NotOpened {
+    fn from(why: Unopened) -> NotOpened {
+        NotOpened::Unopened(why)
+    }
+}
+
+impl From<String> for NotOpened {
+    fn from(why: String) -> NotOpened {
+        NotOpened::Failed(why)
+    }
 }
 
 #[derive(Default)]
@@ -43,7 +65,7 @@ struct Open {
 impl Live {
     /// Opens the workspace at `root` in place of the one open now, names it in the window's
     /// title, and follows its files.
-    pub fn open(&self, app: &AppHandle, root: &Path) -> Result<Opened, String> {
+    pub fn open(&self, app: &AppHandle, root: &Path) -> Result<Opened, NotOpened> {
         let (ws, watching) = catch(|| {
             // Watch first, so a file changed while the scan runs is read again after it.
             let watching = Watcher::new(root);
@@ -51,8 +73,7 @@ impl Live {
                 lode_engine::history::start(&mut ws);
                 (ws, watching)
             })
-        })?
-        .map_err(|e| e.to_string())?;
+        })??;
         let opened = Opened {
             root: root.to_string_lossy().into_owned(),
             name: folder_name(root),
@@ -88,14 +109,14 @@ impl Live {
 
     /// Applies news to opening `id`: what changed, or why the workspace no longer opens, which
     /// closes it. `None` once another workspace is open, or this one closed.
-    fn heard(&self, id: u64, news: Vec<News>) -> Option<Result<Vec<Event>, String>> {
+    fn heard(&self, id: u64, news: Vec<News>) -> Option<Result<Vec<Event>, Unopened>> {
         let mut open = self.lock();
         let opened = open.as_mut().filter(|open| open.id == id)?;
         match catch(|| opened.ws.heard(news)) {
             Ok(Ok(events)) => Some(Ok(events)),
             Ok(Err(unopened)) => {
                 *open = None;
-                Some(Err(unopened.to_string()))
+                Some(Err(unopened))
             }
             // A bug in the engine: the window misses this change until the next one, and stderr
             // says why.
@@ -138,7 +159,7 @@ fn follow(app: &AppHandle, news: &Receiver<News>, id: u64) {
             None => return,
             Some(Err(why)) => {
                 title(app, None);
-                if let Err(e) = app.emit(CLOSED, why) {
+                if let Err(e) = app.emit(CLOSED, &why) {
                     eprintln!("lode: couldn't tell the window the workspace closed: {e}");
                 }
                 return;

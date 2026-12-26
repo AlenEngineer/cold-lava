@@ -29,6 +29,11 @@ mine's root, wherever ROOT is.
                                   making FOLDER when it isn't there yet; refused, with what
                                   lode found, when FOLDER or a folder above it holds a
                                   .lode.toml or .obsidian/
+  lode find [FOLDER]              the root of the mine FOLDER is in, or why lode opens nothing
+                                  there: prints {unopened, why} and exits 2, `unopened` naming
+                                  which refusal it is: `nothing` when FOLDER is there and in
+                                  no mine, so `lode init` would make it one, `unreadable` when
+                                  FOLDER isn't there or lode can't look
   lode import VAULT MINE          copy the Obsidian vault, or lode workspace from before the
                                   mine, at VAULT into a new mine at MINE, an empty folder or a
                                   new one, translating task lines, links and settings as
@@ -137,7 +142,8 @@ says why on stderr, and lode refuses new tasks in the inbox. A folder with its o
 or .obsidian/ is left out of the mine around it, and `lode summary` lists it in `left_out` and
 says why in `left_out_why`.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
-Errors go to stderr with exit code 1. A refused edit or query prints its JSON and exits with 2.
+Errors go to stderr with exit code 1. A refused edit, query or find prints its JSON and exits
+with 2. A refused edit's `fixes`, when lode has any, are the changes that get past it.
 LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
 anything else, the commands that use today fail (summary, agenda, edit, toggle, cancel,
 delete, add, create, repeat without --from, and settings --preview) and the others, help among
@@ -171,6 +177,10 @@ fn run(args: &[String]) -> Result<ExitCode> {
             let made = mine::init(&folder).map_err(|why| anyhow!(why))?;
             print(&json!({ "mine": made }))
         }
+        "find" => match mine::find(&split(words, 0)?.0) {
+            Ok(root) => print(&json!({ "mine": root })),
+            Err(unopened) => print(&unopened).map(|_| ExitCode::from(2)),
+        },
         "import" => {
             no_flags(words)?;
             let [vault, mine] = words else {
@@ -737,7 +747,7 @@ fn repeat(args: &[String], today: impl Fn() -> Result<Day>) -> Result<ExitCode> 
     };
     match recur::preview(&rule.join(" "), &times, from, until, count) {
         Ok(preview) => print(&preview),
-        Err(why) => print(&EditError::Refused { why }).map(|_| ExitCode::from(2)),
+        Err(why) => print(&EditError::refused(why)).map(|_| ExitCode::from(2)),
     }
 }
 

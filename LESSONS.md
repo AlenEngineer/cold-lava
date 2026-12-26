@@ -143,6 +143,13 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   it where `pulldown-cmark` or Obsidian reads otherwise: a construct a PR adds or changes gets
   its syntax there and a row in the test that covers it. No check: a script can't see an unstated
   default, so the design review looks for it (#565).
+- What an item accepts, and the way past a refusal, are data in the contract: `Item::tick` comes
+  from the function `Change::Toggle` goes by, a way past that is an edit is a `Change` in `fixes`
+  (on `FieldProblem` and `EditError::Refused`), and a refusal a client acts on has a kind
+  (`Unopened`), so no client matches its words. A refusal never names an op that refuses the same
+  thing. No check: a script can't tell a remedy in prose from a reason, so the design review looks
+  for it. Intermediate: `typed` (`edit.rs`) still says its way past, writing the word inside inline
+  code, only in prose: no `Change` in `fixes` does it (#557).
 
 ## How the old project went wrong
 
