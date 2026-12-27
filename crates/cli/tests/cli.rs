@@ -507,3 +507,42 @@ fn opened_with_a_log_it_cant_read_exits_1_since_nothing_was_logged() {
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("couldn't read"));
 }
+
+/// What the app's editor reads, saves and makes, which the harness asks through `lode`.
+#[test]
+fn a_note_is_read_saved_and_made_as_text_and_each_refusal_says_its_kind() {
+    let before = "---\ntags: [trip]\r\n---\r\n";
+    let dir = mine("cli-note-text", &[("n.md", before)]);
+    let root = dir.to_str().unwrap();
+    let on_disk = |path: &str| std::fs::read_to_string(dir.join(path)).unwrap();
+    let read = json(&lode(&["read-note", root, "n.md"]));
+    let text = serde_json::json!({ "path": "n.md", "title": "n", "text": before, "eol": "\n" });
+    assert_eq!(read, text);
+
+    let after = "--- not front matter\n";
+    let save = ["save-note", root, "n.md", "--text", after, "--was", before];
+    let saved = lode(&save);
+    assert_eq!(saved.status.code(), Some(0), "{saved:?}");
+    assert_eq!(on_disk("n.md"), after);
+    let undo = lode(&["undo", root, &json(&saved)["undo"].to_string()]);
+    assert_eq!(undo.status.code(), Some(0), "{undo:?}");
+    assert_eq!(on_disk("n.md"), before);
+    assert_eq!(lode(&save).status.code(), Some(0));
+
+    let made = lode(&["create-note", root, "Trips/New", "--text", "# New\n"]);
+    assert_eq!(json(&made)["path"], "Trips/New.md", "{made:?}");
+    assert_eq!(on_disk("Trips/New.md"), "# New\n");
+
+    for (args, kind) in [
+        (&save[..], "changed"),
+        (&["create-note", root, "n"], "exists"),
+        (&["create-note", root, "n.MD"], "refused"),
+        (&["create-note", root, "../n.md"], "refused"),
+        (&["read-note", root, "gone.md"], "not-found"),
+    ] {
+        let out = lode(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert_eq!(json(&out)["error"], kind, "{args:?}");
+    }
+    assert_eq!(on_disk("n.md"), after, "a refusal writes nothing");
+}

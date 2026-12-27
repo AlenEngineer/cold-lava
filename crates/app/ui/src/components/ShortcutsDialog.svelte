@@ -1,10 +1,10 @@
-<!-- The list of keys: those that work anywhere, in lists, in Day, in History and Map, and every action on a task (`ACTIONS`). -->
+<!-- The list of keys: those that work anywhere, in lists, in Day, in History and Map, in a note, and every action on a task (`ACTIONS`). -->
 <script>
   import { ACTIONS, app } from "../lib/store.svelte.js";
   import Dialog from "../lib/ui/Dialog.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
 
-  /** Each part of the left column: its heading and its `[keys, what they do]`, the words a string or a list of words and `{ kbd }`. */
+  /** Each part of the left column, and NOTE under the tasks' keys: its heading and its `[keys, what they do]`, the words a string or a list of words and `{ kbd }`. */
   const PARTS = [
     [
       "Anywhere",
@@ -15,6 +15,7 @@
         [["g", "q"], "Query"],
         [["g", "h"], "History"],
         [["g", "m"], "Map"],
+        ["N", "New note"],
         ["/", "Search notes, or the query's text"],
         [",", "Settings"],
         ["?", "This list"],
@@ -49,21 +50,32 @@
       ],
     ],
   ];
+
+  const NOTE = [
+    "A note in Notes",
+    [
+      ["i", "Edit its text"],
+      [["Ctrl", "S"], "Save it"],
+      ["Esc", "Back to reading; asks about unsaved text first"],
+    ],
+  ];
 </script>
+
+{#snippet part([heading, rows])}
+  <h4>{heading}</h4>
+  <dl>
+    {#each rows as [keys, what] (what)}
+      <dt><Kbd {keys} /></dt>
+      <dd>{#each [what].flat() as part, i (i)}{#if typeof part === "string"}{part}{:else}<kbd>{part.kbd}</kbd>{/if}{/each}</dd>
+    {/each}
+  </dl>
+{/snippet}
 
 {#if app.keysOpen}
   <Dialog title="Keyboard" id="keys" initialFocus={"[aria-label='Close']"} onclose={() => (app.keysOpen = false)}>
     <div class="keymap">
       <div>
-        {#each PARTS as [heading, rows] (heading)}
-          <h4>{heading}</h4>
-          <dl>
-            {#each rows as [keys, what] (what)}
-              <dt><Kbd {keys} /></dt>
-              <dd>{#each [what].flat() as part, i (i)}{#if typeof part === "string"}{part}{:else}<kbd>{part.kbd}</kbd>{/if}{/each}</dd>
-            {/each}
-          </dl>
-        {/each}
+        {#each PARTS as each (each[0])}{@render part(each)}{/each}
       </div>
       <div>
         <h4>Tasks</h4>
@@ -74,6 +86,7 @@
           {/each}
         </dl>
         <p class="keys-note">Right-click a task for the same, with the mouse.</p>
+        {@render part(NOTE)}
       </div>
     </div>
   </Dialog>

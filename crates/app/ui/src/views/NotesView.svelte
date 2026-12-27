@@ -6,10 +6,14 @@
   ticks it, its words are edited in its line and its menu opens on it as a row's are, and its
   links, tags and images work as they do everywhere else. The engine cleaned the HTML, so no
   script, handler, style or frame is left; it is the one place HTML is parsed.
+
+  While `app.editor` is set, the note's whole text stands there instead, to edit as it is in the
+  file. What would leave unsaved text asks first, in a bar under the note's name.
 -->
 <script>
   import { tick, untrack } from "svelte";
   import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
+  import UnsavedBar from "../components/UnsavedBar.svelte";
   import * as api from "../lib/api.js";
   import { boxOf, could, pageChipsOf, plural, priorityOf, titleOf } from "../lib/format.js";
   import {
@@ -18,18 +22,25 @@
     couldBe,
     external,
     failed,
+    keepEditing,
     notesRows,
     openContextMenu,
+    openNewNote,
     openNote,
     openPath,
     placeAt,
     placeName,
     queryTag,
     refresh,
+    reloadEditor,
+    saveEditor,
     select,
     settleRewrite,
+    startEditing,
+    stopEditing,
     tickTask,
     travel,
+    unsaved,
   } from "../lib/store.svelte.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
@@ -38,8 +49,13 @@
     [["/"], "search"],
     [["j", "k"], "move"],
     [["Enter"], "tasks"],
+    [["i"], "edit"],
     [["o"], "Obsidian"],
     [["e"], "editor"],
+  ];
+  const EDITING_HINTS = [
+    [["Ctrl", "S"], "save"],
+    [["Esc"], "read"],
   ];
 
   // ---------- the list ----------
@@ -83,7 +99,8 @@
   let typing = 0;
 
   function searched() {
-    app.sel.notes = undefined;
+    // The note being edited stays picked, whatever the search finds.
+    if (!app.editor) app.sel.notes = undefined;
     clearTimeout(typing);
     typing = setTimeout(refresh, 120);
   }
@@ -98,6 +115,11 @@
   let pane = $state(null);
   const page = $derived(app.page);
   const note = $derived(page?.note);
+  const editor = $derived(app.editor);
+  /** The path of the note in the pane: the one being edited stays there, even once its file is gone. */
+  const shown = $derived(editor?.path ?? note?.path);
+  const dirty = $derived(unsaved(editor));
+  const saving = $derived(editor?.status === "saving");
   const items = $derived(note?.items ?? []);
   const byId = $derived(new Map(items.map((item) => [item.id, item])));
   const headings = $derived(items.filter((i) => i.kind === "heading"));
@@ -473,6 +495,26 @@
   <button class="wikilink" type="button" title={path} onclick={() => openPath(path)}>{text}</button>
 {/snippet}
 
+<!-- The bar over the text being edited when its file changed: `kept`, where another program's text was set aside. -->
+{#snippet conflict(kept)}
+  <div class="edit-notice" role="alert">
+    <Icon name="alert" size="sm" />
+    <span>
+      {#if kept}
+        <b>Another program changed this note on disk</b> while lode was saving it. The note may hold your text; what the other program wrote is kept in
+        <span class="mono">{kept}</span>.
+      {:else}
+        <b>Another program changed this note on disk</b> after it was opened here, so lode saved nothing.
+      {/if}
+      Reloading drops your unsaved text: copy what you need first.
+    </span>
+    <div class="acts">
+      <button class="btn" type="button" onclick={reloadEditor}>Reload from disk</button>
+      <button class="btn" type="button" onclick={keepEditing}>Keep editing</button>
+    </div>
+  </div>
+{/snippet}
+
 {#snippet propertiesBody()}
   <table class="props">
     <tbody>
@@ -553,14 +595,15 @@
     <div class="sub">{sub}</div>
   </div>
   <div class="hints">
-    {#each HINTS as [keys, what] (what)}<span><Kbd {keys} />{what}</span>{/each}
+    {#each editor ? EDITING_HINTS : HINTS as [keys, what] (what)}<span><Kbd {keys} />{what}</span>{/each}
   </div>
+  <button class="btn" id="new-note" type="button" onclick={openNewNote}><Icon name="plus" size="sm" />New note<Kbd keys="N" /></button>
 </header>
 
-{#if !app.summary?.notes}
+{#if !app.summary?.notes && !editor}
   <div class="scroll"><EmptyWorkspace /></div>
 {:else}
-  <div class={["notes", app.inNote && "has-note"]} id="notes">
+  <div class={["notes", (app.inNote || editor) && "has-note"]} id="notes">
     <div class="notes-list">
       <div class="search">
         <Icon name="search" size="sm" />
@@ -625,8 +668,8 @@
       </ul>
     </div>
 
-    <section class="note" id="note" aria-label="Note" bind:this={pane}>
-      {#if page}
+    <section class={["note", editor && "editing"]} id="note" aria-label="Note" bind:this={pane}>
+      {#if shown}
         <div class="note-head">
           <div class="grow">
             {#if before}
@@ -634,30 +677,53 @@
                 <Icon name="back" size="sm" />Back to {placeName(before)}<Kbd keys={["Alt", "←"]} />
               </button>
             {/if}
-            <h1>{note.title}</h1>
-            <div class="path mono">{note.path}</div>
+            <h1>{editor?.title ?? note?.title}</h1>
+            <div class="path mono">{shown}</div>
           </div>
           <div class="acts">
-            <button class="btn" type="button" onclick={() => external("obsidian")}><Icon name="out" size="sm" />Open in Obsidian<Kbd keys="o" /></button>
-            <button class="btn" type="button" onclick={() => external("editor")}><Icon name="edit" size="sm" />Open in editor<Kbd keys="e" /></button>
-          </div>
-        </div>
-        <div class="note-body">
-          <div class="main-col">
-            {#if props.length || note.tags?.length}{@render sect("Properties", null, null, propertiesBody)}{/if}
-            {#if page.rendered?.html.trim()}
-              <!-- svelte-ignore a11y_no_noninteractive_element_interactions (its links take Enter in pageKeys; its task lines are rows the window's keys move through) -->
-              <article class="page" {@attach hydrate} onclick={clicked} oncontextmenu={pageMenu} onkeydown={pageKeys}></article>
+            {#if editor}
+              <span class="unsaved" role="status">{saving ? "Saving…" : dirty ? "Unsaved" : ""}</span>
+              <button class="btn primary" type="button" disabled={!dirty || saving} onclick={saveEditor}>Save<Kbd keys={["Ctrl", "S"]} /></button>
+              <button class="btn" type="button" onclick={stopEditing}>Done<Kbd keys="Esc" /></button>
             {:else}
-              <p class="muted">Nothing is written in this note.</p>
+              <button class="btn" type="button" onclick={() => startEditing()}><Icon name="edit" size="sm" />Edit<Kbd keys="i" /></button>
+              <button class="btn" type="button" onclick={() => external("obsidian")}><Icon name="out" size="sm" />Open in Obsidian<Kbd keys="o" /></button>
+              <button class="btn" type="button" onclick={() => external("editor")}><Icon name="out" size="sm" />Open in editor<Kbd keys="e" /></button>
             {/if}
           </div>
-          <div class="side-col">
-            {#if headings.length}{@render sect("Outline", null, null, outlineBody)}{/if}
-            {@render sect("Links", "fwd", linksOut.length, linksBody)}
-            {@render sect("Backlinks", "back", page.backlinks.length, backlinksBody)}
-          </div>
         </div>
+        {#if editor}
+          {#if editor.pendingLeave}
+            {#if !app.newTask}<UnsavedBar />{/if}
+          {:else if editor.status === "conflict"}
+            {@render conflict(editor.kept)}
+          {/if}
+          <textarea
+            class="note-text"
+            id="note-text"
+            aria-label="The note's text"
+            spellcheck="false"
+            value={editor.draft}
+            oninput={(e) => (app.editor.draft = e.currentTarget.value)}
+          ></textarea>
+        {:else}
+          <div class="note-body">
+            <div class="main-col">
+              {#if props.length || note.tags?.length}{@render sect("Properties", null, null, propertiesBody)}{/if}
+              {#if page.rendered?.html.trim()}
+                <!-- svelte-ignore a11y_no_noninteractive_element_interactions (its links take Enter in pageKeys; its task lines are rows the window's keys move through) -->
+                <article class="page" {@attach hydrate} onclick={clicked} oncontextmenu={pageMenu} onkeydown={pageKeys}></article>
+              {:else}
+                <p class="muted">Nothing is written in this note.</p>
+              {/if}
+            </div>
+            <div class="side-col">
+              {#if headings.length}{@render sect("Outline", null, null, outlineBody)}{/if}
+              {@render sect("Links", "fwd", linksOut.length, linksBody)}
+              {@render sect("Backlinks", "back", page.backlinks.length, backlinksBody)}
+            </div>
+          </div>
+        {/if}
       {:else}
         <p class="pick">{why}</p>
       {/if}

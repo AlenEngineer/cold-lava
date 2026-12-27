@@ -256,8 +256,8 @@ pub fn preview(settings: &MineSettings, day: Day) -> Preview {
     match inbox(&lode).and_then(|inbox| inbox.on(day).map_err(|bad| vec![bad])) {
         Ok(note) => Preview::Note(note),
         Err(refused) => Preview::Refused {
-            // A client's `inbox` is a string, so `pattern` reads it even when `inbox` refuses it.
-            daily: pattern(&lode).is_ok_and(|pattern| daily(&pattern)),
+            // By the words typed: a path `inbox` refuses can still be a note a day's.
+            daily: raw(&lode).inbox.is_some_and(|typed| daily(&typed)),
             refused,
         },
     }
@@ -346,13 +346,7 @@ pub(crate) fn new_mine(
 /// (`DateFormat::shape`), so a daily path is refused when the mine opens rather than on whichever
 /// day first writes it.
 fn inbox(lode: &Lode) -> Result<Inbox, Vec<RefusedSetting>> {
-    let pat = pattern(lode).and_then(|pat| match RelPath::new(&pat) {
-        Ok(_) => Ok(pat),
-        Err(own) => Err(RefusedSetting {
-            key: "inbox",
-            why: format!("inbox {own}"),
-        }),
-    });
+    let pat = pattern(lode);
     let fmt = date(lode);
     match (pat, fmt) {
         (Ok(pattern), Ok(date)) => {
@@ -376,17 +370,24 @@ fn inbox(lode: &Lode) -> Result<Inbox, Vec<RefusedSetting>> {
     }
 }
 
-/// Whether `pattern`, an inbox as `pattern` reads it, names a note a day.
+/// Whether `pattern`, an inbox as typed or as `pattern` reads it, names a note a day.
 fn daily(pattern: &str) -> bool {
     pattern.contains("{date}")
 }
 
-/// `.lode.toml`'s `inbox` as written, `.md` added when missing: `Inbox.md` when it sets none.
+/// The path `.lode.toml`'s `inbox` names (`RelPath::of_note`), its `{date}` as written:
+/// `Inbox.md` when it sets none.
 fn pattern(lode: &Lode) -> Result<String, RefusedSetting> {
     match &lode.inbox {
         None => Ok(INBOX.into()),
-        Some(toml::Value::String(path)) if path.ends_with(".md") => Ok(path.clone()),
-        Some(toml::Value::String(path)) => Ok(format!("{path}.md")),
+        Some(toml::Value::String(path)) => {
+            RelPath::of_note(path)
+                .map(String::from)
+                .map_err(|own| RefusedSetting {
+                    key: "inbox",
+                    why: format!("inbox {own}"),
+                })
+        }
         Some(_) => Err(RefusedSetting {
             key: "inbox",
             why: "inbox is a path in quotes, like inbox = \"Inbox.md\"".into(),
@@ -559,6 +560,11 @@ mod tests {
                 "inbox = \"/Journal/{date}\"",
                 &["inbox"],
                 &["inbox \"/Journal/{date}.md\" isn't a path in the mine: it starts with \"/\""],
+            ),
+            (
+                "inbox = \"Inbox.MD\"",
+                &["inbox"],
+                &["a note's name ends in \".md\""],
             ),
             (
                 "inbox = \"/Journal/{date}\"\ndate = \"Do MMMM\"",

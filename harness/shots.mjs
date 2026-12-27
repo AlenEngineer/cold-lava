@@ -204,6 +204,8 @@ const menuLabels = (page) => page.evaluate(() => [...document.querySelectorAll('
 const toastTitles = (page) => page.evaluate(() => [...document.querySelectorAll(".toast .t")].map((t) => t.textContent));
 const toast = (page, title) => page.waitForFunction((title) => document.querySelector(".toast .t")?.textContent === title, title);
 const file = (path) => readFileSync(`${EX}/${path}`, "utf8");
+/** Whether the page asks before it is loaded again or left. */
+const holdsReload = (page) => page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
 const focused = (page) => page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.id);
 /**
  * The dates picker (`d` on a task) and the new-task dialog set a task's days, time and repeat with
@@ -359,6 +361,16 @@ const pageTasks = (page) =>
   page.evaluate(() => [...document.querySelectorAll("#note .page li.task")].map((li) => [li.querySelector(".own").textContent.trim().slice(0, 16), li.classList.contains("done")]));
 const selectedTask = (page) => page.textContent("#note .page li.selected > .own");
 const SEASON = "Inbox/Field Season.md";
+const LOOSE = "Inbox/Loose thought.md";
+/** Waits for the note called `title` to be the one in the pane, read or edited. */
+const titled = (page, title) => page.waitForFunction((title) => document.querySelector("#note h1")?.textContent === title, title);
+/** Opens the note at `path` from the Notes list and edits it, with the keys in its text. */
+async function editNote(page, path) {
+  await page.locator(`#nrows .nrow[data-path="${path}"]`).first().click();
+  await titled(page, path.split("/").at(-1).replace(".md", ""));
+  await keys(page, "i");
+  await page.waitForSelector("#note-text:focus");
+}
 const agendaPicked = (page) => page.textContent(".agenda .row.selected .text");
 const focusedRow = (page) => page.evaluate(() => document.activeElement.closest(".row")?.querySelector(".text").textContent ?? document.activeElement.tagName);
 /** Waits for the toast that names `task`, which shows once the app is done with the change. */
@@ -410,6 +422,155 @@ const SCENARIOS = {
     await shot(page, "notes-900", theme);
     await keys(page, "Escape", "Escape");
     await page.waitForSelector(".agenda");
+  },
+
+  async notesEditor(theme) {
+    fixtures();
+    // The task added from the editor goes to the note being edited, and only the lines edited end anew.
+    writeFileSync(`${EX}/.lode.toml`, `format = 1\ninbox = "${LOOSE}"\n`);
+    const before = "Olympus Mons?\nMauna Loa\r\nPotosí\n";
+    writeFileSync(`${EX}/${LOOSE}`, before);
+    const row = (path) => page.locator(`#nrows .nrow[data-path="${path}"]`).first();
+    const leaving = '.edit-notice .btn.primary:focus';
+    const page = await open(theme);
+    try {
+      await page.waitForSelector(".agenda .row");
+      await keys(page, "g", "n");
+      await editNote(page, LOOSE);
+      assert.equal(await holdsReload(page), false, "nothing to lose yet");
+      await page.keyboard.type("Ask Ana.\n");
+      await mustSee(page, "notes-editor", theme, {
+        "the note's text": "#note-text",
+        "which note it is": "#note h1",
+        "that it isn't saved": '#note .unsaved:text-is("Unsaved")',
+        "how to save it": '#note .note-head .btn:has-text("Save")',
+        "how to get back to reading": '#note .note-head .btn:has-text("Done")',
+        "how to make a note": "#new-note",
+      });
+      assert.equal(file(LOOSE), before, "nothing is written until it is saved");
+      await keys(page, "Control+s");
+      await toast(page, "Saved");
+      const saved = `Ask Ana.\n${before}`;
+      assert.equal(file(LOOSE), saved, "every other line keeps its own ending");
+      assert.equal(await page.textContent("#note .unsaved"), "");
+
+      // Only a line of another note holds these words, so the search hides the note being edited.
+      await page.fill("#search", "gas masks");
+      await page.waitForFunction((path) => {
+        const found = [...document.querySelectorAll("#nrows .nrow")];
+        return found.length && found.every((row) => row.dataset.path !== path);
+      }, LOOSE);
+      await page.click('#note .note-head .btn:has-text("Done")');
+      await page.waitForFunction(() => document.querySelector("#nrows .nrow.selected") && document.querySelector("#note .page"));
+      await titled(page, "Loose thought");
+      assert.equal(await page.inputValue("#search"), "", "the search that hid the note is cleared");
+
+      await editNote(page, LOOSE);
+      await page.keyboard.type("Tomorrow. ");
+      assert.equal(await holdsReload(page), true, "a reload would lose the text");
+      await row(SEASON).click();
+      await page.waitForSelector(leaving);
+      await mustSee(page, "notes-editor-unsaved", theme, {
+        "that leaving would lose text": ".edit-notice b",
+        "a way to save it": '.edit-notice .btn:has-text("Save")',
+        "a way to let it go": '.edit-notice .btn:has-text("Discard")',
+        "a way to stay": '.edit-notice .btn:has-text("Keep editing")',
+      });
+      await keys(page, "Escape");
+      await page.waitForSelector("#note-text:focus");
+      assert.equal(await page.inputValue("#note-text"), `Tomorrow. ${saved.replaceAll("\r", "")}`, "Esc keeps the note and its unsaved text");
+      await row(SEASON).click();
+      await page.click('.edit-notice .btn:has-text("Discard")');
+      await titled(page, "Field Season");
+      assert.equal(await page.locator("#note-text").count(), 0, "the note gone to is read, not edited");
+      assert.equal(file(LOOSE), saved, "discarded text isn't written");
+
+      await editNote(page, LOOSE);
+      await page.keyboard.type("Kept. ");
+      await row(SEASON).click();
+      await page.click(`${leaving}:has-text("Save")`);
+      await titled(page, "Field Season");
+      assert.equal(file(LOOSE), `Kept. ${saved}`, "Save writes the text, then goes where the person was going");
+
+      await editNote(page, LOOSE);
+      await page.keyboard.type("Now. ");
+      await page.click("#new-task");
+      await page.waitForSelector("#new-text:focus");
+      await page.keyboard.type("Call Ana");
+      await keys(page, "Enter");
+      await page.waitForSelector(`.compose ${leaving}`);
+      await mustSee(page, "new-task-unsaved", theme, {
+        "which note's text would be lost": ".compose .edit-notice > span",
+        "a way to save it": '.compose .edit-notice .btn:has-text("Save")',
+        "a way to let it go": '.compose .edit-notice .btn:has-text("Discard")',
+      });
+      await keys(page, "Escape");
+      await page.waitForSelector(".compose .err");
+      assert.equal(await page.inputValue("#new-text"), "Call Ana", "the task's words stay");
+      assert.equal(file(LOOSE), `Kept. ${saved}`, "no task is written under unsaved text");
+      await keys(page, "Enter");
+      await page.click(`.compose ${leaving}`);
+      await toast(page, "Added");
+      assert.match(file(LOOSE), /^Now\. Kept\. [^]*- \[ \] Call Ana/, "the text is saved, then the task is added to it");
+      await page.waitForSelector("#note .page li.task");
+
+      await editNote(page, LOOSE);
+      await page.keyboard.type("Late. ");
+      assert.equal(await page.evaluate(() => window.__harnessClose()), false, "the window stays open over unsaved text");
+      await page.waitForSelector(leaving);
+      await page.click('.edit-notice .btn:has-text("Discard")');
+      await page.waitForFunction(() => window.__harnessClosed);
+
+      await editNote(page, LOOSE);
+      await page.keyboard.type("Mine. ");
+      writeFileSync(`${EX}/${LOOSE}`, "Written in Obsidian.\n");
+      await keys(page, "Control+s");
+      await page.waitForSelector('.edit-notice:has-text("Another program")');
+      await mustSee(page, "notes-editor-conflict", theme, {
+        "that another program changed the note": ".edit-notice b",
+        "a way to read it again": '.edit-notice .btn:has-text("Reload from disk")',
+        "a way to keep the text on screen": '.edit-notice .btn:has-text("Keep editing")',
+      });
+      assert.equal(file(LOOSE), "Written in Obsidian.\n", "what the other program wrote stays");
+      await page.click('.edit-notice .btn:has-text("Reload from disk")');
+      await page.waitForFunction(() => document.querySelector("#note-text")?.value === "Written in Obsidian.\n");
+    } finally {
+      fixtures();
+    }
+  },
+
+  async newNote(theme) {
+    fixtures();
+    const page = await open(theme);
+    try {
+      await page.waitForSelector(".agenda .row");
+      await keys(page, "N");
+      await page.waitForSelector("#new-note-path:focus");
+      await page.keyboard.type("Inbox/Loose thought");
+      await keys(page, "Enter");
+      await page.waitForSelector(".compose .err");
+      await mustSee(page, "new-note-exists", theme, {
+        "why the note wasn't made": ".compose .err",
+        "what lode makes of the name": "#new-note-goes",
+        "how to make it": '.compose .foot .btn:has-text("Make note")',
+      });
+      await page.fill("#new-note-path", "Trips/Packing");
+      const summary = await hold(page, "summary", () => true);
+      await Promise.all([page.waitForResponse("**/invoke/create_note"), keys(page, "Enter")]);
+      await page.keyboard.type("un");
+      assert.equal(await page.locator("#new-note-path").count(), 1, "the dialog keeps the keys until the note is open");
+      await summary();
+      await page.waitForSelector("#note-text:focus");
+      await titled(page, "Packing");
+      assert.equal(await page.locator("#new-note-path").count(), 0);
+      await page.keyboard.type("# Packing\n- [ ] Boots");
+      await keys(page, "Control+s");
+      await toast(page, "Saved");
+      assert.equal(file("Trips/Packing.md"), "# Packing\n- [ ] Boots");
+      await shot(page, "new-note-made", theme);
+    } finally {
+      fixtures();
+    }
   },
 
   async search(theme) {
@@ -1538,6 +1699,9 @@ const SCENARIOS = {
     fixtures();
     const page = await open(theme);
     await page.waitForSelector(".agenda .row");
+    await keys(page, "g", "n");
+    await editNote(page, LOOSE);
+    await page.keyboard.type("Unsaved. ");
     const mine = readFileSync(`${EX}/.lode.toml`, "utf8");
     writeFileSync(`${EX}/.lode.toml`, "format = 2\n");
     const refused = spawnSync(LODE, ["find", EX], { encoding: "utf8" });
@@ -1558,7 +1722,71 @@ const SCENARIOS = {
     assert.equal(await page.textContent("#fr-err"), unopened.why);
     assert.equal(await page.isHidden("#app"), true, "nothing of the closed mine stays on screen");
     assert.equal(await page.isHidden("#fr-cancel"), true, "no way back into a closed mine");
-    await shot(page, "closed", theme);
+    await mustSee(page, "closed", theme, { "which note's unsaved text is kept": '#firstrun .edit-notice:has-text("Loose thought")' });
+    assert.equal(await holdsReload(page), true, "a reload would lose the text kept");
+
+    const asking = "#firstrun .edit-notice .btn.primary:focus";
+    const closes = () => page.evaluate(() => window.__harnessClose());
+    assert.equal(await closes(), false, "the window stays open over the text kept");
+    await page.waitForSelector(asking);
+    await mustSee(page, "closed-asking", theme, {
+      "which note's text would be lost": '#firstrun .edit-notice:has-text("Loose thought")',
+      "a way to stay": '#firstrun .edit-notice .btn:has-text("Keep open")',
+      "a way to close": '#firstrun .edit-notice .btn:has-text("Close anyway")',
+    });
+    await page.click('#firstrun .btn:has-text("Keep open")');
+    await page.waitForSelector("#fr-path:focus");
+    assert.equal(await page.locator("#firstrun .edit-notice .btn").count(), 0, "Keep open puts the question away");
+    assert.equal(await page.evaluate(() => Boolean(window.__harnessClosed)), false, "and the window stays");
+    await closes();
+    await page.click('#firstrun .btn:has-text("Close anyway")');
+    await page.waitForFunction(() => window.__harnessClosed);
+
+    // Another mine is open: the text is still kept, and closing asks over that mine.
+    await page.fill("#fr-path", NESTED);
+    await page.click('#firstrun button:text-is("Open")');
+    await page.waitForSelector("#firstrun", { state: "detached" });
+    assert.equal(await page.textContent("#ws .path"), NESTED);
+    assert.equal(await closes(), false, "another mine open doesn't let the text go");
+    await page.waitForSelector(asking);
+    await keys(page, "Escape");
+    await page.waitForSelector("#firstrun", { state: "detached" });
+
+    // A second mine stops opening with unsaved text: both mines' texts are kept and named.
+    await keys(page, "g", "n");
+    await editNote(page, "Trip.md");
+    await page.keyboard.type("Second. ");
+    await fetch(`${ORIGIN}/harness/reset`, { method: "POST", body: "{}" });
+    await page.evaluate((unopened) => window.__harnessEmit("workspace-closed", unopened), unopened);
+    await page.waitForSelector("#firstrun:not([hidden])");
+    const notice = await page.textContent("#firstrun .edit-notice");
+    assert.ok(notice.includes("Loose thought") && notice.includes("Trip"), "both held notes are named");
+    assert.equal(await closes(), false, "closing asks over both held notes");
+    await page.waitForSelector(asking);
+    const askText = await page.textContent("#firstrun .edit-notice");
+    assert.ok(askText.includes("Loose thought") && askText.includes("Trip"), "close prompt names both held notes");
+    await page.click('#firstrun .btn:has-text("Keep open")');
+    await page.waitForSelector("#fr-path:focus");
+
+    // Reopening the first mine restores its text; the second stays held until its mine reopens too.
+    await page.fill("#fr-path", EX);
+    await page.click('#firstrun button:text-is("Open")');
+    await page.waitForSelector("#note-text");
+    assert.equal(await page.inputValue("#note-text"), `Unsaved. ${file(LOOSE)}`, "the first mine's unsaved text is back");
+    await page.click('#note .note-head .btn:has-text("Done")');
+    await page.click('.edit-notice .btn:has-text("Discard")');
+    await page.waitForSelector("#note-text", { state: "detached" });
+    assert.equal(await closes(), false, "the second mine's text is still held");
+    await page.waitForSelector(asking);
+    assert.equal(await page.inputValue("#fr-path"), NESTED, "the second mine is pre-filled to reopen");
+
+    await page.click('#firstrun button:text-is("Open")');
+    await page.waitForSelector("#note-text");
+    assert.ok((await page.inputValue("#note-text")).startsWith("Second. "), "the second mine's unsaved text is back");
+    await page.click('#note .note-head .btn:has-text("Done")');
+    await page.click('.edit-notice .btn:has-text("Discard")');
+    await page.waitForSelector("#note-text", { state: "detached" });
+    assert.equal(await closes(), true, "nothing is kept once both texts are back and let go");
   },
 
   async leftOut(theme) {
@@ -1843,7 +2071,6 @@ const SCENARIOS = {
       await shot(page, "links-by-path", theme);
 
       const rowToFix = (title) => page.locator("#nrows .nrow", { hasText: "could be" }).filter({ hasText: title });
-      const showing = (title) => page.waitForFunction((title) => document.querySelector("#note h1")?.textContent === title, title);
       const changed = (path, text) => {
         writeFileSync(`${EX}/${path}`, text);
         return page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), path);
@@ -1854,35 +2081,35 @@ const SCENARIOS = {
         await rowToFix(title).waitFor({ state: "detached" });
       };
       await rowToFix("Hydrothermal Vent").click();
-      await showing("Hydrothermal Vent");
+      await titled(page, "Hydrothermal Vent");
       await fix("Hydrothermal Vent");
       assert.deepEqual(await toFix(), notes.filter((note) => note !== "Hydrothermal Vent").map((note) => `${note}: ${could}`));
       assert.equal(await page.textContent("#note h1"), "Hydrothermal Vent", "the page stays on the note whose link was fixed");
       assert.equal(await page.evaluate(() => document.activeElement?.id), "nrows", "focus stays on the list between rows");
       await shot(page, "links-fixed", theme);
       await keys(page, "j");
-      await showing("Porphyry Copper"); // j goes on to the next link to fix
+      await titled(page, "Porphyry Copper"); // j goes on to the next link to fix
 
       await page.click('#note .links .either button:text-is("Concepts/Lode.md")');
-      await showing("Lode");
+      await titled(page, "Lode");
       await fix("Porphyry Copper");
       await page.click("#note .back");
-      await showing("Porphyry Copper"); // back on the note left, though its row is gone
+      await titled(page, "Porphyry Copper"); // back on the note left, though its row is gone
       await keys(page, "j");
-      await showing("Lode links");
+      await titled(page, "Lode links");
 
       await rowToFix("Kalgoorlie").click();
-      await showing("Kalgoorlie");
+      await titled(page, "Kalgoorlie");
       await fix("Kalgoorlie", "Mines");
       await fix("Comstock Lode", "Mines");
       await keys(page, "j");
-      await showing("Potosí"); // fixing an earlier link too doesn't shift j past the next one
+      await titled(page, "Potosí"); // fixing an earlier link too doesn't shift j past the next one
 
       await changed("Mines/Mount St. Helens.md", "# Mount St. Helens\n");
       await rowToFix("2026-11-05").click();
-      await showing("2026-11-05");
+      await titled(page, "2026-11-05");
       await page.click('#note .links .either button:text-is("Mines/Mount St. Helens.md")');
-      await showing("Mount St. Helens");
+      await titled(page, "Mount St. Helens");
       assert.match(await page.textContent("#note .back"), /Back to “2026-11-05”/);
 
       await keys(page, "g", "q");

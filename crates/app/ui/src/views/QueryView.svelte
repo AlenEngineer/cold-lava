@@ -7,7 +7,7 @@
   a filter; the table lists it, sorted, its rows in the "query" zone the keys move through.
 -->
 <script>
-  import { CANCELLED, FIRST_QUERY, app, cutShort, flashOf, openContextMenu, openFirstRun, openNote, refresh, selectRow, settleRewrite, showAllRows, someOf, stop, tickTask, toast } from "../lib/store.svelte.js";
+  import { CANCELLED, FIRST_QUERY, app, chooseMine, cutShort, flashOf, openContextMenu, openNote, refresh, selectRow, settleRewrite, showAllRows, someOf, stop, tickTask, toast } from "../lib/store.svelte.js";
   import { GROUPS, STATUS, addDays, boxOf, dateCellOf, dateOf, folderOf, plural, priorityOf, priorityRank, titleOf, today, weekStart, wireQuery } from "../lib/format.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
@@ -250,7 +250,7 @@
           : ""} Write a note in your editor and it shows up here at once.
       </p>
       <div>
-        <button class="btn" type="button" onclick={() => openFirstRun({ path: app.ws?.root ?? "" })}><Icon name="folder" size="sm" />Choose another folder</button>
+        <button class="btn" type="button" onclick={chooseMine}><Icon name="folder" size="sm" />Choose another folder</button>
       </div>
     </div>
   {:else}

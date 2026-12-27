@@ -59,6 +59,24 @@ impl RelPath {
         Err(BadPath { path: s, why })
     }
 
+    /// The path of the note a person named, in a dialog or in `.lode.toml`: the spaces around it
+    /// dropped, and `.md` added when missing. An ending like `.MD` is refused: the scan reads no
+    /// note there, and `Trip.MD.md` isn't what was meant.
+    pub fn of_note(typed: &str) -> Result<Self, BadPath> {
+        let path = typed.trim();
+        let ending = path.len().checked_sub(3).and_then(|at| path.get(at..));
+        match ending {
+            Some(".md") => RelPath::new(path),
+            Some(ending) if ending.eq_ignore_ascii_case(".md") => Err(BadPath {
+                path: path.into(),
+                why: "a note's name ends in \".md\", in lowercase",
+            }),
+            // Left for `new` to refuse as they are: `.md` would hide what is wrong.
+            _ if path.is_empty() || path.ends_with('/') => RelPath::new(path),
+            _ => RelPath::new(format!("{path}.md")),
+        }
+    }
+
     /// The workspace path of `abs` under `root`, or `None` when it is outside, hidden, or not UTF-8.
     pub fn from_fs(root: &Path, abs: &Path) -> Option<Self> {
         let rel = abs.strip_prefix(root).ok()?;
@@ -976,6 +994,27 @@ pub struct Rendered {
     pub html: String,
 }
 
+/// A note's whole text as it is on disk, for editing it as text (`Workspace::read_note`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteText {
+    pub path: RelPath,
+    /// As the note's page and its row in the list are headed.
+    pub title: String,
+    /// Every byte of the file, line endings as written: what a save expects the file to hold.
+    pub text: String,
+    /// The line ending a new line in it gets: its first one, `\n` when it has none.
+    pub eol: String,
+}
+
+/// A note's whole text written, by `Workspace::save_note` or `Workspace::create_note`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteSaved {
+    pub path: RelPath,
+    /// What puts the note back as it was, or removes the one made. No files when the note held
+    /// the text already.
+    pub undo: Undo,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum EditError {
@@ -983,8 +1022,16 @@ pub enum EditError {
     NotFound {
         what: String,
     },
-    /// The item or the file changed since it was read. Nothing was written.
+    /// The item or the file changed since it was read. Nothing was written, unless `kept` is set.
     Changed {
+        what: String,
+        /// Where another program's text is kept, under the mine's root, when it wrote the note
+        /// while lode did and couldn't be put back: the note may hold lode's text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept: Option<String>,
+    },
+    /// Something is already at the path of the note to make. Nothing was written.
+    Exists {
         what: String,
     },
     /// The change can't be made to this item (not a task, a recurring task, an unknown status...).
@@ -1015,11 +1062,28 @@ impl EditError {
     }
 }
 
+/// A path a person typed that no note can be at.
+impl From<BadPath> for EditError {
+    fn from(bad: BadPath) -> EditError {
+        EditError::refused(bad.to_string())
+    }
+}
+
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EditError::NotFound { what } => write!(f, "not found: {what}"),
-            EditError::Changed { what } => write!(f, "changed since it was read: {what}"),
+            EditError::Changed { what, kept: None } => {
+                write!(f, "changed since it was read: {what}")
+            }
+            EditError::Changed {
+                what,
+                kept: Some(kept),
+            } => write!(
+                f,
+                "changed while lode saved it: {what}, and the other program's text is kept at {kept}"
+            ),
+            EditError::Exists { what } => write!(f, "already there: {what}"),
             EditError::Refused { why, .. } => write!(f, "refused: {why}"),
             EditError::ReadBack { why } => write!(f, "read back wrong: {why}"),
             EditError::Io { why } => write!(f, "{why}"),

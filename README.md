@@ -35,6 +35,11 @@ In the app, Settings holds the mine's inbox and date format, saved to its `.lode
 app's own: its theme, the view a mine opens on, whether Agenda shows tasks not started yet, and
 where a new mine goes. A new mine can be made from the first screen.
 
+In Notes, `i` edits the open note as text, `Ctrl+S` saves it and `Esc` goes back to reading; `N`
+makes a new note from anywhere. Leaving a note with unsaved text asks first, as does closing the
+window or adding a task to that note, and a save is refused when another program changed the file
+since it was opened.
+
 ## Writing an extension
 
 An extension is any program that runs `lode` and reads its JSON. `lode help` lists the
@@ -119,6 +124,14 @@ everything nested under it:
 
 `at` is also `before`, `after`, `end`, or `in-section` with a `heading`. Each edit's result
 holds an `undo`. `lode undo UNDO` puts every file back, and refuses when one changed since.
+
+To change a note as text, `lode read-note PATH` prints it whole, as `{path, title, text, eol}`, and
+`lode save-note PATH --text TEXT --was SHOWN` writes TEXT over it. SHOWN is the text you read:
+when the note no longer holds it, lode writes nothing, prints `{"error": "changed", …}` and exits
+with 2. A `kept` there means another program wrote the note while lode did: its text is in that
+file, and the note may hold TEXT. `lode create-note PATH` makes a new note, with the folders it is
+in and `.md` added when missing, and never over a file that is there (`"error": "exists"`). Both
+print an `undo` too.
 
 `lode add "Call Ana due:2026-12-24"` writes a new task at the end of today's inbox note. The
 inbox is `inbox = "Inbox.md"` in the mine's `.lode.toml`, beside `format = 1`, or a note a day

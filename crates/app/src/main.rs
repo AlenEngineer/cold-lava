@@ -12,8 +12,8 @@ use lode_engine::settings::{self, MineSettings, MineSettingsView, Preview};
 use lode_engine::when::{When, Writes};
 use lode_engine::{
     Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, Item, ItemId, Link,
-    Note, NoteRow, Places, PlacesRequest, Query, RefusedDay, RelPath, Rendered, Slot, Summary,
-    Undo, Workspace, backfill, history, mine, places,
+    Note, NoteRow, NoteSaved, NoteText, Places, PlacesRequest, Query, RefusedDay, RelPath,
+    Rendered, Slot, Summary, Undo, Workspace, backfill, history, mine, places,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use prefs::{AppSettings, AppSettingsView};
@@ -49,6 +49,9 @@ fn main() {
             search,
             places,
             note,
+            read_note,
+            save_note,
+            create_note,
             starts_under,
             render,
             image,
@@ -271,6 +274,33 @@ async fn note(live: State<'_, Live>, path: RelPath) -> Result<Option<NotePage>, 
     live.with(|ws| note_page(ws, &path))
 }
 
+/// The note's whole text as it is on disk, for the editor.
+#[tauri::command]
+async fn read_note(live: State<'_, Live>, path: RelPath) -> Result<NoteText, EditError> {
+    live.with(|ws| ws.read_note(&path))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+/// Writes `text` as the note's whole text when it still holds `expected`, what `read_note` gave
+/// or the last save wrote.
+#[tauri::command]
+async fn save_note(
+    live: State<'_, Live>,
+    path: RelPath,
+    expected: String,
+    text: String,
+) -> Result<NoteSaved, EditError> {
+    live.with(|ws| ws.save_note(&path, &expected, &text))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+/// Makes an empty note. `path` is as the person typed it: the engine adds `.md`, or refuses it.
+#[tauri::command]
+async fn create_note(live: State<'_, Live>, path: String) -> Result<NoteSaved, EditError> {
+    live.with(|ws| ws.create_note(&path, ""))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
 /// The note at `path` as a page to read; `None` when there's no note there, or not any more.
 #[tauri::command]
 async fn render(live: State<'_, Live>, path: RelPath) -> Result<Option<Rendered>, String> {
@@ -373,7 +403,8 @@ async fn create(live: State<'_, Live>, req: CreateRequest) -> Result<EditResult,
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
-/// Puts back what an earlier `edit` or `create` wrote, from its `EditResult::undo`.
+/// Puts back what an earlier `edit`, `create`, `save_note` or `create_note` wrote, from its
+/// result's `undo`.
 #[tauri::command]
 async fn undo(live: State<'_, Live>, undo: Undo) -> Result<(), EditError> {
     live.with(|ws| lode_engine::edit::undo(ws, &undo))

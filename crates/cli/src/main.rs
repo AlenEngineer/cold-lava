@@ -6,10 +6,9 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use lode_engine::settings::MineSettings;
 use lode_engine::watch::Watcher;
 use lode_engine::{
-    At, Change, CreateRequest, Day, EditError, EditRequest, EditResult, Item, ItemId, ItemKind,
-    Link, Place, PlacesRequest, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill,
-    edit, fields, history, import, mine, places, query, recur, render, settings, shown, shown_json,
-    when,
+    At, Change, CreateRequest, Day, EditError, EditRequest, Item, ItemId, ItemKind, Link, Place,
+    PlacesRequest, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit, fields,
+    history, import, mine, places, query, recur, render, settings, shown, shown_json, when,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -49,6 +48,16 @@ mine's root, wherever ROOT is.
                                    have the name it gives, with the note it is in; the link's
                                    `ambiguous` lists those files, and writing a path picks one
   lode note [ROOT] PATH           one note and the links to it
+  lode read-note [ROOT] PATH      the note's whole text as it is on disk, as `text`, with its
+                                  `path`, its `title` and `eol`, the ending its new lines get
+  lode save-note [ROOT] PATH --text TEXT --was SHOWN
+                                  write TEXT as the note's whole text; refused as `changed` when
+                                  the note no longer holds SHOWN, the text read before the change;
+                                  with `kept`, PATH may hold TEXT, and what another program wrote
+                                  there meanwhile is in that file
+  lode create-note [ROOT] PATH    a new empty note, with the folders it is in and `.md` added when
+                                  missing; refused as `exists` when something is at PATH
+      --text TEXT                  holding TEXT instead
   lode render [ROOT] PATH         one note as HTML for reading
   lode summary [ROOT]             the mine's root, counts, tags, folders, the folders left out
                                   and why, today's inbox note, or what lode refuses while it
@@ -118,7 +127,8 @@ mine's root, wherever ROOT is.
   lode toggle [ROOT] ITEM_ID      tick or untick a task as it is now
   lode cancel [ROOT] ITEM_ID      cancel a task as it is now
   lode delete [ROOT] ITEM_ID      take out an item and everything nested under it
-  lode undo [ROOT] UNDO           put back the files an edit wrote (its result's `undo`)
+  lode undo [ROOT] UNDO           put back the files an edit, save-note or create-note wrote
+                                  (its result's `undo`)
   lode repeat RULE                the next days a task repeating by RULE (`every week on Monday`)
                                   is on, as ticking it would write them, as `next`, and `ends`
                                   when none follows them; a rule lode can't follow prints its
@@ -144,8 +154,9 @@ says why on stderr, and lode refuses new tasks in the inbox. A folder with its o
 or .obsidian/ is left out of the mine around it, and `lode summary` lists it in `left_out` and
 says why in `left_out_why`.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
-Errors go to stderr with exit code 1. A refused edit, query or find prints its JSON and exits
-with 2. A refused edit's `fixes`, when lode has any, are the changes that get past it.
+Errors go to stderr with exit code 1. A refused edit, query or find, or a note lode won't
+read, save or create, prints its JSON and exits with 2. A refused edit's `fixes`, when lode has
+any, are the changes that get past it.
 LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
 anything else, the commands that use today fail (summary, agenda, edit, toggle, cancel,
 delete, add, create, repeat without --from, and settings --preview) and the others, help among
@@ -198,6 +209,14 @@ fn run(args: &[String]) -> Result<ExitCode> {
             let (root, rest) = split(words, 1)?;
             note(&root, &RelPath::new(rest[0].as_str())?)
         }
+        "read-note" => {
+            let (root, rest) = split(words, 1)?;
+            let ws = open(&root)?;
+            let path = RelPath::new(rest[0].as_str()).map_err(EditError::from);
+            edited(path.and_then(|path| ws.read_note(&path)))
+        }
+        "save-note" => save_note(words),
+        "create-note" => create_note(words),
         "render" => {
             let (root, rest) = split(words, 1)?;
             let path = RelPath::new(rest[0].as_str())?;
@@ -639,6 +658,43 @@ fn add(args: &[String], today: Day) -> Result<ExitCode> {
     })?)
 }
 
+/// `[ROOT] PATH --text TEXT --was SHOWN`: TEXT as the note's whole text, when it still holds SHOWN.
+fn save_note(args: &[String]) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let (mut text, mut was) = (None, None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--text" => text = Some(value()?),
+            "--was" => was = Some(value()?),
+            _ => words.push(arg.clone()),
+        }
+    }
+    let (root, rest) = split(&words, 1)?;
+    let (Some(text), Some(was)) = (text, was) else {
+        bail!("lode save-note takes --text and --was; see `lode help`");
+    };
+    edited(recorded(&root, |ws| {
+        ws.save_note(&RelPath::new(rest[0].as_str())?, was, text)
+    })?)
+}
+
+/// `[ROOT] PATH [--text TEXT]`: a new note, empty without `--text`.
+fn create_note(args: &[String]) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let mut text = "";
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--text" => text = args.next().context("--text needs a value")?,
+            _ => words.push(arg.clone()),
+        }
+    }
+    let (root, rest) = split(&words, 1)?;
+    edited(recorded(&root, |ws| ws.create_note(&rest[0], text))?)
+}
+
 /// `[ROOT] [--backfill | --opened PATH]`: the history read back, or one of the two instead.
 fn history_of(args: &[String]) -> Result<ExitCode> {
     let mut words = Vec::new();
@@ -755,7 +811,7 @@ fn repeat(args: &[String], today: impl Fn() -> Result<Day>) -> Result<ExitCode> 
 
 /// The result on stdout either way, so a script reads one JSON document and branches on the
 /// exit code.
-fn edited(result: Result<EditResult, EditError>) -> Result<ExitCode> {
+fn edited<T: Serialize>(result: Result<T, EditError>) -> Result<ExitCode> {
     match result {
         Ok(done) => print(&done),
         Err(refused) => print(&refused).map(|_| ExitCode::from(2)),

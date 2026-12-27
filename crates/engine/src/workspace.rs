@@ -1,11 +1,12 @@
 //! A workspace in memory: every note parsed, links resolved, backlinks known.
 
+use crate::edit;
 use crate::fold::{found_in, search_key};
 use crate::history::History;
 use crate::mine::{self, Unopened};
 use crate::model::{
-    Day, Event, Hit, Item, ItemId, ItemKind, Link, Note, NoteRow, RelPath, Resolution, Summary,
-    TagCount,
+    Day, EditError, Event, Hit, Item, ItemId, ItemKind, Link, Note, NoteRow, NoteSaved, NoteText,
+    RelPath, Resolution, Summary, TagCount, Undo,
 };
 use crate::parse;
 use crate::places::INBOX_LABEL;
@@ -136,6 +137,64 @@ impl Workspace {
             Found::Note(text) => Some(text),
             Found::Nothing | Found::File => None,
         }
+    }
+
+    /// The whole text of the note at `path` as it is on disk now, to edit as text. `NotFound` when
+    /// the scan would find no file there: nothing, a symlink, or a file in a folder left out.
+    pub fn read_note(&self, path: &RelPath) -> Result<NoteText, EditError> {
+        edit::markdown(path)?;
+        match found(&self.root, path, &shut(&self.root, [path])) {
+            Found::Note(text) => Ok(NoteText {
+                path: path.clone(),
+                title: path.stem().into(),
+                eol: edit::eol_of(&text).into(),
+                text,
+            }),
+            Found::File => Err(EditError::refused(format!(
+                "lode can't read {path} as UTF-8 text"
+            ))),
+            Found::Nothing => Err(EditError::NotFound {
+                what: path.to_string(),
+            }),
+        }
+    }
+
+    /// Writes `new` as the whole text of the note at `path` when it still holds `expected`, what
+    /// the person's editing started from. `Changed` when another program changed or removed the
+    /// note since, and nothing is written.
+    pub fn save_note(
+        &mut self,
+        path: &RelPath,
+        expected: &str,
+        new: &str,
+    ) -> Result<NoteSaved, EditError> {
+        edit::markdown(path)?;
+        // Writing the same bytes would only move the file's time, which the history's next catch
+        // up takes for a change.
+        let files = if new == expected && self.text(path).as_deref() == Some(new) {
+            Vec::new()
+        } else {
+            vec![edit::put(self, path.clone(), Some(expected.into()), new)?]
+        };
+        Ok(NoteSaved {
+            path: path.clone(),
+            undo: Undo { files },
+        })
+    }
+
+    /// Makes the note `typed` names (`RelPath::of_note`), with the folders it is in, holding
+    /// `text`. `Exists` when something is there already, and it stays as it is.
+    pub fn create_note(&mut self, typed: &str, text: &str) -> Result<NoteSaved, EditError> {
+        let path = RelPath::of_note(typed)?;
+        edit::markdown(&path)?;
+        let made = edit::put(self, path.clone(), None, text).map_err(|e| match e {
+            EditError::Changed { what, kept: None } => EditError::Exists { what },
+            e => e,
+        })?;
+        Ok(NoteSaved {
+            path,
+            undo: Undo { files: vec![made] },
+        })
     }
 
     /// Where `link`, written in the note at `from`, leads, as the notes' links are led.
@@ -780,6 +839,89 @@ mod tests {
         write(".lode.toml", "inbox = \"Inbox.md\"\n");
         let closed = ws.heard([News::Rescan]);
         assert!(closed.is_err(), "{closed:?}");
+    }
+
+    #[test]
+    fn a_note_is_saved_as_text_only_over_what_was_read() {
+        let before = "# Trip\r\n- [ ] Pack\r\n";
+        let mixed = "One\nTwo\r\n";
+        let mut ws = workspace("workspace-save", &[("n.md", before), ("mixed.md", mixed)]);
+        crate::history::start(&mut ws);
+        let (n, file) = (rel("n.md"), ws.root().join("n.md"));
+        let read = ws.read_note(&n).unwrap();
+        assert_eq!(read.text, before, "line endings as written");
+        assert_eq!((read.title.as_str(), read.eol.as_str()), ("n", "\r\n"));
+        let first = ws.read_note(&rel("mixed.md")).unwrap().eol;
+        assert_eq!(first, "\n", "a new line ends as the first one does");
+
+        let after = "# Trip\r\n- [x] Pack\r\n- [ ] Book\r\n";
+        let saved = ws.save_note(&n, &read.text, after).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), after);
+        assert_eq!(ws.note(&n).unwrap().items.len(), 3, "read again at once");
+        let days = crate::history::activity(&ws).days;
+        let logged = days
+            .last()
+            .map(|d| (d.changed, d.tasks_done, d.tasks_added));
+        assert_eq!(logged, Some((1, 1, 1)));
+
+        let modified = || fs::metadata(&file).unwrap().modified().unwrap();
+        let at = modified();
+        let same = ws.save_note(&n, after, after).unwrap();
+        assert!(same.undo.files.is_empty(), "{same:?}");
+        assert_eq!(modified(), at, "the same text isn't written again");
+
+        for (expected, new) in [(before, "mine"), (before, before)] {
+            let stale = ws.save_note(&n, expected, new);
+            assert!(
+                matches!(stale, Err(EditError::Changed { kept: None, .. })),
+                "{stale:?}"
+            );
+            assert_eq!(fs::read_to_string(&file).unwrap(), after);
+        }
+        edit::undo(&mut ws, &saved.undo).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+
+        fs::remove_file(&file).unwrap();
+        let gone = ws.save_note(&n, before, after);
+        assert!(matches!(gone, Err(EditError::Changed { .. })), "{gone:?}");
+        assert!(!file.exists(), "a removed note isn't made again");
+        let gone = ws.read_note(&n);
+        assert!(matches!(gone, Err(EditError::NotFound { .. })), "{gone:?}");
+    }
+
+    #[test]
+    fn a_note_is_made_with_its_folders_and_only_where_a_note_can_be() {
+        let files = [
+            ("a.md", "See [[New]].\n"),
+            ("Other/.lode.toml", MINE),
+            ("Other/b.md", "# B\n"),
+        ];
+        let mut ws = workspace("workspace-create", &files);
+        let new = rel("Trips/2026/New.md");
+        let made = ws.create_note(" Trips/2026/New ", "- [ ] Pack\n").unwrap();
+        assert_eq!(made.path, new, "named as typed, with .md");
+        assert_eq!(ws.read_note(&new).unwrap().text, "- [ ] Pack\n");
+        assert_eq!(linking(&ws, new.as_str()), ["a.md"], "links lead to it");
+        edit::undo(&mut ws, &made.undo).unwrap();
+        assert!(ws.note(&new).is_none() && !new.to_fs(ws.root()).exists());
+
+        let twice = ws.create_note("a", "");
+        assert!(matches!(twice, Err(EditError::Exists { .. })), "{twice:?}");
+        let kept = fs::read_to_string(ws.root().join("a.md")).unwrap();
+        assert_eq!(kept, "See [[New]].\n");
+        for path in ["New.MD", "Plans/", "Other/New.md", "node_modules/New.md"] {
+            let refused = ws.create_note(path, "");
+            assert!(
+                matches!(refused, Err(EditError::Refused { .. })),
+                "{path}: {refused:?}"
+            );
+            assert!(!ws.root().join(path).exists(), "{path}");
+        }
+        let left_out = ws.save_note(&rel("Other/b.md"), "# B\n", "mine");
+        assert!(
+            matches!(left_out, Err(EditError::Refused { .. })),
+            "{left_out:?}"
+        );
     }
 
     #[test]

@@ -11,13 +11,18 @@
     external,
     go,
     init,
+    keepOpen,
     move,
     noRedo,
+    openNewNote,
     openNote,
     openSettings,
     pickedRow,
     refresh,
     rowKeys,
+    saveEditor,
+    startEditing,
+    stopEditing,
     syncSelection,
     travel,
   } from "./lib/store.svelte.js";
@@ -25,6 +30,7 @@
   import FirstRun from "./components/FirstRun.svelte";
   import SettingsDialog from "./components/SettingsDialog.svelte";
   import ShortcutsDialog from "./components/ShortcutsDialog.svelte";
+  import NewNoteDialog from "./components/NewNoteDialog.svelte";
   import NewTaskDialog from "./components/NewTaskDialog.svelte";
   import WhenDialog from "./components/WhenDialog.svelte";
   import PlacePickerDialog from "./components/PlacePickerDialog.svelte";
@@ -61,6 +67,7 @@
   }
 
   function escapeKey() {
+    if (app.editor) return stopEditing();
     dismissWarnings();
     if (app.view !== "notes") return;
     if (app.inNote) {
@@ -91,6 +98,8 @@
     ArrowUp: () => move(-1),
     o: () => external("obsidian"),
     e: () => external("editor"),
+    i: () => startEditing(),
+    N: () => openNewNote(),
     Enter: enter,
     Escape: escapeKey,
     "Alt+ArrowLeft": () => travel(-1),
@@ -102,7 +111,12 @@
 
   function inField(e) {
     const field = e.target;
-    if (e.key === "Escape") {
+    if (field.id === "note-text") {
+      // Esc while an input method composes a character is that character's.
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.preventDefault();
+      stopEditing();
+    } else if (e.key === "Escape") {
       e.preventDefault();
       if (field.id === "search" && field.value) {
         field.value = "";
@@ -122,9 +136,10 @@
     if (e.defaultPrevented) return;
     if (dialogOpen() || app.keysOpen) return;
     if (app.firstRun) {
-      if (e.key === "Escape" && app.ws) {
+      if (e.key === "Escape" && (app.askingClose || app.ws)) {
         e.preventDefault();
-        closeFirstRun();
+        if (app.askingClose) keepOpen();
+        else closeFirstRun();
       }
       return;
     }
@@ -136,6 +151,10 @@
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z" && !field) {
       e.preventDefault();
       return e.shiftKey ? noRedo() : act("undo");
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s" && app.editor) {
+      e.preventDefault();
+      return saveEditor();
     }
     if (e.ctrlKey || e.metaKey) return;
     if (field) return inField(e);
@@ -207,6 +226,10 @@
 <FirstRun />
 <SettingsDialog />
 <ShortcutsDialog />
+
+{#if app.newNote}
+  <NewNoteDialog />
+{/if}
 
 {#if app.newTask}
   <NewTaskDialog />

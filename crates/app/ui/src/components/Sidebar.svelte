@@ -4,7 +4,7 @@
   is watching the mine for changes, Settings and the list of keys.
 -->
 <script>
-  import { app, go, openFirstRun, openNewTask, openSettings } from "../lib/store.svelte.js";
+  import { app, chooseMine, go, openNewTask, openSettings } from "../lib/store.svelte.js";
   import { plural } from "../lib/format.js";
   import Icon from "../lib/ui/Icon.svelte";
 
@@ -31,7 +31,7 @@
     id="ws"
     type="button"
     title={`${app.ws?.root ?? ""}\nOpen another folder`}
-    onclick={() => openFirstRun({ path: app.ws?.root ?? "" })}
+    onclick={chooseMine}
   >
     <span class="name"><Icon name="folder" size="sm" /><span>{app.ws?.name ?? ""}</span></span>
     <span class="path mono">{app.ws?.root ?? ""}</span>
