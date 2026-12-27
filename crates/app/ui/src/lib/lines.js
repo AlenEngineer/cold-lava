@@ -129,13 +129,42 @@ export function tabbed(text, start, end, back) {
     enter(now, item.moved);
     moved.push(written);
   }
-  const below = text.slice(last + 1).split("\n");
-  const next = below.findIndex((line) => !line.trim() || ITEM.test(line) || BLOCK.test(line));
-  const first = next < 0 ? null : itemOf(below[next]);
+  const below = last < text.length ? text.slice(last + 1).split("\n") : [];
+  const anchor = was.at(-1);
+  const shift = anchor.moved.inside - anchor.inside;
+  // Unselected lines inside the last selected item move with it by the same column shift.
+  let endChild = 0;
+  let blank = false;
+  for (let i = 0; i < below.length; i++) {
+    const line = below[i];
+    if (!line.trim()) {
+      blank = true;
+      continue;
+    }
+    const col = columns(/^[ \t]*/.exec(line)[0]);
+    const inside = itemOf(line) ? col >= anchor.inside : (!blank && !BLOCK.test(line)) || col >= anchor.inside;
+    if (!inside) break;
+    blank = false;
+    endChild = i + 1;
+  }
+  for (let i = 0; i < endChild; i++) {
+    const line = below[i];
+    lines.push(line);
+    if (!line.trim()) {
+      moved.push(line);
+      continue;
+    }
+    const indent = /^[ \t]*/.exec(line)[0];
+    const col = Math.max(0, columns(indent) + shift);
+    moved.push(" ".repeat(col) + line.slice(indent.length));
+  }
+  const rest = below.slice(endChild);
+  const next = rest.findIndex((line) => !line.trim() || ITEM.test(line) || BLOCK.test(line));
+  const first = next < 0 ? null : itemOf(rest[next]);
   const holder = now.at(-1);
-  if (first?.punct && first.number !== 1 && !leave(now, first.column) && holder === was.at(-1)?.moved) {
-    lines.push(...below.slice(0, next + 1));
-    moved.push(...below.slice(0, next), below[next].replace(/\d+/, "1"));
+  if (first?.punct && first.number !== 1 && !leave(now, first.column) && holder === anchor.moved) {
+    lines.push(...rest.slice(0, next + 1));
+    moved.push(...rest.slice(0, next), rest[next].replace(/\d+/, "1"));
   }
   /** Where a place in the text goes: with its line's words, or to its line's start from an indent taken out. */
   const placed = (place) => {

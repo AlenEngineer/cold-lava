@@ -598,6 +598,8 @@ const SCENARIOS = {
       ["1. a\n   - b\n     - c", ["Shift+Tab"], "1. a\n   - b\n   - c"],
       ["1. a\n   1. b", ["Shift+Tab", "Shift+Tab"], "1. a\n2. b"],
       ["1. a\n   1. b\n   2. c", ["ArrowUp", "Shift+Tab"], "1. a\n2. b\n   1. c"],
+      ["- [ ] a\n\t- [ ] b\n\t\t- [ ] c", ["ArrowUp", "Shift+Tab"], "- [ ] a\n- [ ] b\n    - [ ] c"],
+      ["- [ ] a\n- [ ] b\n  - [ ] c", ["ArrowUp", "Tab"], "- [ ] a\n  - [ ] b\n    - [ ] c"],
     ];
     try {
       await page.waitForSelector(".agenda .row");
