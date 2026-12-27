@@ -600,6 +600,13 @@ const SCENARIOS = {
       ["1. a\n   1. b\n   2. c", ["ArrowUp", "Shift+Tab"], "1. a\n2. b\n   1. c"],
       ["- [ ] a\n\t- [ ] b\n\t\t- [ ] c", ["ArrowUp", "Shift+Tab"], "- [ ] a\n- [ ] b\n    - [ ] c"],
       ["- [ ] a\n- [ ] b\n  - [ ] c", ["ArrowUp", "Tab"], "- [ ] a\n  - [ ] b\n    - [ ] c"],
+      ["- [ ] a\n\t\t- [ ] b", ["Shift+Tab"], "- [ ] a\n- [ ] b"],
+      ["1. a\n   1. b\n      1. x\n   2. c", ["ArrowUp", "ArrowUp", "Shift+Tab"], "1. a\n2. b\n   1. x\n   2. c"],
+      ["1. a\n  - b\n    1. c\n    2. d", ["ArrowUp", "Shift+Tab"], "1. a\n  - b\n  1. c\n     1. d"],
+      ["- a\n- b\n  - c1\n  - c2", ["ArrowUp", "Shift+ArrowUp", "Tab"], "- a\n  - b\n    - c1\n    - c2"],
+      ["- a\n- b\n  more", ["ArrowUp", "Home", "Shift+ArrowDown", "Tab"], "- a\n  - b\n    more"],
+      ["- a\n- b\n  more", ["ArrowUp", "Home", "Shift+ArrowDown", "Tab", "Shift+Tab"], "- a\n- b\n  more"],
+      ["- a\n- b\n\t```make\n\tall:\n\t\tcc\n\t```\nafter", [...Array(5).fill("ArrowUp"), "Tab"], "- a\n  - b\n      ```make\n      all:\n      \tcc\n      ```\nafter"],
     ];
     try {
       await page.waitForSelector(".agenda .row");
