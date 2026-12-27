@@ -182,10 +182,10 @@ export function tabbed(text, start, end, back) {
     else if (holder?.moved) shift = holder.moved.inside - holder.inside;
     else if (selected && back) shift = (holder?.column ?? 0) - item.column;
     else if (selected && left?.stands) shift = (left.moved?.column ?? left.inside) - item.column;
-    else if (starts && !near(now.open, item?.column ?? upTo)) {
-      // Left below, and now too far in to be what it was: it goes into the item it comes after.
+    if (!fence && !selected && starts && !near(now.open, (item?.column ?? upTo) + shift)) {
+      // Would land too far in to stay what it was: put it in the item it comes after.
       const column = item?.column ?? upTo;
-      const under = now.open.find(({ inside }) => inside > column) ?? now.open.at(-1);
+      const under = now.open.find(({ inside }) => inside > column + shift) ?? now.open.at(-1);
       shift = (under?.inside ?? 0) - column;
     }
     if (!moved.length && !shift) return { from, to: from, insert: "", start, end };
@@ -203,8 +203,11 @@ export function tabbed(text, start, end, back) {
     if (item) item.moved = itemOf(written);
     if (was.fence) was.fence.shift ??= item ? item.moved.inside - item.inside : shift;
     moved.push(written);
-    // With the same open in both, nothing further down is in what moved.
-    const same = was.open.length === now.open.length && was.open.every(({ inside }, i) => inside === now.open[i].inside);
+    // With the same open in both and no moved item or carried fence still open, nothing further down is affected.
+    const same =
+      !was.fence?.shift &&
+      was.open.length === now.open.length &&
+      was.open.every((open, i) => open.inside === now.open[i].inside && (!open.moved || open.moved.inside === open.inside));
     if (moved.length >= selectedCount && same) break;
   }
   /** Where a place in the text goes: with its line's words, or to its line's start from an indent taken out. */
