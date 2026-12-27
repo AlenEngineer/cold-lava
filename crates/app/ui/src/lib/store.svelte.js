@@ -136,6 +136,12 @@ export const app = $state({
   keysOpen: false,
   /** The first-run screen: `{ path, why, tab, canInit }`. */
   firstRun: null,
+  /**
+   * The unsaved text on screen when its mine stopped opening, null when there is none:
+   * `{ root, editor, askingClose }`. It outlives `reset`, and is back in the editor once the mine at
+   * `root` opens again. `askingClose`: the first-run screen asks whether to close the window over it.
+   */
+  held: null,
   /** The settings panel: `{ tab }`, "mine" or "app" or null for the default. */
   settings: null,
   /** The new-task dialog: `{ parent, parentStart, inbox, inboxLabel, daily, refusing, fresh, near }`. */
@@ -740,6 +746,9 @@ export function external(where) {
 /** Whether the editor holds text its file doesn't. */
 export const unsaved = (editor = app.editor) => Boolean(editor) && editor.draft !== shown(editor.expected);
 
+/** Whether closing the window would lose text no file holds: the editor's, or what `app.held` keeps. */
+const hasUnsaved = () => unsaved() || Boolean(app.held);
+
 /** An editor on a note as `api.readNote` read it. */
 const editorOf = ({ path, title, text, eol }) => ({
   path,
@@ -1010,7 +1019,11 @@ const notOpened = (path, error) => openFirstRun({ path, why: api.problem(error),
 /** Asks for another mine to open or make, on the first-run screen. */
 export const chooseMine = () => leaveNote(() => openFirstRun({ path: app.ws?.root ?? "" }));
 
-export const closeFirstRun = () => (app.firstRun = null);
+/** Puts the first-run screen away, with what it asked about the text held. */
+export function closeFirstRun() {
+  app.firstRun = null;
+  if (app.held) app.held.askingClose = false;
+}
 
 function reset(ws) {
   refusing = { said: "", warnings: [] };
@@ -1018,14 +1031,11 @@ function reset(ws) {
   Object.assign(app, start(app.prefs), { ws, summary: null, contextMenu: null });
 }
 
-/** The unsaved text on screen when its mine stopped opening, `{ root, editor }`: it is back once the mine opens again. */
-let unsavedIn = null;
-
 /** The open mine stopped opening, as when its .lode.toml lost `format = 1`: the first-run screen says why (an `Unopened`). */
 function closed(why) {
   const root = app.ws?.root ?? "";
   dropAsked();
-  if (unsaved()) unsavedIn = { root, editor: { ...app.editor, status: "idle" } };
+  if (unsaved()) app.held = { root, editor: { ...app.editor, status: "idle" }, askingClose: false };
   reset(null);
   dismissWarnings();
   notOpened(root, why);
@@ -1034,9 +1044,9 @@ function closed(why) {
 async function finishOpen(ws) {
   await loadPrefs();
   reset(ws);
-  if (unsavedIn?.root === ws.root) {
-    const { editor } = unsavedIn;
-    unsavedIn = null;
+  if (app.held?.root === ws.root) {
+    const { editor } = app.held;
+    app.held = null;
     Object.assign(app, { view: "notes", editor, inNote: true });
     app.sel.notes = pickOf(noteRow({ path: editor.path }));
   }
@@ -1700,18 +1710,40 @@ function refused(error, item, verb) {
 // ---------- starting and closing ----------
 
 /**
- * Holds the window open while there is unsaved text, and asks about it as leaving its note does.
- * What is open over the note's bar closes; the new-task dialog stays, as it shows the bar itself.
+ * Holds the window open while there is unsaved text, and asks about it: the editor's as leaving its
+ * note does, then what `app.held` keeps. What is open over the note's bar closes; the new-task
+ * dialog stays, as it shows the bar itself.
  */
 function askToClose(e) {
-  if (!unsaved()) return;
+  if (!hasUnsaved()) return;
   e.preventDefault();
   app.keysOpen = false;
   closeSettings();
   closeContextMenu();
   closePlacePicker();
   closeWhenPicker();
-  leaveNote(() => api.destroyWindow().catch(failed));
+  if (unsaved()) leaveNote(() => (app.held ? askAboutHeld() : closeWindow()));
+  else askAboutHeld();
+}
+
+/** Closes the window without asking, letting go of any text still held. */
+export const closeWindow = () => api.destroyWindow().catch(failed);
+
+/**
+ * Asks on the first-run screen whether to close the window over the text held. Over another mine it
+ * opens at the text's own, which brings the text back; a dialog would hide it, so it closes.
+ */
+function askAboutHeld() {
+  closeNewTask();
+  closeNewNote();
+  if (!app.firstRun) openFirstRun({ path: app.held.root });
+  app.held.askingClose = true;
+}
+
+/** Keeps the window open: back to the mine on screen, or to the first-run screen when none is open. */
+export function keepOpen() {
+  if (app.ws) closeFirstRun();
+  else app.held.askingClose = false;
 }
 
 let started = false;
@@ -1725,7 +1757,7 @@ export async function init() {
     api.onCloseRequested(askToClose);
     // A page loaded again shows no bar: the webview asks instead.
     window.addEventListener("beforeunload", (e) => {
-      if (!unsaved()) return;
+      if (!hasUnsaved()) return;
       e.preventDefault();
       e.returnValue = "";
     });

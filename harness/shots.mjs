@@ -1722,10 +1722,46 @@ const SCENARIOS = {
     assert.equal(await page.textContent("#fr-err"), unopened.why);
     assert.equal(await page.isHidden("#app"), true, "nothing of the closed mine stays on screen");
     assert.equal(await page.isHidden("#fr-cancel"), true, "no way back into a closed mine");
-    await shot(page, "closed", theme);
+    await mustSee(page, "closed", theme, { "which note's unsaved text is kept": '#firstrun .edit-notice:has-text("Loose thought")' });
+    assert.equal(await holdsReload(page), true, "a reload would lose the text kept");
+
+    const asking = "#firstrun .edit-notice .btn.primary:focus";
+    const closes = () => page.evaluate(() => window.__harnessClose());
+    assert.equal(await closes(), false, "the window stays open over the text kept");
+    await page.waitForSelector(asking);
+    await mustSee(page, "closed-asking", theme, {
+      "which note's text would be lost": '#firstrun .edit-notice:has-text("Loose thought")',
+      "a way to stay": '#firstrun .edit-notice .btn:has-text("Keep open")',
+      "a way to close": '#firstrun .edit-notice .btn:has-text("Close anyway")',
+    });
+    await page.click('#firstrun .btn:has-text("Keep open")');
+    await page.waitForSelector("#fr-path:focus");
+    assert.equal(await page.locator("#firstrun .edit-notice .btn").count(), 0, "Keep open puts the question away");
+    assert.equal(await page.evaluate(() => Boolean(window.__harnessClosed)), false, "and the window stays");
+    await closes();
+    await page.click('#firstrun .btn:has-text("Close anyway")');
+    await page.waitForFunction(() => window.__harnessClosed);
+
+    // Another mine is open: the text is still kept, and closing asks over that mine.
+    await page.fill("#fr-path", NESTED);
+    await page.click('#firstrun button:text-is("Open")');
+    await page.waitForSelector("#firstrun", { state: "detached" });
+    assert.equal(await page.textContent("#ws .path"), NESTED);
+    assert.equal(await closes(), false, "another mine open doesn't let the text go");
+    await page.waitForSelector(asking);
+    await keys(page, "Escape");
+    await page.waitForSelector("#firstrun", { state: "detached" });
+    await closes();
+    await page.waitForSelector(asking);
+    assert.equal(await page.inputValue("#fr-path"), EX, "the text's own mine is there to open");
+
     await page.click('#firstrun button:text-is("Open")');
     await page.waitForSelector("#note-text");
     assert.equal(await page.inputValue("#note-text"), `Unsaved. ${file(LOOSE)}`, "the unsaved text is back with its mine");
+    await page.click('#note .note-head .btn:has-text("Done")');
+    await page.click('.edit-notice .btn:has-text("Discard")');
+    await page.waitForSelector("#note-text", { state: "detached" });
+    assert.equal(await closes(), true, "nothing is kept once the text is back and let go");
   },
 
   async leftOut(theme) {

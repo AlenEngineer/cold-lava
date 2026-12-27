@@ -655,6 +655,7 @@ button.chip:hover { background: var(--sel); color: var(--text); }
 .fr .brand .logo { width: 28px; height: 28px; }
 .fr h1 { margin: 0 0 8px; font-size: 24px; font-weight: 650; letter-spacing: -0.02em; }
 .fr p.lead { margin: 0 0 22px; color: var(--text-2); font-size: 14.5px; }
+.fr .edit-notice { margin-bottom: 16px; padding: 8px 12px; border: 1px solid var(--warn-border); border-radius: 8px; overflow-wrap: anywhere; }
 .fr form { display: flex; flex-direction: column; gap: 6px; }
 .fr label { font-size: 12.5px; color: var(--text-2); font-weight: 600; }
 .fr .line { display: flex; gap: 8px; }

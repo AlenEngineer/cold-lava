@@ -11,6 +11,7 @@
     external,
     go,
     init,
+    keepOpen,
     move,
     noRedo,
     openNewNote,
@@ -135,9 +136,10 @@
     if (e.defaultPrevented) return;
     if (dialogOpen() || app.keysOpen) return;
     if (app.firstRun) {
-      if (e.key === "Escape" && app.ws) {
+      if (e.key === "Escape" && (app.held?.askingClose || app.ws)) {
         e.preventDefault();
-        closeFirstRun();
+        if (app.held?.askingClose) keepOpen();
+        else closeFirstRun();
       }
       return;
     }

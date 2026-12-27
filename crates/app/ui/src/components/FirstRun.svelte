@@ -1,7 +1,8 @@
 <!--
   The first-run screen, while `app.firstRun` is set: open a mine that exists (typed, browsed for,
   or one opened before), or make a new one from a name and a folder. When the last try failed it
-  says why, and offers to make the folder a mine when that is what it lacks.
+  says why, and offers to make the folder a mine when that is what it lacks. While `app.held` keeps
+  unsaved text it names the note, and asks before the window closes over it.
 -->
 <script>
   import { Tabs } from "bits-ui";
@@ -11,14 +12,17 @@
   import {
     app,
     closeFirstRun,
+    closeWindow,
     createMine,
     defaultMinesDir,
     joinFolder,
+    keepOpen,
     openFirstRun,
     openFolder,
     recentMines,
   } from "../lib/store.svelte.js";
   import Icon from "../lib/ui/Icon.svelte";
+  import Kbd from "../lib/ui/Kbd.svelte";
 
   const fr = $derived(app.firstRun);
 
@@ -38,10 +42,11 @@
     name.trim() ? `Creates ${joinFolder(parent, name)} with .lode.toml` : `Enter a name to create a mine in ${parent}`,
   );
 
-  // Each time the screen opens or its tab changes, the tab's first field takes the focus.
+  // Each time the screen opens, its tab changes or its question about closing goes, the tab's first
+  // field takes the focus; the question keeps it on its own button.
   $effect(() => {
     const tab = fr?.tab;
-    if (!tab) return;
+    if (!tab || app.held?.askingClose) return;
     if (tab === "new")
       untrack(() => {
         if (!dir.trim()) dir = defaultMinesDir();
@@ -103,6 +108,22 @@
         A mine is the folder you keep your Markdown notes in. lode shows their tasks, headings and links, so you can
         see what's due and count what you've done. Create a new one here or open an existing mine.
       </p>
+
+      {#if app.held?.askingClose}
+        <div class="edit-notice" role="alert">
+          <Icon name="alert" size="sm" /><span><b>Closing loses the unsaved text</b> in “{app.held.editor.title}”</span>
+          <div class="acts">
+            <button class="btn primary" type="button" {@attach (button) => button.focus()} onclick={keepOpen}>Keep open<Kbd keys="Esc" /></button>
+            <button class="btn" type="button" onclick={closeWindow}>Close anyway</button>
+          </div>
+        </div>
+      {:else if app.held}
+        <div class="edit-notice" role="status">
+          <Icon name="alert" size="sm" /><span
+            ><b>Unsaved text in “{app.held.editor.title}”</b> is kept while lode stays open. Open <span class="mono">{app.held.root}</span> again to get it back.</span
+          >
+        </div>
+      {/if}
 
       <Tabs.Root value={fr.tab} onValueChange={(tab) => app.firstRun && (app.firstRun.tab = tab)}>
         <Tabs.List class="seg fr-tabs tabs-seg" aria-label="Open or create a mine">
