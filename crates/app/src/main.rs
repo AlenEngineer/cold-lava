@@ -13,8 +13,8 @@ use lode_engine::settings::{self, MineSettings, MineSettingsView, Preview};
 use lode_engine::when::{When, Writes};
 use lode_engine::{
     Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, ImageSaved, Item,
-    ItemId, Link, Note, NoteRow, NoteSaved, NoteText, Places, PlacesRequest, Query, RefusedDay,
-    RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, mine, places,
+    ItemId, Link, LinkedFrom, Note, NoteRow, NoteSaved, NoteText, Places, PlacesRequest, Query,
+    RefusedDay, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, mine, places,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use prefs::{AppSettings, AppSettingsView};
@@ -53,6 +53,8 @@ fn main() {
             read_note,
             save_note,
             create_note,
+            rename_note,
+            delete_note,
             add_image,
             add_image_file,
             starts_under,
@@ -252,6 +254,8 @@ struct NotePage {
     note: Note,
     /// The note each link to this one is in, and the link.
     backlinks: Vec<(RelPath, Link)>,
+    /// Those in other notes, counted: what a rename or a delete leaves as written.
+    linked: LinkedFrom,
 }
 
 /// The day a new task with `when`'s days, added under the item `item` in the note at `path`,
@@ -301,6 +305,25 @@ async fn save_note(
 #[tauri::command]
 async fn create_note(live: State<'_, Live>, path: String) -> Result<NoteSaved, EditError> {
     live.with(|ws| ws.create_note(&path, ""))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+/// Takes the note at `from` to the path `to`, as the person typed it: the engine adds `.md`, or
+/// refuses it.
+#[tauri::command]
+async fn rename_note(
+    live: State<'_, Live>,
+    from: RelPath,
+    to: String,
+) -> Result<NoteSaved, EditError> {
+    live.with(|ws| ws.rename_note(&from, &to))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+/// Removes the note at `path`.
+#[tauri::command]
+async fn delete_note(live: State<'_, Live>, path: RelPath) -> Result<NoteSaved, EditError> {
+    live.with(|ws| ws.delete_note(&path))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
@@ -440,8 +463,8 @@ async fn create(live: State<'_, Live>, req: CreateRequest) -> Result<EditResult,
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
-/// Puts back what an earlier `edit`, `create`, `save_note` or `create_note` wrote, from its
-/// result's `undo`.
+/// Puts back what an earlier `edit`, `create`, `save_note`, `create_note`, `rename_note` or
+/// `delete_note` wrote or removed, from its result's `undo`.
 #[tauri::command]
 async fn undo(live: State<'_, Live>, undo: Undo) -> Result<(), EditError> {
     live.with(|ws| lode_engine::edit::undo(ws, &undo))
@@ -545,6 +568,7 @@ fn note_page(ws: &Workspace, path: &RelPath) -> Option<NotePage> {
     Some(NotePage {
         note,
         backlinks: ws.backlinks(path),
+        linked: ws.linked_from(path),
     })
 }
 

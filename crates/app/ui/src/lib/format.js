@@ -40,6 +40,9 @@ export const titleOf = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/
 /** Why a link leads nowhere when no note can be made there: it names another kind of file, or a path no note has. */
 export const NO_FILE = "No file by this name in the workspace";
 
+/** How many other notes link to a note, as the engine counts them (`LinkedFrom`, model.rs). */
+export const linkedSaid = ({ notes }) => `${plural(notes, "note")} ${notes === 1 ? "links" : "link"} to this note.`;
+
 /** Which files a link by `name`, a name two or more files have, could mean: `files`, by path. */
 export const could = (name, files) => `“${name}” could be ${either(files)}`;
 

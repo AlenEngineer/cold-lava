@@ -29,9 +29,11 @@
     keepEditing,
     notesRows,
     openContextMenu,
+    openDeleteNote,
     openNewNote,
     openNote,
     openPath,
+    openRenameNote,
     placeAt,
     placeName,
     queryTag,
@@ -733,6 +735,8 @@
               <button class="btn" type="button" onclick={() => startEditing()}><Icon name="edit" size="sm" />Edit<Kbd keys="i" /></button>
               <button class="btn" type="button" onclick={() => external("obsidian")}><Icon name="out" size="sm" />Open in Obsidian<Kbd keys="o" /></button>
               <button class="btn" type="button" onclick={() => external("editor")}><Icon name="out" size="sm" />Open in editor<Kbd keys="e" /></button>
+              <button class="btn" type="button" onclick={openRenameNote}>Rename</button>
+              <button class="btn" type="button" onclick={openDeleteNote}>Delete</button>
             {/if}
           </div>
         </div>

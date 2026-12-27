@@ -157,8 +157,9 @@ pub fn create(
     planned.commit(ws)
 }
 
-/// Puts back each file an edit wrote, in order, when every one still holds what the edit wrote;
-/// else `Changed`, and nothing is written. A file the edit made is removed.
+/// Puts back each file a change wrote, in order, when every one is still as the change left it;
+/// else `Changed`, and nothing is written. A file the change made is removed, one it removed is
+/// made again, and a note it renamed is renamed back.
 pub fn undo(ws: &mut Workspace, undo: &Undo) -> Result<(), EditError> {
     let mut now = Vec::with_capacity(undo.files.len());
     for file in &undo.files {
@@ -166,28 +167,76 @@ pub fn undo(ws: &mut Workspace, undo: &Undo) -> Result<(), EditError> {
             what: file.path.to_string(),
             kept: None,
         };
-        let bytes = fs::read(file.path.to_fs(ws.root())).map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => changed(),
-            _ => EditError::Io {
-                why: format!("{}: {e}", file.path),
-            },
-        })?;
-        if Rev::of(&bytes) != file.after {
+        let held = match fs::read(file.path.to_fs(ws.root())) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => {
+                return Err(EditError::Io {
+                    why: format!("{}: {e}", file.path),
+                });
+            }
+        };
+        if held.as_deref().map(Rev::of) != file.after {
             return Err(changed());
         }
-        now.push(bytes);
+        now.push(held);
+    }
+    if let Some((from, to, text)) = renamed(undo) {
+        let back = write::rename(ws.root(), to, from, text.as_bytes());
+        // Tell history the move only when the rename succeeded; the error is returned right after.
+        let known = match &back {
+            Ok(()) => crate::history::Known::Renamed {
+                from: to.clone(),
+                to: from.clone(),
+            },
+            Err(_) => crate::history::Known::None,
+        };
+        ws.reload_known([from.clone(), to.clone()], known);
+        return back.map_err(|e| unmoved(ws.root(), to, from, e));
     }
     let mut done = Vec::new();
-    for (file, bytes) in undo.files.iter().zip(now) {
-        let put = match &file.before {
-            Some(before) => write::replace(ws.root(), &file.path, &bytes, before.as_bytes()),
-            None => write::remove(ws.root(), &file.path, &bytes),
+    let mut restored = Vec::new();
+    let mut undone = Ok(());
+    for (file, held) in undo.files.iter().zip(now) {
+        let (root, path) = (ws.root(), &file.path);
+        let recreated = held.is_none() && file.before.is_some();
+        let put = match (held, &file.before) {
+            (Some(held), Some(before)) => write::replace(root, path, &held, before.as_bytes()),
+            (Some(held), None) => write::remove(root, path, &held),
+            (None, Some(before)) => write::create(root, path, before.as_bytes()),
+            // No change lode makes says this, but an `Undo` is JSON a program hands back: a file
+            // that wasn't there before and isn't now is already as it was.
+            (None, None) => Ok(()),
         };
-        put.map_err(|e| halfway(unwritten(ws.root(), &file.path, e), &done))?;
-        ws.reload(&file.path);
-        done.push(file.path.clone());
+        if let Err(e) = put {
+            undone = Err(halfway(unwritten(root, path, e), &done));
+            break;
+        }
+        if recreated && let Some(key) = &file.note {
+            restored.push((path.clone(), key.clone()));
+        }
+        done.push(path.clone());
     }
-    Ok(())
+    let known = if restored.is_empty() {
+        crate::history::Known::None
+    } else {
+        crate::history::Known::Restored(restored)
+    };
+    ws.reload_known(done, known);
+    undone
+}
+
+/// The rename `undo` undoes, as `Workspace::rename_note` writes it: the path the note was at, the
+/// one it was taken to, and its text, which one file lost and the other got.
+fn renamed(undo: &Undo) -> Option<(&RelPath, &RelPath, &str)> {
+    let [gone, made] = &undo.files[..] else {
+        return None;
+    };
+    let text = gone.before.as_deref()?;
+    let same = gone.after.is_none()
+        && made.before.is_none()
+        && made.after == Some(Rev::of(text.as_bytes()));
+    same.then_some((&gone.path, &made.path, text))
 }
 
 /// A change ready to write: each note's new text, read back as meant, and what the result says.
@@ -238,14 +287,15 @@ pub(crate) fn put(
     written.map_err(|e| unwritten(ws.root(), &path, e))?;
     ws.reload(&path);
     Ok(FileBefore {
-        after: Rev::of(new.as_bytes()),
+        after: Some(Rev::of(new.as_bytes())),
         path,
         before: old,
+        note: None,
     })
 }
 
 /// A write that failed after others were made says which were.
-fn halfway(e: EditError, done: &[RelPath]) -> EditError {
+pub(crate) fn halfway(e: EditError, done: &[RelPath]) -> EditError {
     if done.is_empty() {
         return e;
     }
@@ -1341,6 +1391,17 @@ pub(crate) fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError
         WriteError::Io(e) => EditError::Io {
             why: format!("{path}: {e}"),
         },
+    }
+}
+
+/// Why the note at `from` wasn't taken to `to`.
+pub(crate) fn unmoved(root: &Path, from: &RelPath, to: &RelPath, e: WriteError) -> EditError {
+    match e {
+        WriteError::Kept(_) => unwritten(root, from, e),
+        WriteError::Io(e) => EditError::Io {
+            why: format!("{from} to {to}: {e}"),
+        },
+        WriteError::Changed | WriteError::Link | WriteError::LeftOut(_) => unwritten(root, to, e),
     }
 }
 

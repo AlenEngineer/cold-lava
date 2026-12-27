@@ -2,6 +2,7 @@
 <script>
   import { sentence, told } from "../format.js";
   import Icon from "./Icon.svelte";
+  import Parts from "./Parts.svelte";
 
   let { verb, error } = $props();
 </script>
@@ -9,7 +10,7 @@
 <div class="err" role="alert">
   <Icon name="alert" size="sm" /><span>
     <b>{sentence(told(verb, error))}</b>
-    {error.detail ?? ""}
+    <Parts parts={error.detail} />
     {#each error.actions ?? [] as action, i (i)}
       <button type="button" class="btn ghost" onclick={action.run}>{action.label}</button>
     {/each}
