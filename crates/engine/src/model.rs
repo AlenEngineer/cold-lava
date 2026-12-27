@@ -1000,6 +1000,10 @@ pub struct FileBefore {
     /// Rev of what the change wrote. `None`: the change removed the file, and undo makes it again,
     /// only while nothing is at its path.
     pub after: Option<Rev>,
+    /// The note's history key before it was removed, so undoing a delete restores that note's
+    /// chain even when another note used its path in between.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<NoteKey>,
 }
 
 /// The inbox note on a day: where a new task goes when no place is given, as `.lode.toml`'s

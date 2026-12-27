@@ -261,18 +261,23 @@ struct Life {
 }
 
 /// What lode's own edit did to a note's identity, so `settle` doesn't have to guess from inode
-/// or shape: a rename pairs `from` with `to`, and undoing a delete restores the note removed from
+/// or shape: a rename pairs `from` with `to`, and undoing a delete restores the note `key` at
 /// `path`.
 pub(crate) enum Known {
     /// Nothing known beyond what the files show (watcher, scan, ordinary edits).
     None,
     /// `rename_note` or `edit::undo` moved `from` to `to` without editing its text.
     Renamed { from: RelPath, to: RelPath },
-    /// `edit::undo` recreated these deleted paths with their previous text.
-    Restored(Vec<RelPath>),
+    /// `edit::undo` recreated these deleted paths with the history key each had before removal.
+    Restored(Vec<(RelPath, NoteKey)>),
 }
 
 impl Log {
+    /// The history key of the note currently at `path`, if known.
+    pub(crate) fn at(&self, path: &RelPath) -> Option<NoteKey> {
+        self.state.at(path)
+    }
+
     /// What the workspace's reads did to the notes at these paths, given each note as it was
     /// before: a removed note and a new one in the same batch are one note that moved, when
     /// `known` says so or it is the same file or near-identical text.
@@ -404,8 +409,9 @@ impl Log {
                 came_as.push((path, key.clone(), Some(from.clone())));
                 continue;
             }
-            if matches!(known, Known::Restored(paths) if paths.contains(&path))
-                && let Some(key) = self.state.removed_at(&path)
+            if let Known::Restored(restored) = known
+                && let Some((_, wanted)) = restored.iter().find(|(p, _)| p == &path)
+                && let Some(key) = self.state.removed_key(wanted)
             {
                 let what = Happened::Restored { path };
                 self.append(root, at, key, source, seen, what);
@@ -562,8 +568,6 @@ struct State {
     chains: HashMap<NoteKey, Chain>,
     /// The note at each path where one is now.
     alive: HashMap<RelPath, NoteKey>,
-    /// The note last removed from each path where none has been since.
-    removed: HashMap<RelPath, NoteKey>,
     /// This machine's file ids, with the key last logged with each.
     files: HashMap<String, NoteKey>,
     /// Each task text the logs saw added or done: the key it was logged under, when, and which.
@@ -601,9 +605,9 @@ impl State {
         self.alive.get(path).cloned()
     }
 
-    /// The note last removed from `path`, when it is still removed (not back under another path).
-    fn removed_at(&self, path: &RelPath) -> Option<NoteKey> {
-        let key = self.find(self.removed.get(path)?);
+    /// The chain `key` belongs to, when it is currently removed (not alive at any path).
+    fn removed_key(&self, key: &NoteKey) -> Option<NoteKey> {
+        let key = self.find(key);
         let chain = self.chains.get(&key)?;
         chain.path.is_none().then_some(key)
     }
@@ -642,7 +646,6 @@ impl State {
                     && self.alive.get(&path) == Some(&note)
                 {
                     self.alive.remove(&path);
-                    self.removed.insert(path, note.clone());
                 }
             }
             Happened::Created { path }
@@ -703,7 +706,6 @@ impl State {
             }
             _ => {
                 chain.path = Some(path.clone());
-                self.removed.remove(path);
                 self.alive.insert(path.clone(), note.clone());
                 self.chains.insert(note.clone(), chain);
             }

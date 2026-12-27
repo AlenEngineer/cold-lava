@@ -209,6 +209,8 @@ impl Workspace {
             let undo = Undo::default();
             return Ok(NoteSaved { path: to, undo });
         }
+        self.reload(from);
+        self.has_note(from)?;
         let text = self.read_note(from)?.text;
         let moved = write::rename(&self.root, from, &to, text.as_bytes());
         // Tell history the move only when the rename succeeded; the error is returned right after.
@@ -231,11 +233,13 @@ impl Workspace {
             path: to.clone(),
             before: None,
             after: Some(Rev::of(text.as_bytes())),
+            note: None,
         };
         let gone = FileBefore {
             path: from.clone(),
             before: Some(text),
             after: None,
+            note: None,
         };
         Ok(NoteSaved {
             path: to,
@@ -248,6 +252,9 @@ impl Workspace {
     /// Removes the note at `path`, whose whole text the undo holds. Links to it stay as written.
     pub fn delete_note(&mut self, path: &RelPath) -> Result<NoteSaved, EditError> {
         self.has_note(path)?;
+        self.reload(path);
+        self.has_note(path)?;
+        let note = self.note_key(path);
         let text = self.read_note(path)?.text;
         write::remove(&self.root, path, text.as_bytes())
             .map_err(|e| edit::unwritten(&self.root, path, e))?;
@@ -256,11 +263,20 @@ impl Workspace {
             path: path.clone(),
             before: Some(text),
             after: None,
+            note,
         };
         Ok(NoteSaved {
             path: path.clone(),
             undo: Undo { files: vec![gone] },
         })
+    }
+
+    /// The history key currently assigned to `path`, when history is recording.
+    fn note_key(&self, path: &RelPath) -> Option<crate::model::NoteKey> {
+        match &self.history {
+            Some(History::Recording(log)) => log.at(path),
+            _ => None,
+        }
     }
 
     /// Refuses a `path` that names no note of the mine's.
@@ -1118,43 +1134,14 @@ mod tests {
     /// which also links to itself, and a folder left out.
     fn to_lose(name: &str) -> (Workspace, &'static str) {
         let text = "# Trip\r\n- [ ] Pack\nSee [[#Trip]]";
-        let live = [
-            line(
-                "live",
-                "k",
-                "2026-11-01T12:00:00Z",
-                "created",
-                "Trip.md",
-                None,
-            ),
-            line(
-                "live",
-                "k",
-                "2026-11-01T12:00:00Z",
-                "task-added",
-                "Trip.md",
-                Some("Pack"),
-            ),
-        ];
+        let log = |src, key, at, path| {
+            [("created", None), ("task-added", Some("Pack"))]
+                .map(|(what, task)| line(src, key, at, what, path, task))
+                .concat()
+        };
+        let live = log("live", "k", "2026-11-01T12:00:00Z", "Trip.md");
         // Logged after its file's mtime (2 Nov), so `catch_up` leaves `Chain.file` as `None`.
-        let git = [
-            line(
-                "git",
-                "g",
-                "2026-11-03T12:00:00Z",
-                "created",
-                "Git.md",
-                None,
-            ),
-            line(
-                "git",
-                "g",
-                "2026-11-03T12:00:00Z",
-                "task-added",
-                "Git.md",
-                Some("Pack"),
-            ),
-        ];
+        let git = log("git", "g", "2026-11-03T12:00:00Z", "Git.md");
         let files = [
             ("Trip.md", text),
             ("Git.md", "# Git\n- [ ] Pack\n"),
@@ -1162,8 +1149,8 @@ mod tests {
             ("a.md", "See [[Trip]], [[Trip]].\n"),
             ("Other/.lode.toml", MINE),
             ("Other/b.md", "# B\n"),
-            (".lode/history/other.jsonl", &live.concat()),
-            (".lode/history/git.jsonl", &git.concat()),
+            (".lode/history/other.jsonl", live.as_str()),
+            (".lode/history/git.jsonl", git.as_str()),
         ];
         let mut ws = workspace(name, &files);
         for path in ["Trip.md", "Git.md", "Empty.md"] {
@@ -1232,6 +1219,15 @@ mod tests {
         let others = LinkedFrom { notes: 1, links: 2 };
         assert_eq!(ws.linked_from(&rel("Trip.md")), others, "but not itself");
 
+        // Undoing a rename of an empty note whose inode changed still keeps its key.
+        let empty_key = past(&ws, "Empty.md").0.key;
+        let moved = ws.rename_note(&rel("Empty.md"), "Full").unwrap();
+        let full = ws.root().join("Full.md");
+        fs::remove_file(&full).unwrap();
+        fs::write(&full, "").unwrap();
+        edit::undo(&mut ws, &moved.undo).unwrap();
+        assert_eq!(past(&ws, "Empty.md").0.key, empty_key);
+
         let moved = ws.rename_note(&rel("Trip.md"), "Voyage").unwrap();
         put(ws.root(), &[("Voyage.md", "theirs")]);
         let stale = edit::undo(&mut ws, &moved.undo);
@@ -1283,19 +1279,47 @@ mod tests {
         }
         assert_eq!(linking(&ws, "Trip.md"), ["a.md", "a.md", "Trip.md"]);
 
+        // Reusing a deleted path in between (create, rename, or add task) still restores the
+        // original note's key and task age when both edits are undone.
+        let day = Day::parse("2026-11-10").unwrap();
+        let reuse: [fn(&mut Workspace, Day) -> Undo; 3] = [
+            |ws, _| ws.create_note("Trip", "# Other\n").unwrap().undo,
+            |ws, _| ws.rename_note(&rel("Empty.md"), "Trip").unwrap().undo,
+            |ws, day| {
+                let req = crate::CreateRequest {
+                    text: "Added".into(),
+                    place: Some(crate::Place {
+                        path: rel("Trip.md"),
+                        at: crate::At::End,
+                    }),
+                    changes: Vec::new(),
+                };
+                edit::create(ws, &req, day).unwrap().undo
+            },
+        ];
+        for between in reuse {
+            let gone = ws.delete_note(&path).unwrap();
+            let mid = between(&mut ws, day);
+            edit::undo(&mut ws, &mid).unwrap();
+            edit::undo(&mut ws, &gone.undo).unwrap();
+            ws.rescan().unwrap();
+            assert_eq!(past(&ws, "Trip.md"), first);
+        }
+
         // Creating a new empty note where one was deleted is a new note, not `Restored`.
         let old_empty = past(&ws, "Empty.md").0.key;
         ws.delete_note(&rel("Empty.md")).unwrap();
         ws.create_note("Empty", "").unwrap();
         assert_ne!(past(&ws, "Empty.md").0.key, old_empty);
 
-        // An external reappearance with an edit is logged as new, so its added task is recorded.
+        // External reappearance with a duplicate line (identical MinHash shape) is still new.
+        let before_ext = past(&ws, "Trip.md").0.key;
         ws.delete_note(&path).unwrap();
-        fs::write(&file, format!("{text}\n- [ ] Extra\n")).unwrap();
+        fs::write(&file, format!("{text}\n- [ ] Pack\n")).unwrap();
         ws.reload(&path);
-        let added = history::added(&ws).unwrap();
-        assert!(added.contains_key(&(path.clone(), "Extra".into())));
+        assert_ne!(past(&ws, "Trip.md").0.key, before_ext);
 
+        let before_stale = past(&ws, "Trip.md").0.key;
         let gone = ws.delete_note(&path).unwrap();
         fs::write(&file, "theirs").unwrap();
         let stale = edit::undo(&mut ws, &gone.undo);
@@ -1303,7 +1327,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "theirs");
         ws.reload(&path);
         let other = past(&ws, "Trip.md").0;
-        assert_ne!(other.key, first.0.key, "another note at its path");
+        assert_ne!(other.key, before_stale, "another note at its path");
 
         for lost in ["Gone.md", "Other/b.md"] {
             let lost = ws.delete_note(&rel(lost));

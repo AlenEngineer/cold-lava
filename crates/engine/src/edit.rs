@@ -212,8 +212,8 @@ pub fn undo(ws: &mut Workspace, undo: &Undo) -> Result<(), EditError> {
             undone = Err(halfway(unwritten(root, path, e), &done));
             break;
         }
-        if recreated {
-            restored.push(path.clone());
+        if recreated && let Some(key) = &file.note {
+            restored.push((path.clone(), key.clone()));
         }
         done.push(path.clone());
     }
@@ -290,6 +290,7 @@ pub(crate) fn put(
         after: Some(Rev::of(new.as_bytes())),
         path,
         before: old,
+        note: None,
     })
 }
 
