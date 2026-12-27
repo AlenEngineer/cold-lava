@@ -472,7 +472,7 @@ impl Workspace {
             (Some(old), Some(new)) if old == new.rev => None,
             (old, Some(mut new)) => {
                 for link in &mut new.links {
-                    link.resolution = self.resolver.resolve(&path, link);
+                    self.resolver.lead(&path, link);
                 }
                 self.notes.insert(path.clone(), new);
                 Some(match old {
@@ -496,9 +496,7 @@ impl Workspace {
         let mut relinked = BTreeSet::new();
         for (path, note) in &mut self.notes {
             for link in &mut note.links {
-                let to = self.resolver.resolve(path, link);
-                if link.resolution != to {
-                    link.resolution = to;
+                if self.resolver.lead(path, link) {
                     relinked.insert(path.clone());
                 }
             }

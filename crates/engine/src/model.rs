@@ -498,6 +498,11 @@ pub struct Link {
     /// file has the path or the name it gives. `parse` leaves it `None`; the workspace fills it in.
     #[serde(flatten)]
     pub resolution: Option<Resolution>,
+    /// While it leads nowhere, the name `create_note` makes the note it leads to by; `None` when
+    /// no note can be: it names another kind of file, or a path no note has. Filled in with
+    /// `resolution`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_note: Option<String>,
 }
 
 impl Link {
@@ -980,7 +985,8 @@ pub struct InboxNote {
 /// A note as HTML for reading. Every task's `<li>` and every heading carries
 /// `data-item="<ItemId>"`, a task's checkbox is `<input type="checkbox" data-item=...>`, a link
 /// to a note or file in the workspace is `<a data-path="<RelPath>">` (`data-subpath` when it
-/// has one; class `unresolved` and no `data-path` when it leads nowhere; class `ambiguous` and
+/// has one; class `unresolved` and no `data-path` when it leads nowhere, with `data-target`, the
+/// link's `new_note`, when a note can be made there; class `ambiguous` and
 /// `data-ambiguous`, the files it could mean as a JSON list, when two or more have the name it
 /// gives), an outside link is `<a href>` with class `external`, and an embedded image is
 /// `<img data-path>` for the client to load. A tag is `<a class="tag" data-tag="<name>">`, and

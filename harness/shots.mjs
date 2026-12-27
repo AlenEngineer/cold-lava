@@ -573,6 +573,64 @@ const SCENARIOS = {
     }
   },
 
+  async editorLists(theme) {
+    // Enter and Tab in the lists of a note being edited, and links to notes not made yet, one shown by other words.
+    fixtures();
+    writeFileSync(`${EX}/${LOOSE}`, "See [[Trips/New Note|the packing list]] and [[Later]].\n");
+    const page = await open(theme);
+    const before = file(LOOSE);
+    /** Presses `list`, then checks the text under the first line. */
+    const gives = async (want, ...list) => {
+      await keys(page, ...list);
+      assert.equal(await page.inputValue("#note-text"), before + want, `after ${list.join(", ")}`);
+    };
+    try {
+      await page.waitForSelector(".agenda .row");
+      await keys(page, "g", "n");
+      await editNote(page, LOOSE);
+      await gives("", "Tab");
+      assert.notEqual(await page.evaluate(() => document.activeElement.id), "note-text", "Tab leaves the text from a line that is no list's");
+      await page.focus("#note-text");
+      await keys(page, "Control+End");
+      await page.keyboard.type("- [x] Boots");
+      await gives("- [x] Boots\n- [ ] ", "Enter");
+      await page.keyboard.type("Socks");
+      await gives("- [x] Boots\n  - [ ] Socks", "Tab");
+      await gives("- [x] Boots\n- [ ] Socks", "Control+z");
+      await gives("- [x] Boots\n  - [ ] Socks\n  - [ ] ", "Tab", "End", "Enter");
+      await gives("- [x] Boots\n  - [ ] Socks\n- [ ] ", "Shift+Tab");
+      await gives("- [x] Boots\n  - [ ] Socks\n", "Enter");
+      await page.keyboard.type("9. Tent");
+      await gives("- [x] Boots\n  - [ ] Socks\n9. Tent\n10. ", "Enter");
+      await gives("- [x] Boots\n  - [ ] Socks\n9. Tent\n", "Enter");
+      const list = "  - [x] Boots\n    - [ ] Socks\n  9. Tent\n";
+      await gives(list, "Shift+ArrowUp", "Shift+ArrowUp", "Shift+ArrowUp", "Tab");
+      await shot(page, "editor-lists", theme);
+      await keys(page, "Control+s");
+      await toast(page, "Saved");
+      assert.equal(file(LOOSE), before + list);
+
+      await keys(page, "Escape");
+      const link = page.locator("#note .page a.unresolved", { hasText: "the packing list" });
+      assert.equal(await link.getAttribute("title"), "Create “Trips/New Note”");
+      await shot(page, "links-to-make", theme);
+      await link.click();
+      await page.waitForSelector("#note-text:focus");
+      await titled(page, "New Note");
+      assert.equal(file("Trips/New Note.md"), "");
+
+      await keys(page, "Escape");
+      await page.locator(`#nrows .nrow[data-path="${LOOSE}"]`).first().click();
+      await titled(page, "Loose thought");
+      await page.click('#note .links button.unres:text-is("Later")');
+      await page.waitForSelector("#note-text:focus");
+      await titled(page, "Later");
+      assert.equal(file("Later.md"), "");
+    } finally {
+      fixtures();
+    }
+  },
+
   async search(theme) {
     const page = await open(theme);
     await page.waitForSelector(".agenda .row");
@@ -1934,7 +1992,6 @@ const SCENARIOS = {
     await sleep(200);
     assert.deepEqual((await calls()).filter(([c]) => c === "open_url"), [["open_url", { url: "https://www.usgs.gov/programs/VHP" }]]);
     assert.match(page.url(), /index\.html$/);
-    await page.click("#note .page a.unresolved");
     await page.click('#note .page a.tag[data-tag="talk"]');
     await page.waitForFunction(() => document.querySelector(".qjson")?.textContent.includes("talk"));
     await keys(page, "g", "n");

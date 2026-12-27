@@ -471,7 +471,7 @@ button.chip:hover { background: var(--sel); color: var(--text); }
 .links li { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid var(--border); font-size: 13px; min-width: 0; }
 .links li:first-child { border-top: 1px solid var(--border); }
 .links .wikilink, .links .unres { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.links .unres { color: var(--text-3); font-style: italic; }
+.links .unres { color: var(--text-3); font-style: italic; text-decoration-style: dashed; }
 .links .ln { margin-left: auto; font: 11px var(--mono); color: var(--text-3); flex: none; }
 .links .kind { font-size: 11px; color: var(--text-3); flex: none; }
 .links li.ambiguous { flex-wrap: wrap; }
@@ -510,7 +510,8 @@ button.chip:hover { background: var(--sel); color: var(--text); }
   text-underline-offset: 2px; cursor: pointer; }
 .page a:hover { text-decoration-color: currentColor; }
 .page a.external::after { content: "↗"; display: inline-block; margin-left: 2px; font-size: 0.8em; }
-.page a.unresolved { color: var(--text-3); text-decoration-style: dashed; cursor: default; }
+.page a.unresolved { color: var(--text-3); text-decoration-style: dashed; }
+.page a.unresolved:not([data-target]) { cursor: default; }
 .page a.ambiguous { color: var(--warn); text-decoration-style: dashed; text-decoration-color: currentColor; }
 .page a.tag { display: inline-block; padding: 0 6px; border-radius: 4px; background: var(--chip); color: var(--chip-text);
   font-size: 12.5px; line-height: 19px; text-decoration: none; vertical-align: 1px; }

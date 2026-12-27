@@ -988,6 +988,12 @@ export async function addNote(path) {
   return null;
 }
 
+/** Makes the note a link that leads nowhere names (`new_note`, model.rs) and opens it in the editor, or says why not. */
+export async function addLinkedNote(name) {
+  const refused = await addNote(name);
+  if (refused) notDone("made", refused);
+}
+
 // ---------- opening a mine ----------
 
 /** Where a new mine goes when the person names no folder. */

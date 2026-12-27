@@ -650,6 +650,7 @@ pub(crate) fn as_link(link_type: LinkType, dest: &str, embed: bool) -> Option<(L
         form,
         line: 0,
         resolution: None,
+        new_note: None,
     };
     Some((link, shown))
 }

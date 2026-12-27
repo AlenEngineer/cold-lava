@@ -8,6 +8,7 @@
 
 use crate::model::{Item, ItemKind, RelPath, Rendered, Resolution};
 use crate::parse::{self, Lines};
+use crate::resolve;
 use crate::workspace::Workspace;
 use pulldown_cmark::{CowStr, Event, LinkType, Tag, TagEnd, html};
 use serde_json::Value;
@@ -85,7 +86,13 @@ static CLEAN: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
         .add_tag_attributes("li", ["data-item"])
         .add_tag_attributes(
             "a",
-            ["data-path", "data-subpath", "data-tag", "data-ambiguous"],
+            [
+                "data-path",
+                "data-subpath",
+                "data-tag",
+                "data-ambiguous",
+                "data-target",
+            ],
         )
         .add_allowed_classes("a", ["external", "unresolved", "ambiguous", "tag"])
         .add_allowed_classes("span", ["task-field"])
@@ -130,8 +137,9 @@ enum Leads {
     Ambiguous(Vec<RelPath>),
     /// Out of the workspace.
     Out(String),
-    /// No file has that path or name.
-    Nowhere,
+    /// No file has that path or name: the name of the note to make there, when one can be
+    /// (`Link::new_note`).
+    Nowhere(Option<String>),
 }
 
 impl Leads {
@@ -151,7 +159,10 @@ impl Leads {
                 format!("<a class=\"ambiguous\" data-ambiguous=\"{files}\">")
             }
             Leads::Out(url) => format!("<a class=\"external\" href=\"{}\">", escaped(url)),
-            Leads::Nowhere => "<a class=\"unresolved\">".into(),
+            Leads::Nowhere(Some(name)) => {
+                format!("<a class=\"unresolved\" data-target=\"{}\">", escaped(name))
+            }
+            Leads::Nowhere(None) => "<a class=\"unresolved\">".into(),
         }
     }
 }
@@ -247,7 +258,7 @@ impl<'t> Page<'t> {
                 link_type,
                 dest_url,
                 ..
-            }) => self.leads(*link_type, dest_url).link(),
+            }) => self.leads(*link_type, dest_url, false).link(),
             _ => return self.out.push(event),
         };
         self.raw(html);
@@ -262,16 +273,16 @@ impl<'t> Page<'t> {
         self.items.next_if(|item| item.line == line && kind(item))
     }
 
-    fn leads(&self, link_type: LinkType, dest: &str) -> Leads {
-        match parse::as_link(link_type, dest, false) {
+    fn leads(&self, link_type: LinkType, dest: &str, embed: bool) -> Leads {
+        match parse::as_link(link_type, dest, embed) {
             Some((link, _)) => match self.ws.resolve(self.path, &link) {
                 Some(Resolution::Resolved(path)) => Leads::File(path, link.subpath),
                 Some(Resolution::Ambiguous(files)) => Leads::Ambiguous(files),
-                None => Leads::Nowhere,
+                None => Leads::Nowhere(resolve::new_note(self.path, &link)),
             },
             None => match parse::out_of_workspace(link_type, dest) {
                 Some(url) => Leads::Out(url),
-                None => Leads::Nowhere,
+                None => Leads::Nowhere(None),
             },
         }
     }
@@ -282,7 +293,7 @@ impl<'t> Page<'t> {
         let to = link.as_ref().map_or(dest, |(link, _)| &link.target);
         let (alt, size) = parse::sized(to, alt);
         let shown = escaped(if alt.is_empty() { dest } else { alt });
-        match self.leads(link_type, dest) {
+        match self.leads(link_type, dest, true) {
             Leads::File(path, _) if image_type(&path).is_some() => {
                 let size = match size {
                     Some((width, Some(height))) => {
@@ -529,7 +540,7 @@ mod tests {
             "{html}"
         );
         assert!(
-            html.contains("<a class=\"unresolved\">Nowhere</a>"),
+            html.contains("<a class=\"unresolved\" data-target=\"Nowhere\">Nowhere</a>"),
             "{html}"
         );
         let either = "[&quot;Lists/Tent.md&quot;,&quot;Shop/Tent.md&quot;]";
@@ -554,6 +565,52 @@ mod tests {
             img[0].starts_with("<img") && img[0].contains("width=\"300\""),
             "{html}"
         );
+    }
+
+    #[test]
+    fn a_link_to_no_note_names_the_one_that_making_it_would_lead_to() {
+        let rows = [
+            ("[[Folder/New Note|Alias]]", Some("Folder/New Note")),
+            ("[[New Note#Packing]]", Some("New Note")),
+            ("![[New Note]]", Some("New Note")),
+            ("[[v1.2]]", Some("v1.2")),
+            ("[[./Beside]]", Some("Trips/Beside")),
+            ("[[../Above]]", Some("Above")),
+            ("[new](New%20Note.md)", Some("New Note.md")),
+            ("![[scale.png]]", None),
+            ("![[song.mp3]]", None),
+            ("[[Report.PDF]]", None),
+            ("[data](data.csv)", None),
+            ("[[../../Outside]]", None),
+            ("[[/Rooted]]", None),
+            ("[words]()", None),
+        ];
+        for (n, (written, want)) in rows.into_iter().enumerate() {
+            let name = format!("render-new-note-{n}");
+            let mut ws = workspace(&name, &[("Trips/Plan.md", written)]);
+            let html = page(&ws, "Trips/Plan.md");
+            let target = want.map(|name| format!(" data-target=\"{name}\""));
+            let a = format!("<a class=\"unresolved\"{}>", target.unwrap_or_default());
+            assert!(html.contains(&a), "{written}: {html}");
+            let plan = RelPath::new("Trips/Plan.md").unwrap();
+            let link = |ws: &Workspace| ws.note(&plan).unwrap().links.first().cloned();
+            let said = link(&ws).and_then(|link| link.new_note);
+            assert_eq!(
+                said.as_deref(),
+                want,
+                "{written}: the note's link says the same"
+            );
+            if let Some(name) = want {
+                let made = ws.create_note(name, "").unwrap().path;
+                let link = link(&ws).unwrap();
+                assert_eq!(
+                    link.resolved(),
+                    Some(&made),
+                    "{written}: it leads to the note made"
+                );
+                assert_eq!(link.new_note, None, "{written}");
+            }
+        }
     }
 
     #[test]
