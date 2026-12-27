@@ -9,7 +9,7 @@
 <script>
   import { BANDS, QUIET_DAYS, ago, bandOf, daysOf, lastTouch, levels, localDay, streaks, weight } from "../lib/activity.js";
   import * as api from "../lib/api.js";
-  import { app, dialogOpen, failed, go, openFirstRun, openNote, refresh, selectRow, toast } from "../lib/store.svelte.js";
+  import { app, chooseMine, dialogOpen, failed, go, openNote, refresh, selectRow, toast } from "../lib/store.svelte.js";
   import { MO, addDays, dayOf, longDate, plural, shortDate, titleOf, today, weekStart } from "../lib/format.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
@@ -192,7 +192,7 @@
           : ""} Write a note in your editor and it shows up here at once.
       </p>
       <div>
-        <button class="btn" type="button" onclick={() => openFirstRun({ path: app.ws?.root ?? "" })}><Icon name="folder" size="sm" />Choose another folder</button>
+        <button class="btn" type="button" onclick={chooseMine}><Icon name="folder" size="sm" />Choose another folder</button>
       </div>
     </div>
   {:else}

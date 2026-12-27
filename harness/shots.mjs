@@ -412,6 +412,97 @@ const SCENARIOS = {
     await page.waitForSelector(".agenda");
   },
 
+  async notesEditor(theme) {
+    fixtures();
+    const LOOSE = "Inbox/Loose thought.md";
+    const before = file(LOOSE);
+    const row = (path) => page.locator(`#nrows .nrow[data-path="${path}"]`).first();
+    const titled = (title) => page.waitForFunction((title) => document.querySelector("#note h1")?.textContent === title, title);
+    const page = await open(theme);
+    try {
+      await page.waitForSelector(".agenda .row");
+      await keys(page, "g", "n");
+      await row(LOOSE).click();
+      await titled("Loose thought");
+      await keys(page, "i");
+      await page.waitForSelector("#note-text:focus");
+      await page.keyboard.type("Ask Ana. ");
+      await mustSee(page, "notes-editor", theme, {
+        "the note's text": "#note-text",
+        "which note it is": "#note h1",
+        "that it isn't saved": '#note .unsaved:text-is("Unsaved")',
+        "how to save it": '#note .note-head .btn:has-text("Save")',
+        "how to get back to reading": '#note .note-head .btn:has-text("Done")',
+        "how to make a note": "#new-note",
+      });
+      assert.equal(file(LOOSE), before, "nothing is written until it is saved");
+      await keys(page, "Control+s");
+      await toast(page, "Saved");
+      assert.equal(file(LOOSE), `Ask Ana. ${before}`);
+      assert.equal(await page.textContent("#note .unsaved"), "");
+
+      await page.keyboard.type("Tomorrow. ");
+      await row(SEASON).click();
+      await page.waitForSelector(".edit-notice .btn.primary:focus");
+      await mustSee(page, "notes-editor-unsaved", theme, {
+        "that leaving would lose text": ".edit-notice b",
+        "a way to save it": '.edit-notice .btn:has-text("Save")',
+        "a way to let it go": '.edit-notice .btn:has-text("Discard")',
+        "a way to stay": '.edit-notice .btn:has-text("Keep editing")',
+      });
+      await keys(page, "Escape");
+      await page.waitForSelector("#note-text:focus");
+      assert.equal(await page.inputValue("#note-text"), `Ask Ana. Tomorrow. ${before}`, "Esc keeps the note and its unsaved text");
+      await row(SEASON).click();
+      await page.click('.edit-notice .btn:has-text("Discard")');
+      await titled("Field Season");
+      assert.equal(await page.locator("#note-text").count(), 0, "the note gone to is read, not edited");
+      assert.equal(file(LOOSE), `Ask Ana. ${before}`, "discarded text isn't written");
+
+      await row(LOOSE).click();
+      await titled("Loose thought");
+      await keys(page, "i");
+      await page.waitForSelector("#note-text:focus");
+      await page.keyboard.type("Mine. ");
+      writeFileSync(`${EX}/${LOOSE}`, "Written in Obsidian.\n");
+      await keys(page, "Control+s");
+      await page.waitForSelector('.edit-notice:has-text("Another program")');
+      await mustSee(page, "notes-editor-conflict", theme, {
+        "that another program changed the note": ".edit-notice b",
+        "a way to read it again": '.edit-notice .btn:has-text("Reload from disk")',
+        "a way to keep the text on screen": '.edit-notice .btn:has-text("Keep editing")',
+      });
+      assert.equal(file(LOOSE), "Written in Obsidian.\n", "what the other program wrote stays");
+      await page.click('.edit-notice .btn:has-text("Reload from disk")');
+      await page.waitForFunction(() => document.querySelector("#note-text")?.value === "Written in Obsidian.\n");
+      await keys(page, "Escape");
+      await page.waitForSelector("#note .page");
+
+      await keys(page, "N");
+      await page.waitForSelector("#new-note-path:focus");
+      await page.keyboard.type("Inbox/Loose thought");
+      await keys(page, "Enter");
+      await page.waitForSelector(".compose .err");
+      await mustSee(page, "new-note-exists", theme, {
+        "why the note wasn't made": ".compose .err",
+        "where it would go": "#new-note-goes",
+        "how to make it": '.compose .foot .btn:has-text("Make note")',
+      });
+      await page.fill("#new-note-path", "Trips/Packing");
+      await page.fill("#new-note-text", "# Packing\n");
+      await keys(page, "Control+Enter");
+      await titled("Packing");
+      await page.waitForSelector("#note-text:focus");
+      await page.keyboard.type("- [ ] Boots");
+      await keys(page, "Control+s");
+      await toast(page, "Saved");
+      assert.equal(file("Trips/Packing.md"), "# Packing\n- [ ] Boots", "the note made opens with the caret after its text");
+      await shot(page, "new-note-made", theme);
+    } finally {
+      fixtures();
+    }
+  },
+
   async search(theme) {
     const page = await open(theme);
     await page.waitForSelector(".agenda .row");

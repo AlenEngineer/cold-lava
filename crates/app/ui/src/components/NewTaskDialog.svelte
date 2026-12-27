@@ -14,10 +14,11 @@
   import * as api from "../lib/api.js";
   import { answerTo } from "../lib/answer.svelte.js";
   import { addTask, app, closeNewTask, failed, openPlacePicker } from "../lib/store.svelte.js";
-  import { DAY_MEANS, NONE, PRIORITIES, plain, priorityGlyph, sentence, shortDate, today, told } from "../lib/format.js";
+  import { DAY_MEANS, NONE, PRIORITIES, plain, priorityGlyph, sentence, shortDate, today } from "../lib/format.js";
   import Dialog from "../lib/ui/Dialog.svelte";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
+  import Refusal from "../lib/ui/Refusal.svelte";
   import Select from "../lib/ui/Select.svelte";
   import DatePopover from "./DatePopover.svelte";
   import RepeatPopover from "./RepeatPopover.svelte";
@@ -194,17 +195,7 @@
     {/if}
   {/if}
 
-  {#if error}
-    <div class="err" role="alert">
-      <Icon name="alert" size="sm" /><span>
-        <b>{error.reason ? sentence(told("added", error)) : ""}</b>
-        {error.detail ?? ""}
-        {#each error.actions ?? [] as action, i (i)}
-          <button type="button" class="btn ghost" onclick={action.run}>{action.label}</button>
-        {/each}
-      </span>
-    </div>
-  {/if}
+  {#if error}<Refusal verb="added" {error} />{/if}
 
   <div class="foot">
     {#if cur}<button type="button" class="btn ghost" onclick={closeNewTask}>Done</button>{/if}
@@ -277,8 +268,6 @@
   .dest .path { color: var(--text-3); font-size: 11.5px; }
   .tip { margin: 8px 2px 0; color: var(--text-3); font-size: 12px; }
   .tip.refused { color: var(--warn); }
-  .err { display: flex; gap: 6px; align-items: flex-start; margin-top: 12px; color: var(--danger); font-size: 12.5px; }
-  .err :global(.icon) { margin-top: 2px; flex: none; }
   .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
   .foot .btn[disabled] { opacity: 0.6; }
 </style>

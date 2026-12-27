@@ -34,6 +34,7 @@ import {
   wireQuery,
   could,
 } from "./format.js";
+import { asFile, shown } from "./lines.js";
 
 /** Every open task: what the agenda and the sidebar show, and where the Query view starts. */
 export const FIRST_QUERY = Object.freeze({ kind: "task", done: false });
@@ -79,6 +80,15 @@ function start(prefs) {
     /** Each link that leads to no file because two or more have its name (`Workspace::ambiguous`), as [note, link]. */
     ambiguous: [],
     page: null,
+    /**
+     * The picked note while it is edited as text, null while it is read:
+     * `{ path, expected, draft, crlf, status, pendingLeave }`. `expected` is what the file held when
+     * read or last saved, `draft` the text on screen (lines.js `shown`), `crlf` whether new lines end
+     * in `\r\n`; `status` is "idle", "saving" or "conflict" (the file no longer holds `expected`);
+     * `pendingLeave` does what the person asked for that shows something else, held back while they
+     * say what happens to the unsaved text. `unsaved` says whether there is any.
+     */
+    editor: null,
     inNote: false,
     /**
      * Query: the builder's values, the items found, and the open ones among them as an agenda; or,
@@ -128,6 +138,8 @@ export const app = $state({
   settings: null,
   /** The new-task dialog: `{ parent, parentStart, inbox, inboxLabel, daily, refusing, fresh, near }`. */
   newTask: null,
+  /** The new-note dialog is open. */
+  newNote: false,
   /** The place picker: `{ title, places, resolve }`. */
   placePicker: null,
   /** The dates picker: `{ was, item, words, resolve }`. */
@@ -141,7 +153,7 @@ export const app = $state({
 export const toasts = $state([]);
 
 /** Whether a dialog or menu holds the keys. */
-export const dialogOpen = () => Boolean(app.newTask || app.settings || app.placePicker || app.whenPicker || app.contextMenu);
+export const dialogOpen = () => Boolean(app.newTask || app.newNote || app.settings || app.placePicker || app.whenPicker || app.contextMenu);
 
 // ---------- notices ----------
 
@@ -251,6 +263,7 @@ export function refresh() {
         if (again || !app.ws) continue;
         put(next);
         await settle();
+        await followDisk();
       }
     } catch (error) {
       // A read cut short by the mine closing says nothing: the first-run screen says why.
@@ -459,6 +472,8 @@ const pickOf = ({ key, kind, place } = {}, at) => ({ key, kind, place, at });
  *   where the gone one sits in `list` order (so earlier removals don't shift it), so `move` goes
  *   on to the rows beside it;
  * - else on any remaining row of that note (its own row, or a search hit);
+ * - else, while the note is edited, on the note with no row picked, even once it is gone from
+ *   `list`: the unsaved text is on screen;
  * - else, if search hides the note too, the row at `was.at`.
  */
 function kept(was, rows, list) {
@@ -478,6 +493,7 @@ function kept(was, rows, list) {
     const own = rows.findIndex((row) => row.place.path === path);
     if (own >= 0) return pickAt(own);
   }
+  if (path && path === app.editor?.path) return pickOf(was, was.at);
   return pickAt(Math.max(0, Math.min(was?.at ?? 0, rows.length - 1)));
 }
 
@@ -506,12 +522,17 @@ export function syncSelection() {
 /** Where the list and the note can't stand side by side, picking a note shows it instead. */
 const narrow = typeof matchMedia === "function" ? matchMedia("(max-width: 720px)") : { matches: false };
 
-async function pick(name, key) {
-  const moved = app.sel[name]?.key !== key;
-  app.sel[name] = pickOf(rowsOf(name).find((row) => row.key === key) ?? { key });
-  await tick();
-  syncSelection();
-  if (name === "notes" && moved) await showPage();
+function pick(name, key) {
+  const row = rowsOf(name).find((row) => row.key === key) ?? { key };
+  const run = async () => {
+    if (name === "notes" && !narrow.matches) app.inNote = false;
+    const moved = app.sel[name]?.key !== key;
+    app.sel[name] = pickOf(row);
+    await tick();
+    syncSelection();
+    if (name === "notes" && moved) await showPage();
+  };
+  return name === "notes" ? leaveNoteFor(row.place?.path, run) : run();
 }
 
 /** Picks the row `key` of `zone`. Where only the list or the note fits, showing a note is a step in the history. */
@@ -523,7 +544,6 @@ export function select(name, key) {
       pick(name, key);
     });
   if (name === "task") app.inNote = true;
-  if (name === "notes") app.inNote = false;
   return pick(name, key);
 }
 
@@ -597,9 +617,10 @@ export function placeAt(by) {
 }
 
 /** Steps back (-1) or forward (1) through the places shown, each with the search and the pick it had. */
-export function travel(by) {
+export const travel = (by) => (placeIndex(by) < 0 ? Promise.resolve() : leaveNote(() => travelled(by)));
+
+function travelled(by) {
   const at = placeIndex(by);
-  if (at < 0) return Promise.resolve();
   const [from, to] = by < 0 ? [app.past, app.future] : [app.future, app.past];
   const place = snap(from[at]);
   to.push(here());
@@ -620,12 +641,15 @@ export function placeName(place) {
 }
 
 export function go(view) {
-  navigate(() => {
-    app.view = view;
-    app.back = null;
-    app.inNote = false;
-  });
-  return refresh();
+  const run = () => {
+    navigate(() => {
+      app.view = view;
+      app.back = null;
+      app.inNote = false;
+    });
+    return refresh();
+  };
+  return view === "notes" ? run() : leaveNote(run);
 }
 
 export const back = () => go(app.back);
@@ -634,7 +658,9 @@ export const back = () => go(app.back);
  * Shows the note in Notes, with a way back to the view it was opened from. With `item`, that task
  * is picked among the note's.
  */
-export function openNote(path, item = null) {
+export const openNote = (path, item = null) => leaveNoteFor(path, () => showNote(path, item));
+
+function showNote(path, item) {
   navigate(() => {
     if (app.view !== "notes") app.back = app.view;
     app.view = "notes";
@@ -662,17 +688,18 @@ export async function openPath(path) {
 }
 
 /** The items the query `q` finds, in Query. */
-export function showQuery(q) {
-  navigate(() => {
-    app.q = { ...q };
-    app.allRows.delete("query");
-    app.sel.query = undefined;
-    app.view = "query";
-    app.back = null;
-    app.inNote = false;
+export const showQuery = (q) =>
+  leaveNote(() => {
+    navigate(() => {
+      app.q = { ...q };
+      app.allRows.delete("query");
+      app.sel.query = undefined;
+      app.view = "query";
+      app.back = null;
+      app.inNote = false;
+    });
+    return refresh();
   });
-  return refresh();
-}
 
 /** Every task with the tag, in Query. */
 export const queryTag = (tag) => showQuery({ kind: "task", tag });
@@ -706,6 +733,190 @@ export function external(where) {
   open(path).then(opening, failed);
 }
 
+// ---------- a note edited as text ----------
+
+/** Whether the editor holds text its file doesn't. */
+export const unsaved = (editor = app.editor) => Boolean(editor) && editor.draft !== shown(editor.expected);
+
+/** An editor on the note at `path`, whose file holds `text`. */
+const editorOf = (path, text) => ({ path, expected: text, draft: shown(text), crlf: text.includes("\r\n"), status: "idle", pendingLeave: null });
+
+/**
+ * Does `run`, which shows something other than the note being edited. With unsaved text it waits
+ * in `pendingLeave` until the person saves or lets the text go, and never runs when they keep
+ * editing. Resolves what `run` does.
+ */
+function leaveNote(run) {
+  if (unsaved()) return new Promise((done) => (app.editor.pendingLeave = () => done(run())));
+  closeEditor();
+  return run();
+}
+
+/** The note is read again, not edited, with the keys back in the list. */
+function closeEditor() {
+  if (!app.editor) return;
+  app.editor = null;
+  app.inNote = narrow.matches;
+}
+
+/** Does `run`, which shows the note at `path`: the one being edited stays in the editor. */
+const leaveNoteFor = (path, run) => (app.editor?.path === path ? run() : leaveNote(run));
+
+/** Lets the unsaved text go, and does what waited for that. */
+export function leaveEditor() {
+  const run = app.editor?.pendingLeave;
+  closeEditor();
+  run?.();
+}
+
+/** Puts the keys in the editor's text, with the caret `at` when given. */
+function focusText(at = null) {
+  const field = document.getElementById("note-text");
+  field?.focus();
+  if (at !== null) field?.setSelectionRange(at, at);
+}
+
+/** Opens the picked note as text, with the caret at its start, or its end. */
+export async function startEditing({ atEnd = false } = {}) {
+  if (app.view !== "notes") return;
+  if (app.editor) return focusText();
+  const path = app.sel.notes?.place?.path;
+  if (!path) return;
+  let read;
+  try {
+    read = await api.readNote(path);
+  } catch (error) {
+    return notDone("opened", meaning(error, { path, note: true }));
+  }
+  // The person went elsewhere while the note was read.
+  if (app.view !== "notes" || app.editor || app.sel.notes?.place?.path !== path) return;
+  settleRewrite();
+  app.editor = editorOf(path, read.text);
+  app.inNote = true;
+  await tick();
+  focusText(atEnd ? app.editor?.draft.length : 0);
+}
+
+/** Esc in the editor: back to reading, or, while asked about unsaved text, back to editing. */
+export const stopEditing = () => (app.editor?.pendingLeave ? keepEditing() : leaveNote(refresh));
+
+/** Puts the question about unsaved text, or the news of a conflict, away. The next save still expects what it did. */
+export function keepEditing() {
+  if (!app.editor) return;
+  app.editor.pendingLeave = null;
+  if (app.editor.status === "conflict") app.editor.status = "idle";
+  focusText();
+}
+
+/** Saves the editor's text over its note, then does what waited for that. */
+export async function saveEditor() {
+  const editor = app.editor;
+  if (!editor || editor.status === "saving") return;
+  // Asked about unsaved text, the person can still put it back as it was: nothing is left to save.
+  if (!unsaved(editor)) return editor.pendingLeave && leaveEditor();
+  if (busy) return notDone("saved", STILL_WRITING);
+  busy = true;
+  const { path, expected } = editor;
+  const text = asFile(editor.draft, expected, editor.crlf);
+  editor.status = "saving";
+  try {
+    const { undo } = await api.saveNote(path, expected, text);
+    // What was sent, not the file read again: another program's write since must still conflict.
+    editor.expected = text;
+    editor.status = "idle";
+    if (undo.files.length) wroteNote("Saved", "saving", path, undo);
+    refresh();
+  } catch (error) {
+    editor.pendingLeave = null;
+    editor.status = error?.error === "changed" ? "conflict" : "idle";
+    // More than the path: another program's text was set aside, and `what` says where.
+    if (editor.status === "idle") notDone("saved", meaning(error, { path, note: true }));
+    else if (error.what !== path) toast({ kind: "warn", glyph: "alert", title: "Another program saved this note too", detail: sentence(error.what) });
+  } finally {
+    busy = false;
+  }
+  if (app.editor !== editor) return;
+  if (editor.pendingLeave && !unsaved(editor)) return leaveEditor();
+  await tick();
+  // The Save button is off once nothing is unsaved, and the focus it had is nowhere.
+  if (document.activeElement === document.body) focusText();
+}
+
+/** Puts what the note's file holds now in the editor, in place of the text there. */
+export async function reloadEditor() {
+  const editor = app.editor;
+  try {
+    const { text } = await api.readNote(editor.path);
+    if (app.editor !== editor) return;
+    app.editor = editorOf(editor.path, text);
+    await tick();
+    focusText(0);
+  } catch (error) {
+    notDone("reloaded", meaning(error, { path: editor.path, note: true }));
+  }
+}
+
+/**
+ * Keeps an editor with nothing unsaved on what its file holds, as when a change is undone or
+ * another program saves the note; one whose note is gone closes. Unsaved text stays, and saving it
+ * says the file changed.
+ */
+async function followDisk() {
+  const editor = app.editor;
+  const expected = editor?.expected;
+  const still = () => editor && app.editor === editor && editor.status !== "saving" && editor.expected === expected && !unsaved(editor);
+  if (!still()) return;
+  let text = null;
+  try {
+    ({ text } = await api.readNote(editor.path));
+  } catch (error) {
+    // The text on screen is still what was read, and a save that can't be made says why.
+    if (error?.error !== "not-found") return;
+  }
+  if (!still() || text === expected) return;
+  if (text !== null) return void Object.assign(editor, editorOf(editor.path, text));
+  closeEditor();
+  // Not waited for: this runs inside the refresh it asks for one more pass of.
+  refresh();
+}
+
+/** Says a note's text was written, and offers to undo it. No key: `u` is a letter in the editor. */
+function wroteNote(title, undid, path, undo) {
+  remember({ undo, undid, text: `“${titleOf(path)}”`, from: null, back: null });
+  toast({ title, detail: [mono(path)], actions: [{ ...UNDO, key: null }] });
+}
+
+/** Opens the new-note dialog, once unsaved text is saved or let go: the note made opens in the editor. */
+export function openNewNote() {
+  if (dialogOpen() || !app.summary) return;
+  const open = () => (app.newNote = true);
+  return unsaved() ? leaveNote(open) : open();
+}
+
+export const closeNewNote = () => (app.newNote = false);
+
+/**
+ * Makes a note at `path` holding `text`, closes the dialog and opens the note in the editor.
+ * Resolves null, or what to tell the person as `addTask`'s `error`.
+ */
+export async function addNote(path, text) {
+  if (busy) return STILL_WRITING;
+  busy = true;
+  let made;
+  try {
+    made = await api.createNote(path, text);
+  } catch (error) {
+    return meaning(error, {});
+  } finally {
+    busy = false;
+  }
+  closeNewNote();
+  await openNote(made.path);
+  await startEditing({ atEnd: true });
+  wroteNote("Made a note", "making", made.path, made.undo);
+  return null;
+}
+
 // ---------- opening a mine ----------
 
 /** Where a new mine goes when the person names no folder. */
@@ -735,6 +946,9 @@ export function openFirstRun({ path = "", why = "", unopened = null, tab = "open
 /** Shows the first-run screen with why the mine at `path` didn't open: `error`, as the app's commands reject. */
 const notOpened = (path, error) => openFirstRun({ path, why: api.problem(error), unopened: error?.unopened });
 
+/** Asks for another mine to open or make, on the first-run screen. */
+export const chooseMine = () => leaveNote(() => openFirstRun({ path: app.ws?.root ?? "" }));
+
 export const closeFirstRun = () => (app.firstRun = null);
 
 function reset(ws) {
@@ -743,9 +957,13 @@ function reset(ws) {
   Object.assign(app, start(app.prefs), { ws, summary: null, contextMenu: null });
 }
 
+/** The unsaved text on screen when its mine stopped opening, `{ root, editor }`: it is back once the mine opens again. */
+let unsavedIn = null;
+
 /** The open mine stopped opening, as when its .lode.toml lost `format = 1`: the first-run screen says why (an `Unopened`). */
 function closed(why) {
   const root = app.ws?.root ?? "";
+  if (unsaved()) unsavedIn = { root, editor: { ...app.editor, status: "idle", pendingLeave: null } };
   reset(null);
   dismissWarnings();
   notOpened(root, why);
@@ -754,6 +972,12 @@ function closed(why) {
 async function finishOpen(ws) {
   await loadPrefs();
   reset(ws);
+  if (unsavedIn?.root === ws.root) {
+    const { editor } = unsavedIn;
+    unsavedIn = null;
+    Object.assign(app, { view: "notes", editor, inNote: true });
+    app.sel.notes = pickOf(noteRow({ path: editor.path }));
+  }
   app.opening = null;
   closeFirstRun();
   dismissWarnings();
@@ -803,7 +1027,7 @@ export const mineSaved = () => refresh();
 /** From the settings panel: open or make another mine. */
 export function switchMine() {
   closeSettings();
-  openFirstRun({ path: app.ws?.root ?? "" });
+  chooseMine();
 }
 
 /**
@@ -1098,6 +1322,9 @@ function patch(id, item) {
 
 let busy = false;
 
+/** What to tell the person who asks for a change while another is being written. */
+const STILL_WRITING = { reason: "lode is still writing the last change", detail: "Try again in a moment." };
+
 /** Does the action `name`: to the task `id` (the picked row's when not given), unless it stands alone. */
 export async function act(name, id = pickedRow()?.dataset.item) {
   const action = ACTIONS[name];
@@ -1172,7 +1399,7 @@ async function done(said, before, { item: after, undo }, op) {
  * what to tell the person.
  */
 export async function addTask({ text, place = null, label, when = NONE, priority = "" }) {
-  if (busy) return { error: { reason: "lode is still writing the last change", detail: "Try again in a moment." } };
+  if (busy) return { error: STILL_WRITING };
   busy = true;
   try {
     const { changes } = await api.whenWrites(null, snap(when));
@@ -1220,6 +1447,8 @@ export async function undo() {
   const last = snap(app.undos.at(-1));
   if (!last)
     return toast({ glyph: "undo", title: "Nothing to undo", detail: "lode undoes what it changed since this folder was opened, newest first.", timeout: 3500 });
+  if (unsaved() && last.paths.includes(app.editor.path))
+    return toast({ kind: "warn", glyph: "alert", title: `“${titleOf(app.editor.path)}” has unsaved changes`, detail: "Save or discard them, then undo.", timeout: 5000 });
   app.undos.pop();
   busy = true;
   try {
@@ -1352,10 +1581,11 @@ const REFUSALS = {
     reread: true,
   }),
   "not-found": (e, item) => ({
-    reason: item.id ? "the task isn't in its note any more" : "the place to put it isn't there any more",
+    reason: item.note ? `there's no ${item.path} any more` : item.id ? "the task isn't in its note any more" : "the place to put it isn't there any more",
     detail: "Another program changed or removed it, so lode wrote nothing.",
     reread: true,
   }),
+  exists: (e) => ({ reason: `there's already a file at ${e.what}`, detail: "lode left it as it is. Pick another name or folder." }),
   refused: (e, item) => ({
     reason: "lode can't make this change",
     detail: sentence(e.why),
@@ -1365,12 +1595,15 @@ const REFUSALS = {
   io: (e) => ({ reason: "lode couldn't read or write the note", detail: sentence(e.why) }),
 };
 
-/** What to tell the person about a rejected change to `item` (a task, or `{ path }` for a new one). */
+/** What to tell the person about a rejected change to `item` (a task, `{ path }` for a new one, or `{ path, note: true }` for a whole note). */
 const meaning = (error, item) => REFUSALS[error?.error]?.(error, item) ?? { reason: api.problem(error) };
+
+/** Warns that something wasn't done, and why (`said`, from `meaning`). */
+const notDone = (verb, said) => toast({ kind: "warn", glyph: "alert", title: told(verb, said), detail: said.detail, actions: said.actions });
 
 function refused(error, item, verb) {
   const said = meaning(error, item);
-  toast({ kind: "warn", glyph: "alert", title: told(verb, said), detail: said.detail, actions: said.actions });
+  notDone(verb, said);
   if (!said.reread) return nudge(item.id);
   if (item.id) flash(item.id);
   refresh();
@@ -1393,7 +1626,7 @@ export async function init() {
       leave: () => (app.dropping = false),
       drop(paths) {
         app.dropping = false;
-        if (paths.length === 1) openFolder(paths[0]);
+        if (paths.length === 1) leaveNote(() => openFolder(paths[0]));
         else toast({ kind: "warn", glyph: "alert", title: "Drop one folder at a time", timeout: 4000 });
       },
     });

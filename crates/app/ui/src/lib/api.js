@@ -26,6 +26,12 @@ export const search = (text) => invoke("search", { text });
 /** Where a task can go, as places.rs lists them for a `PlacesRequest` (model.rs): `{ places, more }`. */
 export const places = (request) => invoke("places", { request });
 export const note = (path) => invoke("note", { path });
+/** The note's whole text as it is on disk: `{ path, text }`. */
+export const readNote = (path) => invoke("read_note", { path });
+/** Writes `text` over the note while it still holds `expected`: `{ path, undo }`, or rejects with an `EditError` (model.rs). */
+export const saveNote = (path, expected, text) => invoke("save_note", { path, expected, text });
+/** Makes a note, with the folders it is in, and never over a file that is there: `{ path, undo }`, or rejects with an `EditError`. */
+export const createNote = (path, text) => invoke("create_note", { path, text });
 /** The day a new task with the days of `when`, added under the task `item`, waits until for the tasks above it (query.rs `starts_under`), or null. */
 export const startsUnder = (path, item, when) => invoke("starts_under", { path, item, when });
 export const render = (path) => invoke("render", { path });

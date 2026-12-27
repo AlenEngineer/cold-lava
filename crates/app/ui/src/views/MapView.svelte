@@ -27,7 +27,7 @@
   import { untrack } from "svelte";
   import { BANDS, ago, bandOf, lastTouch } from "../lib/activity.js";
   import { REST, simulation, tick } from "../lib/force.js";
-  import { app, dialogOpen, openFirstRun, openNote } from "../lib/store.svelte.js";
+  import { app, chooseMine, dialogOpen, openNote } from "../lib/store.svelte.js";
   import { plural, titleOf } from "../lib/format.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
@@ -517,7 +517,7 @@
           : ""} Write a note in your editor and it shows up here at once.
       </p>
       <div>
-        <button class="btn" type="button" onclick={() => openFirstRun({ path: app.ws?.root ?? "" })}><Icon name="folder" size="sm" />Choose another folder</button>
+        <button class="btn" type="button" onclick={chooseMine}><Icon name="folder" size="sm" />Choose another folder</button>
       </div>
     </div>
   </div>

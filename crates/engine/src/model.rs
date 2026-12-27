@@ -976,6 +976,23 @@ pub struct Rendered {
     pub html: String,
 }
 
+/// A note's whole text as it is on disk, for editing it as text (`Workspace::read_note`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteText {
+    pub path: RelPath,
+    /// Every byte of the file, line endings as written: what a save expects the file to hold.
+    pub text: String,
+}
+
+/// A note's whole text written, by `Workspace::save_note` or `Workspace::create_note`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteSaved {
+    pub path: RelPath,
+    /// What puts the note back as it was, or removes the one made. No files when the note held
+    /// the text already.
+    pub undo: Undo,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum EditError {
@@ -985,6 +1002,10 @@ pub enum EditError {
     },
     /// The item or the file changed since it was read. Nothing was written.
     Changed {
+        what: String,
+    },
+    /// Something is already at the path of the note to make. Nothing was written.
+    Exists {
         what: String,
     },
     /// The change can't be made to this item (not a task, a recurring task, an unknown status...).
@@ -1015,11 +1036,19 @@ impl EditError {
     }
 }
 
+/// A path a person typed that no note can be at.
+impl From<BadPath> for EditError {
+    fn from(bad: BadPath) -> EditError {
+        EditError::refused(bad.to_string())
+    }
+}
+
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EditError::NotFound { what } => write!(f, "not found: {what}"),
             EditError::Changed { what } => write!(f, "changed since it was read: {what}"),
+            EditError::Exists { what } => write!(f, "already there: {what}"),
             EditError::Refused { why, .. } => write!(f, "refused: {why}"),
             EditError::ReadBack { why } => write!(f, "read back wrong: {why}"),
             EditError::Io { why } => write!(f, "{why}"),

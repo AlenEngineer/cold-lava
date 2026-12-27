@@ -9,7 +9,7 @@ use crate::model::{
 };
 use crate::parse::{self, Layout};
 use crate::recur::{Occurrence, Recurrence};
-use crate::workspace::Workspace;
+use crate::workspace::{Workspace, skipped};
 use crate::write::{self, WriteError};
 use regex::Regex;
 use std::collections::{BTreeMap, HashMap};
@@ -207,20 +207,9 @@ impl Planned {
             if note.old.as_deref() == Some(note.new.as_str()) {
                 continue;
             }
-            let written = match &note.old {
-                Some(old) => {
-                    write::replace(ws.root(), &note.path, old.as_bytes(), note.new.as_bytes())
-                }
-                None => write::create(ws.root(), &note.path, note.new.as_bytes()),
-            };
-            written.map_err(|e| halfway(unwritten(ws.root(), &note.path, e), &done))?;
-            ws.reload(&note.path);
-            done.push(note.path.clone());
-            files.push(FileBefore {
-                after: Rev::of(note.new.as_bytes()),
-                path: note.path,
-                before: note.old,
-            });
+            let file = put(ws, note.path, note.old, &note.new).map_err(|e| halfway(e, &done))?;
+            done.push(file.path.clone());
+            files.push(file);
         }
         files.reverse();
         Ok(EditResult {
@@ -230,6 +219,27 @@ impl Planned {
             undo: Undo { files },
         })
     }
+}
+
+/// Writes `new` to the note at `path` in place of `old`, or makes the note when `old` is `None`,
+/// and reads it into the workspace, which logs it: what undoes it.
+pub(crate) fn put(
+    ws: &mut Workspace,
+    path: RelPath,
+    old: Option<String>,
+    new: &str,
+) -> Result<FileBefore, EditError> {
+    let written = match &old {
+        Some(old) => write::replace(ws.root(), &path, old.as_bytes(), new.as_bytes()),
+        None => write::create(ws.root(), &path, new.as_bytes()),
+    };
+    written.map_err(|e| unwritten(ws.root(), &path, e))?;
+    ws.reload(&path);
+    Ok(FileBefore {
+        after: Rev::of(new.as_bytes()),
+        path,
+        before: old,
+    })
 }
 
 /// A write that failed after others were made says which were.
@@ -716,13 +726,18 @@ fn one_line(text: &str) -> Result<&str, EditError> {
     Ok(text)
 }
 
-/// A change writes notes only.
-fn markdown(path: &RelPath) -> Result<(), EditError> {
-    match path.extension() {
-        Some("md") => Ok(()),
-        _ => Err(refused(format!(
+/// A change writes notes only, where the scan reads them.
+pub(crate) fn markdown(path: &RelPath) -> Result<(), EditError> {
+    if path.extension() != Some("md") {
+        return Err(refused(format!(
             "{path} isn't a note: a note's name ends in .md"
+        )));
+    }
+    match path.as_str().split('/').find(|name| skipped(name)) {
+        Some(name) => Err(refused(format!(
+            "{path} isn't in this mine: lode reads nothing in {name}"
         ))),
+        None => Ok(()),
     }
 }
 
