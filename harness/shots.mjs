@@ -1751,17 +1751,42 @@ const SCENARIOS = {
     await page.waitForSelector(asking);
     await keys(page, "Escape");
     await page.waitForSelector("#firstrun", { state: "detached" });
-    await closes();
-    await page.waitForSelector(asking);
-    assert.equal(await page.inputValue("#fr-path"), EX, "the text's own mine is there to open");
 
+    // A second mine stops opening with unsaved text: both mines' texts are kept and named.
+    await keys(page, "g", "n");
+    await editNote(page, "Trip.md");
+    await page.keyboard.type("Second. ");
+    await fetch(`${ORIGIN}/harness/reset`, { method: "POST", body: "{}" });
+    await page.evaluate((unopened) => window.__harnessEmit("workspace-closed", unopened), unopened);
+    await page.waitForSelector("#firstrun:not([hidden])");
+    const notice = await page.textContent("#firstrun .edit-notice");
+    assert.ok(notice.includes("Loose thought") && notice.includes("Trip"), "both held notes are named");
+    assert.equal(await closes(), false, "closing asks over both held notes");
+    await page.waitForSelector(asking);
+    const askText = await page.textContent("#firstrun .edit-notice");
+    assert.ok(askText.includes("Loose thought") && askText.includes("Trip"), "close prompt names both held notes");
+    await page.click('#firstrun .btn:has-text("Keep open")');
+    await page.waitForSelector("#fr-path:focus");
+
+    // Reopening the first mine restores its text; the second stays held until its mine reopens too.
+    await page.fill("#fr-path", EX);
     await page.click('#firstrun button:text-is("Open")');
     await page.waitForSelector("#note-text");
-    assert.equal(await page.inputValue("#note-text"), `Unsaved. ${file(LOOSE)}`, "the unsaved text is back with its mine");
+    assert.equal(await page.inputValue("#note-text"), `Unsaved. ${file(LOOSE)}`, "the first mine's unsaved text is back");
     await page.click('#note .note-head .btn:has-text("Done")');
     await page.click('.edit-notice .btn:has-text("Discard")');
     await page.waitForSelector("#note-text", { state: "detached" });
-    assert.equal(await closes(), true, "nothing is kept once the text is back and let go");
+    assert.equal(await closes(), false, "the second mine's text is still held");
+    await page.waitForSelector(asking);
+    assert.equal(await page.inputValue("#fr-path"), NESTED, "the second mine is pre-filled to reopen");
+
+    await page.click('#firstrun button:text-is("Open")');
+    await page.waitForSelector("#note-text");
+    assert.ok((await page.inputValue("#note-text")).startsWith("Second. "), "the second mine's unsaved text is back");
+    await page.click('#note .note-head .btn:has-text("Done")');
+    await page.click('.edit-notice .btn:has-text("Discard")');
+    await page.waitForSelector("#note-text", { state: "detached" });
+    assert.equal(await closes(), true, "nothing is kept once both texts are back and let go");
   },
 
   async leftOut(theme) {

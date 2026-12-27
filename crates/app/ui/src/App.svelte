@@ -136,9 +136,9 @@
     if (e.defaultPrevented) return;
     if (dialogOpen() || app.keysOpen) return;
     if (app.firstRun) {
-      if (e.key === "Escape" && (app.held?.askingClose || app.ws)) {
+      if (e.key === "Escape" && (app.askingClose || app.ws)) {
         e.preventDefault();
-        if (app.held?.askingClose) keepOpen();
+        if (app.askingClose) keepOpen();
         else closeFirstRun();
       }
       return;

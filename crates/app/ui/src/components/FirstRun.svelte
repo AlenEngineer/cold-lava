@@ -46,7 +46,7 @@
   // field takes the focus; the question keeps it on its own button.
   $effect(() => {
     const tab = fr?.tab;
-    if (!tab || app.held?.askingClose) return;
+    if (!tab || app.askingClose) return;
     if (tab === "new")
       untrack(() => {
         if (!dir.trim()) dir = defaultMinesDir();
@@ -109,18 +109,20 @@
         see what's due and count what you've done. Create a new one here or open an existing mine.
       </p>
 
-      {#if app.held?.askingClose}
+      {#if app.askingClose && app.held.length}
         <div class="edit-notice" role="alert">
-          <Icon name="alert" size="sm" /><span><b>Closing loses the unsaved text</b> in “{app.held.editor.title}”</span>
+          <Icon name="alert" size="sm" /><span
+            ><b>Closing loses the unsaved text</b> in {app.held.map((h) => `“${h.editor.title}”`).join(", ")}</span
+          >
           <div class="acts">
             <button class="btn primary" type="button" {@attach (button) => button.focus()} onclick={keepOpen}>Keep open<Kbd keys="Esc" /></button>
             <button class="btn" type="button" onclick={closeWindow}>Close anyway</button>
           </div>
         </div>
-      {:else if app.held}
+      {:else if app.held.length}
         <div class="edit-notice" role="status">
           <Icon name="alert" size="sm" /><span
-            ><b>Unsaved text in “{app.held.editor.title}”</b> is kept while lode stays open. Open <span class="mono">{app.held.root}</span> again to get it back.</span
+            >{#each app.held as h, i (h.root)}{#if i}{" "}{/if}<b>Unsaved text in “{h.editor.title}”</b> is kept while lode stays open. Open <span class="mono">{h.root}</span> again to get it back.{/each}</span
           >
         </div>
       {/if}

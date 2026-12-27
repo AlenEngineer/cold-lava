@@ -137,11 +137,12 @@ export const app = $state({
   /** The first-run screen: `{ path, why, tab, canInit }`. */
   firstRun: null,
   /**
-   * The unsaved text on screen when its mine stopped opening, null when there is none:
-   * `{ root, editor, askingClose }`. It outlives `reset`, and is back in the editor once the mine at
-   * `root` opens again. `askingClose`: the first-run screen asks whether to close the window over it.
+   * Unsaved text from mines that stopped opening, one entry `{ root, editor }` per mine root.
+   * Outlives `reset`, and each entry returns to the editor once its mine opens again.
    */
-  held: null,
+  held: [],
+  /** Whether the first-run screen is asking to close the window over `app.held`. */
+  askingClose: false,
   /** The settings panel: `{ tab }`, "mine" or "app" or null for the default. */
   settings: null,
   /** The new-task dialog: `{ parent, parentStart, inbox, inboxLabel, daily, refusing, fresh, near }`. */
@@ -747,7 +748,7 @@ export function external(where) {
 export const unsaved = (editor = app.editor) => Boolean(editor) && editor.draft !== shown(editor.expected);
 
 /** Whether closing the window would lose text no file holds: the editor's, or what `app.held` keeps. */
-const hasUnsaved = () => unsaved() || Boolean(app.held);
+const hasUnsaved = () => unsaved() || app.held.length > 0;
 
 /** An editor on a note as `api.readNote` read it. */
 const editorOf = ({ path, title, text, eol }) => ({
@@ -1022,7 +1023,7 @@ export const chooseMine = () => leaveNote(() => openFirstRun({ path: app.ws?.roo
 /** Puts the first-run screen away, with what it asked about the text held. */
 export function closeFirstRun() {
   app.firstRun = null;
-  if (app.held) app.held.askingClose = false;
+  app.askingClose = false;
 }
 
 function reset(ws) {
@@ -1035,7 +1036,10 @@ function reset(ws) {
 function closed(why) {
   const root = app.ws?.root ?? "";
   dropAsked();
-  if (unsaved()) app.held = { root, editor: { ...app.editor, status: "idle" }, askingClose: false };
+  if (unsaved()) {
+    const entry = { root, editor: { ...app.editor, status: "idle" } };
+    app.held = [...app.held.filter((h) => h.root !== root), entry];
+  }
   reset(null);
   dismissWarnings();
   notOpened(root, why);
@@ -1044,11 +1048,11 @@ function closed(why) {
 async function finishOpen(ws) {
   await loadPrefs();
   reset(ws);
-  if (app.held?.root === ws.root) {
-    const { editor } = app.held;
-    app.held = null;
-    Object.assign(app, { view: "notes", editor, inNote: true });
-    app.sel.notes = pickOf(noteRow({ path: editor.path }));
+  const kept = app.held.find((h) => h.root === ws.root);
+  if (kept) {
+    app.held = app.held.filter((h) => h.root !== ws.root);
+    Object.assign(app, { view: "notes", editor: kept.editor, inNote: true });
+    app.sel.notes = pickOf(noteRow({ path: kept.editor.path }));
   }
   app.opening = null;
   closeFirstRun();
@@ -1722,7 +1726,7 @@ function askToClose(e) {
   closeContextMenu();
   closePlacePicker();
   closeWhenPicker();
-  if (unsaved()) leaveNote(() => (app.held ? askAboutHeld() : closeWindow()));
+  if (unsaved()) leaveNote(() => (app.held.length ? askAboutHeld() : closeWindow()));
   else askAboutHeld();
 }
 
@@ -1731,19 +1735,19 @@ export const closeWindow = () => api.destroyWindow().catch(failed);
 
 /**
  * Asks on the first-run screen whether to close the window over the text held. Over another mine it
- * opens at the text's own, which brings the text back; a dialog would hide it, so it closes.
+ * opens at the first held text's mine, which brings it back; a dialog would hide it, so it closes.
  */
 function askAboutHeld() {
   closeNewTask();
   closeNewNote();
-  if (!app.firstRun) openFirstRun({ path: app.held.root });
-  app.held.askingClose = true;
+  if (!app.firstRun) openFirstRun({ path: app.held[0].root });
+  app.askingClose = true;
 }
 
 /** Keeps the window open: back to the mine on screen, or to the first-run screen when none is open. */
 export function keepOpen() {
   if (app.ws) closeFirstRun();
-  else app.held.askingClose = false;
+  else app.askingClose = false;
 }
 
 let started = false;
