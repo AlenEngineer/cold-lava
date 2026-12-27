@@ -24,6 +24,7 @@
     app,
     applyEdit,
     couldBe,
+    editFrontmatter,
     external,
     failed,
     keepEditing,
@@ -44,7 +45,9 @@
     settleRewrite,
     startEditing,
     stopEditing,
+    syncSelection,
     tickTask,
+    toast,
     travel,
     unsaved,
   } from "../lib/store.svelte.js";
@@ -141,7 +144,64 @@
     untrack(() => pane?.scrollTo(0, 0));
   });
 
+  const tags = $derived(note?.tags ?? []);
   const props = $derived(Object.entries(note?.properties ?? {}).filter(([key]) => key !== "tags"));
+
+  /**
+   * The tag or property being typed, as the `PropChange` (model.rs) it makes: `{ op, tag }`, or
+   * `{ op, key, value }` with `was`, the value as text, when the property is there already.
+   */
+  let typed = $state(null);
+  let sending = false;
+
+  // What was being typed was for the note that was being read.
+  $effect(() => {
+    shown;
+    editor;
+    typed = null;
+  });
+
+  const addTag = () => (typed = { op: "add-tag", tag: "" });
+  const addProperty = () => (typed = { op: "set-property", key: "", value: "" });
+  const editProperty = (key, v) => (typed = { op: "set-property", key, value: String(v ?? ""), was: String(v ?? "") });
+  /** Whether the property's value is being typed over: no more once another program changed it. */
+  const typingOver = (key, v) => typed?.key === key && typed.was === String(v ?? "");
+
+  /** Puts what was being typed away, with the keys back in the list. */
+  async function endTyping() {
+    typed = null;
+    await tick();
+    syncSelection();
+  }
+
+  /** Enter in a field makes the change; the field stays when it wasn't made. */
+  async function submitTyped() {
+    const mine = typed;
+    if (sending) return;
+    const { op, tag, was } = mine;
+    if (op === "set-property" && mine.value === was) return endTyping();
+    const key = mine.key?.trim();
+    if (op === "set-property" && was == null && props.some(([held]) => held === key))
+      return void toast({ kind: "warn", glyph: "alert", title: `Not added: “${key}” is already a property`, detail: "Change its value in its own row.", timeout: 8000 });
+    sending = true;
+    const made = await editFrontmatter(op === "add-tag" ? { op, tag } : { op, key, value: mine.value });
+    sending = false;
+    if (made && typed === mine) endTyping();
+  }
+
+  /** Enter and Esc in a field are its own; the window's keys leave the rest to it (`inField`, App.svelte). */
+  function typedKeys(e) {
+    if (e.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
+    e.preventDefault();
+    if (e.key === "Enter") submitTyped();
+    else endTyping();
+  }
+
+  /** Puts the keys in a field just shown. */
+  function takeKeys(field) {
+    field.focus();
+    field.select();
+  }
 
   /** The note's links, each target and subpath once. */
   const linksOut = $derived.by(() => {
@@ -558,24 +618,80 @@
   </div>
 {/snippet}
 
+<!-- A field for one word or value of `typed`. `first`: it takes the keys when it is shown. -->
+{#snippet field(name, label, first)}
+  <input
+    class="input"
+    type="text"
+    aria-label={label}
+    placeholder={name === "key" ? "name" : name}
+    spellcheck="false"
+    autocomplete="off"
+    bind:value={typed[name]}
+    onkeydown={typedKeys}
+    {@attach first && takeKeys}
+  />
+{/snippet}
+
+{#snippet removes(label, change)}
+  <button class="x" type="button" aria-label={label} title={label} onclick={() => editFrontmatter(change)}><Icon name="x" size="sm" /></button>
+{/snippet}
+
+{#snippet tagAdder()}
+  {#if typed?.op === "add-tag"}
+    {@render field("tag", "New tag", true)}
+  {:else}
+    <button class="btn ghost" type="button" onclick={addTag}><Icon name="plus" size="sm" />Tag</button>
+  {/if}
+{/snippet}
+
 {#snippet propertiesBody()}
-  <table class="props">
-    <tbody>
-      {#if note.tags?.length}
-        <tr>
-          <th>tags</th>
-          <td>
-            {#each note.tags as tag (tag)}
-              <button class="chip" type="button" title="Query #{tag}" onclick={() => queryTag(tag)}>#{tag}</button>
-            {/each}
-          </td>
-        </tr>
-      {/if}
-      {#each props as [key, v] (key)}
-        <tr><th>{key}</th><td>{@render value(v)}</td></tr>
-      {/each}
-    </tbody>
-  </table>
+  {#if tags.length || props.length}
+    <table class="props">
+      <tbody>
+        {#if tags.length}
+          <tr>
+            <th>tags</th>
+            <td colspan="2">
+              <div class="prop-line">
+                {#each tags as tag (tag)}
+                  <span class="prop-tag">
+                    <button class="chip" type="button" title="Query #{tag}" onclick={() => queryTag(tag)}>#{tag}</button>
+                    {#if page.frontmatter_tags.includes(tag)}{@render removes(`Remove #${tag}`, { op: "remove-tag", tag })}{/if}
+                  </span>
+                {/each}
+                {@render tagAdder()}
+              </div>
+            </td>
+          </tr>
+        {/if}
+        {#each props as [key, v] (key)}
+          <tr>
+            <th>{key}</th>
+            <td>
+              {#if typingOver(key, v)}
+                {@render field("value", `Value of ${key}`, true)}
+              {:else if v !== null && typeof v === "object"}
+                {@render value(v)}
+              {:else}
+                <button class="prop-value" type="button" title="Edit {key}" onclick={() => editProperty(key, v)}>{@render value(v)}</button>
+              {/if}
+            </td>
+            <td class="prop-end">{@render removes(`Remove property ${key}`, { op: "remove-property", key })}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+  <div class="prop-line">
+    {#if !tags.length}{@render tagAdder()}{/if}
+    {#if typed?.op === "set-property" && typed.was == null}
+      {@render field("key", "Property name", true)}
+      {@render field("value", "Property value")}
+    {:else}
+      <button class="btn ghost" type="button" onclick={addProperty}><Icon name="plus" size="sm" />Property</button>
+    {/if}
+  </div>
 {/snippet}
 
 {#snippet outlineBody()}
@@ -759,7 +875,7 @@
         {:else}
           <div class="note-body">
             <div class="main-col">
-              {#if props.length || note.tags?.length}{@render sect("Properties", null, null, propertiesBody)}{/if}
+              {@render sect("Properties", null, null, propertiesBody)}
               {#if page.rendered?.html.trim()}
                 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (its links take Enter in pageKeys; its task lines are rows the window's keys move through) -->
                 <article class="page" {@attach hydrate} onclick={clicked} oncontextmenu={pageMenu} onkeydown={pageKeys}></article>

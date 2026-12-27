@@ -871,6 +871,20 @@ pub enum Change {
     Move { to: Place },
 }
 
+/// One change to a note's frontmatter, made by `Workspace::edit_frontmatter`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case")]
+pub enum PropChange {
+    /// Put a tag, with or without its `#`, last in `tags`. Writes nothing when it is there.
+    AddTag { tag: String },
+    /// Take a tag out of `tags`. One written in the note's text stays.
+    RemoveTag { tag: String },
+    /// Give a property this text, on one line. `tags` changes only by the two above.
+    SetProperty { key: String, value: String },
+    /// Take out a property, whatever it holds.
+    RemoveProperty { key: String },
+}
+
 /// Where in a note an item goes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
@@ -1045,14 +1059,14 @@ pub struct NoteText {
     pub eol: String,
 }
 
-/// A whole note written, made, renamed or deleted, by `Workspace::save_note`, `create_note`,
-/// `rename_note` or `delete_note`.
+/// A whole note written, made, renamed or deleted, or its frontmatter changed, by
+/// `Workspace::save_note`, `create_note`, `rename_note`, `delete_note` or `edit_frontmatter`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteSaved {
     /// Where the note is now; for `delete_note`, where it was.
     pub path: RelPath,
     /// What puts the note back as it was, where it was, or removes the one made. No files when
-    /// the note held the text, or was at the path, already.
+    /// the note held the text, tag or property, or was at the path, already.
     pub undo: Undo,
 }
 

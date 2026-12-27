@@ -562,6 +562,36 @@ fn a_note_is_read_saved_made_renamed_and_deleted_and_each_refusal_says_its_kind(
 }
 
 #[test]
+fn edit_frontmatter_changes_one_entry_is_undone_and_says_why_not() {
+    let before = "---\ntags: [trip]\n---\n#camp\n";
+    let dir = mine("cli-frontmatter", &[("n.md", before)]);
+    let root = dir.to_str().unwrap();
+    let on_disk = || std::fs::read_to_string(dir.join("n.md")).unwrap();
+    let change = |flags: &[&str]| lode(&[&["edit-frontmatter", root, "n.md"], flags].concat());
+    let note = json(&lode(&["note", root, "n.md"]));
+    assert_eq!(note["frontmatter_tags"], serde_json::json!(["trip"]));
+    let rev = note["note"]["rev"].as_str().unwrap();
+
+    let set = change(&["--rev", rev, "--set", "mood", "--calm"]);
+    assert_eq!(set.status.code(), Some(0), "{set:?}");
+    assert_eq!(on_disk(), "---\ntags: [trip]\nmood: --calm\n---\n#camp\n");
+    for (flags, kind) in [
+        (&["--rev", rev, "--add-tag", "a"][..], "changed"),
+        (&["--remove-tag", "camp"], "refused"),
+        (&["--remove", "gone"], "refused"),
+    ] {
+        let out = change(flags);
+        assert_eq!(out.status.code(), Some(2), "{flags:?}: {out:?}");
+        assert_eq!(json(&out)["error"], kind, "{flags:?}");
+    }
+    let two = change(&["--add-tag", "a", "--remove", "mood"]);
+    assert_eq!(two.status.code(), Some(1), "one change at a time: {two:?}");
+    let undone = lode(&["undo", root, &json(&set)["undo"].to_string()]);
+    assert_eq!(undone.status.code(), Some(0), "{undone:?}");
+    assert_eq!(on_disk(), before);
+}
+
+#[test]
 fn an_image_on_stdin_is_put_beside_its_note() {
     let dir = mine("cli-image", &[("Trips/n.md", "")]);
     let png = b"\x89PNG\r\n\x1a\n\0\xff";

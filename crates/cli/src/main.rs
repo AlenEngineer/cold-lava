@@ -7,8 +7,9 @@ use lode_engine::settings::MineSettings;
 use lode_engine::watch::Watcher;
 use lode_engine::{
     At, Change, CreateRequest, Day, EditError, EditRequest, Item, ItemId, ItemKind, Link, Place,
-    PlacesRequest, Query, RelPath, Slot, Status, Undo, Workspace, agenda, backfill, edit, fields,
-    history, import, mine, places, query, recur, render, settings, shown, shown_json, when,
+    PlacesRequest, PropChange, Query, RelPath, Rev, Slot, Status, Undo, Workspace, agenda,
+    backfill, edit, fields, history, import, mine, places, query, recur, render, settings, shown,
+    shown_json, when,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -47,7 +48,8 @@ mine's root, wherever ROOT is.
       --ambiguous                  instead, each link that leads to no file because two or more
                                    have the name it gives, with the note it is in; the link's
                                    `ambiguous` lists those files, and writing a path picks one
-  lode note [ROOT] PATH           one note and the links to it
+  lode note [ROOT] PATH           one note, the links to it, and `frontmatter_tags`, those of its
+                                  tags its frontmatter lists
   lode read-note [ROOT] PATH      the note's whole text as it is on disk, as `text`, with its
                                   `path`, its `title` and `eol`, the ending its new lines get
   lode save-note [ROOT] PATH --text TEXT --was SHOWN
@@ -63,6 +65,15 @@ mine's root, wherever ROOT is.
                                   the folders it is in and `.md` added when missing; links to it
                                   stay as written; refused as `exists` when something is at TO
   lode delete-note [ROOT] PATH    remove the note; links to it stay as written
+  lode edit-frontmatter [ROOT] PATH CHANGE
+                                  make one CHANGE to the note's frontmatter, made when there is
+                                  none, every other line kept as it is; refused when lode can't
+                                  make it without losing something there
+      --add-tag TAG                put TAG in `tags`
+      --remove-tag TAG             take TAG out of `tags`; one in the note's text stays
+      --set KEY VALUE              give the property KEY the text VALUE
+      --remove KEY                 take out the property KEY
+      --rev REV                    refused as `changed` when the note's `rev` isn't REV any more
   lode add-image [ROOT] PATH --mime MIME
                                   put the image on stdin, 16 MB at most, in the folder of the
                                   note at PATH, never over a file that is there: prints its
@@ -140,8 +151,9 @@ mine's root, wherever ROOT is.
   lode toggle [ROOT] ITEM_ID      tick or untick a task as it is now
   lode cancel [ROOT] ITEM_ID      cancel a task as it is now
   lode delete [ROOT] ITEM_ID      take out an item and everything nested under it
-  lode undo [ROOT] UNDO           put back the files an edit, save-note, create-note, rename-note
-                                  or delete-note wrote or removed (its result's `undo`)
+  lode undo [ROOT] UNDO           put back the files an edit, save-note, create-note, rename-note,
+                                  delete-note or edit-frontmatter wrote or removed (its result's
+                                  `undo`)
   lode repeat RULE                the next days a task repeating by RULE (`every week on Monday`)
                                   is on, as ticking it would write them, as `next`, and `ends`
                                   when none follows them; a rule lode can't follow prints its
@@ -168,7 +180,7 @@ or .obsidian/ is left out of the mine around it, and `lode summary` lists it in 
 says why in `left_out_why`.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
 Errors go to stderr with exit code 1. A refused edit, query or find, or a note lode won't
-read, save, create, rename or delete, or an image it won't add, prints its JSON and exits with
+read, save, create, rename, change or delete, or an image it won't add, prints its JSON and exits with
 2. A refused edit's `fixes`, when lode has any, are the changes that get past it.
 LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
 anything else, the commands that use today fail (summary, agenda, edit, toggle, cancel,
@@ -242,6 +254,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
                 ws.delete_note(&RelPath::new(rest[0].as_str())?)
             })?)
         }
+        "edit-frontmatter" => edit_frontmatter(words),
         "add-image" => add_image(words),
         "render" => {
             let (root, rest) = split(words, 1)?;
@@ -420,6 +433,7 @@ fn note(root: &Path, path: &RelPath) -> Result<ExitCode> {
         .with_context(|| format!("no note {path} in the workspace"))?;
     print(&json!({
         "note": note,
+        "frontmatter_tags": ws.frontmatter_tags(path),
         "backlinks": in_notes(ws.backlinks(path)),
         "linked": ws.linked_from(path),
     }))
@@ -723,6 +737,39 @@ fn create_note(args: &[String]) -> Result<ExitCode> {
     }
     let (root, rest) = split(&words, 1)?;
     edited(recorded(&root, |ws| ws.create_note(&rest[0], text))?)
+}
+
+/// `[ROOT] PATH CHANGE [--rev REV]`: one change to the note's frontmatter.
+fn edit_frontmatter(args: &[String]) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let (mut changes, mut rev) = (Vec::new(), None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || {
+            let value = args.next().with_context(|| format!("{arg} needs a value"));
+            value.cloned()
+        };
+        match arg.as_str() {
+            "--rev" => rev = Some(Rev(value()?)),
+            "--add-tag" => changes.push(PropChange::AddTag { tag: value()? }),
+            "--remove-tag" => changes.push(PropChange::RemoveTag { tag: value()? }),
+            "--set" => changes.push(PropChange::SetProperty {
+                key: value()?,
+                value: value()?,
+            }),
+            "--remove" => changes.push(PropChange::RemoveProperty { key: value()? }),
+            _ => words.push(arg.clone()),
+        }
+    }
+    let (root, rest) = split(&words, 1)?;
+    let [change] = changes.as_slice() else {
+        bail!(
+            "lode edit-frontmatter takes one of --add-tag, --remove-tag, --set and --remove; see `lode help`"
+        );
+    };
+    edited(recorded(&root, |ws| {
+        ws.edit_frontmatter(&RelPath::new(rest[0].as_str())?, rev.as_ref(), change)
+    })?)
 }
 
 /// `[ROOT] PATH --mime MIME [--name NAME]`: the image on stdin, put beside the note at PATH.

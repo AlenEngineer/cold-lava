@@ -694,6 +694,83 @@ const SCENARIOS = {
     }
   },
 
+  async noteProperties(theme) {
+    // Tags and properties changed over the open note, each written to its frontmatter alone and
+    // undone; #admin is only in the note's text, so nothing there removes it.
+    fixtures();
+    const page = await open(theme);
+    const before = file(SEASON);
+    const button = (name) => page.click(`#note .prop-line .btn:text-is("${name}")`);
+    const removing = (what) => page.click(`#note .props .x[aria-label="Remove ${what}"]`);
+    /** Types `words` into the fields shown, one each, and Enter in the last. */
+    const type = async (...words) => {
+      for (const [i, text] of words.entries()) {
+        await page.locator("#note .sect input").nth(i).focus();
+        await keys(page, "Control+a");
+        await page.keyboard.type(text);
+      }
+      await keys(page, "Enter");
+    };
+    /** Waits until the note is read again with these to remove and these values, and checks the file starts with `head`. */
+    const reads = async (removable, values, head) => {
+      const want = JSON.stringify([removable.map((what) => `Remove ${what}`), values]);
+      await page.waitForFunction((want) => {
+        const all = (where, of) => [...document.querySelectorAll(`#note .props ${where}`)].map(of);
+        return !document.querySelector("#note .sect input") && JSON.stringify([all(".x", (x) => x.ariaLabel), all(".prop-value", (v) => v.textContent.trim())]) === want;
+      }, want);
+      if (head != null) assert.ok(file(SEASON).startsWith(`---\n${head}\n---\n`), file(SEASON).slice(0, 120));
+    };
+    const BOARD = "property kanban-plugin";
+    try {
+      await page.waitForSelector(".agenda .row");
+      await keys(page, "g", "n");
+      await openNote(page, SEASON);
+      await reads(["#trip", BOARD], ["basic"], "tags: [trip]\nkanban-plugin: basic");
+      assert.equal(await page.locator('#note .props .chip:text-is("#admin")').count(), 1, "a tag in the text is shown");
+
+      // Every letter is a shortcut outside a field.
+      await button("Tag");
+      await type("#junk/i");
+      await reads(["#trip", "#junk/i", BOARD], ["basic"], "tags: [trip, junk/i]\nkanban-plugin: basic");
+      await button("Property");
+      await type("mood", "calm: so far");
+      await reads(["#trip", "#junk/i", BOARD, "property mood"], ["basic", "calm: so far"], "tags: [trip, junk/i]\nkanban-plugin: basic\nmood: 'calm: so far'");
+      await page.click('#note .prop-value[title="Edit mood"]');
+      await type("windy");
+      await reads(["#trip", "#junk/i", BOARD, "property mood"], ["basic", "windy"], "tags: [trip, junk/i]\nkanban-plugin: basic\nmood: windy");
+      await removing("#trip");
+      await reads(["#junk/i", BOARD, "property mood"], ["basic", "windy"], "tags: [junk/i]\nkanban-plugin: basic\nmood: windy");
+      assert.equal(await page.locator('#note .props .chip:text-is("#trip")').count(), 1, "the tag is still in the text");
+      await removing(BOARD);
+      await reads(["#junk/i", "property mood"], ["windy"], "tags: [junk/i]\nmood: windy");
+
+      await button("Property");
+      await type("two words", "x");
+      assert.equal(await page.textContent(".toast.warn .t"), "Not set: lode can't make this change");
+      await shot(page, "note-properties", theme);
+      assert.equal(await page.inputValue('#note input[aria-label="Property name"]'), "two words", "a refused change stays to be put right");
+      await keys(page, "Escape");
+      await reads(["#junk/i", "property mood"], ["windy"], "tags: [junk/i]\nmood: windy");
+
+      for (const [removable, values] of [
+        [["#junk/i", BOARD, "property mood"], ["basic", "windy"]],
+        [["#trip", "#junk/i", BOARD, "property mood"], ["basic", "windy"]],
+        [["#trip", "#junk/i", BOARD, "property mood"], ["basic", "calm: so far"]],
+        [["#trip", "#junk/i", BOARD], ["basic"]],
+        [["#trip", BOARD], ["basic"]],
+      ]) {
+        await keys(page, "u");
+        await reads(removable, values);
+      }
+      assert.equal(file(SEASON), before, "undone, the note is as it was");
+
+      await openNote(page, LOOSE);
+      await shot(page, "note-properties-none", theme);
+    } finally {
+      fixtures();
+    }
+  },
+
   async editorLists(theme) {
     // Enter and Tab in the lists of a note being edited.
     fixtures();
