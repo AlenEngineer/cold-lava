@@ -11,7 +11,7 @@
   import Kbd from "../lib/ui/Kbd.svelte";
   import Refusal from "../lib/ui/Refusal.svelte";
 
-  const { path, backlinks } = app.renameNote ?? { path: null, backlinks: [] };
+  const { path, linked } = app.renameNote ?? { path: null, linked: null };
   const says = path
     ? { title: "Rename or move note", id: "rename-note-path", button: "Rename", verb: "renamed", close: closeNoteDialog }
     : { title: "New note", id: "new-note-path", button: "Make note", verb: "made", close: closeNewNote };
@@ -61,7 +61,7 @@
   />
   <p class="tip" id="note-goes">A name, with the folders it is in. A folder that isn't there is made, and .md is added when you leave it out.</p>
 
-  {#if backlinks.length}<p class="linked">{linkedSaid(backlinks)} Renaming won't rewrite {backlinks.length === 1 ? "that link" : "those links"}.</p>{/if}
+  {#if linked?.notes}<p class="linked">{linkedSaid(linked)} Renaming won't rewrite {linked.links === 1 ? "that link" : "those links"}.</p>{/if}
   {#if error}<Refusal verb={says.verb} {error} />{/if}
 
   <div class="foot">

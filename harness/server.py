@@ -82,7 +82,7 @@ def note(path):
         page = lode("note", root(), path)
     except Refused:
         return None
-    return {"note": page["note"], "backlinks": [[b["from"], b["link"]] for b in page["backlinks"]]}
+    return {**page, "backlinks": [[b["from"], b["link"]] for b in page["backlinks"]]}
 
 
 def render(path):

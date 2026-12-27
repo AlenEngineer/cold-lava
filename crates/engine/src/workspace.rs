@@ -5,8 +5,8 @@ use crate::fold::{found_in, search_key};
 use crate::history::History;
 use crate::mine::{self, Unopened};
 use crate::model::{
-    Day, EditError, Event, FileBefore, Hit, ImageSaved, Item, ItemId, ItemKind, Link, Note,
-    NoteRow, NoteSaved, NoteText, RelPath, Resolution, Rev, Summary, TagCount, Undo,
+    Day, EditError, Event, FileBefore, Hit, ImageSaved, Item, ItemId, ItemKind, Link, LinkedFrom,
+    Note, NoteRow, NoteSaved, NoteText, RelPath, Resolution, Rev, Summary, TagCount, Undo,
 };
 use crate::parse;
 use crate::places::INBOX_LABEL;
@@ -197,10 +197,10 @@ impl Workspace {
     }
 
     /// Takes the note at `from` to the path `typed` names (`RelPath::of_note`), with the folders it
-    /// is in, every byte as it was. Links to it in other notes stay as written. `Exists` when
-    /// something is there already, which on a file system that ignores case is the note itself when
-    /// only the case differs. The new file is written before the old one goes, and the undo makes
-    /// the old one before the new one goes, so either that stops halfway leaves a copy, never a loss.
+    /// is in: the same file at another path (`write::rename`), and `edit::undo` takes it back the
+    /// same way. Links to it in other notes stay as written. `Exists` when something is there
+    /// already, which on a file system that ignores case is the note itself when only the case
+    /// differs.
     pub fn rename_note(&mut self, from: &RelPath, typed: &str) -> Result<NoteSaved, EditError> {
         let to = RelPath::of_note(typed)?;
         edit::markdown(&to)?;
@@ -210,14 +210,15 @@ impl Workspace {
             return Ok(NoteSaved { path: to, undo });
         }
         let text = self.read_note(from)?.text;
-        write::create(&self.root, &to, text.as_bytes())
-            .map_err(|e| taken(edit::unwritten(&self.root, &to, e)))?;
-        let removed = write::remove(&self.root, from, text.as_bytes()).map_err(|e| {
-            let e = edit::unwritten(&self.root, from, e);
-            edit::halfway(e, std::slice::from_ref(&to))
-        });
+        let moved = write::rename(&self.root, from, &to, text.as_bytes());
         self.reload_all([from.clone(), to.clone()]);
-        removed?;
+        moved.map_err(|e| match e {
+            WriteError::Changed if self.text(from).as_deref() != Some(&text) => {
+                edit::unwritten(&self.root, from, e)
+            }
+            // The note is as it was read, so what is in the way is at `to`.
+            e => taken(edit::unmoved(&self.root, from, &to, e)),
+        })?;
         let made = FileBefore {
             path: to.clone(),
             before: None,
@@ -326,6 +327,21 @@ impl Workspace {
     /// `by_path`.
     pub fn backlinks(&self, path: &RelPath) -> Vec<(RelPath, Link)> {
         self.links_where(|link| link.resolved() == Some(path))
+    }
+
+    /// How many other notes link to `path`, and with how many links: what renaming or deleting it
+    /// leaves as written. A note's links to itself (`[[#Heading]]`) go where it goes.
+    pub fn linked_from(&self, path: &RelPath) -> LinkedFrom {
+        let others = self.notes.values().filter(|note| note.path != *path);
+        let links = others.map(|note| {
+            let here = note.links.iter();
+            here.filter(|link| link.resolved() == Some(path)).count()
+        });
+        let linking = links.filter(|links| *links > 0);
+        linking.fold(LinkedFrom::default(), |all, links| LinkedFrom {
+            notes: all.notes + 1,
+            links: all.links + links,
+        })
     }
 
     /// Every link that leads to no file because two or more have the name it gives, with the note
@@ -836,7 +852,8 @@ fn walk(root: &Path, start: &Path) -> Walked {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Stretch;
+    use crate::history::{self, tests::line};
+    use crate::model::{NoteActivity, Stretch};
     use crate::write::tests::{MINE, mine, put, rel, workspace};
 
     /// Each link in the note at `path`, by target, with the file it leads to.
@@ -1077,57 +1094,98 @@ mod tests {
         );
     }
 
-    /// A note `workspace` can lose, with one that links to it and a folder left out.
+    /// Two notes `workspace` can lose, last changed on 2 November and only their owner's to read:
+    /// one with a task the history saw written the day before, and one with no words. Besides, a
+    /// note that links to the first, which also links to itself, and a folder left out.
     fn to_lose(name: &str) -> (Workspace, &'static str) {
-        let text = "# Trip\r\n- [ ] Pack\nLast";
+        let text = "# Trip\r\n- [ ] Pack\nSee [[#Trip]]";
+        let logged = [("created", None), ("task-added", Some("Pack"))];
+        let log = logged
+            .map(|(what, text)| line("live", "k", "2026-11-01T12:00:00Z", what, "Trip.md", text));
         let files = [
             ("Trip.md", text),
-            ("a.md", "See [[Trip]].\n"),
+            ("Empty.md", ""),
+            ("a.md", "See [[Trip]], [[Trip]].\n"),
             ("Other/.lode.toml", MINE),
             ("Other/b.md", "# B\n"),
+            (".lode/history/other.jsonl", &log.concat()),
         ];
         let mut ws = workspace(name, &files);
-        crate::history::start(&mut ws);
+        for path in ["Trip.md", "Empty.md"] {
+            let file = fs::File::options()
+                .write(true)
+                .open(ws.root().join(path))
+                .unwrap();
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_793_620_800);
+            file.set_modified(at).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                file.set_permissions(fs::Permissions::from_mode(0o600))
+                    .unwrap();
+            }
+        }
+        history::start(&mut ws);
         (ws, text)
+    }
+
+    /// What the history knows of the note at `path`, wherever that is, and the day its task was
+    /// added.
+    fn past(ws: &Workspace, path: &str) -> (NoteActivity, Option<Day>) {
+        let notes = history::activity(ws).notes;
+        let note = notes.into_iter().find(|note| note.path == rel(path));
+        let added = history::added(ws).unwrap();
+        let note = NoteActivity {
+            path: rel("n.md"),
+            ..note.unwrap()
+        };
+        (note, added.get(&(rel(path), "Pack".into())).copied())
     }
 
     #[test]
     fn a_note_renamed_is_the_same_note_elsewhere_and_undo_brings_it_back() {
         let (mut ws, text) = to_lose("workspace-rename");
-        let from = rel("Trip.md");
         let on_disk = |ws: &Workspace, path: &str| fs::read_to_string(ws.root().join(path)).ok();
-        let key = |ws: &Workspace, path: &str| {
-            let notes = crate::history::activity(ws).notes;
-            let note = notes.into_iter().find(|note| note.path == rel(path));
-            note.unwrap().key
+        // Everything a note keeps: its text, who may read it, when it changed, and its history.
+        let all = |ws: &Workspace, path: &str| {
+            let meta = fs::metadata(ws.root().join(path)).unwrap();
+            let file = (meta.permissions(), meta.modified().unwrap());
+            (on_disk(ws, path), file, past(ws, path))
         };
-        let first = key(&ws, "Trip.md");
-        for (typed, to, linked) in [
-            ("Voyage", "Voyage.md", &[][..]),
-            (" Old/2026/Trip.md ", "Old/2026/Trip.md", &["a.md"]),
+        for (from, typed, to, linked) in [
+            ("Trip.md", "Voyage", "Voyage.md", &["Voyage.md"][..]),
+            (
+                "Trip.md",
+                " Old/2026/Trip.md ",
+                "Old/2026/Trip.md",
+                &["a.md", "a.md", "Old/2026/Trip.md"],
+            ),
+            ("Empty.md", "Full", "Full.md", &[]),
         ] {
-            let moved = ws.rename_note(&from, typed).unwrap();
+            let was = all(&ws, from);
+            let moved = ws.rename_note(&rel(from), typed).unwrap();
             assert_eq!(moved.path, rel(to));
-            assert_eq!(on_disk(&ws, to).as_deref(), Some(text), "every byte");
-            assert_eq!(on_disk(&ws, "Trip.md"), None);
+            assert_eq!(all(&ws, to), was, "{from} at {to}");
+            assert_eq!(on_disk(&ws, from), None);
             assert_eq!(linking(&ws, to), linked, "a link by its name follows it");
-            assert_eq!(key(&ws, to), first, "one note in the history");
-
-            put(ws.root(), &[(to, "theirs")]);
-            let stale = edit::undo(&mut ws, &moved.undo);
-            assert!(matches!(stale, Err(EditError::Changed { .. })), "{stale:?}");
-            assert_eq!(on_disk(&ws, to).as_deref(), Some("theirs"));
-            assert_eq!(on_disk(&ws, "Trip.md"), None, "nothing is put back");
-
-            put(ws.root(), &[(to, text)]);
             edit::undo(&mut ws, &moved.undo).unwrap();
-            assert_eq!(on_disk(&ws, "Trip.md").as_deref(), Some(text));
+            ws.rescan().unwrap();
+            assert_eq!(all(&ws, from), was, "{from} back from {to}");
             assert_eq!(on_disk(&ws, to), None);
-            assert_eq!(linking(&ws, "Trip.md"), ["a.md"]);
-            assert_eq!(key(&ws, "Trip.md"), first);
         }
+        let others = LinkedFrom { notes: 1, links: 2 };
+        assert_eq!(ws.linked_from(&rel("Trip.md")), others, "but not itself");
 
-        let same = ws.rename_note(&from, "Trip").unwrap();
+        let moved = ws.rename_note(&rel("Trip.md"), "Voyage").unwrap();
+        put(ws.root(), &[("Voyage.md", "theirs")]);
+        let stale = edit::undo(&mut ws, &moved.undo);
+        assert!(matches!(stale, Err(EditError::Changed { .. })), "{stale:?}");
+        assert_eq!(on_disk(&ws, "Voyage.md").as_deref(), Some("theirs"));
+        assert_eq!(on_disk(&ws, "Trip.md"), None, "nothing is put back");
+        put(ws.root(), &[("Voyage.md", text)]);
+        edit::undo(&mut ws, &moved.undo).unwrap();
+
+        let same = ws.rename_note(&rel("Trip.md"), "Trip").unwrap();
         assert!(same.undo.files.is_empty(), "{same:?}");
         for (path, to, kind) in [
             ("Trip.md", "a", "exists"),
@@ -1141,7 +1199,7 @@ mod tests {
             assert_eq!(said["error"], kind, "{path} to {to}");
         }
         assert_eq!(on_disk(&ws, "Trip.md").as_deref(), Some(text));
-        assert_eq!(on_disk(&ws, "a.md").as_deref(), Some("See [[Trip]].\n"));
+        assert!(on_disk(&ws, "a.md").unwrap().starts_with("See [[Trip]]"));
         assert_eq!(
             on_disk(&ws, "New.md").or(on_disk(&ws, "Other/Trip.md")),
             None
@@ -1152,16 +1210,27 @@ mod tests {
     fn a_note_deleted_comes_back_whole_unless_another_took_its_place() {
         let (mut ws, text) = to_lose("workspace-delete");
         let (path, file) = (rel("Trip.md"), ws.root().join("Trip.md"));
+        let first = past(&ws, "Trip.md");
+        assert_eq!(first.1, Day::parse("2026-11-01").ok(), "{first:?}");
+        for (path, text) in [("Trip.md", text), ("Empty.md", "")] {
+            let was = past(&ws, path);
+            let gone = ws.delete_note(&rel(path)).unwrap();
+            assert!(ws.note(&rel(path)).is_none() && !ws.root().join(path).exists());
+            edit::undo(&mut ws, &gone.undo).unwrap();
+            ws.rescan().unwrap();
+            assert_eq!(ws.text(&rel(path)).as_deref(), Some(text));
+            assert_eq!(past(&ws, path), was, "the note it was, no newer");
+        }
+        assert_eq!(linking(&ws, "Trip.md"), ["a.md", "a.md", "Trip.md"]);
+
         let gone = ws.delete_note(&path).unwrap();
-        assert!(ws.note(&path).is_none() && !file.exists());
         fs::write(&file, "theirs").unwrap();
         let stale = edit::undo(&mut ws, &gone.undo);
         assert!(matches!(stale, Err(EditError::Changed { .. })), "{stale:?}");
         assert_eq!(fs::read_to_string(&file).unwrap(), "theirs");
-        fs::remove_file(&file).unwrap();
-        edit::undo(&mut ws, &gone.undo).unwrap();
-        assert_eq!(fs::read_to_string(&file).unwrap(), text);
-        assert_eq!(linking(&ws, "Trip.md"), ["a.md"]);
+        ws.reload(&path);
+        let other = past(&ws, "Trip.md").0;
+        assert_ne!(other.key, first.0.key, "another note at its path");
 
         for lost in ["Gone.md", "Other/b.md"] {
             let lost = ws.delete_note(&rel(lost));

@@ -418,7 +418,11 @@ fn note(root: &Path, path: &RelPath) -> Result<ExitCode> {
     let note = ws
         .note(path)
         .with_context(|| format!("no note {path} in the workspace"))?;
-    print(&json!({ "note": note, "backlinks": in_notes(ws.backlinks(path)) }))
+    print(&json!({
+        "note": note,
+        "backlinks": in_notes(ws.backlinks(path)),
+        "linked": ws.linked_from(path),
+    }))
 }
 
 /// Each link as `{"from": PATH, "link": LINK}`, with the note it is in.

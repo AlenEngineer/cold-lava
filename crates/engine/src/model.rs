@@ -793,6 +793,13 @@ pub struct TagCount {
     pub notes: usize,
 }
 
+/// What other notes link to a note with: how many notes, and how many links in them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedFrom {
+    pub notes: usize,
+    pub links: usize,
+}
+
 /// A line of a note that holds the words searched for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hit {
@@ -980,6 +987,7 @@ pub struct EditResult {
 /// file still holds exactly what the change wrote; otherwise nothing is written.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Undo {
+    /// A note renamed is two: the old path, which lost its text, then the new one, which got it.
     pub files: Vec<FileBefore>,
 }
 
@@ -1194,6 +1202,7 @@ enum What {
     Changed,
     Renamed,
     Removed,
+    Restored,
     Opened,
     TaskDone,
     TaskAdded,
@@ -1224,6 +1233,9 @@ impl TryFrom<Line> for Moment {
                 path: need(path, "path")?,
             },
             What::Removed => Happened::Removed {
+                path: need(path, "path")?,
+            },
+            What::Restored => Happened::Restored {
                 path: need(path, "path")?,
             },
             What::Opened => Happened::Opened {
@@ -1293,6 +1305,11 @@ pub(crate) enum Happened {
         to: RelPath,
     },
     Removed {
+        path: RelPath,
+    },
+    /// A removed note is back at its path with the text it had, as when a delete is undone: the
+    /// same note, neither new nor changed.
+    Restored {
         path: RelPath,
     },
     /// Opened in lode. Opening it in another editor leaves no trace.

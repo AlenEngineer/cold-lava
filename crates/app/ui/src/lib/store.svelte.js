@@ -117,7 +117,7 @@ function start(prefs) {
     quietAll: false,
     backfilled: false,
     graph: null,
-    /** The dialog that renames or moves a note, or the one that deletes it: `{ path, backlinks }`, `backlinks` as `api.note` gives them. */
+    /** The dialog that renames or moves a note, or the one that deletes it: `{ path, linked }`, `linked` as `api.note` gives it. */
     renameNote: null,
     deleteNote: null,
   };
@@ -489,8 +489,8 @@ const pickOf = ({ key, kind, place } = {}, at) => ({ key, kind, place, at });
  *   where the gone one sits in `list` order (so earlier removals don't shift it), so `move` goes
  *   on to the rows beside it;
  * - else on any remaining row of that note (its own row, or a search hit);
- * - else, while the note is edited or was until now (`keepShown`), on the note with no row picked,
- *   even once it is gone from `list`: its text is on screen;
+ * - else, while the note is edited or kept in the pane (`keepShown`), on the note with no row
+ *   picked, even once it is gone from `list`: its text is on screen;
  * - else, if search hides the note too, the row at `was.at`.
  */
 function kept(was, rows, list) {
@@ -510,7 +510,7 @@ function kept(was, rows, list) {
     const own = rows.findIndex((row) => row.place.path === path);
     if (own >= 0) return pickAt(own);
   }
-  if (path && (path === app.editor?.path || path === justEdited)) return pickOf(was, was.at);
+  if (path && (path === app.editor?.path || path === keeping)) return pickOf(was, was.at);
   return pickAt(Math.max(0, Math.min(was?.at ?? 0, rows.length - 1)));
 }
 
@@ -677,12 +677,19 @@ export const back = () => go(app.back);
  */
 export const openNote = (path, item = null) => leaveNoteFor(path, () => showNote(path, item));
 
+/** Clears the search when none of the rows last read is the one wanted (`is`). True when none was. */
+function clearHiding(is) {
+  if (notesRows().some(is)) return false;
+  app.search = "";
+  return true;
+}
+
 function showNote(path, item) {
   navigate(() => {
     if (app.view !== "notes") app.back = app.view;
     app.view = "notes";
     app.inNote = Boolean(item);
-    if (!notesRows().some((row) => row.kind === "note" && row.place.path === path)) app.search = "";
+    clearHiding((row) => row.kind === "note" && row.place.path === path);
     app.sel.notes = pickOf(noteRow({ path }));
     if (item) app.sel.task = { key: item };
   });
@@ -807,17 +814,18 @@ function guardOpenNote(paths, run) {
   });
 }
 
-/** The path of the note just edited, while the view is first read again without its editor. */
-let justEdited = null;
+/** The path of the note `keepShown` keeps in the pane, while the view is first read again. */
+let keeping = null;
 
-/** Reads the view again with the note at `path`, edited until now, still open: a search that no longer finds it is cleared. */
+/**
+ * Reads the view again with the note at `path`, just edited, renamed or put back, still in the
+ * pane: a search that no longer finds it is cleared.
+ */
 async function keepShown(path) {
-  justEdited = path;
+  keeping = path;
   await refresh();
-  justEdited = null;
-  if (app.sel.notes?.place?.path !== path || notesRows().some((row) => row.place.path === path)) return;
-  app.search = "";
-  await refresh();
+  keeping = null;
+  if (app.sel.notes?.place?.path === path && clearHiding((row) => row.place.path === path)) await refresh();
 }
 
 /** The note is read again, not edited, with the keys back in the list. */
@@ -1103,8 +1111,8 @@ export async function addLinkedNote(name) {
 /** Opens the dialog `name` ("renameNote" or "deleteNote") on the note in the pane, once unsaved text is saved or let go. */
 function openNoteDialog(name) {
   if (dialogOpen() || app.view !== "notes" || !app.page) return;
-  const { note, backlinks } = app.page;
-  const about = { path: note.path, backlinks: snap(backlinks) };
+  const { note, linked } = app.page;
+  const about = { path: note.path, linked: snap(linked) };
   return leaveNote(() => (app[name] = about));
 }
 
@@ -1115,7 +1123,7 @@ export const closeNoteDialog = () => (app.renameNote = app.deleteNote = null);
 /** What a dialog on a note says of a refusal: nothing to press, as the note is in sight behind it. */
 const refusedNote = (error, path) => ({ ...meaning(error, { path, note: true }), actions: [] });
 
-/** Picks the note at `path` in Notes, in place of the one there. */
+/** Picks the note at `path` in Notes, in place of the one there. `keepShown` then reads it. */
 const pickNote = (path) => (app.sel.notes = pickOf(noteRow({ path })));
 
 /** Every place gone through that shows the note at `from` shows it at `to`, where it is now. */
@@ -1125,23 +1133,24 @@ function noteMoved(from, to) {
 
 /**
  * Renames or deletes the note at `path`, as its dialog asked: `write` has the engine do it, then the
- * dialog closes and `show` puts what it answered on screen. Resolves null, or what to tell the
- * person as `addTask`'s `error`. The view is read again either way: a rename that stopped halfway
- * wrote a file.
+ * dialog closes and `show` puts what it answered on screen, and says the path of the note to keep in
+ * the pane, if any. Resolves null, or what to tell the person as `addTask`'s `error`. The view is
+ * read again either way: a refusal can mean another program changed the note.
  */
 async function changeNote(path, write, show) {
   if (busy) return STILL_WRITING;
   busy = true;
+  let shown = null;
   try {
     const result = await write();
     closeNoteDialog();
-    if (result.undo.files.length) show(result);
+    if (result.undo.files.length) shown = show(result);
     return null;
   } catch (error) {
     return refusedNote(error, path);
   } finally {
     busy = false;
-    refresh().then(() => pickedRow()?.scrollIntoView({ block: "nearest" }));
+    (shown ? keepShown(shown) : refresh()).then(() => pickedRow()?.scrollIntoView({ block: "nearest" }));
   }
 }
 
@@ -1155,6 +1164,7 @@ export const renameNote = (from, to) =>
       pickNote(path);
       remember({ undo, undid: "renaming", text: `“${titleOf(from)}”`, from: null, back: null, note: { from: path, to: from } });
       toast({ title: "Renamed", detail: [mono(from), " is now ", mono(path)], actions: [UNDO] });
+      return path;
     },
   );
 
@@ -1734,11 +1744,13 @@ async function putBack(newest) {
       renamed(last.from, last.back);
       flash(last.back);
     }
-    if (last.note) {
-      noteMoved(last.note.from, last.note.to);
-      if (app.view === "notes" && !app.editor) navigate(() => pickNote(last.note.to));
+    if (last.note) noteMoved(last.note.from, last.note.to);
+    if (last.note && app.view === "notes" && !app.editor) {
+      navigate(() => pickNote(last.note.to));
+      await keepShown(last.note.to);
+    } else {
+      await refresh();
     }
-    await refresh();
     if (last.note) pickedRow()?.scrollIntoView({ block: "nearest" });
     const row = last.back && rowOf(last.back);
     if (row) {

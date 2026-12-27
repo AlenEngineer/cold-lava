@@ -7,7 +7,8 @@
 //!
 //! A new file appears whole, and never over one that is there. A file is removed only while it
 //! still holds what the caller read: one a change made, when it is undone, or a note a person
-//! renames or deletes. lode's own files under `.lode/` are only ever made or appended to, and the
+//! deletes. A note a person renames is the same file at another path (`rename`), so it keeps its
+//! permissions, its modified time and its inode, and is never at both paths or neither. lode's own files under `.lode/` are only ever made or appended to, and the
 //! `.lode.toml` that makes a folder a mine is only ever made.
 
 use crate::mine;
@@ -278,6 +279,71 @@ pub fn remove(root: &Path, path: &RelPath, expected: &[u8]) -> Result<(), WriteE
         Ok(()) => Err(WriteError::Changed),
         Err(_) => Err(WriteError::Kept(staged)),
     }
+}
+
+/// Takes the file at `from` to `to`, with the folders `to` is in made when missing, when it still
+/// holds `expected` and nothing is at `to`: `Changed` otherwise. It is one atomic rename that never
+/// replaces (`rename_new`), so the file keeps its permissions, modified time and inode, and one
+/// that fails leaves it where it was. A write another program made in between goes back with it.
+pub fn rename(
+    root: &Path,
+    from: &RelPath,
+    to: &RelPath,
+    expected: &[u8],
+) -> Result<(), WriteError> {
+    rename_with(root, from, to, expected, rename_new)
+}
+
+/// `rename`, with `step` the rename itself, where a test lands another program's write or stands
+/// for a file system that can't.
+fn rename_with(
+    root: &Path,
+    from: &RelPath,
+    to: &RelPath,
+    expected: &[u8],
+    step: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<(), WriteError> {
+    let old = unlinked(root, from.as_str())?;
+    if read_entry(&old).map_err(gone)? != expected {
+        return Err(WriteError::Changed);
+    }
+    let new = free(root, to.as_str())?;
+    if let Some(folder) = new.parent() {
+        fs::create_dir_all(folder).map_err(WriteError::Io)?;
+    }
+    match step(&old, &new) {
+        Ok(()) => {}
+        // No rename that refuses to replace on this file system, or `to` is on another one.
+        Err(e)
+            if [io::ErrorKind::Unsupported, io::ErrorKind::CrossesDevices].contains(&e.kind()) =>
+        {
+            return copy_over(root, from, to, expected);
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(WriteError::Changed),
+        Err(e) => return Err(gone(e)),
+    }
+    if read_entry(&new).is_ok_and(|moved| moved == expected) {
+        return Ok(());
+    }
+    match rename_new(&new, &old) {
+        Ok(()) => Err(WriteError::Changed),
+        Err(_) => Err(WriteError::Kept(new)),
+    }
+}
+
+/// `rename` where the file system can't: a copy at `to` with the permissions and modified time of
+/// the file at `from`, on disk before that one is removed. When it can't be removed the copy goes
+/// again, unless nothing is at `from` any more and the copy is all there is.
+fn copy_over(root: &Path, from: &RelPath, to: &RelPath, expected: &[u8]) -> Result<(), WriteError> {
+    let old = from.to_fs(root);
+    let source = || fs::symlink_metadata(&old);
+    make(root, to.as_str(), &mut &expected[..], Some(&source), true)?;
+    let removed = remove(root, from, expected);
+    // A `from` lode can't look at may be gone, so the copy stays then too.
+    if removed.is_err() && source().is_ok() {
+        remove(root, to, expected)?;
+    }
+    removed
 }
 
 /// Adds lines to the end of one of lode's own files under `.lode/` (the history log), made
@@ -645,6 +711,33 @@ pub(crate) mod tests {
         let gone = replace(&root, &rel("gone.md"), b"old", b"new");
         assert!(matches!(gone, Err(WriteError::Changed)), "{gone:?}");
         assert_eq!(names(&root), ["n.md"], "nothing staged or made is left");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_rename_a_file_system_cant_do_keeps_the_file_as_it_was_and_loses_no_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = folder("write-rename");
+        let (from, to) = (rel("a.md"), rel("sub/b.md"));
+        let (old, new) = (from.to_fs(&root), to.to_fs(&root));
+        fs::write(&old, "old").unwrap();
+        let theirs = rename_with(&root, &from, &to, b"old", |a, b| {
+            fs::write(a, "theirs")?;
+            rename_new(a, b)
+        });
+        assert!(matches!(theirs, Err(WriteError::Changed)), "{theirs:?}");
+        assert_eq!(fs::read(&old).unwrap(), b"theirs", "a late write goes back");
+        assert!(!new.exists());
+
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o600)).unwrap();
+        let was = fs::metadata(&old).unwrap();
+        let cant = |_: &Path, _: &Path| Err(io::ErrorKind::Unsupported.into());
+        rename_with(&root, &from, &to, b"theirs", cant).unwrap();
+        let now = fs::metadata(&new).unwrap();
+        assert_eq!(fs::read(&new).unwrap(), b"theirs");
+        assert_eq!(now.permissions(), was.permissions());
+        assert_eq!(now.modified().unwrap(), was.modified().unwrap());
+        assert!(!old.exists());
     }
 
     #[cfg(unix)]

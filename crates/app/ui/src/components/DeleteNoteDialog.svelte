@@ -1,5 +1,5 @@
 <!--
-  Asks before the note `app.deleteNote` holds is deleted, saying which notes' links to it are left.
+  Asks before the note `app.deleteNote` holds is deleted, saying how many other notes' links to it are left.
   Cancel has the focus, so a stray Enter deletes nothing; a refusal is said here and the dialog stays.
 -->
 <script>
@@ -8,7 +8,7 @@
   import Dialog from "../lib/ui/Dialog.svelte";
   import Refusal from "../lib/ui/Refusal.svelte";
 
-  const { path, backlinks } = app.deleteNote;
+  const { path, linked } = app.deleteNote;
 
   let error = $state(null);
   let writing = $state(false);
@@ -23,7 +23,7 @@
 <Dialog title="Delete note" top class="compose" onclose={closeNoteDialog} initialFocus=".cancel">
   <p class="which">Delete <span class="mono">{path}</span>? Undo brings it back while this mine stays open.</p>
 
-  {#if backlinks.length}<p class="linked">{linkedSaid(backlinks)} Deleting it leaves {backlinks.length === 1 ? "that link" : "those links"} as written.</p>{/if}
+  {#if linked.notes}<p class="linked">{linkedSaid(linked)} Deleting it leaves {linked.links === 1 ? "that link" : "those links"} as written.</p>{/if}
   {#if error}<Refusal verb="deleted" {error} />{/if}
 
   <div class="foot">

@@ -207,7 +207,7 @@ pub fn activity(ws: &Workspace) -> Activity {
             Happened::TaskAdded { text, .. } => {
                 day.added.insert((key, text.clone()));
             }
-            Happened::Renamed { .. } | Happened::Removed { .. } => {}
+            Happened::Renamed { .. } | Happened::Removed { .. } | Happened::Restored { .. } => {}
         }
     }
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
@@ -346,9 +346,10 @@ impl Log {
         }
     }
 
-    /// Logs the notes that went and came: a pair that is one note moved is `Renamed`, and
-    /// whatever is left was removed or is new. Each note that came, with its key and, when it
-    /// moved, where from.
+    /// Logs the notes that went and came: a pair that is one note moved is `Renamed`, one back
+    /// where it was removed from is `Restored`, and whatever is left was removed or is new. Each
+    /// note that is new or moved, with its key and, when it moved, where from: one restored has the
+    /// text it had, so nothing happened to its tasks.
     fn settle(
         &mut self,
         root: &Path,
@@ -373,7 +374,7 @@ impl Log {
                     .state
                     .chains
                     .get(key)
-                    .and_then(|chain| chain.shape.clone());
+                    .and_then(|chain| chain.file.as_ref()?.shape.clone());
                 let edited = seen.as_ref().and_then(|seen| seen.shape.clone()) != before;
                 let what = Happened::Renamed {
                     from: from.clone(),
@@ -386,6 +387,11 @@ impl Log {
                     self.append(root, at, key.clone(), source, seen, what);
                 }
                 came_as.push((path, key.clone(), Some(from.clone())));
+                continue;
+            }
+            if let Some(key) = self.state.removed_as(&path, seen.as_ref()) {
+                let what = Happened::Restored { path };
+                self.append(root, at, key, source, seen, what);
                 continue;
             }
             let key = mint(&path, at);
@@ -418,7 +424,7 @@ impl Log {
         let mut pairs: Vec<(usize, usize)> = Vec::new();
         let shape = |g: usize| {
             let chain = self.state.chains.get(&gone[g].1);
-            chain.and_then(|chain| chain.shape.as_deref())
+            chain.and_then(|chain| chain.file.as_ref()?.shape.as_deref())
         };
         let near = |g: usize, c: usize| {
             let seen = came[c].2.as_ref().and_then(|seen| seen.shape.as_deref());
@@ -530,6 +536,8 @@ struct State {
     chains: HashMap<NoteKey, Chain>,
     /// The note at each path where one is now.
     alive: HashMap<RelPath, NoteKey>,
+    /// The note last removed from each path where none has been since.
+    removed: HashMap<RelPath, NoteKey>,
     /// This machine's file ids, with the key last logged with each.
     files: HashMap<String, NoteKey>,
     /// Each task text the logs saw added or done: the key it was logged under, when, and which.
@@ -548,8 +556,9 @@ struct Chain {
     path: Option<RelPath>,
     /// Where this machine's log last put the note: a scan here removes only what it saw.
     here: Option<RelPath>,
-    shape: Option<String>,
-    /// The last time it was made, changed, or had a task done or added.
+    /// What lode last saw of the file; `None` for a note only the git history has met.
+    file: Option<FileSeen>,
+    /// The last time it was made, changed or restored, or had a task done or added.
     latest: Option<i64>,
 }
 
@@ -564,6 +573,14 @@ impl State {
 
     fn at(&self, path: &RelPath) -> Option<NoteKey> {
         self.alive.get(path).cloned()
+    }
+
+    /// The note removed from `path`, when what was `seen` there now has its text, or has no words
+    /// as it had none.
+    fn removed_as(&self, path: &RelPath, seen: Option<&FileSeen>) -> Option<NoteKey> {
+        let key = self.find(self.removed.get(path)?);
+        let chain = self.chains.get(&key)?;
+        (chain.path.is_none() && chain.file.as_ref()?.shape == seen?.shape).then_some(key)
     }
 
     /// Plays one moment, `own` when this machine logged it.
@@ -585,6 +602,7 @@ impl State {
             | Happened::Changed { .. }
             | Happened::Renamed { .. }
             | Happened::Removed { .. }
+            | Happened::Restored { .. }
             | Happened::Opened { .. } => None,
         };
         if let Some((text, what)) = task {
@@ -599,10 +617,12 @@ impl State {
                     && self.alive.get(&path) == Some(&note)
                 {
                     self.alive.remove(&path);
+                    self.removed.insert(path, note.clone());
                 }
             }
             Happened::Created { path }
             | Happened::Changed { path }
+            | Happened::Restored { path }
             | Happened::Opened { path }
             | Happened::TaskDone { path, .. }
             | Happened::TaskAdded { path, .. } => {
@@ -618,6 +638,7 @@ impl State {
         let change = match &moment.what {
             Happened::Created { .. }
             | Happened::Changed { .. }
+            | Happened::Restored { .. }
             | Happened::TaskDone { .. }
             | Happened::TaskAdded { .. } => true,
             Happened::Opened { .. } | Happened::Renamed { .. } | Happened::Removed { .. } => false,
@@ -626,9 +647,7 @@ impl State {
             chain.latest = chain.latest.max(Some(secs));
         }
         if let Some(seen) = &moment.file {
-            if seen.shape.is_some() {
-                chain.shape = seen.shape.clone();
-            }
+            chain.file = Some(seen.clone());
             if let Some(id) = seen.id.clone().filter(|_| own) {
                 self.files.insert(id, key.clone());
             }
@@ -654,11 +673,12 @@ impl State {
                 if let Some(joined) = self.chains.get_mut(&there) {
                     joined.latest = joined.latest.max(chain.latest);
                     joined.here = joined.here.take().or(chain.here);
-                    joined.shape = joined.shape.take().or(chain.shape);
+                    joined.file = joined.file.take().or(chain.file);
                 }
             }
             _ => {
                 chain.path = Some(path.clone());
+                self.removed.remove(path);
                 self.alive.insert(path.clone(), note.clone());
                 self.chains.insert(note.clone(), chain);
             }

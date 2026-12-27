@@ -3,7 +3,7 @@
 import { chromium } from "/home/alen/.cache/mayordomo-shots/node_modules/playwright-core/index.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { NONE } from "../crates/app/ui/src/lib/format.js";
 import { held } from "./memory.mjs";
 
@@ -578,10 +578,13 @@ const SCENARIOS = {
   },
 
   async noteRenameDelete(theme) {
-    // A note three others link to, renamed into a new folder and deleted, each undone.
+    // A note three others link to, renamed into a new folder and deleted, each undone; and one
+    // renamed so that the search it was found by no longer finds it.
     fixtures();
     const TRIP = "Projects/Prospecting Trip.md";
     const MOVED = "Trips/Nevada.md";
+    // A link to its own heading, which the count of notes that link to it leaves out.
+    appendFileSync(`${EX}/${TRIP}`, "\nBack to [[#Before]].\n");
     const page = await open(theme);
     const before = file(TRIP);
     const button = (name) => page.click(`#note .note-head .btn:text-is("${name}")`);
@@ -598,6 +601,11 @@ const SCENARIOS = {
       await page.waitForSelector(".agenda .row");
       await keys(page, "g", "n");
       await openNote(page, TRIP);
+      // Seen, left and seen again: the first is a place in the history when the note is renamed.
+      await keys(page, "g", "a");
+      await page.waitForSelector(".agenda .row");
+      await keys(page, "g", "n");
+      await titled(page, "Prospecting Trip");
       // Into the note, which then stays in sight where only it or the list fits.
       await keys(page, "Enter");
       await mustSee(page, "note-actions", theme, {
@@ -612,7 +620,7 @@ const SCENARIOS = {
       await button("Rename");
       await page.waitForSelector("#rename-note-path:focus");
       assert.equal(await page.inputValue("#rename-note-path"), TRIP.replace(".md", ""));
-      assert.match(await page.textContent(".compose .linked"), /^\d+ notes link to this note\. Renaming won't rewrite those links\.$/);
+      assert.equal(await page.textContent(".compose .linked"), "2 notes link to this note. Renaming won't rewrite those links.");
       await page.fill("#rename-note-path", LOOSE);
       await keys(page, "Enter");
       await page.waitForSelector(".compose .err");
@@ -630,6 +638,10 @@ const SCENARIOS = {
       assert.equal(file(MOVED), before);
       assert.equal(existsSync(`${EX}/${TRIP}`), false);
       await shot(page, "note-renamed", theme);
+      await keys(page, "Alt+ArrowLeft");
+      await page.waitForSelector(".agenda .row");
+      await keys(page, "Alt+ArrowLeft");
+      await titled(page, "Nevada");
       await keys(page, "u");
       await toast(page, "Put back");
       await listed(TRIP, MOVED);
@@ -641,7 +653,7 @@ const SCENARIOS = {
       await page.waitForSelector(".compose .cancel:focus");
       await mustSee(page, "note-delete", theme, {
         "which note goes": ".compose .which",
-        "that others link to it": '.compose .linked:has-text("link to this note")',
+        "that others link to it": '.compose .linked:has-text("2 notes link to this note.")',
         "how to keep it": '.compose .foot .btn:has-text("Cancel")',
         "how to delete it": '.compose .foot .btn:has-text("Delete")',
       });
@@ -660,6 +672,23 @@ const SCENARIOS = {
       await listed(TRIP, MOVED);
       await titled(page, "Prospecting Trip");
       assert.equal(file(TRIP), before);
+
+      await page.fill("#search", "loose thought");
+      await titled(page, "Loose thought");
+      await button("Rename");
+      await page.fill("#rename-note-path", "Inbox/Colony");
+      await keys(page, "Enter");
+      await toast(page, "Renamed");
+      await listed("Inbox/Colony.md", LOOSE);
+      await titled(page, "Colony");
+      assert.equal(await page.inputValue("#search"), "", "the search that no longer finds it is cleared");
+      await page.fill("#search", "colony");
+      await page.waitForFunction(() => document.querySelectorAll("#nrows .nrow").length === 1);
+      await page.click("#note h1");
+      await keys(page, "u");
+      await toast(page, "Put back");
+      await titled(page, "Loose thought");
+      assert.equal(await page.inputValue("#search"), "", "and so is one that doesn't find it once it is put back");
     } finally {
       fixtures();
     }

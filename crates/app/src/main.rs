@@ -13,8 +13,8 @@ use lode_engine::settings::{self, MineSettings, MineSettingsView, Preview};
 use lode_engine::when::{When, Writes};
 use lode_engine::{
     Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, ImageSaved, Item,
-    ItemId, Link, Note, NoteRow, NoteSaved, NoteText, Places, PlacesRequest, Query, RefusedDay,
-    RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, mine, places,
+    ItemId, Link, LinkedFrom, Note, NoteRow, NoteSaved, NoteText, Places, PlacesRequest, Query,
+    RefusedDay, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, mine, places,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use prefs::{AppSettings, AppSettingsView};
@@ -254,6 +254,8 @@ struct NotePage {
     note: Note,
     /// The note each link to this one is in, and the link.
     backlinks: Vec<(RelPath, Link)>,
+    /// Those in other notes, counted: what a rename or a delete leaves as written.
+    linked: LinkedFrom,
 }
 
 /// The day a new task with `when`'s days, added under the item `item` in the note at `path`,
@@ -566,6 +568,7 @@ fn note_page(ws: &Workspace, path: &RelPath) -> Option<NotePage> {
     Some(NotePage {
         note,
         backlinks: ws.backlinks(path),
+        linked: ws.linked_from(path),
     })
 }
 

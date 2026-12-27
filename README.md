@@ -43,8 +43,8 @@ the one above it and `Shift+Tab` takes it back out. An image pasted into the tex
 window while a note is edited, is saved in the note's folder, and its `![[image.png]]` goes at the
 caret. Clicking a link to a note that doesn't exist yet, in a note being read or in a task's row,
 makes it. Rename, over the open note, gives it another name or takes it to another folder, and
-Delete removes it. Each says first how many notes link to it, as neither changes those links, and
-`u` undoes it.
+Delete removes it. Each says first how many other notes link to it, as neither changes those links,
+and `u` undoes it.
 
 ## Writing an extension
 

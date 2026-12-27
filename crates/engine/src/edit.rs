@@ -158,8 +158,8 @@ pub fn create(
 }
 
 /// Puts back each file a change wrote, in order, when every one is still as the change left it;
-/// else `Changed`, and nothing is written. A file the change made is removed, and one it removed
-/// is made again.
+/// else `Changed`, and nothing is written. A file the change made is removed, one it removed is
+/// made again, and a note it renamed is renamed back.
 pub fn undo(ws: &mut Workspace, undo: &Undo) -> Result<(), EditError> {
     let mut now = Vec::with_capacity(undo.files.len());
     for file in &undo.files {
@@ -181,6 +181,11 @@ pub fn undo(ws: &mut Workspace, undo: &Undo) -> Result<(), EditError> {
         }
         now.push(held);
     }
+    if let Some((from, to, text)) = renamed(undo) {
+        let back = write::rename(ws.root(), to, from, text.as_bytes());
+        ws.reload_all([from.clone(), to.clone()]);
+        return back.map_err(|e| unmoved(ws.root(), to, from, e));
+    }
     let mut done = Vec::new();
     let mut undone = Ok(());
     for (file, held) in undo.files.iter().zip(now) {
@@ -189,6 +194,8 @@ pub fn undo(ws: &mut Workspace, undo: &Undo) -> Result<(), EditError> {
             (Some(held), Some(before)) => write::replace(root, path, &held, before.as_bytes()),
             (Some(held), None) => write::remove(root, path, &held),
             (None, Some(before)) => write::create(root, path, before.as_bytes()),
+            // No change lode makes says this, but an `Undo` is JSON a program hands back: a file
+            // that wasn't there before and isn't now is already as it was.
             (None, None) => Ok(()),
         };
         if let Err(e) = put {
@@ -199,6 +206,19 @@ pub fn undo(ws: &mut Workspace, undo: &Undo) -> Result<(), EditError> {
     }
     ws.reload_all(done);
     undone
+}
+
+/// The rename `undo` undoes, as `Workspace::rename_note` writes it: the path the note was at, the
+/// one it was taken to, and its text, which one file lost and the other got.
+fn renamed(undo: &Undo) -> Option<(&RelPath, &RelPath, &str)> {
+    let [gone, made] = &undo.files[..] else {
+        return None;
+    };
+    let text = gone.before.as_deref()?;
+    let same = gone.after.is_none()
+        && made.before.is_none()
+        && made.after == Some(Rev::of(text.as_bytes()));
+    same.then_some((&gone.path, &made.path, text))
 }
 
 /// A change ready to write: each note's new text, read back as meant, and what the result says.
@@ -1352,6 +1372,17 @@ pub(crate) fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError
         WriteError::Io(e) => EditError::Io {
             why: format!("{path}: {e}"),
         },
+    }
+}
+
+/// Why the note at `from` wasn't taken to `to`.
+pub(crate) fn unmoved(root: &Path, from: &RelPath, to: &RelPath, e: WriteError) -> EditError {
+    match e {
+        WriteError::Kept(_) => unwritten(root, from, e),
+        WriteError::Io(e) => EditError::Io {
+            why: format!("{from} to {to}: {e}"),
+        },
+        WriteError::Changed | WriteError::Link | WriteError::LeftOut(_) => unwritten(root, to, e),
     }
 }
 
