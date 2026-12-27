@@ -304,7 +304,7 @@ async fn create_note(live: State<'_, Live>, path: String) -> Result<NoteSaved, E
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
-/// Puts an image pasted or dropped in the page, `data` in base64, in the folder of `note`.
+/// Puts an image pasted in the page, `data` in base64, in the folder of `note`.
 #[tauri::command]
 async fn add_image(
     live: State<'_, Live>,
@@ -335,8 +335,12 @@ async fn add_image_file(
         return Ok(None);
     }
     let name = file.file_name().unwrap_or_default().to_string_lossy();
-    let bytes = read_image(&file)
-        .map_err(|e| EditError::refused(format!("can't read {}: {e}", file.display())))?;
+    let bytes = read_image(&file).map_err(|e| {
+        EditError::refused(match e.kind() {
+            io::ErrorKind::FileTooLarge => over_limit(),
+            _ => format!("can't read {}: {e}", file.display()),
+        })
+    })?;
     live.with(|ws| ws.create_image(&note, Some(&name), "", &bytes))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
         .map(Some)
@@ -359,14 +363,11 @@ async fn image(live: State<'_, Live>, path: RelPath) -> Result<String, String> {
     })?;
     let file = file.ok_or_else(|| format!("There's no {path} in the workspace."))?;
     let bytes = read_image(&file).map_err(|e| format!("Can't show {path}: {e}."))?;
-    if bytes.len() > IMAGE_LIMIT {
-        return Err(format!("Can't show {path}: {}.", over_limit()));
-    }
     let data = BASE64_STANDARD.encode(bytes);
     Ok(format!("data:{mime};base64,{data}"))
 }
 
-/// The bytes of a plain file, not a symlink: of one over `IMAGE_LIMIT`, only enough to tell.
+/// The bytes of a plain file, not a symlink; `FileTooLarge` when it is over `IMAGE_LIMIT`.
 fn read_image(file: &Path) -> io::Result<Vec<u8>> {
     if !std::fs::symlink_metadata(file)?.is_file() {
         return Err(io::Error::other("it isn't a plain file"));
@@ -374,6 +375,9 @@ fn read_image(file: &Path) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut limited = File::open(file)?.take(IMAGE_LIMIT as u64 + 1);
     limited.read_to_end(&mut bytes)?;
+    if bytes.len() > IMAGE_LIMIT {
+        return Err(io::Error::new(io::ErrorKind::FileTooLarge, over_limit()));
+    }
     Ok(bytes)
 }
 

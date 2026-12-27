@@ -65,7 +65,7 @@ mine's root, wherever ROOT is.
                                   left as it is. MIME is its type (image/png); when it is \"\",
                                   NAME's extension says
       --name NAME                  called NAME instead of `image`, with -2, -3 and so on after
-                                   it when that is taken
+                                   it when any file in the mine is called that
   lode render [ROOT] PATH         one note as HTML for reading
   lode summary [ROOT]             the mine's root, counts, tags, folders, the folders left out
                                   and why, today's inbox note, or what lode refuses while it

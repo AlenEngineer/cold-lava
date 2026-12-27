@@ -14,9 +14,6 @@ use std::collections::HashMap;
 /// without `.md`): one file or more each, sorted by path.
 type Called = HashMap<String, Vec<RelPath>>;
 
-/// The characters a wikilink's target can't hold: they end it, or start its heading or shown text.
-pub(crate) const ENDS_A_TARGET: [char; 5] = ['|', '[', ']', '#', '^'];
-
 pub struct Resolver {
     paths: Called,
     names: Called,
@@ -70,24 +67,10 @@ impl Resolver {
         })
     }
 
-    /// Whether a link that says `path`, from the root, could lead to a file, case aside.
-    pub fn leads_somewhere(&self, path: &RelPath) -> bool {
-        self.paths.contains_key(&path.as_str().to_lowercase())
-    }
-
-    /// What a wikilink in a note beside `file`, one of the files, says to lead to it alone: its name
-    /// when no other file has it, else its path. A path in a folder whose name would end the link
-    /// early (`C#`) is given from the note's folder.
-    pub fn wikilink(&self, file: &RelPath) -> String {
-        let name = file.file_name();
-        let named = self.names.get(&name.to_lowercase());
-        if named.is_some_and(|files| files.len() == 1) {
-            name.into()
-        } else if file.as_str().contains(ENDS_A_TARGET) {
-            format!("./{name}")
-        } else {
-            file.to_string()
-        }
+    /// Whether a file in any folder is called `name`, case aside, as a wikilink could say it. When
+    /// none is, no path that ends in `name` is taken either.
+    pub fn has_name(&self, name: &str) -> bool {
+        self.names.contains_key(&name.to_lowercase())
     }
 
     /// Fills in where `link`, written in the note at `from`, leads: whether that is elsewhere than

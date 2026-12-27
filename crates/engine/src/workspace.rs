@@ -11,7 +11,7 @@ use crate::model::{
 use crate::parse;
 use crate::places::INBOX_LABEL;
 use crate::render::{self, IMAGE_LIMIT};
-use crate::resolve::{ENDS_A_TARGET, Resolver};
+use crate::resolve::Resolver;
 use crate::settings::{self, Settings};
 use crate::watch::News;
 use crate::write::{self, WriteError};
@@ -201,7 +201,8 @@ impl Workspace {
 
     /// Puts an image in the folder of `note`: `bytes`, of the type `mime` says, or `name`'s
     /// extension when it says none. It is called `name`, `image` without one, with `-2`, `-3` and
-    /// so on after it when that is taken: no file is written over.
+    /// so on after it when any file in the mine is called that: no file is written over, and every
+    /// link by a name still leads where it did. `NotFound` when the mine has no such note.
     pub fn create_image(
         &mut self,
         note: &RelPath,
@@ -210,6 +211,11 @@ impl Workspace {
         bytes: &[u8],
     ) -> Result<ImageSaved, EditError> {
         edit::markdown(note)?;
+        if !self.notes.contains_key(note) {
+            return Err(EditError::NotFound {
+                what: note.to_string(),
+            });
+        }
         let name = name.unwrap_or_default();
         let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
         let extension = render::image_extension(mime, name).ok_or_else(|| {
@@ -233,17 +239,17 @@ impl Workspace {
                 format!("-{n}")
             };
             let path = RelPath::new(format!("{folder}{stem}{nth}.{extension}"))?;
-            // Also taken by a name that differs only in case: no link could tell the two apart.
-            if self.resolver.leads_somewhere(&path) {
+            if self.resolver.has_name(path.file_name()) {
                 continue;
             }
             match write::create(&self.root, &path, bytes) {
                 Ok(()) => {}
+                // Another program put a file there that lode hasn't read yet.
                 Err(WriteError::Changed) => continue,
                 Err(e) => return Err(edit::unwritten(&self.root, &path, e)),
             }
             self.reload(&path);
-            let embed = format!("![[{}]]", self.resolver.wikilink(&path));
+            let embed = format!("![[{}]]", path.file_name());
             return Ok(ImageSaved { path, embed });
         }
         Err(EditError::refused(format!(
@@ -569,11 +575,11 @@ fn image_stem(name: &str) -> String {
         Some((stem, extension)) if render::image_mime(extension.trim()).is_some() => stem,
         _ => name,
     };
-    let kept = |c: &char| {
-        !c.is_control()
-            && !['\u{2028}', '\u{2029}', ':', '*', '?', '"', '<', '>'].contains(c)
-            && !ENDS_A_TARGET.contains(c)
-    };
+    // The last five end a link's target, or start its heading or shown text.
+    const DROPPED: [char; 13] = [
+        '\u{2028}', '\u{2029}', ':', '*', '?', '"', '<', '>', '|', '[', ']', '#', '^',
+    ];
+    let kept = |c: &char| !c.is_control() && !DROPPED.contains(c);
     let stem: String = stem.chars().filter(kept).collect();
     let stem = stem.trim_matches(|c: char| c.is_whitespace() || c == '.');
     if stem.is_empty() { "image" } else { stem }.into()
@@ -997,60 +1003,56 @@ mod tests {
     }
 
     #[test]
-    fn an_image_goes_beside_its_note_under_a_free_name_with_an_embed_that_leads_to_it() {
+    fn an_image_goes_beside_its_note_under_a_name_only_it_has_so_every_embed_leads_to_its_own() {
         let files = [
             ("n.md", ""),
-            ("a/n.md", ""),
-            ("C#/n.md", ""),
-            ("a/Taken.PNG", "theirs"),
+            ("A/n.md", ""),
+            ("B/n.md", ""),
+            ("A/Taken.PNG", ""),
             ("Other/.lode.toml", MINE),
+            ("Other/n.md", ""),
         ];
         let mut ws = workspace("workspace-image", &files);
+        // Put there by another program since the mine was read.
+        put(ws.root(), &[("unread.png", "theirs")]);
         let png = b"\x89PNG\r\n\x1a\n";
+        let odd = "C:\\x/../.a|b [1]#^ & *c*?.png";
+        let mut all = Vec::new();
         // Each made after those above it.
-        for (note, name, mime, path, embed) in [
-            ("n.md", None, "image/png", "image.png", "image.png"),
-            ("n.md", None, "IMAGE/PNG; x=1", "image-2.png", "image-2.png"),
-            ("a/n.md", None, "image/png", "a/image.png", "a/image.png"),
-            ("C#/n.md", None, "image/png", "C#/image.png", "./image.png"),
-            (
-                "a/n.md",
-                Some("taken.png"),
-                "",
-                "a/taken-2.png",
-                "taken-2.png",
-            ),
-            ("n.md", Some("Me.JPG"), "image/jpeg", "Me.jpg", "Me.jpg"),
-            ("n.md", Some("v1.2"), "image/gif", "v1.2.gif", "v1.2.gif"),
+        for (note, name, mime, path) in [
+            ("A/n.md", None, "image/png", "A/image.png"),
+            ("B/n.md", None, "IMAGE/PNG; x=1", "B/image-2.png"),
+            ("n.md", None, "image/png", "image-3.png"),
+            ("n.md", Some("taken.png"), "", "taken-2.png"),
+            ("n.md", Some("unread.png"), "", "unread-2.png"),
+            ("n.md", Some("Me.JPG"), "image/jpeg", "Me.jpg"),
+            ("n.md", Some("v1.2"), "image/gif", "v1.2.gif"),
             (
                 "n.md",
-                Some("C:\\x/../.a|b [1]#^ & *c*?.png"),
+                Some(odd),
                 "application/octet-stream",
                 "ab 1 & c.png",
-                "ab 1 & c.png",
             ),
-            (
-                "n.md",
-                Some("..#.png"),
-                "image/webp",
-                "image.webp",
-                "image.webp",
-            ),
+            ("n.md", Some("..#.png"), "image/webp", "image.webp"),
         ] {
-            let made = ws.create_image(&rel(note), name, mime, png).unwrap();
-            let embed = format!("![[{embed}]]");
+            let note = rel(note);
+            let made = ws.create_image(&note, name, mime, png).unwrap();
+            let embed = format!("![[{}]]", rel(path).file_name());
             assert_eq!((made.path.as_str(), &made.embed), (path, &embed));
             assert_eq!(fs::read(made.path.to_fs(ws.root())).unwrap(), png, "{path}");
-            put(ws.root(), &[(note, &embed)]);
-            ws.reload(&rel(note));
-            let led = ws.note(&rel(note)).unwrap().links[0].resolved();
-            assert_eq!(led, Some(&made.path), "{embed} in {note}");
+            let text = ws.text(&note).unwrap() + &embed + "\n";
+            put(ws.root(), &[(note.as_str(), text)]);
+            ws.reload(&note);
+            all.push((note, made.path));
         }
-        let theirs = fs::read(ws.root().join("a/Taken.PNG")).unwrap();
+        let theirs = fs::read(ws.root().join("unread.png")).unwrap();
         assert_eq!(theirs, b"theirs", "no file is written over");
+        ws.rescan().unwrap();
+        for (note, image) in all {
+            let from: Vec<_> = (ws.backlinks(&image).into_iter().map(|(n, _)| n)).collect();
+            assert_eq!(from, [note], "{image}");
+        }
 
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(ws.root().join("a"), ws.root().join("link")).unwrap();
         let before = ws.files().count();
         let big = vec![0; IMAGE_LIMIT + 1];
         for (note, mime, bytes) in [
@@ -1059,9 +1061,6 @@ mod tests {
             ("n.md", "image/png", b""),
             ("n.md", "image/png", &big),
             ("n.txt", "image/png", png),
-            ("Other/n.md", "image/png", png),
-            #[cfg(unix)]
-            ("link/n.md", "image/png", png),
         ] {
             let refused = ws.create_image(&rel(note), None, mime, bytes);
             assert!(
@@ -1069,9 +1068,14 @@ mod tests {
                 "{note}, {mime}: {refused:?}"
             );
         }
+        for folder in ["Gone", "Other"] {
+            let note = rel(&format!("{folder}/n.md"));
+            let lost = ws.create_image(&note, Some("new.png"), "", png);
+            assert!(matches!(lost, Err(EditError::NotFound { .. })), "{lost:?}");
+            assert!(!ws.root().join(folder).join("new.png").exists());
+        }
         ws.rescan().unwrap();
         assert_eq!(ws.files().count(), before, "a refusal writes nothing");
-        assert!(!ws.root().join("Other/image.png").exists());
     }
 
     #[test]

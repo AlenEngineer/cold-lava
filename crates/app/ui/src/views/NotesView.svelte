@@ -27,7 +27,6 @@
     external,
     failed,
     keepEditing,
-    noImages,
     notesRows,
     openContextMenu,
     openNewNote,
@@ -450,43 +449,22 @@
     applyEdit(field, edit);
   }
 
-  /** The image files a paste or a drop holds. */
+  /** The image files a paste holds. */
   function imagesIn({ files, items }) {
     const held = files.length ? [...files] : [...items].filter((item) => item.kind === "file").map((item) => item.getAsFile());
     return held.filter((file) => file?.type.startsWith("image/"));
   }
 
-  /** An image pasted goes beside the note, with what shows it at the caret. Any other paste is the field's own. */
+  /**
+   * An image pasted goes beside the note, with what shows it at the caret. Any other paste is the
+   * field's own, and so is one that has text too: a spreadsheet's cells come with a picture of them.
+   */
   function pasted(e) {
-    const images = e.clipboardData ? imagesIn(e.clipboardData) : [];
+    if (!e.clipboardData || e.clipboardData.getData("text/plain")) return;
+    const images = imagesIn(e.clipboardData);
     if (!images.length) return;
     e.preventDefault();
     addImages(images);
-  }
-
-  /** Files are being dragged over the text. */
-  let dropOver = $state(false);
-
-  // The app's window takes the drop itself (`onDrag`, api.js), and the page doesn't hear that the drag ended.
-  $effect(() => {
-    if (!app.dropping) dropOver = false;
-  });
-
-  function draggedOver(e) {
-    if (!e.dataTransfer?.types.includes("Files")) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
-    dropOver = true;
-  }
-
-  /** Files dropped where the window leaves the drop to the page, as a browser does. */
-  function dropped(e) {
-    dropOver = false;
-    if (!e.dataTransfer?.types.includes("Files")) return;
-    e.preventDefault();
-    const images = imagesIn(e.dataTransfer);
-    if (images.length) addImages(images);
-    else noImages();
   }
 </script>
 
@@ -765,7 +743,7 @@
             {@render conflict(editor.kept)}
           {/if}
           <textarea
-            class={["note-text", dropOver && "drop-over"]}
+            class="note-text"
             id="note-text"
             aria-label="The note's text"
             spellcheck="false"
@@ -773,9 +751,6 @@
             oninput={(e) => (app.editor.draft = e.currentTarget.value)}
             onkeydown={textKeys}
             onpaste={pasted}
-            ondragover={draggedOver}
-            ondragleave={() => (dropOver = false)}
-            ondrop={dropped}
           ></textarea>
         {:else}
           <div class="note-body">

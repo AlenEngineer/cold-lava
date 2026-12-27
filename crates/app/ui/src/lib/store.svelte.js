@@ -165,6 +165,9 @@ export const toasts = $state([]);
 /** Whether a dialog or menu holds the keys. */
 export const dialogOpen = () => Boolean(app.newTask || app.newNote || app.settings || app.placePicker || app.whenPicker || app.contextMenu);
 
+/** Whether what is dropped on the window goes into the note being edited. */
+export const dropsIntoNote = () => Boolean(app.editor && !dialogOpen());
+
 // ---------- notices ----------
 
 let toastIds = 0;
@@ -854,9 +857,6 @@ export function applyEdit(field, { from, to, insert, start, end }) {
   field.setSelectionRange(start, end);
 }
 
-/** The biggest image lode adds, as render.rs's `IMAGE_LIMIT`: a bigger one is refused before it is read into memory. */
-const IMAGE_LIMIT = 16 << 20;
-
 /** The bytes of `file` in base64. */
 const base64 = (file) =>
   new Promise((done, failed) => {
@@ -866,70 +866,66 @@ const base64 = (file) =>
     reader.readAsDataURL(file);
   });
 
-/**
- * Puts an image beside the note being edited, by `save` of the note's path. Resolves what `save`
- * does, or null, once the person is told why, when the image isn't added or its note isn't being
- * edited any more.
- */
-async function savedImage(save) {
-  const note = app.editor?.path;
-  if (!note) return null;
-  let image;
-  try {
-    image = await save(note);
-  } catch (error) {
-    notDone("added", meaning(error, { image: true }));
-    return null;
-  }
-  if (!image || app.editor?.path === note) return image;
-  toast({ kind: "warn", glyph: "alert", title: `“${titleOf(note)}” was closed before its image was in it`, detail: ["The image is kept at ", mono(image.path), "."] });
-  return null;
-}
-
-/** Puts `file`, an image pasted or dropped, beside the note being edited: `{ path, embed }`, or null as `savedImage`. */
-export const addImage = (file) =>
-  savedImage(async (note) => {
-    if (file.size > IMAGE_LIMIT) throw { error: "refused", why: `${file.name || "the image"} is over ${IMAGE_LIMIT >> 20} MB` };
-    return api.addImage(note, file.name || null, file.type, await base64(file));
-  });
-
-/** Writes what shows each of `images`, as `addImage` resolves them, a line each, at the caret of the note being edited. */
-function embedImages(images) {
-  const insert = images.flatMap((image) => image?.embed ?? []).join("\n");
+/** Writes what shows each of `images` (`{ path, embed }`), a line each, at the caret: over the selected text with `replace`, else after it. */
+function embedImages(images, replace) {
+  const insert = images.map((image) => image.embed).join("\n");
   const field = document.getElementById("note-text");
   if (!insert || !field) return;
   field.focus();
-  const { selectionStart: from, selectionEnd: to } = field;
+  const to = field.selectionEnd;
+  const from = replace ? field.selectionStart : to;
   applyEdit(field, { from, to, insert, start: from + insert.length, end: from + insert.length });
 }
 
-/** Adds the image files pasted or dropped in the page to the note being edited, in one edit to its text. */
-export async function addImages(files) {
-  const images = [];
+/**
+ * Adds `items` to the note being edited, in one edit to its text (`embedImages`). `save` puts one
+ * beside the note at a path and resolves `{ path, embed }`, or null when it isn't one to add. Once
+ * that note isn't being edited any more no other is saved, and the person is told what became of
+ * them: they never go into the note edited next.
+ */
+async function addToNote(items, replace, save) {
+  const editor = app.editor;
+  if (!editor) return;
+  const saved = [];
+  let tried = 0;
   // One at a time, so they are named in order.
-  for (const file of files) images.push(await addImage(file));
-  embedImages(images);
+  for (const item of items) {
+    if (app.editor !== editor) break;
+    tried++;
+    try {
+      const image = await save(editor.path, item);
+      if (image) saved.push(image);
+    } catch (error) {
+      notDone("added", meaning(error, { image: true }));
+    }
+  }
+  if (app.editor === editor) return embedImages(saved, replace);
+  const skipped = items.length - tried;
+  if (!saved.length && !skipped) return;
+  const kept = saved.flatMap(({ path }, i) => [i ? ", " : "Kept, but not in the note: ", mono(path)]);
+  toast({
+    kind: "warn",
+    glyph: "alert",
+    title: `“${titleOf(editor.path)}” was closed or reloaded before its images were in it`,
+    detail: [...kept, saved.length ? ". " : "", skipped ? `Not added: ${skipped} more.` : ""],
+  });
 }
+
+/** Adds the image files pasted in the page to the note being edited, over the text selected. */
+export const addImages = (files) =>
+  addToNote(files, true, async (note, file) => api.addImage(note, file.name || null, file.type, await base64(file)));
 
 /** Files dropped on the window while a note is edited: its images. A folder alone opens, as one dropped anywhere does. */
 async function droppedOnNote(paths) {
-  const images = [];
   let folders = 0;
-  for (const path of paths) {
-    const image = await savedImage(async (note) => {
-      const added = await api.addImageFile(note, path);
-      if (!added) folders++;
-      return added;
-    });
-    images.push(image);
-  }
-  embedImages(images);
+  await addToNote(paths, false, async (note, path) => {
+    const image = await api.addImageFile(note, path);
+    if (!image) folders++;
+    return image;
+  });
   if (folders && paths.length === 1) return leaveNote(() => openFolder(paths[0]));
-  if (folders) noImages();
+  if (folders) toast({ kind: "warn", glyph: "alert", title: "Only images can be dropped into a note", timeout: 5000 });
 }
-
-/** Says that what was dropped on a note isn't an image. */
-export const noImages = () => toast({ kind: "warn", glyph: "alert", title: "Only images can be dropped into a note", timeout: 5000 });
 
 /** Opens the picked note as text, with the caret at its start. */
 export async function startEditing() {
@@ -1884,7 +1880,7 @@ export async function init() {
       leave: () => (app.dropping = false),
       drop(paths) {
         app.dropping = false;
-        if (app.editor && !dialogOpen()) return droppedOnNote(paths);
+        if (dropsIntoNote()) return droppedOnNote(paths);
         if (paths.length === 1) leaveNote(() => openFolder(paths[0]));
         else toast({ kind: "warn", glyph: "alert", title: "Drop one folder at a time", timeout: 4000 });
       },
