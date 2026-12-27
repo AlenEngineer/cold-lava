@@ -1041,6 +1041,14 @@ pub struct NoteSaved {
     pub undo: Undo,
 }
 
+/// An image put in the mine beside a note, by `Workspace::create_image`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ImageSaved {
+    pub path: RelPath,
+    /// What shows it, written in that note: `![[image.png]]`.
+    pub embed: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum EditError {

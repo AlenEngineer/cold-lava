@@ -1322,7 +1322,8 @@ fn lines(text: &str, from: u32, to: u32) -> Range<usize> {
     start..line_start(text, to).max(start)
 }
 
-fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
+/// Why a write of lode's to `path` wasn't made.
+pub(crate) fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
     match e {
         WriteError::Changed => EditError::Changed {
             what: path.to_string(),

@@ -5,14 +5,16 @@ use crate::fold::{found_in, search_key};
 use crate::history::History;
 use crate::mine::{self, Unopened};
 use crate::model::{
-    Day, EditError, Event, Hit, Item, ItemId, ItemKind, Link, Note, NoteRow, NoteSaved, NoteText,
-    RelPath, Resolution, Summary, TagCount, Undo,
+    Day, EditError, Event, Hit, ImageSaved, Item, ItemId, ItemKind, Link, Note, NoteRow, NoteSaved,
+    NoteText, RelPath, Resolution, Summary, TagCount, Undo,
 };
 use crate::parse;
 use crate::places::INBOX_LABEL;
+use crate::render::{self, IMAGE_LIMIT};
 use crate::resolve::Resolver;
 use crate::settings::{self, Settings};
 use crate::watch::News;
+use crate::write::{self, WriteError};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -195,6 +197,63 @@ impl Workspace {
             path,
             undo: Undo { files: vec![made] },
         })
+    }
+
+    /// Puts an image in the folder of `note`: `bytes`, of the type `mime` says, or `name`'s
+    /// extension when it says none. It is called `name`, `image` without one, with `-2`, `-3` and
+    /// so on after it when any file in the mine is called that: no file is written over, and every
+    /// link by a name still leads where it did. `NotFound` when the mine has no such note.
+    pub fn create_image(
+        &mut self,
+        note: &RelPath,
+        name: Option<&str>,
+        mime: &str,
+        bytes: &[u8],
+    ) -> Result<ImageSaved, EditError> {
+        edit::markdown(note)?;
+        if !self.notes.contains_key(note) {
+            return Err(EditError::NotFound {
+                what: note.to_string(),
+            });
+        }
+        let name = name.unwrap_or_default();
+        let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        let extension = render::image_extension(mime, name).ok_or_else(|| {
+            let what = [name, mime].into_iter().find(|said| !said.is_empty());
+            let what = what.unwrap_or("this");
+            EditError::refused(format!("{what} isn't an image of a kind lode shows"))
+        })?;
+        if bytes.is_empty() {
+            return Err(EditError::refused("the image is empty"));
+        }
+        if bytes.len() > IMAGE_LIMIT {
+            return Err(EditError::refused(render::over_limit()));
+        }
+        let folder = note.parent().map(|folder| format!("{folder}/"));
+        let folder = folder.unwrap_or_default();
+        let stem = image_stem(name);
+        let mut n = 1usize;
+        loop {
+            let nth = if n == 1 {
+                String::new()
+            } else {
+                format!("-{n}")
+            };
+            n += 1;
+            let path = RelPath::new(format!("{folder}{stem}{nth}.{extension}"))?;
+            if self.resolver.has_name(path.file_name()) {
+                continue;
+            }
+            match write::create(&self.root, &path, bytes) {
+                Ok(()) => {}
+                // Another program put a file there that lode hasn't read yet.
+                Err(WriteError::Changed) => continue,
+                Err(e) => return Err(edit::unwritten(&self.root, &path, e)),
+            }
+            self.reload(&path);
+            let embed = format!("![[{}]]", path.file_name());
+            return Ok(ImageSaved { path, embed });
+        }
     }
 
     /// Where `link`, written in the note at `from`, leads, as the notes' links are led.
@@ -506,6 +565,23 @@ impl Workspace {
         }
         relinked
     }
+}
+
+/// What a new image called `name` is called, without its extension: `name` without what a file's
+/// name or a link to it can't hold, or `image` when nothing is left.
+fn image_stem(name: &str) -> String {
+    let stem = match name.rsplit_once('.') {
+        Some((stem, extension)) if render::image_mime(extension.trim()).is_some() => stem,
+        _ => name,
+    };
+    // The last five end a link's target, or start its heading or shown text.
+    const DROPPED: [char; 13] = [
+        '\u{2028}', '\u{2029}', ':', '*', '?', '"', '<', '>', '|', '[', ']', '#', '^',
+    ];
+    let kept = |c: &char| !c.is_control() && !DROPPED.contains(c);
+    let stem: String = stem.chars().filter(kept).collect();
+    let stem = stem.trim_matches(|c: char| c.is_whitespace() || c == '.');
+    if stem.is_empty() { "image" } else { stem }.into()
 }
 
 /// `notes`, each with its path folded by `search_key`, in the order `note_rows`, `search`,
@@ -923,6 +999,82 @@ mod tests {
             matches!(left_out, Err(EditError::Refused { .. })),
             "{left_out:?}"
         );
+    }
+
+    #[test]
+    fn an_image_goes_beside_its_note_under_a_name_only_it_has_so_every_embed_leads_to_its_own() {
+        let files = [
+            ("n.md", ""),
+            ("A/n.md", ""),
+            ("B/n.md", ""),
+            ("A/Taken.PNG", ""),
+            ("Other/.lode.toml", MINE),
+            ("Other/n.md", ""),
+        ];
+        let mut ws = workspace("workspace-image", &files);
+        // Put there by another program since the mine was read.
+        put(ws.root(), &[("unread.png", "theirs")]);
+        let png = b"\x89PNG\r\n\x1a\n";
+        let odd = "C:\\x/../.a|b [1]#^ & *c*?.png";
+        let mut all = Vec::new();
+        // Each made after those above it.
+        for (note, name, mime, path) in [
+            ("A/n.md", None, "image/png", "A/image.png"),
+            ("B/n.md", None, "IMAGE/PNG; x=1", "B/image-2.png"),
+            ("n.md", None, "image/png", "image-3.png"),
+            ("n.md", Some("taken.png"), "", "taken-2.png"),
+            ("n.md", Some("unread.png"), "", "unread-2.png"),
+            ("n.md", Some("Me.JPG"), "image/jpeg", "Me.jpg"),
+            ("n.md", Some("v1.2"), "image/gif", "v1.2.gif"),
+            (
+                "n.md",
+                Some(odd),
+                "application/octet-stream",
+                "ab 1 & c.png",
+            ),
+            ("n.md", Some("..#.png"), "image/webp", "image.webp"),
+        ] {
+            let note = rel(note);
+            let made = ws.create_image(&note, name, mime, png).unwrap();
+            let embed = format!("![[{}]]", rel(path).file_name());
+            assert_eq!((made.path.as_str(), &made.embed), (path, &embed));
+            assert_eq!(fs::read(made.path.to_fs(ws.root())).unwrap(), png, "{path}");
+            let text = ws.text(&note).unwrap() + &embed + "\n";
+            put(ws.root(), &[(note.as_str(), text)]);
+            ws.reload(&note);
+            all.push((note, made.path));
+        }
+        let theirs = fs::read(ws.root().join("unread.png")).unwrap();
+        assert_eq!(theirs, b"theirs", "no file is written over");
+        ws.rescan().unwrap();
+        for (note, image) in all {
+            let from: Vec<_> = (ws.backlinks(&image).into_iter().map(|(n, _)| n)).collect();
+            assert_eq!(from, [note], "{image}");
+        }
+
+        let before = ws.files().count();
+        let big = vec![0; IMAGE_LIMIT + 1];
+        for (note, mime, bytes) in [
+            ("n.md", "image/tiff", &png[..]),
+            ("n.md", "", png),
+            ("n.md", "image/png", b""),
+            ("n.md", "image/png", &big),
+            ("n.txt", "image/png", png),
+        ] {
+            let refused = ws.create_image(&rel(note), None, mime, bytes);
+            assert!(
+                matches!(refused, Err(EditError::Refused { .. })),
+                "{note}, {mime}: {refused:?}"
+            );
+        }
+        for folder in ["Gone", "Other"] {
+            let note = rel(&format!("{folder}/n.md"));
+            let lost = ws.create_image(&note, Some("new.png"), "", png);
+            assert!(matches!(lost, Err(EditError::NotFound { .. })), "{lost:?}");
+            assert!(!ws.root().join(folder).join("new.png").exists());
+        }
+        ws.rescan().unwrap();
+        assert_eq!(ws.files().count(), before, "a refusal writes nothing");
     }
 
     #[test]

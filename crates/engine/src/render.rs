@@ -73,6 +73,31 @@ pub(crate) fn image_mime(extension: &str) -> Option<&'static str> {
     image.map(|(_, mime)| *mime)
 }
 
+/// The biggest image a page shows, in bytes, and so the biggest one lode adds to a mine: each goes
+/// to the page whole, as a `data:` URL.
+pub const IMAGE_LIMIT: usize = 16 << 20;
+
+/// Why an image over `IMAGE_LIMIT` isn't added or shown.
+pub fn over_limit() -> String {
+    format!("the image is over {} MB", IMAGE_LIMIT >> 20)
+}
+
+/// The extension of a new image of the type `mime`, whatever follows its `;`: `name`'s when that is
+/// one of the type's. `name` alone says the type when `mime` says none. `None` when a page doesn't
+/// show it as an image.
+pub(crate) fn image_extension(mime: &str, name: &str) -> Option<&'static str> {
+    let mime = mime.split(';').next().unwrap_or_default().trim();
+    let extension = name.rsplit_once('.').map_or("", |(_, e)| e.trim());
+    let named = (IMAGES.iter()).find(|(e, _)| e.eq_ignore_ascii_case(extension));
+    let image = if mime.is_empty() || mime.eq_ignore_ascii_case("application/octet-stream") {
+        named
+    } else {
+        let typed = |image: &&(&str, &str)| image.1.eq_ignore_ascii_case(mime);
+        (named.filter(typed)).or_else(|| IMAGES.iter().find(typed))
+    };
+    image.map(|(extension, _)| *extension)
+}
+
 /// The attribute of a link to no note that names the one to make there. Only the engine writes it:
 /// a click on it makes a note, so `without_new_note` takes it from the note's own HTML.
 const NEW_NOTE: &str = "data-new-note";

@@ -57,6 +57,7 @@
       ["i", "Edit its text"],
       ["Enter", "In a list, the next item; on an empty one, the end of the list"],
       ["Tab", "In a list, into the item above; with Shift, back out of it"],
+      [["Ctrl", "V"], "Paste text, or an image, kept beside the note; one can be dropped in too"],
       [["Ctrl", "S"], "Save it"],
       ["Esc", "Back to reading; asks about unsaved text first"],
     ],

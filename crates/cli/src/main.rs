@@ -12,7 +12,7 @@ use lode_engine::{
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -58,6 +58,14 @@ mine's root, wherever ROOT is.
   lode create-note [ROOT] PATH    a new empty note, with the folders it is in and `.md` added when
                                   missing; refused as `exists` when something is at PATH
       --text TEXT                  holding TEXT instead
+  lode add-image [ROOT] PATH --mime MIME
+                                  put the image on stdin, 16 MB at most, in the folder of the
+                                  note at PATH, never over a file that is there: prints its
+                                  `path` and the `embed` that shows it in the note, which is
+                                  left as it is. MIME is its type (image/png); when it is \"\",
+                                  NAME's extension says
+      --name NAME                  called NAME instead of `image`, with -2, -3 and so on after
+                                   it when any file in the mine is called that
   lode render [ROOT] PATH         one note as HTML for reading
   lode summary [ROOT]             the mine's root, counts, tags, folders, the folders left out
                                   and why, today's inbox note, or what lode refuses while it
@@ -155,7 +163,7 @@ or .obsidian/ is left out of the mine around it, and `lode summary` lists it in 
 says why in `left_out_why`.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
 Errors go to stderr with exit code 1. A refused edit, query or find, or a note lode won't
-read, save or create, prints its JSON and exits with 2. A refused edit's `fixes`, when lode has
+read, save or create, or an image it won't add, prints its JSON and exits with 2. A refused edit's `fixes`, when lode has
 any, are the changes that get past it.
 LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
 anything else, the commands that use today fail (summary, agenda, edit, toggle, cancel,
@@ -217,6 +225,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
         }
         "save-note" => save_note(words),
         "create-note" => create_note(words),
+        "add-image" => add_image(words),
         "render" => {
             let (root, rest) = split(words, 1)?;
             let path = RelPath::new(rest[0].as_str())?;
@@ -693,6 +702,31 @@ fn create_note(args: &[String]) -> Result<ExitCode> {
     }
     let (root, rest) = split(&words, 1)?;
     edited(recorded(&root, |ws| ws.create_note(&rest[0], text))?)
+}
+
+/// `[ROOT] PATH --mime MIME [--name NAME]`: the image on stdin, put beside the note at PATH.
+fn add_image(args: &[String]) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let (mut mime, mut name) = (None, None);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--mime" => mime = Some(value()?),
+            "--name" => name = Some(value()?.as_str()),
+            _ => words.push(arg.clone()),
+        }
+    }
+    let (root, rest) = split(&words, 1)?;
+    let mime = mime.context("lode add-image takes --mime; see `lode help`")?;
+    // One byte over the limit is enough for the engine to refuse it.
+    let mut bytes = Vec::new();
+    (io::stdin().lock().take(render::IMAGE_LIMIT as u64 + 1))
+        .read_to_end(&mut bytes)
+        .context("can't read the image on stdin")?;
+    edited(recorded(&root, |ws| {
+        ws.create_image(&RelPath::new(rest[0].as_str())?, name, mime, &bytes)
+    })?)
 }
 
 /// `[ROOT] [--backfill | --opened PATH]`: the history read back, or one of the two instead.

@@ -39,8 +39,10 @@ In Notes, `i` edits the open note as text, `Ctrl+S` saves it and `Esc` goes back
 makes a new note from anywhere. Leaving a note with unsaved text asks first, as does closing the
 window or adding a task to that note, and a save is refused when another program changed the file
 since it was opened. While editing a list, `Enter` starts the next item, `Tab` puts an item inside
-the one above it and `Shift+Tab` takes it back out. Clicking a link to a note that doesn't exist yet,
-in a note being read or in a task's row, makes it.
+the one above it and `Shift+Tab` takes it back out. An image pasted into the text, or dropped on the
+window while a note is edited, is saved in the note's folder, and its `![[image.png]]` goes at the
+caret. Clicking a link to a note that doesn't exist yet, in a note being read or in a task's row,
+makes it.
 
 ## Writing an extension
 
@@ -133,7 +135,8 @@ when the note no longer holds it, lode writes nothing, prints `{"error": "change
 with 2. A `kept` there means another program wrote the note while lode did: its text is in that
 file, and the note may hold TEXT. `lode create-note PATH` makes a new note, with the folders it is
 in and `.md` added when missing, and never over a file that is there (`"error": "exists"`). Both
-print an `undo` too.
+print an `undo` too. `lode add-image PATH --mime image/png < shot.png` puts an image beside the note
+at PATH and prints `{path, embed}`, with `embed` the text that shows it there; the note stays as it is.
 
 `lode add "Call Ana due:2026-12-24"` writes a new task at the end of today's inbox note. The
 inbox is `inbox = "Inbox.md"` in the mine's `.lode.toml`, beside `format = 1`, or a note a day

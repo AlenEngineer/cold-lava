@@ -1,7 +1,8 @@
 use lode_engine::{End, RefusedDay};
 use serde_json::Value;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../example-mine");
 
@@ -545,4 +546,27 @@ fn a_note_is_read_saved_and_made_as_text_and_each_refusal_says_its_kind() {
         assert_eq!(json(&out)["error"], kind, "{args:?}");
     }
     assert_eq!(on_disk("n.md"), after, "a refusal writes nothing");
+}
+
+#[test]
+fn an_image_on_stdin_is_put_beside_its_note() {
+    let dir = mine("cli-image", &[("Trips/n.md", "")]);
+    let png = b"\x89PNG\r\n\x1a\n\0\xff";
+    let add = |mime: &str| {
+        let note = [dir.to_str().unwrap(), "Trips/n.md"];
+        let mut lode = command(&["add-image", note[0], note[1], "--mime", mime]);
+        let lode = lode.args(["--name", "Map.png"]).stdin(Stdio::piped());
+        let mut lode = lode.stdout(Stdio::piped()).spawn().unwrap();
+        lode.stdin.take().unwrap().write_all(png).unwrap();
+        lode.wait_with_output().unwrap()
+    };
+    let made = add("image/png");
+    assert_eq!(made.status.code(), Some(0), "{made:?}");
+    let saved = serde_json::json!({ "path": "Trips/Map.png", "embed": "![[Map.png]]" });
+    assert_eq!(json(&made), saved);
+    assert_eq!(std::fs::read(dir.join("Trips/Map.png")).unwrap(), png);
+
+    let refused = add("text/plain");
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert_eq!(json(&refused)["error"], "refused");
 }

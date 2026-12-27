@@ -7,6 +7,7 @@
     back,
     closeFirstRun,
     dialogOpen,
+    dropsIntoNote,
     dismissWarnings,
     external,
     go,
@@ -247,7 +248,7 @@
 <Toasts />
 
 {#if app.dropping}
-  <div class="drop" id="drop"><p>Drop a folder to open it</p></div>
+  <div class="drop" id="drop"><p>{dropsIntoNote() ? "Drop an image to add it to the note, or a folder to open it" : "Drop a folder to open it"}</p></div>
 {/if}
 
 {#if gPending}

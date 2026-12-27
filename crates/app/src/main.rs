@@ -8,12 +8,13 @@ mod prefs;
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use live::{Live, NotOpened, Opened, folder_name};
 use lode_engine::agenda::Agenda;
+use lode_engine::render::{IMAGE_LIMIT, over_limit};
 use lode_engine::settings::{self, MineSettings, MineSettingsView, Preview};
 use lode_engine::when::{When, Writes};
 use lode_engine::{
-    Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, Item, ItemId, Link,
-    Note, NoteRow, NoteSaved, NoteText, Places, PlacesRequest, Query, RefusedDay, RelPath,
-    Rendered, Slot, Summary, Undo, Workspace, backfill, history, mine, places,
+    Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, ImageSaved, Item,
+    ItemId, Link, Note, NoteRow, NoteSaved, NoteText, Places, PlacesRequest, Query, RefusedDay,
+    RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, mine, places,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use prefs::{AppSettings, AppSettingsView};
@@ -21,7 +22,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -52,6 +53,8 @@ fn main() {
             read_note,
             save_note,
             create_note,
+            add_image,
+            add_image_file,
             starts_under,
             render,
             image,
@@ -301,14 +304,49 @@ async fn create_note(live: State<'_, Live>, path: String) -> Result<NoteSaved, E
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
+/// Puts an image pasted in the page, `data` in base64, in the folder of `note`.
+#[tauri::command]
+async fn add_image(
+    live: State<'_, Live>,
+    note: RelPath,
+    name: Option<String>,
+    mime: String,
+    data: String,
+) -> Result<ImageSaved, EditError> {
+    // Before it is decoded: base64 writes each 3 bytes as 4.
+    if data.len() > IMAGE_LIMIT.div_ceil(3) * 4 {
+        return Err(EditError::refused(over_limit()));
+    }
+    let bytes = BASE64_STANDARD.decode(data);
+    let bytes = bytes.map_err(|e| EditError::refused(format!("the image isn't base64: {e}")))?;
+    live.with(|ws| ws.create_image(&note, name.as_deref(), &mime, &bytes))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+/// Puts a copy of the image `file`, dropped on the window, in the folder of `note`: the window
+/// takes a drop before the page, which hears only its path. `None` when `file` is a folder.
+#[tauri::command]
+async fn add_image_file(
+    live: State<'_, Live>,
+    note: RelPath,
+    file: PathBuf,
+) -> Result<Option<ImageSaved>, EditError> {
+    if file.is_dir() {
+        return Ok(None);
+    }
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let bytes = read_image(&file)
+        .map_err(|e| EditError::refused(format!("can't read {}: {e}", file.display())))?;
+    live.with(|ws| ws.create_image(&note, Some(&name), "", &bytes))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+        .map(Some)
+}
+
 /// The note at `path` as a page to read; `None` when there's no note there, or not any more.
 #[tauri::command]
 async fn render(live: State<'_, Live>, path: RelPath) -> Result<Option<Rendered>, String> {
     live.with(|ws| lode_engine::render::note(ws, &path))
 }
-
-/// The biggest image a page shows: each goes to the page whole, as a `data:` URL.
-const IMAGE_LIMIT: u64 = 16 << 20;
 
 /// An image in the workspace as a `data:` URL, for a page's `<img data-path>`.
 #[tauri::command]
@@ -325,17 +363,16 @@ async fn image(live: State<'_, Live>, path: RelPath) -> Result<String, String> {
     Ok(format!("data:{mime};base64,{data}"))
 }
 
-/// The bytes of a plain file, not a symlink, of at most `IMAGE_LIMIT`.
+/// The bytes of a plain file, not a symlink; `FileTooLarge` when it is over `IMAGE_LIMIT`.
 fn read_image(file: &Path) -> io::Result<Vec<u8>> {
     if !std::fs::symlink_metadata(file)?.is_file() {
         return Err(io::Error::other("it isn't a plain file"));
     }
     let mut bytes = Vec::new();
-    let mut limited = File::open(file)?.take(IMAGE_LIMIT + 1);
+    let mut limited = File::open(file)?.take(IMAGE_LIMIT as u64 + 1);
     limited.read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > IMAGE_LIMIT {
-        let most = IMAGE_LIMIT >> 20;
-        return Err(io::Error::other(format!("it's over {most} MB")));
+    if bytes.len() > IMAGE_LIMIT {
+        return Err(io::Error::new(io::ErrorKind::FileTooLarge, over_limit()));
     }
     Ok(bytes)
 }

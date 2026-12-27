@@ -19,8 +19,10 @@
   import { entered, tabbed } from "../lib/lines.js";
   import {
     FLASH_MS,
+    addImages,
     addLinkedNote,
     app,
+    applyEdit,
     couldBe,
     external,
     failed,
@@ -434,20 +436,6 @@
 
   // ---------- the text being edited ----------
 
-  /** Makes an edit (lines.js) to the text in `field` as typing it would, so the field's own undo takes it back. */
-  function applyEdit(field, { from, to, insert, start, end }) {
-    const { value } = field;
-    const edited = value.slice(0, from) + insert + value.slice(to);
-    if (edited !== value) {
-      field.setSelectionRange(from, to);
-      document.execCommand(insert ? "insertText" : "delete", false, insert);
-      // A webview that doesn't take the command loses only the undo.
-      if (field.value !== edited) field.value = edited;
-      app.editor.draft = edited;
-    }
-    field.setSelectionRange(start, end);
-  }
-
   /** Enter goes on with a list or ends it, and Tab and Shift+Tab move its lines in and out. */
   function textKeys(e) {
     if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -459,6 +447,24 @@
     if (!edit) return;
     e.preventDefault();
     applyEdit(field, edit);
+  }
+
+  /** The image files a paste holds. */
+  function imagesIn({ files, items }) {
+    const held = files.length ? [...files] : [...items].filter((item) => item.kind === "file").map((item) => item.getAsFile());
+    return held.filter((file) => file?.type.startsWith("image/"));
+  }
+
+  /**
+   * An image pasted goes beside the note, with what shows it at the caret. Any other paste is the
+   * field's own, and so is one that has text too: a spreadsheet's cells come with a picture of them.
+   */
+  function pasted(e) {
+    if (!e.clipboardData || e.clipboardData.getData("text/plain")) return;
+    const images = imagesIn(e.clipboardData);
+    if (!images.length) return;
+    e.preventDefault();
+    addImages(images);
   }
 </script>
 
@@ -744,6 +750,7 @@
             value={editor.draft}
             oninput={(e) => (app.editor.draft = e.currentTarget.value)}
             onkeydown={textKeys}
+            onpaste={pasted}
           ></textarea>
         {:else}
           <div class="note-body">

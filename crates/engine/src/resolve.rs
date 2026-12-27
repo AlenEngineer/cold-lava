@@ -67,6 +67,12 @@ impl Resolver {
         })
     }
 
+    /// Whether a file in any folder is called `name`, case aside, as a wikilink could say it. When
+    /// none is, no path that ends in `name` is taken either.
+    pub fn has_name(&self, name: &str) -> bool {
+        self.names.contains_key(&name.to_lowercase())
+    }
+
     /// Fills in where `link`, written in the note at `from`, leads: whether that is elsewhere than
     /// before.
     pub fn lead(&self, from: &RelPath, link: &mut Link) -> bool {
