@@ -335,12 +335,8 @@ async fn add_image_file(
         return Ok(None);
     }
     let name = file.file_name().unwrap_or_default().to_string_lossy();
-    let bytes = read_image(&file).map_err(|e| {
-        EditError::refused(match e.kind() {
-            io::ErrorKind::FileTooLarge => over_limit(),
-            _ => format!("can't read {}: {e}", file.display()),
-        })
-    })?;
+    let bytes = read_image(&file)
+        .map_err(|e| EditError::refused(format!("can't read {}: {e}", file.display())))?;
     live.with(|ws| ws.create_image(&note, Some(&name), "", &bytes))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
         .map(Some)

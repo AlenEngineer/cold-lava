@@ -232,12 +232,14 @@ impl Workspace {
         let folder = note.parent().map(|folder| format!("{folder}/"));
         let folder = folder.unwrap_or_default();
         let stem = image_stem(name);
-        for n in 1..=1000 {
+        let mut n = 1usize;
+        loop {
             let nth = if n == 1 {
                 String::new()
             } else {
                 format!("-{n}")
             };
+            n += 1;
             let path = RelPath::new(format!("{folder}{stem}{nth}.{extension}"))?;
             if self.resolver.has_name(path.file_name()) {
                 continue;
@@ -252,9 +254,6 @@ impl Workspace {
             let embed = format!("![[{}]]", path.file_name());
             return Ok(ImageSaved { path, embed });
         }
-        Err(EditError::refused(format!(
-            "{folder}{stem}.{extension} and the next 999 names after it are taken"
-        )))
     }
 
     /// Where `link`, written in the note at `from`, leads, as the notes' links are led.
