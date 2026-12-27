@@ -183,13 +183,23 @@ pub fn undo(ws: &mut Workspace, undo: &Undo) -> Result<(), EditError> {
     }
     if let Some((from, to, text)) = renamed(undo) {
         let back = write::rename(ws.root(), to, from, text.as_bytes());
-        ws.reload_all([from.clone(), to.clone()]);
+        // Tell history the move only when the rename succeeded; the error is returned right after.
+        let known = match &back {
+            Ok(()) => crate::history::Known::Renamed {
+                from: to.clone(),
+                to: from.clone(),
+            },
+            Err(_) => crate::history::Known::None,
+        };
+        ws.reload_known([from.clone(), to.clone()], known);
         return back.map_err(|e| unmoved(ws.root(), to, from, e));
     }
     let mut done = Vec::new();
+    let mut restored = Vec::new();
     let mut undone = Ok(());
     for (file, held) in undo.files.iter().zip(now) {
         let (root, path) = (ws.root(), &file.path);
+        let recreated = held.is_none() && file.before.is_some();
         let put = match (held, &file.before) {
             (Some(held), Some(before)) => write::replace(root, path, &held, before.as_bytes()),
             (Some(held), None) => write::remove(root, path, &held),
@@ -202,9 +212,17 @@ pub fn undo(ws: &mut Workspace, undo: &Undo) -> Result<(), EditError> {
             undone = Err(halfway(unwritten(root, path, e), &done));
             break;
         }
+        if recreated {
+            restored.push(path.clone());
+        }
         done.push(path.clone());
     }
-    ws.reload_all(done);
+    let known = if restored.is_empty() {
+        crate::history::Known::None
+    } else {
+        crate::history::Known::Restored(restored)
+    };
+    ws.reload_known(done, known);
     undone
 }
 

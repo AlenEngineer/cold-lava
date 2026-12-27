@@ -738,6 +738,17 @@ pub(crate) mod tests {
         assert_eq!(now.permissions(), was.permissions());
         assert_eq!(now.modified().unwrap(), was.modified().unwrap());
         assert!(!old.exists());
+
+        // Fallback removes the copy if the source changed before it could be removed.
+        fs::write(&old, "old").unwrap();
+        fs::remove_file(&new).unwrap();
+        let late = rename_with(&root, &from, &to, b"old", |a, _| {
+            fs::write(a, "theirs")?;
+            Err(io::ErrorKind::Unsupported.into())
+        });
+        assert!(matches!(late, Err(WriteError::Changed)), "{late:?}");
+        assert_eq!(fs::read(&old).unwrap(), b"theirs");
+        assert!(!new.exists());
     }
 
     #[cfg(unix)]

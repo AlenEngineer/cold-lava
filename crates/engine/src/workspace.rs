@@ -211,7 +211,15 @@ impl Workspace {
         }
         let text = self.read_note(from)?.text;
         let moved = write::rename(&self.root, from, &to, text.as_bytes());
-        self.reload_all([from.clone(), to.clone()]);
+        // Tell history the move only when the rename succeeded; the error is returned right after.
+        let known = match &moved {
+            Ok(()) => crate::history::Known::Renamed {
+                from: from.clone(),
+                to: to.clone(),
+            },
+            Err(_) => crate::history::Known::None,
+        };
+        self.reload_known([from.clone(), to.clone()], known);
         moved.map_err(|e| match e {
             WriteError::Changed if self.text(from).as_deref() != Some(&text) => {
                 edit::unwritten(&self.root, from, e)
@@ -498,7 +506,7 @@ impl Workspace {
         let before = self.before(path);
         let (event, listed) = self.take(path);
         if event.is_some() {
-            self.noted(before.into_iter().collect());
+            self.noted(before.into_iter().collect(), &crate::history::Known::None);
         }
         if listed {
             self.relink();
@@ -555,6 +563,16 @@ impl Workspace {
     /// another is one note that moved, in the history too: what happened to each, and
     /// `NoteChanged` for every other note whose links lead elsewhere afterwards.
     pub(crate) fn reload_all(&mut self, paths: impl IntoIterator<Item = RelPath>) -> Vec<Event> {
+        self.reload_known(paths, crate::history::Known::None)
+    }
+
+    /// `reload_all` with what lode's own edit did to a note's identity (`Known::Renamed` or
+    /// `Known::Restored`), so the history doesn't have to guess from inode or shape.
+    pub(crate) fn reload_known(
+        &mut self,
+        paths: impl IntoIterator<Item = RelPath>,
+        known: crate::history::Known,
+    ) -> Vec<Event> {
         let mut listed = false;
         let mut told = BTreeSet::new();
         let mut events = Vec::new();
@@ -569,7 +587,7 @@ impl Workspace {
                 events.push(event);
             }
         }
-        self.noted(before);
+        self.noted(before, &known);
         let mut others = BTreeSet::new();
         if listed {
             others.extend(self.relink());
@@ -588,9 +606,9 @@ impl Workspace {
         Some((path.clone(), self.notes.get(path).cloned()))
     }
 
-    fn noted(&mut self, before: Vec<(RelPath, Option<Note>)>) {
+    fn noted(&mut self, before: Vec<(RelPath, Option<Note>)>, known: &crate::history::Known) {
         if let Some(History::Recording(log)) = &mut self.history {
-            log.noted(&self.root, &self.notes, before);
+            log.noted(&self.root, &self.notes, before, known);
         }
     }
 
@@ -1094,24 +1112,61 @@ mod tests {
         );
     }
 
-    /// Two notes `workspace` can lose, last changed on 2 November and only their owner's to read:
-    /// one with a task the history saw written the day before, and one with no words. Besides, a
-    /// note that links to the first, which also links to itself, and a folder left out.
+    /// Three notes `workspace` can lose, last changed on 2 November and only their owner's to
+    /// read: one with a task the history saw written the day before, one known only from git
+    /// (`file: None` in history), and one with no words. Besides, a note that links to the first,
+    /// which also links to itself, and a folder left out.
     fn to_lose(name: &str) -> (Workspace, &'static str) {
         let text = "# Trip\r\n- [ ] Pack\nSee [[#Trip]]";
-        let logged = [("created", None), ("task-added", Some("Pack"))];
-        let log = logged
-            .map(|(what, text)| line("live", "k", "2026-11-01T12:00:00Z", what, "Trip.md", text));
+        let live = [
+            line(
+                "live",
+                "k",
+                "2026-11-01T12:00:00Z",
+                "created",
+                "Trip.md",
+                None,
+            ),
+            line(
+                "live",
+                "k",
+                "2026-11-01T12:00:00Z",
+                "task-added",
+                "Trip.md",
+                Some("Pack"),
+            ),
+        ];
+        // Logged after its file's mtime (2 Nov), so `catch_up` leaves `Chain.file` as `None`.
+        let git = [
+            line(
+                "git",
+                "g",
+                "2026-11-03T12:00:00Z",
+                "created",
+                "Git.md",
+                None,
+            ),
+            line(
+                "git",
+                "g",
+                "2026-11-03T12:00:00Z",
+                "task-added",
+                "Git.md",
+                Some("Pack"),
+            ),
+        ];
         let files = [
             ("Trip.md", text),
+            ("Git.md", "# Git\n- [ ] Pack\n"),
             ("Empty.md", ""),
             ("a.md", "See [[Trip]], [[Trip]].\n"),
             ("Other/.lode.toml", MINE),
             ("Other/b.md", "# B\n"),
-            (".lode/history/other.jsonl", &log.concat()),
+            (".lode/history/other.jsonl", &live.concat()),
+            (".lode/history/git.jsonl", &git.concat()),
         ];
         let mut ws = workspace(name, &files);
-        for path in ["Trip.md", "Empty.md"] {
+        for path in ["Trip.md", "Git.md", "Empty.md"] {
             let file = fs::File::options()
                 .write(true)
                 .open(ws.root().join(path))
@@ -1160,6 +1215,7 @@ mod tests {
                 "Old/2026/Trip.md",
                 &["a.md", "a.md", "Old/2026/Trip.md"],
             ),
+            ("Git.md", "GitMoved", "GitMoved.md", &[]),
             ("Empty.md", "Full", "Full.md", &[]),
         ] {
             let was = all(&ws, from);
@@ -1212,7 +1268,11 @@ mod tests {
         let (path, file) = (rel("Trip.md"), ws.root().join("Trip.md"));
         let first = past(&ws, "Trip.md");
         assert_eq!(first.1, Day::parse("2026-11-01").ok(), "{first:?}");
-        for (path, text) in [("Trip.md", text), ("Empty.md", "")] {
+        for (path, text) in [
+            ("Trip.md", text),
+            ("Git.md", "# Git\n- [ ] Pack\n"),
+            ("Empty.md", ""),
+        ] {
             let was = past(&ws, path);
             let gone = ws.delete_note(&rel(path)).unwrap();
             assert!(ws.note(&rel(path)).is_none() && !ws.root().join(path).exists());
@@ -1222,6 +1282,19 @@ mod tests {
             assert_eq!(past(&ws, path), was, "the note it was, no newer");
         }
         assert_eq!(linking(&ws, "Trip.md"), ["a.md", "a.md", "Trip.md"]);
+
+        // Creating a new empty note where one was deleted is a new note, not `Restored`.
+        let old_empty = past(&ws, "Empty.md").0.key;
+        ws.delete_note(&rel("Empty.md")).unwrap();
+        ws.create_note("Empty", "").unwrap();
+        assert_ne!(past(&ws, "Empty.md").0.key, old_empty);
+
+        // An external reappearance with an edit is logged as new, so its added task is recorded.
+        ws.delete_note(&path).unwrap();
+        fs::write(&file, format!("{text}\n- [ ] Extra\n")).unwrap();
+        ws.reload(&path);
+        let added = history::added(&ws).unwrap();
+        assert!(added.contains_key(&(path.clone(), "Extra".into())));
 
         let gone = ws.delete_note(&path).unwrap();
         fs::write(&file, "theirs").unwrap();

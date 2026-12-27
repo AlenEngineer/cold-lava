@@ -260,15 +260,28 @@ struct Life {
     days: BTreeSet<String>,
 }
 
+/// What lode's own edit did to a note's identity, so `settle` doesn't have to guess from inode
+/// or shape: a rename pairs `from` with `to`, and undoing a delete restores the note removed from
+/// `path`.
+pub(crate) enum Known {
+    /// Nothing known beyond what the files show (watcher, scan, ordinary edits).
+    None,
+    /// `rename_note` or `edit::undo` moved `from` to `to` without editing its text.
+    Renamed { from: RelPath, to: RelPath },
+    /// `edit::undo` recreated these deleted paths with their previous text.
+    Restored(Vec<RelPath>),
+}
+
 impl Log {
     /// What the workspace's reads did to the notes at these paths, given each note as it was
     /// before: a removed note and a new one in the same batch are one note that moved, when
-    /// it is the same file or near-identical text.
+    /// `known` says so or it is the same file or near-identical text.
     pub(crate) fn noted(
         &mut self,
         root: &Path,
         notes: &BTreeMap<RelPath, Note>,
         before: Vec<(RelPath, Option<Note>)>,
+        known: &Known,
     ) {
         let at = now();
         let (mut gone, mut came, mut was) = (Vec::new(), Vec::new(), HashMap::new());
@@ -291,7 +304,7 @@ impl Log {
                 (_, None, _) => {}
             }
         }
-        for (path, key, from) in self.settle(root, gone, came, Source::Live, at) {
+        for (path, key, from) in self.settle(root, gone, came, Source::Live, at, known) {
             let Some(new) = notes.get(&path) else {
                 continue;
             };
@@ -332,7 +345,7 @@ impl Log {
         });
         let mut gone: Vec<(RelPath, NoteKey)> = gone.collect();
         gone.sort();
-        self.settle(root, gone, came, Source::Scan, at);
+        self.settle(root, gone, came, Source::Scan, at, &Known::None);
         for path in paths {
             let (Some(key), Some(meta)) = (self.state.at(path), meta(root, path)) else {
                 continue;
@@ -346,10 +359,10 @@ impl Log {
         }
     }
 
-    /// Logs the notes that went and came: a pair that is one note moved is `Renamed`, one back
-    /// where it was removed from is `Restored`, and whatever is left was removed or is new. Each
-    /// note that is new or moved, with its key and, when it moved, where from: one restored has the
-    /// text it had, so nothing happened to its tasks.
+    /// Logs the notes that went and came: a pair that is one note moved is `Renamed`, one `known`
+    /// to be put back where it was removed from is `Restored`, and whatever is left was removed or
+    /// is new. Each note that is new or moved, with its key and, when it moved, where from: one
+    /// restored has the text it had, so nothing happened to its tasks.
     fn settle(
         &mut self,
         root: &Path,
@@ -357,6 +370,7 @@ impl Log {
         came: Vec<(RelPath, Meta)>,
         source: Source,
         at: i64,
+        known: &Known,
     ) -> Vec<(RelPath, NoteKey, Option<RelPath>)> {
         let came: Vec<(RelPath, Meta, Option<FileSeen>)> = came
             .into_iter()
@@ -365,7 +379,7 @@ impl Log {
                 (path, meta, seen)
             })
             .collect();
-        let pairs = self.pair(&gone, &came);
+        let pairs = self.pair(&gone, &came, known);
         let mut came_as = Vec::new();
         for (c, (path, meta, seen)) in came.into_iter().enumerate() {
             if let Some(&(g, _)) = pairs.iter().find(|(_, paired)| *paired == c) {
@@ -375,7 +389,8 @@ impl Log {
                     .chains
                     .get(key)
                     .and_then(|chain| chain.file.as_ref()?.shape.clone());
-                let edited = seen.as_ref().and_then(|seen| seen.shape.clone()) != before;
+                let edited = !matches!(known, Known::Renamed { .. })
+                    && seen.as_ref().and_then(|seen| seen.shape.clone()) != before;
                 let what = Happened::Renamed {
                     from: from.clone(),
                     to: path.clone(),
@@ -389,7 +404,9 @@ impl Log {
                 came_as.push((path, key.clone(), Some(from.clone())));
                 continue;
             }
-            if let Some(key) = self.state.removed_as(&path, seen.as_ref()) {
+            if matches!(known, Known::Restored(paths) if paths.contains(&path))
+                && let Some(key) = self.state.removed_at(&path)
+            {
                 let what = Happened::Restored { path };
                 self.append(root, at, key, source, seen, what);
                 continue;
@@ -414,14 +431,23 @@ impl Log {
         came_as
     }
 
-    /// Which note that went is which that came: the same file on this machine first, then
-    /// near-identical text when only one note on each side matches.
+    /// Which note that went is which that came: what `known` already pairs first, then the same
+    /// file on this machine, then near-identical text when only one note on each side matches.
     fn pair(
         &self,
         gone: &[(RelPath, NoteKey)],
         came: &[(RelPath, Meta, Option<FileSeen>)],
+        known: &Known,
     ) -> Vec<(usize, usize)> {
         let mut pairs: Vec<(usize, usize)> = Vec::new();
+        if let Known::Renamed { from, to } = known
+            && let (Some(g), Some(c)) = (
+                gone.iter().position(|(path, _)| path == from),
+                came.iter().position(|(path, _, _)| path == to),
+            )
+        {
+            pairs.push((g, c));
+        }
         let shape = |g: usize| {
             let chain = self.state.chains.get(&gone[g].1);
             chain.and_then(|chain| chain.file.as_ref()?.shape.as_deref())
@@ -575,12 +601,11 @@ impl State {
         self.alive.get(path).cloned()
     }
 
-    /// The note removed from `path`, when what was `seen` there now has its text, or has no words
-    /// as it had none.
-    fn removed_as(&self, path: &RelPath, seen: Option<&FileSeen>) -> Option<NoteKey> {
+    /// The note last removed from `path`, when it is still removed (not back under another path).
+    fn removed_at(&self, path: &RelPath) -> Option<NoteKey> {
         let key = self.find(self.removed.get(path)?);
         let chain = self.chains.get(&key)?;
-        (chain.path.is_none() && chain.file.as_ref()?.shape == seen?.shape).then_some(key)
+        chain.path.is_none().then_some(key)
     }
 
     /// Plays one moment, `own` when this machine logged it.

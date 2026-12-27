@@ -578,7 +578,7 @@ const SCENARIOS = {
   },
 
   async noteRenameDelete(theme) {
-    // A note three others link to, renamed into a new folder and deleted, each undone; and one
+    // A note two others link to, renamed into a new folder and deleted, each undone; and one
     // renamed so that the search it was found by no longer finds it.
     fixtures();
     const TRIP = "Projects/Prospecting Trip.md";
