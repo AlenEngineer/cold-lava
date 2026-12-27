@@ -99,7 +99,8 @@ const BLOCK = /^[ \t]*(?:#{1,6}(?: |$)|>|`{3,}[^`]*$|~~~|<|\$\$|%%[ \t]*$|([-*_]
 const FENCE = /^[ \t]*(`{3,}(?=[^`]*$)|~{3,})/;
 
 /** Whether `item`, right after `left` if anything, is an item: a list right under words starts at no number but 1 (docs/mine.md). */
-const stands = (at, item, left) => near(at.open, item.column) && Boolean(left?.stands || !at.words || !item.punct || item.number === 1);
+const stands = (at, item, left, isNear = near(at.open, item.column)) =>
+  isNear && Boolean(left?.stands || !at.words || !item.punct || item.number === 1);
 
 /**
  * Reads the line that comes next into `at`: `open`, the items it could be in or come right after,
@@ -130,7 +131,7 @@ function read(at, line, asItem = false) {
   const goesOn = at.words && !block && !(item && close);
   const left = goesOn ? undefined : leave(at.open, column);
   const holder = at.open.at(-1);
-  if (item) Object.assign(item, { far, stands: asItem || stands(at, item, left) });
+  if (item) Object.assign(item, { far: column - (holder?.inside ?? 0) >= 4, stands: asItem || stands(at, item, left, close) });
   const starts = item ? item.stands : close && !goesOn;
   const code = !close && !at.words;
   if (close) {
@@ -199,7 +200,7 @@ export function tabbed(text, start, end, back) {
       else if (starts && !stands({ ...now, open }, at, after)) number = 1;
       if (number !== item.number) written = written.replace(/\d+/, number);
     }
-    read(now, written);
+    read(now, written, selected);
     if (item) item.moved = itemOf(written);
     if (was.fence) was.fence.shift ??= item ? item.moved.inside - item.inside : shift;
     moved.push(written);

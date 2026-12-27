@@ -610,6 +610,8 @@ const SCENARIOS = {
       ["Packing:\n    - [ ] Tent\n    - [ ] Pegs", ["Tab"], "Packing:\n    - [ ] Tent\n    - [ ] Pegs"],
       ["1. [ ] a\n  1. [ ] b\n    1. [ ] c\n    2. [ ] d", ["ArrowUp", "ArrowUp", "Shift+Tab"], "1. [ ] a\n2. [ ] b\n  1. [ ] c\n  2. [ ] d"],
       ["1. [ ] a\n2. [ ] b\n  1. [ ] c\n    1. [ ] d\n      1. [ ] e", ["ArrowUp", "ArrowUp", "Tab"], "1. [ ] a\n2. [ ] b\n   1. [ ] c\n     1. [ ] d\n        1. [ ] e"],
+      ["  1. [ ] Aaa\n    1. [ ] Bbb\n    2. [ ] Ccc\n        1. [ ] Ddd", ["ArrowUp", "ArrowUp", "Shift+Tab"], "  1. [ ] Aaa\n2. [ ] Bbb\n    1. [ ] Ccc\n        1. [ ] Ddd"],
+      ["- a\n- b\n\t\t- c\n\t\t\t- d\n\t\t\t- e", ["ArrowUp", "ArrowUp", "Shift+ArrowUp", "Tab"], "- a\n  - b\n          - c\n              - d\n              - e"],
     ];
     try {
       await page.waitForSelector(".agenda .row");
