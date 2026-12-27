@@ -12,10 +12,10 @@ use lode_engine::render::{IMAGE_LIMIT, over_limit};
 use lode_engine::settings::{self, MineSettings, MineSettingsView, Preview};
 use lode_engine::when::{When, Writes};
 use lode_engine::{
-    Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, ImageSaved, Item,
-    ItemId, Link, LinkedFrom, Note, NoteRow, NoteSaved, NoteText, Places, PlacesRequest,
-    PropChange, Query, RefusedDay, RelPath, Rendered, Rev, Slot, Summary, Undo, Workspace,
-    backfill, history, mine, places,
+    Activity, CreateRequest, Day, EditError, EditRequest, EditResult, FrontmatterSaved, Hit,
+    ImageSaved, Item, ItemId, Link, LinkedFrom, Note, NoteRow, NoteSaved, NoteText, Places,
+    PlacesRequest, PropChange, Query, RefusedDay, RelPath, Rendered, Rev, Slot, Summary, Undo,
+    Workspace, backfill, history, mine, places,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use prefs::{AppSettings, AppSettingsView};
@@ -338,7 +338,7 @@ async fn edit_frontmatter(
     path: RelPath,
     rev: Option<Rev>,
     change: PropChange,
-) -> Result<NoteSaved, EditError> {
+) -> Result<FrontmatterSaved, EditError> {
     live.with(|ws| ws.edit_frontmatter(&path, rev.as_ref(), &change))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }

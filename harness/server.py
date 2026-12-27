@@ -108,9 +108,9 @@ def image(path):
 
 def edit_frontmatter(path, change, rev=None):
     """As main.rs's edit_frontmatter: a `PropChange` (model.rs) as the flags `lode edit-frontmatter` takes."""
-    flag = {"add-tag": "--add-tag", "remove-tag": "--remove-tag", "set-property": "--set", "remove-property": "--remove"}[change["op"]]
+    flags = {"add-tag": "--add-tag", "remove-tag": "--remove-tag", "add-property": "--add", "set-property": "--set", "remove-property": "--remove"}
     values = [change[name] for name in ("tag", "key", "value") if name in change]
-    return lode("edit-frontmatter", root(), path, *(["--rev", rev] if rev else []), flag, *values)
+    return lode("edit-frontmatter", root(), path, *(["--rev", rev] if rev else []), flags[change["op"]], *values)
 
 
 def add_image(note, mime, data, name=None):

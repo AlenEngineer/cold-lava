@@ -698,6 +698,8 @@ const SCENARIOS = {
     // Tags and properties changed over the open note, each written to its frontmatter alone and
     // undone; #admin is only in the note's text, so nothing there removes it.
     fixtures();
+    const LINES = "Inbox/Lines.md";
+    writeFileSync(`${EX}/${LINES}`, "---\nsummary: |\n  one\n  two\n---\n");
     const page = await open(theme);
     const before = file(SEASON);
     const button = (name) => page.click(`#note .prop-line .btn:text-is("${name}")`);
@@ -745,8 +747,15 @@ const SCENARIOS = {
       await reads(["#junk/i", "property mood"], ["windy"], "tags: [junk/i]\nmood: windy");
 
       await button("Property");
+      const unchanged = file(SEASON);
+      await type("mood", "x");
+      await page.waitForFunction(() => document.querySelector(".toast.warn .d")?.textContent.includes("already has a property"));
+      assert.equal(await page.textContent(".toast.warn .t"), "Not added: lode can't make this change");
+      assert.equal(file(SEASON), unchanged, "adding a property never changes one that is there");
+      await page.click(".toast.warn .x");
+      await page.waitForFunction(() => !document.querySelector(".toast.warn"));
       await type("two words", "x");
-      assert.equal(await page.textContent(".toast.warn .t"), "Not set: lode can't make this change");
+      assert.equal(await page.textContent(".toast.warn .t"), "Not added: lode can't make this change");
       await shot(page, "note-properties", theme);
       assert.equal(await page.inputValue('#note input[aria-label="Property name"]'), "two words", "a refused change stays to be put right");
       await keys(page, "Escape");
@@ -766,6 +775,17 @@ const SCENARIOS = {
 
       await openNote(page, LOOSE);
       await shot(page, "note-properties-none", theme);
+      const loose = file(LOOSE);
+      await button("Tag");
+      await type("mars");
+      await reads(["#mars"], []);
+      assert.equal(file(LOOSE), `---\ntags: [mars]\n---\n${loose}`);
+      await keys(page, "u");
+      await reads([], []);
+      assert.equal(file(LOOSE), loose, "the frontmatter made for the tag goes with it");
+
+      await openNote(page, LINES);
+      await reads(["property summary"], []); // Text of several lines can be removed, not edited in one.
     } finally {
       fixtures();
     }

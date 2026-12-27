@@ -879,7 +879,11 @@ pub enum PropChange {
     AddTag { tag: String },
     /// Take a tag out of `tags`. One written in the note's text stays.
     RemoveTag { tag: String },
-    /// Give a property this text, on one line. `tags` changes only by the two above.
+    /// Give the note a property it doesn't have, with this text, on one line. `tags` changes only
+    /// by the two above.
+    AddProperty { key: String, value: String },
+    /// Give a property this value, on one line, whether or not the note has it: text, or a number
+    /// or true or false over another. Refused over a list or anything else a line can't hold.
     SetProperty { key: String, value: String },
     /// Take out a property, whatever it holds.
     RemoveProperty { key: String },
@@ -1059,15 +1063,25 @@ pub struct NoteText {
     pub eol: String,
 }
 
-/// A whole note written, made, renamed or deleted, or its frontmatter changed, by
-/// `Workspace::save_note`, `create_note`, `rename_note`, `delete_note` or `edit_frontmatter`.
+/// A whole note written, made, renamed or deleted, by `Workspace::save_note`, `create_note`,
+/// `rename_note` or `delete_note`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteSaved {
     /// Where the note is now; for `delete_note`, where it was.
     pub path: RelPath,
     /// What puts the note back as it was, where it was, or removes the one made. No files when
-    /// the note held the text, tag or property, or was at the path, already.
+    /// the note held the text, or was at the path, already.
     pub undo: Undo,
+}
+
+/// A note's frontmatter changed, by `Workspace::edit_frontmatter`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrontmatterSaved {
+    pub path: RelPath,
+    /// What puts the note back as it was. No files when it said so already.
+    pub undo: Undo,
+    /// The tag, without its `#`, or the property the change was about, as the note has it.
+    pub name: String,
 }
 
 /// An image put in the mine beside a note, by `Workspace::create_image`.

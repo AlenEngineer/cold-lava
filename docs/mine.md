@@ -91,7 +91,9 @@ file and a Markdown library differ, this file is right.
   `tags`, a list or one string split at commas and spaces, also adds tags. A `---` that isn't on
   the first line, or that no later `---` closes, is Markdown's. Adding or taking out a tag, lode
   writes `tags` as `tags: [a, b]`; setting a property, it writes `name: value` with the value as
-  text. A new entry goes last, and the two `---` go with the last one.
+  text, or plain when a number replaces a number, or `true` or `false` replaces either of them
+  (`k: 4` becomes `k: 5`, not `k: '5'`). It sets nothing over a list, a mapping, a value with a
+  YAML tag or text of several lines. A new entry goes last, and the two `---` go with the last one.
 - `%%` is text. Obsidian's `%%comments%%` mean nothing in a mine, so a task between two `%%` is a
   task. A line that holds only `%%` is a paragraph of its own, never the words of the task or
   paragraph above it. In a line with other words, `%%` is one of them.

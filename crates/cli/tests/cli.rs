@@ -572,13 +572,39 @@ fn edit_frontmatter_changes_one_entry_is_undone_and_says_why_not() {
     assert_eq!(note["frontmatter_tags"], serde_json::json!(["trip"]));
     let rev = note["note"]["rev"].as_str().unwrap();
 
-    let set = change(&["--rev", rev, "--set", "mood", "--calm"]);
-    assert_eq!(set.status.code(), Some(0), "{set:?}");
-    assert_eq!(on_disk(), "---\ntags: [trip]\nmood: --calm\n---\n#camp\n");
+    let mut undos = Vec::new();
+    for (flags, name, yaml) in [
+        (
+            &["--rev", rev, "--add", "mood", "--calm"][..],
+            "mood",
+            "tags: [trip]\nmood: --calm\n",
+        ),
+        (
+            &["--set", "mood", "wild"],
+            "mood",
+            "tags: [trip]\nmood: wild\n",
+        ),
+        (
+            &["--add-tag", "#sea"],
+            "sea",
+            "tags: [trip, sea]\nmood: wild\n",
+        ),
+        (
+            &["--remove-tag", "trip"],
+            "trip",
+            "tags: [sea]\nmood: wild\n",
+        ),
+        (&["--remove", "mood"], "mood", "tags: [sea]\n"),
+    ] {
+        let out = change(flags);
+        assert_eq!(out.status.code(), Some(0), "{flags:?}: {out:?}");
+        assert_eq!(json(&out)["name"], name, "{flags:?}");
+        assert_eq!(on_disk(), format!("---\n{yaml}---\n#camp\n"), "{flags:?}");
+        undos.push(json(&out)["undo"].to_string());
+    }
     for (flags, kind) in [
         (&["--rev", rev, "--add-tag", "a"][..], "changed"),
         (&["--remove-tag", "camp"], "refused"),
-        (&["--remove", "gone"], "refused"),
     ] {
         let out = change(flags);
         assert_eq!(out.status.code(), Some(2), "{flags:?}: {out:?}");
@@ -586,8 +612,10 @@ fn edit_frontmatter_changes_one_entry_is_undone_and_says_why_not() {
     }
     let two = change(&["--add-tag", "a", "--remove", "mood"]);
     assert_eq!(two.status.code(), Some(1), "one change at a time: {two:?}");
-    let undone = lode(&["undo", root, &json(&set)["undo"].to_string()]);
-    assert_eq!(undone.status.code(), Some(0), "{undone:?}");
+    for undo in undos.iter().rev() {
+        let undone = lode(&["undo", root, undo]);
+        assert_eq!(undone.status.code(), Some(0), "{undone:?}");
+    }
     assert_eq!(on_disk(), before);
 }
 

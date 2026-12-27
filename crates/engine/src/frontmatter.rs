@@ -5,13 +5,14 @@
 //! touch another entry, or lose something in the one it is about, is refused.
 
 use crate::edit::{self, eol_of};
-use crate::model::{EditError, PropChange, RelPath, Undo};
+use crate::model::{EditError, FrontmatterSaved, PropChange, RelPath, Undo};
 use crate::parse;
 use crate::workspace::Workspace;
 use serde_yaml::{Mapping, Value};
 use std::ops::Range;
 
 const TAGS: &str = "tags";
+const LINE_BREAKS: [char; 2] = ['\n', '\r'];
 
 /// Makes `change` to `text`, what the note at `path` holds on disk. The undo has no files when the
 /// note says so already, and nothing is written.
@@ -20,38 +21,46 @@ pub(crate) fn apply(
     path: &RelPath,
     text: String,
     change: &PropChange,
-) -> Result<Undo, EditError> {
-    let Some(new) = edited(path, &text, change)? else {
-        return Ok(Undo::default());
+) -> Result<FrontmatterSaved, EditError> {
+    let (name, new) = edited(path, &text, change)?;
+    let files = match new {
+        Some(new) => vec![edit::put(ws, path.clone(), Some(text), &new)?],
+        None => Vec::new(),
     };
-    let written = edit::put(ws, path.clone(), Some(text), &new)?;
-    Ok(Undo {
-        files: vec![written],
+    Ok(FrontmatterSaved {
+        path: path.clone(),
+        undo: Undo { files },
+        name,
     })
 }
 
-/// `text` with `change` made and read back; `None` when it says so already.
-fn edited(path: &RelPath, text: &str, change: &PropChange) -> Result<Option<String>, EditError> {
+/// The tag or property `change` is about, as the note has it, and `text` with the change made and
+/// read back; `None` when it says so already.
+fn edited(
+    path: &RelPath,
+    text: &str,
+    change: &PropChange,
+) -> Result<(String, Option<String>), EditError> {
     let (yaml, body) = parse::frontmatter(text);
     let was = mapping(yaml.unwrap_or_default())?;
     let tags = parse::frontmatter_tags(&parse::note(path, text).properties);
-    let (key, want) = match change {
+    let (name, key, want) = match change {
         PropChange::AddTag { tag } => {
-            let tag = tag.trim().trim_start_matches('#');
+            let tag = tag_name(tag);
             if !parse::is_tag(tag) || !tag.chars().all(parse::is_tag_char) {
                 return Err(EditError::refused(format!(
                     "{tag:?} isn't a tag: one is letters, digits, `_`, `-` and `/`, and not only digits"
                 )));
             }
             if tags.iter().any(|held| held == tag) {
-                return Ok(None);
+                return Ok((tag.to_string(), None));
             }
             let mut listed = listed(was.get(TAGS))?;
             listed.push(tag.into());
-            (TAGS, Some(Value::Sequence(listed)))
+            (tag, TAGS, Some(in_brackets(listed)?))
         }
         PropChange::RemoveTag { tag } => {
-            let tag = tag.trim().trim_start_matches('#');
+            let tag = tag_name(tag);
             if !tags.iter().any(|held| held == tag) {
                 return Err(EditError::refused(format!(
                     "the note's frontmatter has no tag {tag:?}"
@@ -59,19 +68,35 @@ fn edited(path: &RelPath, text: &str, change: &PropChange) -> Result<Option<Stri
             }
             let mut listed = listed(was.get(TAGS))?;
             listed.retain(|held| held.as_str() != Some(tag));
-            let left = (!listed.is_empty()).then_some(Value::Sequence(listed));
-            (TAGS, left)
+            let left = (!listed.is_empty()).then(|| in_brackets(listed));
+            (tag, TAGS, left.transpose()?)
         }
-        PropChange::SetProperty { key, value } => {
-            let key = settable(key.trim())?;
-            if value.contains(['\n', '\r']) {
+        PropChange::AddProperty { key, value } | PropChange::SetProperty { key, value } => {
+            // A name the note has is taken as it is there, whatever a new one may hold.
+            let key = if was.contains_key(key) {
+                key
+            } else {
+                key.trim()
+            };
+            not_tags(key)?;
+            let held = was.get(key);
+            match held {
+                Some(_) if matches!(change, PropChange::AddProperty { .. }) => {
+                    return Err(EditError::refused(format!(
+                        "the note already has a property {key:?}; change its value instead"
+                    )));
+                }
+                Some(held) => on_one_line(key, held)?,
+                None => settable(key)?,
+            }
+            if value.contains(LINE_BREAKS) {
                 return Err(EditError::refused("a property's value is one line"));
             }
-            let want = Value::from(value.as_str());
-            if was.get(key) == Some(&want) {
-                return Ok(None);
+            let want = typed_over(held, value)?;
+            if held == Some(&want.0) {
+                return Ok((key.to_string(), None));
             }
-            (key, Some(want))
+            (key, key, Some(want))
         }
         PropChange::RemoveProperty { key } => {
             not_tags(key)?;
@@ -80,12 +105,12 @@ fn edited(path: &RelPath, text: &str, change: &PropChange) -> Result<Option<Stri
                     "the note has no property {key:?}"
                 )));
             }
-            (key.as_str(), None)
+            (key.as_str(), key.as_str(), None)
         }
     };
-    let entry = match &want {
-        Some(value) => Some(format!("{}: {}", scalar(key)?, written(value)?)),
-        None => None,
+    let (want, entry) = match want {
+        Some((value, written)) => (Some(value), Some(format!("{}: {written}", scalar(key)?))),
+        None => (None, None),
     };
     let new = match yaml {
         Some(yaml) => {
@@ -104,7 +129,7 @@ fn edited(path: &RelPath, text: &str, change: &PropChange) -> Result<Option<Stri
             "lode can't change {key:?} without changing something else in the frontmatter; edit the note's text"
         )));
     }
-    Ok(Some(new))
+    Ok((name.to_string(), Some(new)))
 }
 
 /// Whether `new` holds `body`, `want` as `key`, and every other entry as in `was`.
@@ -156,6 +181,11 @@ fn listed(tags: Option<&Value>) -> Result<Vec<Value>, EditError> {
     Ok(listed)
 }
 
+/// A typed tag without its `#` and the spaces around it.
+fn tag_name(typed: &str) -> &str {
+    typed.trim().trim_start_matches('#')
+}
+
 fn not_tags(key: &str) -> Result<(), EditError> {
     if key == TAGS {
         return Err(EditError::refused(
@@ -165,9 +195,8 @@ fn not_tags(key: &str) -> Result<(), EditError> {
     Ok(())
 }
 
-/// `key`, when a property can be given that name.
-fn settable(key: &str) -> Result<&str, EditError> {
-    not_tags(key)?;
+/// Refuses a new property the name `key` when lode doesn't write it.
+fn settable(key: &str) -> Result<(), EditError> {
     let inside = |c: char| c.is_whitespace() || c.is_control() || matches!(c, ':' | '#');
     if key.is_empty()
         || key.contains(inside)
@@ -177,14 +206,42 @@ fn settable(key: &str) -> Result<&str, EditError> {
             "{key:?} can't be a property's name: one has no spaces, `:` or `#`, and starts with no punctuation YAML reads"
         )));
     }
-    Ok(key)
+    Ok(())
 }
 
-/// A value as YAML on one line: a list between brackets, or a scalar.
-fn written(value: &Value) -> Result<String, EditError> {
-    let Value::Sequence(values) = value else {
-        return scalar(value);
+/// Refuses to set `key` over a value that one line of text would lose something of.
+fn on_one_line(key: &str, held: &Value) -> Result<(), EditError> {
+    let holds = match held {
+        Value::Sequence(_) => "a list",
+        Value::Mapping(_) => "properties of its own",
+        Value::Tagged(_) => "a value with a YAML tag",
+        Value::String(text) if text.contains(LINE_BREAKS) => "more than one line",
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => return Ok(()),
     };
+    Err(EditError::refused(format!(
+        "{key:?} holds {holds}, which setting it would lose; edit the note's text"
+    )))
+}
+
+/// What `typed` is over the value `held`, and that as YAML: a number over a number and true or
+/// false over either stay one, the number with the digits typed. Anything else is text.
+fn typed_over(held: Option<&Value>, typed: &str) -> Result<(Value, String), EditError> {
+    let word = typed.trim();
+    // Without spaces it holds no comment or YAML tag. What YAML can't read is text.
+    let plain = (!word.contains(char::is_whitespace))
+        .then(|| serde_yaml::from_str(word).ok())
+        .flatten();
+    match (held, plain) {
+        (Some(Value::Bool(_)), Some(Value::Bool(on))) => Ok((on.into(), on.to_string())),
+        (Some(Value::Number(_)), Some(Value::Number(n))) if n.is_finite() => {
+            Ok((Value::Number(n), word.to_string()))
+        }
+        _ => Ok((typed.into(), scalar(typed)?)),
+    }
+}
+
+/// `values` as a list, and that as YAML on one line.
+fn in_brackets(values: Vec<Value>) -> Result<(Value, String), EditError> {
     let one = |value: &Value| match value.as_str() {
         // Between brackets a comma or a bracket would end a word YAML leaves unquoted elsewhere.
         Some(name) if !name.chars().all(parse::is_tag_char) => {
@@ -192,8 +249,9 @@ fn written(value: &Value) -> Result<String, EditError> {
         }
         _ => scalar(value),
     };
-    let values: Result<Vec<String>, EditError> = values.iter().map(one).collect();
-    Ok(format!("[{}]", values?.join(", ")))
+    let written: Result<Vec<String>, EditError> = values.iter().map(one).collect();
+    let written = format!("[{}]", written?.join(", "));
+    Ok((Value::Sequence(values), written))
 }
 
 /// `value` as YAML writes it, quoted when it would read as something else.
@@ -318,21 +376,18 @@ mod tests {
     use super::*;
     use crate::model::Rev;
     use crate::write::tests::{rel, workspace};
+    use serde_json::json;
 
-    /// A change as `op word` or `op key=value`.
+    /// A change as `op word` or `op key=value`, read from the JSON the app sends.
     fn change(said: &str) -> PropChange {
         let (op, on) = said.split_once(' ').unwrap();
-        let (tag, key) = (on.to_string(), on.to_string());
-        match op {
-            "+tag" => PropChange::AddTag { tag },
-            "-tag" => PropChange::RemoveTag { tag },
-            "-prop" => PropChange::RemoveProperty { key },
-            _ => {
-                let (key, value) = on.split_once('=').unwrap();
-                let (key, value) = (key.into(), value.into());
-                PropChange::SetProperty { key, value }
-            }
-        }
+        let (key, value) = on.split_once('=').unwrap_or((on, ""));
+        let sent = match op {
+            "add-tag" | "remove-tag" => json!({"op": op, "tag": on}),
+            "remove-property" => json!({"op": op, "key": on}),
+            _ => json!({"op": op, "key": key, "value": value}),
+        };
+        serde_json::from_value(sent).unwrap()
     }
 
     /// Each row is a note, a change to it, and the note it leaves: `Some` of the same text writes
@@ -340,100 +395,163 @@ mod tests {
     #[test]
     fn a_change_rewrites_its_own_lines_only_and_undo_puts_them_back() {
         let long = "word ".repeat(60) + "end";
-        let (set_long, has_long) = (format!("set k={long}"), format!("---\nk: {long}\n---\n"));
+        let (set_long, has_long) = (
+            format!("set-property k={long}"),
+            format!("---\nk: {long}\n---\n"),
+        );
         let rows: &[(&str, &str, Option<&str>)] = &[
             // No frontmatter yet, and the last entry taking it away again.
             (
                 "# A\n",
-                "+tag  #trip ",
+                "add-tag  #trip ",
                 Some("---\ntags: [trip]\n---\n# A\n"),
             ),
             (
                 "\u{feff}A\r\n",
-                "set k=v",
+                "set-property k=v",
                 Some("\u{feff}---\r\nk: v\r\n---\r\nA\r\n"),
             ),
             (
                 "\u{feff}---\r\nk: v\r\n---\r\nA\r\n",
-                "-prop k",
+                "remove-property k",
                 Some("\u{feff}A\r\n"),
             ),
-            ("---\ntags: [trip]\n---\n# A\n", "-tag trip", Some("# A\n")),
+            (
+                "---\ntags: [trip]\n---\n# A\n",
+                "remove-tag trip",
+                Some("# A\n"),
+            ),
             (
                 "---\n# mine\nk: v\n---\n",
-                "-prop k",
+                "remove-property k",
                 Some("---\n# mine\n---\n"),
             ),
             (
                 "---\nk: v\n---\n---\nx: y\n---\n",
-                "-prop k",
+                "remove-property k",
                 Some("---\n---\n---\nx: y\n---\n"),
             ),
-            ("---\n---\n", "+tag a", Some("---\ntags: [a]\n---\n")),
-            ("# A\n", "-tag a", None),
-            ("# A\n", "-prop k", None),
+            ("---\n---\n", "add-tag a", Some("---\ntags: [a]\n---\n")),
+            ("# A\n", "remove-tag a", None),
+            ("# A\n", "remove-property k", None),
             // Everything around the entry stays, and so does the comment on its line.
             (
                 "---\r\n# top\r\nb:   'x'\r\n\r\ntags:\r\n- a\r\n- b\r\n# next\r\n\"k\": |\r\n  1\r\n---\r\n#c",
-                "+tag d/e",
+                "add-tag d/e",
                 Some(
                     "---\r\n# top\r\nb:   'x'\r\n\r\ntags: [a, b, d/e]\r\n# next\r\n\"k\": |\r\n  1\r\n---\r\n#c",
                 ),
             ),
             (
                 "---\nk: \"a #b\" # why\nz: 1\n---\n",
-                "set k=c",
+                "set-property k=c",
                 Some("---\nk: c # why\nz: 1\n---\n"),
             ),
             (
                 "---\ntags: 'a, #b'\n---\n",
-                "-tag a",
+                "remove-tag a",
                 Some("---\ntags: [b]\n---\n"),
             ),
             (
                 "---\ntags: [2024, \"c++\", a]\n---\n",
-                "-tag a",
+                "remove-tag a",
                 Some("---\ntags: [2024, \"c++\"]\n---\n"),
             ),
             (
                 "---\nk:\n  - 1\n  - 2\nz: 1\n---\n",
-                "-prop k",
+                "remove-property k",
                 Some("---\nz: 1\n---\n"),
             ),
             (
                 "---\ntags: [a]\n---\n#b\n",
-                "+tag a",
+                "add-tag a",
                 Some("---\ntags: [a]\n---\n#b\n"),
             ),
-            ("---\nk: 'v'\n---\n", "set k=v", Some("---\nk: 'v'\n---\n")),
+            (
+                "---\nk: 'v'\n---\n",
+                "set-property k=v",
+                Some("---\nk: 'v'\n---\n"),
+            ),
             // Written so that it reads back as the same text.
             (
                 "---\n---\n",
-                "set k=a: b #c",
+                "set-property k=a: b #c",
                 Some("---\nk: 'a: b #c'\n---\n"),
             ),
-            ("---\nk: 4\n---\n", "set k=5", Some("---\nk: '5'\n---\n")),
-            ("", "+tag true", Some("---\ntags: ['true']\n---\n")),
+            // A number or true or false stays one while what is typed over it is; else it is text.
+            (
+                "---\nk: 4\n---\n",
+                "set-property k=5",
+                Some("---\nk: 5\n---\n"),
+            ),
+            (
+                "---\nk: 4\n---\n",
+                "set-property k=2.50",
+                Some("---\nk: 2.50\n---\n"),
+            ),
+            (
+                "---\nk: 4\n---\n",
+                "set-property k=five",
+                Some("---\nk: five\n---\n"),
+            ),
+            (
+                "---\nk: 4\n---\n",
+                "set-property k=.inf",
+                Some("---\nk: '.inf'\n---\n"),
+            ),
+            (
+                "---\nk: 4\n---\n",
+                "set-property k=5 #c",
+                Some("---\nk: '5 #c'\n---\n"),
+            ),
+            (
+                "---\nk: true\n---\n",
+                "set-property k=false",
+                Some("---\nk: false\n---\n"),
+            ),
+            (
+                "---\nk: v\n---\n",
+                "set-property k=5",
+                Some("---\nk: '5'\n---\n"),
+            ),
+            ("", "add-property  k =5", Some("---\nk: '5'\n---\n")),
+            // A name the note has can be one lode wouldn't give.
+            (
+                "---\nstart date: 2026-12-01\n---\n",
+                "set-property start date=2026-12-02",
+                Some("---\nstart date: 2026-12-02\n---\n"),
+            ),
+            ("", "add-tag true", Some("---\ntags: ['true']\n---\n")),
             ("---\n---\n", &set_long, Some(&has_long)),
             // Not a tag, a name or a value lode writes.
-            ("", "+tag 42", None),
-            ("", "+tag a b", None),
-            ("", "set tags=a", None),
-            ("", "set a b=c", None),
-            ("", "set -a=c", None),
-            ("", "set =c", None),
-            ("", "set k=a\nb", None),
-            ("---\ntags: [a]\n---\n#b\n", "-tag b", None),
-            ("---\ntags: [a]\n---\n", "-prop tags", None),
+            ("", "add-tag 42", None),
+            ("", "add-tag a b", None),
+            ("", "set-property tags=a", None),
+            ("", "set-property a b=c", None),
+            ("", "set-property -a=c", None),
+            ("", "set-property =c", None),
+            ("", "set-property k=a\nb", None),
+            ("---\ntags: [a]\n---\n#b\n", "remove-tag b", None),
+            ("---\ntags: [a]\n---\n", "remove-property tags", None),
+            ("---\nk: v\n---\n", "add-property  k =w", None),
+            // A value one line of text would lose something of.
+            ("---\nk: [a]\n---\n", "set-property k=b", None),
+            ("---\nk: {a: 1}\n---\n", "set-property k=b", None),
+            ("---\nk: !x a\n---\n", "set-property k=b", None),
+            ("---\nk: |\n  a\n  b\n---\n", "set-property k=b", None),
             // Frontmatter lode can't change without losing something.
-            ("---\nk: [\n---\n", "+tag a", None),
-            ("---\nk: 1\nk: 2\n---\n", "set k=3", None),
-            ("---\n- a\n---\n", "+tag b", None),
-            ("---\n{k: 1}\n---\n", "set k=2", None),
-            ("---\ntags:\n  - a # why\n---\n", "+tag b", None),
-            ("---\ntags: [[a]]\n---\n", "+tag b", None),
-            ("---\na: &x 1\nb: *x\n---\n", "-prop a", None),
-            ("---\na: \"q\nk: v\n  r\"\nk: 1\n---\n", "set k=2", None),
+            ("---\nk: [\n---\n", "add-tag a", None),
+            ("---\nk: 1\nk: 2\n---\n", "set-property k=3", None),
+            ("---\n- a\n---\n", "add-tag b", None),
+            ("---\n{k: 1}\n---\n", "set-property k=2", None),
+            ("---\ntags:\n  - a # why\n---\n", "add-tag b", None),
+            ("---\ntags: [[a]]\n---\n", "add-tag b", None),
+            ("---\na: &x 1\nb: *x\n---\n", "remove-property a", None),
+            (
+                "---\na: \"q\nk: v\n  r\"\nk: 1\n---\n",
+                "set-property k=2",
+                None,
+            ),
         ];
         let mut ws = workspace("frontmatter", &[("n.md", "")]);
         let (n, file) = (rel("n.md"), ws.root().join("n.md"));
@@ -464,7 +582,7 @@ mod tests {
             edit::undo(&mut ws, &undo).unwrap();
             assert_eq!(std::fs::read_to_string(&file).unwrap(), *before);
         }
-        let stale = ws.edit_frontmatter(&n, Some(&Rev::of(b"older")), &change("+tag a"));
+        let stale = ws.edit_frontmatter(&n, Some(&Rev::of(b"older")), &change("add-tag a"));
         assert!(matches!(stale, Err(EditError::Changed { .. })), "{stale:?}");
     }
 }

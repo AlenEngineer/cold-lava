@@ -45,8 +45,9 @@ caret. Clicking a link to a note that doesn't exist yet, in a note being read or
 makes it. Rename, over the open note, gives it another name or takes it to another folder, and
 Delete removes it. Each says first how many other notes link to it, as neither changes those links,
 and `u` undoes it. Under the note's name, Properties holds its tags and frontmatter: `+ Tag` and
-`+ Property` add one, clicking a value edits it, `×` takes one out, and `u` undoes each. A tag with no
-`×` is written in the note's text, not in its frontmatter.
+`+ Property` add one, clicking a value edits it, `×` takes one out, and `u` undoes each. A list, or
+text of several lines, is changed with Edit. A tag with no `×` is written in the note's text, not in
+its frontmatter.
 
 ## Writing an extension
 
@@ -143,11 +144,15 @@ in and `.md` added when missing, and never over a file that is there (`"error": 
 removes one; neither changes the links to it. All four print an `undo` too.
 
 `lode edit-frontmatter PATH` makes one change to a note's frontmatter: `--add-tag TAG`,
-`--remove-tag TAG`, `--set KEY VALUE` or `--remove KEY`. It rewrites that entry's lines and keeps every
-other byte, comments and order included, and starts a frontmatter when there is none. VALUE is written
-as text, so `--set rating 5` writes `rating: '5'`. It refuses what it can't change without losing
-something, like frontmatter that isn't valid YAML, and with `--rev REV` a note whose `rev` isn't REV any
-more. It prints `{path, undo}`, with no files in the `undo` when the note said so already.
+`--remove-tag TAG`, `--add KEY VALUE`, `--set KEY VALUE` or `--remove KEY`. It rewrites that entry's
+lines and keeps every other byte, comments and order included, and starts a frontmatter when there is
+none. `--add` is refused when the note has KEY already; `--set` changes its value, or adds it. VALUE is
+written as text, so `--add rating 5` writes `rating: '5'`. Only over a number is a number written
+plain, and over `true` or `false` either of them: over `rating: 4`, `--set rating 5` writes
+`rating: 5`. It refuses what it can't change without losing
+something, like frontmatter that isn't valid YAML or `--set` over a list, and with `--rev REV` a note
+whose `rev` isn't REV any more. It prints `{path, undo, name}`, with `name` the tag or property as
+the note has it, and no files in the `undo` when the note said so already.
 `lode note PATH` lists the tags it can take out in `frontmatter_tags`.
 
 `lode add-image PATH --mime image/png < shot.png` puts an image beside the note

@@ -6,9 +6,9 @@ use crate::frontmatter;
 use crate::history::History;
 use crate::mine::{self, Unopened};
 use crate::model::{
-    Day, EditError, Event, FileBefore, Hit, ImageSaved, Item, ItemId, ItemKind, Link, LinkedFrom,
-    Note, NoteRow, NoteSaved, NoteText, PropChange, RelPath, Resolution, Rev, Summary, TagCount,
-    Undo,
+    Day, EditError, Event, FileBefore, FrontmatterSaved, Hit, ImageSaved, Item, ItemId, ItemKind,
+    Link, LinkedFrom, Note, NoteRow, NoteSaved, NoteText, PropChange, RelPath, Resolution, Rev,
+    Summary, TagCount, Undo,
 };
 use crate::parse;
 use crate::places::INBOX_LABEL;
@@ -194,7 +194,7 @@ impl Workspace {
         path: &RelPath,
         expected: Option<&Rev>,
         change: &PropChange,
-    ) -> Result<NoteSaved, EditError> {
+    ) -> Result<FrontmatterSaved, EditError> {
         self.has_note(path)?;
         let text = self.read_note(path)?.text;
         if expected.is_some_and(|rev| *rev != Rev::of(text.as_bytes())) {
@@ -203,10 +203,7 @@ impl Workspace {
                 kept: None,
             });
         }
-        Ok(NoteSaved {
-            path: path.clone(),
-            undo: frontmatter::apply(self, path, text, change)?,
-        })
+        frontmatter::apply(self, path, text, change)
     }
 
     /// The tags the frontmatter of the note at `path` lists: those `edit_frontmatter` can take out.

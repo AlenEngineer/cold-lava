@@ -71,7 +71,11 @@ mine's root, wherever ROOT is.
                                   make it without losing something there
       --add-tag TAG                put TAG in `tags`
       --remove-tag TAG             take TAG out of `tags`; one in the note's text stays
-      --set KEY VALUE              give the property KEY the text VALUE
+      --add KEY VALUE              add the property KEY with the text VALUE; refused when the
+                                   note has it
+      --set KEY VALUE              give the property KEY the value VALUE, added when the note
+                                   hasn't it: text, or a number, true or false over another;
+                                   refused over a list or anything else one line can't hold
       --remove KEY                 take out the property KEY
       --rev REV                    refused as `changed` when the note's `rev` isn't REV any more
   lode add-image [ROOT] PATH --mime MIME
@@ -753,6 +757,10 @@ fn edit_frontmatter(args: &[String]) -> Result<ExitCode> {
             "--rev" => rev = Some(Rev(value()?)),
             "--add-tag" => changes.push(PropChange::AddTag { tag: value()? }),
             "--remove-tag" => changes.push(PropChange::RemoveTag { tag: value()? }),
+            "--add" => changes.push(PropChange::AddProperty {
+                key: value()?,
+                value: value()?,
+            }),
             "--set" => changes.push(PropChange::SetProperty {
                 key: value()?,
                 value: value()?,
@@ -764,7 +772,7 @@ fn edit_frontmatter(args: &[String]) -> Result<ExitCode> {
     let (root, rest) = split(&words, 1)?;
     let [change] = changes.as_slice() else {
         bail!(
-            "lode edit-frontmatter takes one of --add-tag, --remove-tag, --set and --remove; see `lode help`"
+            "lode edit-frontmatter takes one of --add-tag, --remove-tag, --add, --set and --remove; see `lode help`"
         );
     };
     edited(recorded(&root, |ws| {
