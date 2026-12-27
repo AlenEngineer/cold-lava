@@ -562,6 +562,65 @@ fn a_note_is_read_saved_made_renamed_and_deleted_and_each_refusal_says_its_kind(
 }
 
 #[test]
+fn edit_frontmatter_changes_one_entry_is_undone_and_says_why_not() {
+    let before = "---\ntags: [trip]\nkeep: 1\n---\n#camp\n";
+    let dir = mine("cli-frontmatter", &[("n.md", before)]);
+    let root = dir.to_str().unwrap();
+    let on_disk = || std::fs::read_to_string(dir.join("n.md")).unwrap();
+    let change = |flags: &[&str]| lode(&[&["edit-frontmatter", root, "n.md"], flags].concat());
+    let note = json(&lode(&["note", root, "n.md"]));
+    assert_eq!(note["frontmatter_tags"], serde_json::json!(["trip"]));
+    let rev = note["note"]["rev"].as_str().unwrap();
+
+    let mut undos = Vec::new();
+    for (flags, name, yaml) in [
+        (
+            &["--rev", rev, "--add", "mood", "--calm"][..],
+            "mood",
+            "tags: [trip]\nkeep: 1\nmood: --calm\n",
+        ),
+        (
+            &["--set", "mood", "wild"],
+            "mood",
+            "tags: [trip]\nkeep: 1\nmood: wild\n",
+        ),
+        (
+            &["--add-tag", "#sea"],
+            "sea",
+            "tags: [trip, sea]\nkeep: 1\nmood: wild\n",
+        ),
+        (
+            &["--remove-tag", "trip"],
+            "trip",
+            "tags: [sea]\nkeep: 1\nmood: wild\n",
+        ),
+        (&["--remove", "mood"], "mood", "tags: [sea]\nkeep: 1\n"),
+    ] {
+        let out = change(flags);
+        assert_eq!(out.status.code(), Some(0), "{flags:?}: {out:?}");
+        assert_eq!(json(&out)["name"], name, "{flags:?}");
+        assert_eq!(on_disk(), format!("---\n{yaml}---\n#camp\n"), "{flags:?}");
+        undos.push(json(&out)["undo"].to_string());
+    }
+    for (flags, kind) in [
+        (&["--rev", rev, "--add-tag", "a"][..], "changed"),
+        (&["--remove-tag", "camp"], "refused"),
+        (&["--add", "keep", "2"], "refused"),
+    ] {
+        let out = change(flags);
+        assert_eq!(out.status.code(), Some(2), "{flags:?}: {out:?}");
+        assert_eq!(json(&out)["error"], kind, "{flags:?}");
+    }
+    let two = change(&["--add-tag", "a", "--remove", "mood"]);
+    assert_eq!(two.status.code(), Some(1), "one change at a time: {two:?}");
+    for undo in undos.iter().rev() {
+        let undone = lode(&["undo", root, undo]);
+        assert_eq!(undone.status.code(), Some(0), "{undone:?}");
+    }
+    assert_eq!(on_disk(), before);
+}
+
+#[test]
 fn an_image_on_stdin_is_put_beside_its_note() {
     let dir = mine("cli-image", &[("Trips/n.md", "")]);
     let png = b"\x89PNG\r\n\x1a\n\0\xff";

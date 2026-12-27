@@ -2,11 +2,13 @@
 
 use crate::edit;
 use crate::fold::{found_in, search_key};
+use crate::frontmatter;
 use crate::history::History;
 use crate::mine::{self, Unopened};
 use crate::model::{
-    Day, EditError, Event, FileBefore, Hit, ImageSaved, Item, ItemId, ItemKind, Link, LinkedFrom,
-    Note, NoteRow, NoteSaved, NoteText, RelPath, Resolution, Rev, Summary, TagCount, Undo,
+    Day, EditError, Event, FileBefore, FrontmatterSaved, Hit, ImageSaved, Item, ItemId, ItemKind,
+    Link, LinkedFrom, Note, NoteRow, NoteSaved, NoteText, PropChange, RelPath, Resolution, Rev,
+    Summary, TagCount, Undo,
 };
 use crate::parse;
 use crate::places::INBOX_LABEL;
@@ -182,6 +184,32 @@ impl Workspace {
             path: path.clone(),
             undo: Undo { files },
         })
+    }
+
+    /// Makes `change` to the frontmatter of the note at `path`, and nothing else in it
+    /// (`frontmatter::apply`). `Changed` when `expected` is given and the note on disk is another
+    /// version, and nothing is written.
+    pub fn edit_frontmatter(
+        &mut self,
+        path: &RelPath,
+        expected: Option<&Rev>,
+        change: &PropChange,
+    ) -> Result<FrontmatterSaved, EditError> {
+        self.has_note(path)?;
+        let text = self.read_note(path)?.text;
+        if expected.is_some_and(|rev| *rev != Rev::of(text.as_bytes())) {
+            return Err(EditError::Changed {
+                what: path.to_string(),
+                kept: None,
+            });
+        }
+        frontmatter::apply(self, path, text, change)
+    }
+
+    /// The tags the frontmatter of the note at `path` lists: those `edit_frontmatter` can take out.
+    pub fn frontmatter_tags(&self, path: &RelPath) -> Vec<String> {
+        let note = self.note(path);
+        note.map_or_else(Vec::new, |note| parse::frontmatter_tags(&note.properties))
     }
 
     /// Makes the note `typed` names (`RelPath::of_note`), with the folders it is in, holding

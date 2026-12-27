@@ -13,6 +13,7 @@
 <script>
   import { tick, untrack } from "svelte";
   import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
+  import NoteProperties from "../components/NoteProperties.svelte";
   import UnsavedBar from "../components/UnsavedBar.svelte";
   import * as api from "../lib/api.js";
   import { NO_FILE, boxOf, could, pageChipsOf, plural, priorityOf, titleOf } from "../lib/format.js";
@@ -140,8 +141,6 @@
     note?.path;
     untrack(() => pane?.scrollTo(0, 0));
   });
-
-  const props = $derived(Object.entries(note?.properties ?? {}).filter(([key]) => key !== "tags"));
 
   /** The note's links, each target and subpath once. */
   const linksOut = $derived.by(() => {
@@ -520,20 +519,6 @@
   </section>
 {/snippet}
 
-{#snippet value(v)}
-  {#if v == null || v === ""}
-    <span class="muted">empty</span>
-  {:else if Array.isArray(v)}
-    {#each v as each, i (i)}<span class="chip">{typeof each === "object" ? JSON.stringify(each) : String(each)}</span>{/each}
-  {:else if typeof v === "object"}
-    <span class="mono">{JSON.stringify(v)}</span>
-  {:else if typeof v === "number"}
-    <span class="mono">{v}</span>
-  {:else}
-    {String(v)}
-  {/if}
-{/snippet}
-
 {#snippet opens(path, text)}
   <button class="wikilink" type="button" title={path} onclick={() => openPath(path)}>{text}</button>
 {/snippet}
@@ -559,23 +544,7 @@
 {/snippet}
 
 {#snippet propertiesBody()}
-  <table class="props">
-    <tbody>
-      {#if note.tags?.length}
-        <tr>
-          <th>tags</th>
-          <td>
-            {#each note.tags as tag (tag)}
-              <button class="chip" type="button" title="Query #{tag}" onclick={() => queryTag(tag)}>#{tag}</button>
-            {/each}
-          </td>
-        </tr>
-      {/if}
-      {#each props as [key, v] (key)}
-        <tr><th>{key}</th><td>{@render value(v)}</td></tr>
-      {/each}
-    </tbody>
-  </table>
+  {#key note.path}<NoteProperties {page} />{/key}
 {/snippet}
 
 {#snippet outlineBody()}
@@ -759,7 +728,7 @@
         {:else}
           <div class="note-body">
             <div class="main-col">
-              {#if props.length || note.tags?.length}{@render sect("Properties", null, null, propertiesBody)}{/if}
+              {@render sect("Properties", null, null, propertiesBody)}
               {#if page.rendered?.html.trim()}
                 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (its links take Enter in pageKeys; its task lines are rows the window's keys move through) -->
                 <article class="page" {@attach hydrate} onclick={clicked} oncontextmenu={pageMenu} onkeydown={pageKeys}></article>

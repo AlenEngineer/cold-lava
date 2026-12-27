@@ -12,9 +12,10 @@ use lode_engine::render::{IMAGE_LIMIT, over_limit};
 use lode_engine::settings::{self, MineSettings, MineSettingsView, Preview};
 use lode_engine::when::{When, Writes};
 use lode_engine::{
-    Activity, CreateRequest, Day, EditError, EditRequest, EditResult, Hit, ImageSaved, Item,
-    ItemId, Link, LinkedFrom, Note, NoteRow, NoteSaved, NoteText, Places, PlacesRequest, Query,
-    RefusedDay, RelPath, Rendered, Slot, Summary, Undo, Workspace, backfill, history, mine, places,
+    Activity, CreateRequest, Day, EditError, EditRequest, EditResult, FrontmatterSaved, Hit,
+    ImageSaved, Item, ItemId, Link, LinkedFrom, Note, NoteRow, NoteSaved, NoteText, Places,
+    PlacesRequest, PropChange, Query, RefusedDay, RelPath, Rendered, Rev, Slot, Summary, Undo,
+    Workspace, backfill, history, mine, places,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use prefs::{AppSettings, AppSettingsView};
@@ -55,6 +56,7 @@ fn main() {
             create_note,
             rename_note,
             delete_note,
+            edit_frontmatter,
             add_image,
             add_image_file,
             starts_under,
@@ -252,6 +254,8 @@ async fn places(live: State<'_, Live>, request: PlacesRequest) -> Result<Places,
 #[derive(Serialize)]
 struct NotePage {
     note: Note,
+    /// Those of the note's tags its frontmatter lists, which `edit_frontmatter` can take out.
+    frontmatter_tags: Vec<String>,
     /// The note each link to this one is in, and the link.
     backlinks: Vec<(RelPath, Link)>,
     /// Those in other notes, counted: what a rename or a delete leaves as written.
@@ -324,6 +328,18 @@ async fn rename_note(
 #[tauri::command]
 async fn delete_note(live: State<'_, Live>, path: RelPath) -> Result<NoteSaved, EditError> {
     live.with(|ws| ws.delete_note(&path))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+/// Makes `change` to the frontmatter of the note at `path`, as long as the note is still at `rev`.
+#[tauri::command]
+async fn edit_frontmatter(
+    live: State<'_, Live>,
+    path: RelPath,
+    rev: Option<Rev>,
+    change: PropChange,
+) -> Result<FrontmatterSaved, EditError> {
+    live.with(|ws| ws.edit_frontmatter(&path, rev.as_ref(), &change))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
@@ -463,8 +479,8 @@ async fn create(live: State<'_, Live>, req: CreateRequest) -> Result<EditResult,
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
-/// Puts back what an earlier `edit`, `create`, `save_note`, `create_note`, `rename_note` or
-/// `delete_note` wrote or removed, from its result's `undo`.
+/// Puts back what an earlier `edit`, `create`, `save_note`, `create_note`, `rename_note`,
+/// `delete_note` or `edit_frontmatter` wrote or removed, from its result's `undo`.
 #[tauri::command]
 async fn undo(live: State<'_, Live>, undo: Undo) -> Result<(), EditError> {
     live.with(|ws| lode_engine::edit::undo(ws, &undo))
@@ -567,6 +583,7 @@ fn note_page(ws: &Workspace, path: &RelPath) -> Option<NotePage> {
     let note = ws.note(path)?.clone();
     Some(NotePage {
         note,
+        frontmatter_tags: ws.frontmatter_tags(path),
         backlinks: ws.backlinks(path),
         linked: ws.linked_from(path),
     })

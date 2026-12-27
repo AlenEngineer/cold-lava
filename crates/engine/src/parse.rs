@@ -62,15 +62,7 @@ pub(crate) fn read(path: &RelPath, text: &str) -> (Note, Vec<Layout>) {
     let properties = yaml.map(properties).unwrap_or_default();
     let lines = Lines::new(text);
     let walk = Walk::over(text, &lines);
-    // Frontmatter `tags` is a list of names or one string of them, split at commas and spaces.
-    let listed = strings(properties.get("tags")).into_iter();
-    let listed = listed.flat_map(|s| s.split(|c: char| c == ',' || c.is_whitespace()));
-    let mut tags = Vec::new();
-    for name in listed.map(|name| name.trim_start_matches('#')) {
-        if is_tag(name) {
-            push_new(&mut tags, name.to_string());
-        }
-    }
+    let mut tags = frontmatter_tags(&properties);
     for name in walk.tags {
         push_new(&mut tags, name);
     }
@@ -146,7 +138,7 @@ impl<'t> Lines<'t> {
 /// The YAML between a first line `---` and the next line `---`, and where the body starts.
 /// pulldown-cmark's metadata blocks would also take a `---` pair further down, which in a
 /// note is two rules around a section.
-fn frontmatter(text: &str) -> (Option<&str>, usize) {
+pub(crate) fn frontmatter(text: &str) -> (Option<&str>, usize) {
     let start = if text.starts_with('\u{feff}') {
         '\u{feff}'.len_utf8()
     } else {
@@ -179,20 +171,35 @@ fn properties(yaml: &str) -> BTreeMap<String, Value> {
     map.into_iter().filter_map(entry).collect()
 }
 
-fn strings(value: Option<&Value>) -> Vec<&str> {
-    match value {
+/// The tags the frontmatter's `tags` adds: a list of names, or one string of them.
+pub(crate) fn frontmatter_tags(properties: &BTreeMap<String, Value>) -> Vec<String> {
+    let strings: Vec<&str> = match properties.get("tags") {
         Some(Value::String(s)) => vec![s.as_str()],
         Some(Value::Array(values)) => values.iter().filter_map(Value::as_str).collect(),
         _ => Vec::new(),
+    };
+    let mut tags = Vec::new();
+    for name in strings.into_iter().flat_map(tag_words) {
+        if is_tag(name) {
+            push_new(&mut tags, name.to_string());
+        }
     }
+    tags
+}
+
+/// The names one string in `tags` holds, split at commas and spaces, whether or not each is a tag.
+pub(crate) fn tag_words(listed: &str) -> impl Iterator<Item = &str> {
+    let words = listed.split(|c: char| c == ',' || c.is_whitespace());
+    let names = words.map(|name| name.trim_start_matches('#'));
+    names.filter(|name| !name.is_empty())
 }
 
 /// `#42` is no tag: a name needs a character that isn't a digit.
-fn is_tag(name: &str) -> bool {
+pub(crate) fn is_tag(name: &str) -> bool {
     !name.is_empty() && !name.chars().all(|c| c.is_ascii_digit())
 }
 
-fn is_tag_char(c: char) -> bool {
+pub(crate) fn is_tag_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '-' | '/')
 }
 

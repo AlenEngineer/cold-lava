@@ -1180,6 +1180,46 @@ export const deleteNote = (path) =>
     },
   );
 
+/** What each `PropChange` (model.rs) is called: its toast's title, what Undo undid, what a refusal says wasn't done, and what it is about, from the `name` the engine gives it. */
+const PROP_CHANGES = {
+  "add-tag": ["Added a tag", "adding a tag to", "added", (name) => `#${name}`],
+  "remove-tag": ["Removed a tag", "removing a tag from", "removed", (name) => `#${name}`],
+  "add-property": ["Added a property", "adding a property to", "added", (name, { value }) => `${name}: ${value}`],
+  "set-property": ["Set a property", "setting a property of", "set", (name, { value }) => `${name}: ${value}`],
+  "remove-property": ["Removed a property", "removing a property from", "removed", (name) => name],
+};
+
+/**
+ * Makes `change` to the frontmatter of the note in the pane, says so and offers to undo it. The
+ * note is read again before another change can start, as each is made only to the version shown.
+ * Resolves whether the note now says so; why not is told.
+ */
+export async function editFrontmatter(change) {
+  const [title, undid, verb, about] = PROP_CHANGES[change.op];
+  if (busy) {
+    notDone(verb, STILL_WRITING);
+    return false;
+  }
+  busy = true;
+  const { path, rev } = app.page.note;
+  try {
+    const { undo, name } = await api.editFrontmatter(path, rev, change);
+    if (undo.files.length) {
+      remember({ undo, undid, text: `“${titleOf(path)}”`, from: null, back: null, note: { from: path, to: path } });
+      toast({ title, detail: [mono(about(name, change)), " in ", mono(path)], actions: [UNDO] });
+    }
+    await keepShown(path);
+    return true;
+  } catch (error) {
+    const said = meaning(error, { path, note: true });
+    notDone(verb, said);
+    if (said.reread) await refresh();
+    return false;
+  } finally {
+    busy = false;
+  }
+}
+
 // ---------- opening a mine ----------
 
 /** Where a new mine goes when the person names no folder. */

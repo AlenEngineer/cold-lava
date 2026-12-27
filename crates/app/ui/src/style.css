@@ -461,6 +461,18 @@ button.chip:hover { background: var(--sel); color: var(--text); }
 .props td { padding: 5px 0; border-bottom: 1px solid var(--border); }
 .props tr:first-child td, .props tr:first-child th { border-top: 1px solid var(--border); }
 .props th { border-bottom: 1px solid var(--border); }
+.props .prop-end { width: 1%; vertical-align: top; }
+.prop-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.props + .prop-line { margin-top: 6px; }
+.prop-tag { display: inline-flex; align-items: center; }
+.prop-line .btn { height: 22px; padding: 0 6px 0 4px; gap: 3px; font-size: 12px; }
+.prop-line .btn.ghost { color: var(--text-3); }
+.prop-line .input, .props .input { height: 24px; padding: 0 6px; font-size: 13px; }
+.prop-line .input { width: 160px; }
+.prop-value { border: 0; background: none; padding: 0 4px; margin: 0 -4px; border-radius: 4px; text-align: left; overflow-wrap: anywhere; }
+.prop-value:hover { background: var(--hover); }
+.props .x { border: 0; background: none; color: var(--text-3); padding: 2px; border-radius: 4px; display: grid; }
+.props .x:hover { color: var(--text); background: var(--hover); }
 .outline { list-style: none; margin: 0; padding: 0; }
 .outline li button { display: flex; width: 100%; gap: 8px; align-items: baseline; border: 0; background: none; padding: 4px 8px;
   border-radius: 4px; text-align: left; color: var(--text); }

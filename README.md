@@ -44,7 +44,9 @@ window while a note is edited, is saved in the note's folder, and its `![[image.
 caret. Clicking a link to a note that doesn't exist yet, in a note being read or in a task's row,
 makes it. Rename, over the open note, gives it another name or takes it to another folder, and
 Delete removes it. Each says first how many other notes link to it, as neither changes those links,
-and `u` undoes it.
+and `u` undoes it. Under the note's name, Properties holds its tags and frontmatter: `+ Tag` and
+`+ Property` add one, clicking a value edits it, `×` takes one out, and `u` undoes each. A list, a very large whole number, or text of several lines, is changed with
+Edit. A tag with no `×` is written in the note's text, not in its frontmatter.
 
 ## Writing an extension
 
@@ -138,7 +140,21 @@ with 2. A `kept` there means another program wrote the note while lode did: its 
 file, and the note may hold TEXT. `lode create-note PATH` makes a new note, with the folders it is
 in and `.md` added when missing, and never over a file that is there (`"error": "exists"`).
 `lode rename-note PATH TO` renames or moves a note under the same rules, and `lode delete-note PATH`
-removes one; neither changes the links to it. All four print an `undo` too. `lode add-image PATH --mime image/png < shot.png` puts an image beside the note
+removes one; neither changes the links to it. All four print an `undo` too.
+
+`lode edit-frontmatter PATH` makes one change to a note's frontmatter: `--add-tag TAG`,
+`--remove-tag TAG`, `--add KEY VALUE`, `--set KEY VALUE` or `--remove KEY`. It rewrites that entry's
+lines and keeps every other byte, comments and order included, and starts a frontmatter when there is
+none. `--add` is refused when the note has KEY already; `--set` changes its value, or adds it. VALUE is
+written as text, so `--add rating 5` writes `rating: '5'`. Only over a number is a number written
+plain, and over `true` or `false` either of them: over `rating: 4`, `--set rating 5` writes
+`rating: 5`. It refuses what it can't change without losing
+something, like frontmatter that isn't valid YAML or `--set` over a list, and with `--rev REV` a note
+whose `rev` isn't REV any more. It prints `{path, undo, name}`, with `name` the tag or property as
+the note has it, and no files in the `undo` when the note said so already.
+`lode note PATH` lists the tags it can take out in `frontmatter_tags`.
+
+`lode add-image PATH --mime image/png < shot.png` puts an image beside the note
 at PATH and prints `{path, embed}`, with `embed` the text that shows it there; the note stays as it is.
 
 `lode add "Call Ana due:2026-12-24"` writes a new task at the end of today's inbox note. The

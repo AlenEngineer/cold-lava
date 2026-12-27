@@ -106,6 +106,13 @@ def image(path):
     return f"data:{mime};base64,{base64.b64encode(data).decode()}"
 
 
+def edit_frontmatter(path, change, rev=None):
+    """As main.rs's edit_frontmatter: a `PropChange` (model.rs) as the flags `lode edit-frontmatter` takes."""
+    flags = {"add-tag": "--add-tag", "remove-tag": "--remove-tag", "add-property": "--add", "set-property": "--set", "remove-property": "--remove"}
+    values = [change[name] for name in ("tag", "key", "value") if name in change]
+    return lode("edit-frontmatter", root(), path, *(["--rev", rev] if rev else []), flags[change["op"]], *values)
+
+
 def add_image(note, mime, data, name=None):
     named = ["--name", name] if name else []
     return lode("add-image", root(), note, "--mime", mime, *named, stdin=base64.b64decode(data))
@@ -185,6 +192,7 @@ COMMANDS = {
     "create_note": lambda path: lode("create-note", root(), path),
     "rename_note": lambda **args: lode("rename-note", root(), args["from"], args["to"]),
     "delete_note": lambda path: lode("delete-note", root(), path),
+    "edit_frontmatter": edit_frontmatter,
     "add_image": add_image,
     "add_image_file": add_image_file,
     "starts_under": lambda path, item, when: lode("starts-under", root(), item, json.dumps(when)),

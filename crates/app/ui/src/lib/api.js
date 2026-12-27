@@ -36,6 +36,8 @@ export const createNote = (path) => invoke("create_note", { path });
 export const renameNote = (from, to) => invoke("rename_note", { from, to });
 /** Removes the note at `path`: `{ path, undo }`, or rejects with an `EditError`. */
 export const deleteNote = (path) => invoke("delete_note", { path });
+/** Makes `change` (model.rs `PropChange`) to the note's frontmatter while the note is still at `rev`: `{ path, undo, name }`, `name` the tag or property as the note has it and `undo.files` empty when it said so already (model.rs `FrontmatterSaved`), or rejects with an `EditError`. */
+export const editFrontmatter = (path, rev, change) => invoke("edit_frontmatter", { path, rev, change });
 /** Puts an image, `data` in base64, in the folder of `note`: `{ path, embed }`, `embed` what shows it there (model.rs `ImageSaved`), or rejects with an `EditError`. */
 export const addImage = (note, name, mime, data) => invoke("add_image", { note, name, mime, data });
 /** `addImage` for the file at the path `file`, dropped on the window; null when it is a folder. */

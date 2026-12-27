@@ -871,6 +871,24 @@ pub enum Change {
     Move { to: Place },
 }
 
+/// One change to a note's frontmatter, made by `Workspace::edit_frontmatter`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case")]
+pub enum PropChange {
+    /// Put a tag, with or without its `#`, last in `tags`. Writes nothing when it is there.
+    AddTag { tag: String },
+    /// Take a tag out of `tags`. One written in the note's text stays.
+    RemoveTag { tag: String },
+    /// Give the note a property it doesn't have, with this text, on one line. `tags` changes only
+    /// by the two above.
+    AddProperty { key: String, value: String },
+    /// Give a property this value, on one line, whether or not the note has it: text, or a number
+    /// or true or false over another. Refused over a list or anything else a line can't hold.
+    SetProperty { key: String, value: String },
+    /// Take out a property, whatever it holds.
+    RemoveProperty { key: String },
+}
+
 /// Where in a note an item goes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
@@ -1054,6 +1072,16 @@ pub struct NoteSaved {
     /// What puts the note back as it was, where it was, or removes the one made. No files when
     /// the note held the text, or was at the path, already.
     pub undo: Undo,
+}
+
+/// A note's frontmatter changed, by `Workspace::edit_frontmatter`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrontmatterSaved {
+    pub path: RelPath,
+    /// What puts the note back as it was. No files when it said so already.
+    pub undo: Undo,
+    /// The tag, without its `#`, or the property the change was about, as the note has it.
+    pub name: String,
 }
 
 /// An image put in the mine beside a note, by `Workspace::create_image`.
