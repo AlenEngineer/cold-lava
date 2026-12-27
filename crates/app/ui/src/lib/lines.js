@@ -174,16 +174,16 @@ export function tabbed(text, start, end, back) {
     let shift = 0;
     if (fence) shift = fence.shift;
     else if (holder?.moved) shift = holder.moved.inside - holder.inside;
-    else if (selected && back) shift = (holder?.column ?? 0) - item.column;
+    else if (selected && back) shift = (was.open.findLast((open) => open.column < item.column)?.column ?? 0) - item.column;
     else if (selected && left?.stands) shift = (left.moved?.column ?? left.inside) - item.column;
-    if (!fence && !selected && starts && !near(now.open, (item?.column ?? upTo) + shift)) {
+    if (!fence && starts && !near(now.open, (item?.column ?? upTo) + shift)) {
       // Would land too far in to stay what it was: put it in the item it comes after.
       const column = item?.column ?? upTo;
       const under = now.open.find(({ inside }) => inside > column + shift) ?? now.open.at(-1);
       shift = (under?.inside ?? 0) - column;
     }
     if (!moved.length && !shift) return { from, to: from, insert: "", start, end };
-    let written = shift ? shiftIndent(line, upTo, shift) : line;
+    let written = shift ? shiftIndent(line, selected && item ? item.column : upTo, shift) : line;
     if (item?.punct && (selected || starts)) {
       const at = itemOf(written);
       const open = [...now.open];
