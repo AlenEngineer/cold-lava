@@ -699,7 +699,7 @@ const SCENARIOS = {
     // undone; #admin is only in the note's text, so nothing there removes it.
     fixtures();
     const LINES = "Inbox/Lines.md";
-    writeFileSync(`${EX}/${LINES}`, "---\nbig: 1234567890123456789\nsummary: |\n  one\n  two\n---\n");
+    writeFileSync(`${EX}/${LINES}`, "---\nbig: 1234567890123456789\nn: 4\nsummary: |\n  one\n  two\n---\n");
     const page = await open(theme);
     const before = file(SEASON);
     const button = (name) => page.click(`#note .prop-line .btn:text-is("${name}")`);
@@ -785,7 +785,7 @@ const SCENARIOS = {
       assert.equal(file(LOOSE), loose, "the frontmatter made for the tag goes with it");
 
       await openNote(page, LINES);
-      await reads(["property big", "property summary"], []); // Multi-line text and unsafe JS integers can be removed, not edited in one line.
+      await reads(["property big", "property n", "property summary"], ["4"]); // Safe numbers are editable; multi-line text and unsafe JS integers are read-only.
     } finally {
       fixtures();
     }

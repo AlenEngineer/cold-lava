@@ -21,27 +21,39 @@
   let typed = $state(null);
   let sending = false;
 
-  const asText = (v) => String(v ?? "");
-  /** Whether a one-line field can hold the value: not a list, mapping, multi-line text, or unsafe JS integer. */
-  const oneLine = (v) =>
-    typeof v === "string"
-      ? !/[\n\r]/.test(v)
-      : typeof v === "number"
-        ? !Number.isInteger(v) || Number.isSafeInteger(v)
-        : v === null || typeof v !== "object";
+  /**
+   * The exact one-line text this field can open on, or `null` when the value can't be held in a
+   * one-line input without losing structure or precision (lists, mappings, multi-line text, or
+   * integers outside JS's exact safe range).
+   */
+  function editableText(v) {
+    if (v === null) return "";
+    if (typeof v === "string") return /[\n\r]/.test(v) ? null : v;
+    if (typeof v === "number") return !Number.isInteger(v) || Number.isSafeInteger(v) ? String(v) : null;
+    if (typeof v === "boolean") return String(v);
+    return null;
+  }
 
   const addTag = () => (typed = { op: "add-tag", tag: "" });
   const addProperty = () => (typed = { op: "add-property", key: "", value: "" });
-  const editProperty = (key, v) => (typed = { op: "set-property", key, value: asText(v), was: asText(v) });
+  function editProperty(key, v) {
+    const text = editableText(v);
+    if (text === null) return;
+    typed = { op: "set-property", key, value: text, was: text };
+  }
 
-  // Another program changed the value being typed over: what was typed stays, a field not typed in
-  // takes the new value, and one whose property is gone closes.
+  // Another program changed the value being typed over: what was typed stays, an untouched field
+  // takes the new editable text (or closes if it is no longer one-line editable), and one whose
+  // property is gone closes.
   $effect(() => {
     if (typed?.op !== "set-property") return;
     if (!Object.hasOwn(properties, typed.key)) return void endTyping();
-    const now = asText(properties[typed.key]);
+    const now = editableText(properties[typed.key]);
     if (now === typed.was) return;
-    if (typed.value === typed.was) typed.value = now;
+    if (typed.value === typed.was) {
+      if (now === null) return void endTyping();
+      typed.value = now;
+    }
     typed.was = now;
   });
 
@@ -145,7 +157,7 @@
           <td>
             {#if typed?.op === "set-property" && typed.key === key}
               {@render field("value", `Value of ${key}`, true)}
-            {:else if oneLine(v)}
+            {:else if editableText(v) !== null}
               <button class="prop-value" type="button" title="Edit {key}" onclick={() => editProperty(key, v)}>{@render value(v)}</button>
             {:else}
               {@render value(v)}
