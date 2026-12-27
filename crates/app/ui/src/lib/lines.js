@@ -47,29 +47,109 @@ export function entered(text, at) {
   return { from: at, to: at, insert, start: at + insert.length, end: at + insert.length };
 }
 
+/** How many columns the spaces and tabs of `indent` take. */
+const columns = (indent) => [...indent].reduce((at, char) => at + (char === "\t" ? 4 - (at % 4) : 1), 0);
+
+/**
+ * A list line's item: the column it starts at, and `inside`, the one its words start at. A line
+ * indented to `inside` is in the item (docs/mine.md). Null for any other line.
+ */
+function itemOf(line) {
+  const item = ITEM.exec(line);
+  if (!item) return null;
+  const [, indent, bullet, number, punct, box, words] = item;
+  const mark = bullet ?? number + punct;
+  // Up to four spaces after the mark come before the words; with more, all but one are the words'.
+  const more = box || !words.trim() ? 0 : words.search(/[^ ]/);
+  const column = columns(indent);
+  return { column, inside: column + mark.length + 1 + (more > 3 ? 0 : more), mark, number: Number(number), punct, rest: line.slice(indent.length + mark.length) };
+}
+
+/** Takes from `open` the items a line at `column` is not in: the outermost of them, which it comes right after. */
+function leave(open, column) {
+  let left;
+  while (open.at(-1)?.inside > column) left = open.pop();
+  return left;
+}
+
+/** Puts `item` in `open`, unless it is indented so far past what it is in that it is code or more of its words. */
+const enter = (open, item) => item.column - (open.at(-1)?.inside ?? 0) < 4 && open.push(item);
+
+/** What ends a list with no blank line before it, being no more of its last item's words. */
+const BLOCK = /^[ \t]*(?:#{1,6}(?: |$)|>|```|~~~|<|\$\$|%%[ \t]*$|([-*_])\1{2,}[ \t]*$)/;
+
+/** The items a line after `text` could be in or come right after, outermost first. */
+function itemsAt(text) {
+  const open = [];
+  let blank = false;
+  for (const line of text.split("\n")) {
+    const item = itemOf(line);
+    if (item) {
+      leave(open, item.column);
+      enter(open, item);
+    } else if (line.trim() && (blank || BLOCK.test(line))) leave(open, columns(/^[ \t]*/.exec(line)[0]));
+    blank = !line.trim();
+  }
+  return open;
+}
+
 /**
  * What Tab, or Shift+Tab when `back`, does with the selection from `start` to `end`, as `entered`
- * says it: each line goes two spaces in, or up to two spaces or a tab out. Null unless every line
- * is a list's, so that Tab still leaves the text from any other.
+ * says it: its items go into the item right before the first, or out of the one they are in, with
+ * what is in them. A numbered one goes on from the item it then comes after, or is 1, as is one
+ * left below that is now the first in them: a list right under an item's words starts at no other
+ * number (docs/mine.md). Items with nowhere to go stay. Null unless every line is a list's, so that
+ * Tab still leaves the text from any other.
  */
 export function tabbed(text, start, end, back) {
   const from = lineStart(text, start);
   // A selection that ends where a line starts holds nothing of that line.
-  const to = lineEnd(text, end > start && text[end - 1] === "\n" ? end - 1 : end);
-  const lines = text.slice(from, to).split("\n");
+  const last = lineEnd(text, end > start && text[end - 1] === "\n" ? end - 1 : end);
+  const lines = text.slice(from, last).split("\n");
   if (!lines.every((line) => ITEM.test(line))) return null;
-  const moved = lines.map((line) => (back ? line.replace(/^(?: {1,2}|\t)/, "") : `  ${line}`));
-  const after = (place) => {
-    let [at, to] = [from, place];
+  // The items open at each line, as they were and as they become.
+  const was = itemsAt(text.slice(0, from));
+  const now = [...was];
+  const moved = [];
+  for (const line of lines) {
+    const item = itemOf(line);
+    const before = leave(was, item.column);
+    const parent = was.at(-1);
+    let column = item.column;
+    if (parent?.moved) column += parent.moved.inside - parent.inside;
+    else if (back) column = parent?.column ?? 0;
+    else if (before) column = before.moved?.column ?? before.inside;
+    if (!moved.length && column === item.column) return { from, to: from, insert: "", start, end };
+    const after = leave(now, column);
+    let { mark } = item;
+    if (item.punct && !parent?.moved) mark = `${after?.punct === item.punct ? after.number + 1 : 1}${item.punct}`;
+    const written = " ".repeat(column) + mark + item.rest;
+    item.moved = itemOf(written);
+    enter(was, item);
+    enter(now, item.moved);
+    moved.push(written);
+  }
+  const below = text.slice(last + 1).split("\n");
+  const next = below.findIndex((line) => !line.trim() || ITEM.test(line) || BLOCK.test(line));
+  const first = next < 0 ? null : itemOf(below[next]);
+  const holder = now.at(-1);
+  if (first?.punct && first.number !== 1 && !leave(now, first.column) && holder === was.at(-1)?.moved) {
+    lines.push(...below.slice(0, next + 1));
+    moved.push(...below.slice(0, next), below[next].replace(/\d+/, "1"));
+  }
+  /** Where a place in the text goes: with its line's words, or to its line's start from an indent taken out. */
+  const placed = (place) => {
+    let [at, goes] = [from, place];
     lines.forEach((line, i) => {
-      // A place in the indent taken out goes to its line's start.
-      if (at <= place) to += Math.max(moved[i].length - line.length, at - place);
+      if (at <= place) goes += Math.max(moved[i].length - line.length, at - place);
       at += line.length + 1;
     });
-    return to;
+    return goes;
   };
   const insert = moved.join("\n");
-  // The last line's words stay out of the edit: undoing it selects what it replaced.
-  const kept = Math.min(lines.at(-1).length, moved.at(-1).length);
-  return { from, to: to - kept, insert: insert.slice(0, insert.length - kept), start: after(start), end: after(end) };
+  // What stays the same at the end is no part of the edit: undoing it selects what it replaced.
+  const replaced = lines.join("\n");
+  let kept = 0;
+  while (kept < Math.min(replaced.length, insert.length) && replaced.at(-1 - kept) === insert.at(-1 - kept)) kept++;
+  return { from, to: from + replaced.length - kept, insert: insert.slice(0, insert.length - kept), start: placed(start), end: placed(end) };
 }

@@ -15,7 +15,7 @@
   import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
   import UnsavedBar from "../components/UnsavedBar.svelte";
   import * as api from "../lib/api.js";
-  import { boxOf, could, pageChipsOf, plural, priorityOf, titleOf } from "../lib/format.js";
+  import { NO_FILE, boxOf, could, pageChipsOf, plural, priorityOf, titleOf } from "../lib/format.js";
   import { entered, tabbed } from "../lib/lines.js";
   import {
     FLASH_MS,
@@ -149,7 +149,7 @@
   });
 
   /** What a link that leads nowhere says: a click makes the note it names (`new_note`, model.rs), when one can be. */
-  const nowhere = (newNote) => (newNote ? `Create “${newNote}”` : "No file by this name in the workspace");
+  const nowhere = (newNote) => (newNote ? `Create “${newNote}”` : NO_FILE);
 
   /** The heading (or the item with the block id) a link's subpath names in the open note. */
   function target(subpath) {
@@ -282,7 +282,7 @@
    * `clicked` follows it: a link the webview followed itself would take the window away from lode.
    */
   function linked(a) {
-    const { path, subpath, tag, ambiguous, target: newNote } = a.dataset;
+    const { path, subpath, tag, ambiguous, newNote } = a.dataset;
     const href = a.getAttribute("href");
     a.removeAttribute("href");
     if (a.classList.contains("unresolved")) a.title = nowhere(newNote);
@@ -407,7 +407,7 @@
       return;
     }
     e.preventDefault();
-    const { path, subpath, tag, ambiguous, target: newNote } = a.dataset;
+    const { path, subpath, tag, ambiguous, newNote } = a.dataset;
     if (tag) queryTag(tag);
     else if (path)
       openPath(path).then(async () => {
@@ -435,7 +435,7 @@
   // ---------- the text being edited ----------
 
   /** Makes an edit (lines.js) to the text in `field` as typing it would, so the field's own undo takes it back. */
-  function type(field, { from, to, insert, start, end }) {
+  function applyEdit(field, { from, to, insert, start, end }) {
     const { value } = field;
     const edited = value.slice(0, from) + insert + value.slice(to);
     if (edited !== value) {
@@ -458,7 +458,7 @@
     else if (e.key === "Tab") edit = tabbed(value, start, end, e.shiftKey);
     if (!edit) return;
     e.preventDefault();
-    type(field, edit);
+    applyEdit(field, edit);
   }
 </script>
 

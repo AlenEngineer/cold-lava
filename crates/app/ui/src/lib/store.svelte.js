@@ -33,6 +33,7 @@ import {
   whenSummary,
   wireQuery,
   could,
+  NO_FILE,
 } from "./format.js";
 import { asFile, shown } from "./lines.js";
 
@@ -717,14 +718,15 @@ export const queryTag = (tag) => showQuery({ kind: "task", tag });
 export const couldBe = (name, files) =>
   toast({ kind: "warn", glyph: "alert", title: could(name, files), detail: "Write the path of the one you mean.", timeout: 8000 });
 
-/** Goes where a link written in the item leads, as its note's links say. */
+/** Goes where a link written in the item leads, as its note's links say, or makes the note it names. */
 export async function followLink(item, target) {
   const page = await api.note(item.path).catch(failed);
   if (page === undefined) return;
   const link = page?.note.links?.find((l) => l.target === target && l.line >= item.line && l.line < item.end_line);
   if (link?.resolved) return openPath(link.resolved);
   if (link?.ambiguous) return couldBe(target, link.ambiguous);
-  const title = link ? `There's no note called “${target}” yet` : "That link isn't in the note any more";
+  if (link?.new_note) return addLinkedNote(link.new_note);
+  const title = link ? NO_FILE : "That link isn't in the note any more";
   toast({ kind: "warn", glyph: "alert", title, timeout: 5000 });
 }
 
@@ -988,10 +990,22 @@ export async function addNote(path) {
   return null;
 }
 
-/** Makes the note a link that leads nowhere names (`new_note`, model.rs) and opens it in the editor, or says why not. */
+/** The notes `addLinkedNote` is making. */
+const linking = new Set();
+
+/**
+ * Makes the note a link that leads nowhere names (`new_note`, model.rs) and opens it in the editor,
+ * or says why not. The second click of a double-click, on a note still being made, does nothing.
+ */
 export async function addLinkedNote(name) {
-  const refused = await addNote(name);
-  if (refused) notDone("made", refused);
+  if (linking.has(name)) return;
+  linking.add(name);
+  try {
+    const refused = await addNote(name);
+    if (refused) notDone("made", refused);
+  } finally {
+    linking.delete(name);
+  }
 }
 
 // ---------- opening a mine ----------

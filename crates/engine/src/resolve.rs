@@ -6,7 +6,7 @@
 //! wikilink only. One file named is where the link leads; two or more leave it ambiguous. An
 //! empty target (`[[#Heading]]`) is the linking note itself.
 
-use crate::model::{Link, LinkForm, RelPath, Resolution};
+use crate::model::{Link, LinkForm, RelPath, Resolution, names_a_note};
 use crate::render;
 use std::collections::HashMap;
 
@@ -52,20 +52,15 @@ impl Resolver {
         if target.is_empty() {
             return Some(Resolution::Resolved(from.clone()));
         }
-        let from_folder =
-            is_relative(target).then(|| normalize(from.parent().unwrap_or(""), target));
-        let steps = [
-            (&self.paths, Some(target.to_string())),
-            (&self.paths, from_folder.flatten()),
-            (
-                &self.names,
-                (link.form == LinkForm::Wiki).then(|| target.to_string()),
-            ),
-        ];
-        let found = steps.into_iter().find_map(|(called, key)| {
-            let key = key?.to_lowercase();
-            called.get(&key)
-        })?;
+        let key = target.to_lowercase();
+        let from_folder = || {
+            let path = is_relative(&key).then(|| normalize(from.parent().unwrap_or(""), target));
+            self.paths.get(&path.flatten()?.to_lowercase())
+        };
+        let by_name = || self.names.get(&key).filter(|_| link.form == LinkForm::Wiki);
+        let found = (self.paths.get(&key))
+            .or_else(from_folder)
+            .or_else(by_name)?;
         Some(match &found[..] {
             [file] => Resolution::Resolved(file.clone()),
             files => Resolution::Ambiguous(files.to_vec()),
@@ -107,13 +102,14 @@ pub(crate) fn new_note(from: &RelPath, link: &Link) -> Option<String> {
     if names_a_file(link, target) {
         return None;
     }
-    let name = if is_relative(target) {
-        normalize(from.parent().unwrap_or(""), target)?
+    let from_folder = if is_relative(target) {
+        Some(normalize(from.parent().unwrap_or(""), target)?)
     } else {
-        target.to_string()
+        None
     };
     // No note can have a path that is refused, so there is none to offer.
-    RelPath::of_note(&name).is_ok().then_some(name)
+    names_a_note(from_folder.as_deref().unwrap_or(target))
+        .then(|| from_folder.unwrap_or_else(|| target.to_string()))
 }
 
 /// Whether `target` is a path from the linking note's folder.

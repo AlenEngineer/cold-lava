@@ -56,7 +56,7 @@
     [
       ["i", "Edit its text"],
       ["Enter", "In a list, the next item; on an empty one, the end of the list"],
-      ["Tab", "In a list, the line further in; with Shift, back out"],
+      ["Tab", "In a list, into the item above; with Shift, back out of it"],
       [["Ctrl", "S"], "Save it"],
       ["Esc", "Back to reading; asks about unsaved text first"],
     ],
