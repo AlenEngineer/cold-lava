@@ -247,7 +247,7 @@
 <Toasts />
 
 {#if app.dropping}
-  <div class="drop" id="drop"><p>Drop a folder to open it</p></div>
+  <div class="drop" id="drop"><p>{app.editor && !dialogOpen() ? "Drop an image to add it to the note, or a folder to open it" : "Drop a folder to open it"}</p></div>
 {/if}
 
 {#if gPending}

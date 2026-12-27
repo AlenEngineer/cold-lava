@@ -36,14 +36,14 @@ class Refused(Exception):
         self.error = error
 
 
-def lode(*args, today=TODAY):
+def lode(*args, today=TODAY, stdin=None):
     env = {**os.environ, "LODE_TODAY": today}
-    p = subprocess.run([str(LODE), *args], capture_output=True, text=True, env=env)
+    p = subprocess.run([str(LODE), *args], capture_output=True, input=stdin, env=env)
     if p.returncode == 0:
         return json.loads(p.stdout)
     if p.returncode == 2:
         raise Refused(json.loads(p.stdout))
-    raise Refused(p.stderr.strip().removeprefix("lode: "))
+    raise Refused(p.stderr.decode().strip().removeprefix("lode: "))
 
 
 def root():
@@ -102,8 +102,20 @@ def image(path):
         raise Refused(f"There's no {path} in the workspace.")
     data = file.read_bytes()
     if len(data) > 16 << 20:
-        raise Refused(f"Can't show {path}: it's over 16 MB.")
+        raise Refused(f"Can't show {path}: the image is over 16 MB.")
     return f"data:{mime};base64,{base64.b64encode(data).decode()}"
+
+
+def add_image(note, mime, data, name=None):
+    named = ["--name", name] if name else []
+    return lode("add-image", root(), note, "--mime", mime, *named, stdin=base64.b64decode(data))
+
+
+def add_image_file(note, file):
+    """As main.rs's add_image_file: nothing for a folder, else the file's bytes and name, given to `lode`."""
+    if Path(file).is_dir():
+        return None
+    return lode("add-image", root(), note, "--mime", "", "--name", Path(file).name, stdin=Path(file).read_bytes())
 
 
 def undo(undo):
@@ -171,6 +183,8 @@ COMMANDS = {
     "read_note": lambda path: lode("read-note", root(), path),
     "save_note": lambda path, expected, text: lode("save-note", root(), path, "--text", text, "--was", expected),
     "create_note": lambda path: lode("create-note", root(), path),
+    "add_image": add_image,
+    "add_image_file": add_image_file,
     "starts_under": lambda path, item, when: lode("starts-under", root(), item, json.dumps(when)),
     "render": render,
     "image": image,

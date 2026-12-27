@@ -32,6 +32,10 @@ export const readNote = (path) => invoke("read_note", { path });
 export const saveNote = (path, expected, text) => invoke("save_note", { path, expected, text });
 /** Makes an empty note at `path` as typed, `.md` added when missing, and never over a file that is there: `{ path, undo }`, or rejects with an `EditError`. */
 export const createNote = (path) => invoke("create_note", { path });
+/** Puts an image, `data` in base64, in the folder of `note`: `{ path, embed }`, `embed` what shows it there (model.rs `ImageSaved`), or rejects with an `EditError`. */
+export const addImage = (note, name, mime, data) => invoke("add_image", { note, name, mime, data });
+/** `addImage` for the file at the path `file`, dropped on the window; null when it is a folder. */
+export const addImageFile = (note, file) => invoke("add_image_file", { note, file });
 /** The day a new task with the days of `when`, added under the task `item`, waits until for the tasks above it (query.rs `starts_under`), or null. */
 export const startsUnder = (path, item, when) => invoke("starts_under", { path, item, when });
 export const render = (path) => invoke("render", { path });

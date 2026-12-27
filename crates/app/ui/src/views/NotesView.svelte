@@ -19,12 +19,15 @@
   import { entered, tabbed } from "../lib/lines.js";
   import {
     FLASH_MS,
+    addImages,
     addLinkedNote,
     app,
+    applyEdit,
     couldBe,
     external,
     failed,
     keepEditing,
+    noImages,
     notesRows,
     openContextMenu,
     openNewNote,
@@ -434,20 +437,6 @@
 
   // ---------- the text being edited ----------
 
-  /** Makes an edit (lines.js) to the text in `field` as typing it would, so the field's own undo takes it back. */
-  function applyEdit(field, { from, to, insert, start, end }) {
-    const { value } = field;
-    const edited = value.slice(0, from) + insert + value.slice(to);
-    if (edited !== value) {
-      field.setSelectionRange(from, to);
-      document.execCommand(insert ? "insertText" : "delete", false, insert);
-      // A webview that doesn't take the command loses only the undo.
-      if (field.value !== edited) field.value = edited;
-      app.editor.draft = edited;
-    }
-    field.setSelectionRange(start, end);
-  }
-
   /** Enter goes on with a list or ends it, and Tab and Shift+Tab move its lines in and out. */
   function textKeys(e) {
     if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -459,6 +448,45 @@
     if (!edit) return;
     e.preventDefault();
     applyEdit(field, edit);
+  }
+
+  /** The image files a paste or a drop holds. */
+  function imagesIn({ files, items }) {
+    const held = files.length ? [...files] : [...items].filter((item) => item.kind === "file").map((item) => item.getAsFile());
+    return held.filter((file) => file?.type.startsWith("image/"));
+  }
+
+  /** An image pasted goes beside the note, with what shows it at the caret. Any other paste is the field's own. */
+  function pasted(e) {
+    const images = e.clipboardData ? imagesIn(e.clipboardData) : [];
+    if (!images.length) return;
+    e.preventDefault();
+    addImages(images);
+  }
+
+  /** Files are being dragged over the text. */
+  let dropOver = $state(false);
+
+  // The app's window takes the drop itself (`onDrag`, api.js), and the page doesn't hear that the drag ended.
+  $effect(() => {
+    if (!app.dropping) dropOver = false;
+  });
+
+  function draggedOver(e) {
+    if (!e.dataTransfer?.types.includes("Files")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    dropOver = true;
+  }
+
+  /** Files dropped where the window leaves the drop to the page, as a browser does. */
+  function dropped(e) {
+    dropOver = false;
+    if (!e.dataTransfer?.types.includes("Files")) return;
+    e.preventDefault();
+    const images = imagesIn(e.dataTransfer);
+    if (images.length) addImages(images);
+    else noImages();
   }
 </script>
 
@@ -737,13 +765,17 @@
             {@render conflict(editor.kept)}
           {/if}
           <textarea
-            class="note-text"
+            class={["note-text", dropOver && "drop-over"]}
             id="note-text"
             aria-label="The note's text"
             spellcheck="false"
             value={editor.draft}
             oninput={(e) => (app.editor.draft = e.currentTarget.value)}
             onkeydown={textKeys}
+            onpaste={pasted}
+            ondragover={draggedOver}
+            ondragleave={() => (dropOver = false)}
+            ondrop={dropped}
           ></textarea>
         {:else}
           <div class="note-body">

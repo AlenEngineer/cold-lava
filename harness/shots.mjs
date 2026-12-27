@@ -669,6 +669,79 @@ const SCENARIOS = {
     }
   },
 
+  async editorImages(theme) {
+    // An image pasted, dropped in the page, and dropped on the window as the app hears it.
+    fixtures();
+    const page = await open(theme);
+    /** Sends the text a `type` event that holds a 1x1 PNG, or a text file, called `name`. */
+    const send = (type, name) =>
+      page.evaluate(
+        ([type, name]) => {
+          const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+          const held = new DataTransfer();
+          const image = name.endsWith(".png");
+          held.items.add(new File([image ? Uint8Array.from(atob(png), (c) => c.charCodeAt(0)) : "words"], name, { type: image ? "image/png" : "text/plain" }));
+          const init = { bubbles: true, cancelable: true };
+          const event = type === "paste" ? new ClipboardEvent(type, { ...init, clipboardData: held }) : new DragEvent(type, { ...init, dataTransfer: held });
+          document.querySelector("#note-text").dispatchEvent(event);
+        },
+        [type, name],
+      );
+    const drag = (name, payload) => page.evaluate(([name, payload]) => window.__harnessEmit(`tauri://drag-${name}`, payload), [name, payload]);
+    const holds = async (want) => {
+      await page.waitForFunction((want) => document.querySelector("#note-text").value === want, want);
+      assert.equal(await page.locator("#note-text.drop-over").count(), 0);
+    };
+    try {
+      await page.waitForSelector(".agenda .row");
+      await keys(page, "g", "n");
+      await editNote(page, LOOSE);
+      await page.fill("#note-text", "");
+      await send("paste", "image.png");
+      await holds("![[image.png]]");
+      await keys(page, "Enter");
+      await send("dragover", "Core sample.png");
+      await page.waitForSelector("#note-text.drop-over");
+      await shot(page, "editor-images-over", theme);
+      await send("drop", "Core sample.png");
+      const both = "![[image.png]]\n![[Core sample.png]]";
+      await holds(both);
+      await keys(page, "Control+z");
+      await holds("![[image.png]]\n");
+      await keys(page, "Control+Shift+z");
+      await holds(both);
+
+      await send("drop", "notes.txt");
+      await toast(page, "Only images can be dropped into a note");
+      await page.click(".toast.warn .x");
+      await page.focus("#note-text");
+      await keys(page, "Enter");
+      await drag("enter", {});
+      await mustSee(page, "editor-images-window", theme, { "what a drop does": "#drop p" });
+      await drag("drop", { paths: [`${EX}/Volcanoes/vei-scale.png`] });
+      // Another file has the name, so the path says which.
+      const text = `${both}\n![[Inbox/vei-scale.png]]`;
+      await holds(text);
+      await keys(page, "Control+s");
+      await toast(page, "Saved");
+      assert.equal(file(LOOSE), text);
+
+      await keys(page, "Escape");
+      for (const path of ["Inbox/image.png", "Inbox/Core sample.png", "Inbox/vei-scale.png"])
+        await page.waitForFunction((path) => {
+          const img = document.querySelector(`#note .page img[data-path="${path}"]`);
+          return img?.complete && img.naturalWidth > 0;
+        }, path);
+      await shot(page, "editor-images-read", theme);
+
+      await editNote(page, LOOSE);
+      await drag("drop", { paths: [`${HERE}ws/fresh`] });
+      await page.waitForSelector("#note-text", { state: "detached" });
+    } finally {
+      fixtures();
+    }
+  },
+
   async unresolvedLinks(theme) {
     // A link to a note not made yet makes it, from the page, the Links beside it and a task's row.
     fixtures();
