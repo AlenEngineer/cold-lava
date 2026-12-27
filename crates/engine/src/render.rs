@@ -8,6 +8,7 @@
 
 use crate::model::{Item, ItemKind, RelPath, Rendered, Resolution};
 use crate::parse::{self, Lines};
+use crate::resolve;
 use crate::workspace::Workspace;
 use pulldown_cmark::{CowStr, Event, LinkType, Tag, TagEnd, html};
 use serde_json::Value;
@@ -72,6 +73,10 @@ pub(crate) fn image_mime(extension: &str) -> Option<&'static str> {
     image.map(|(_, mime)| *mime)
 }
 
+/// The attribute of a link to no note that names the one to make there. Only the engine writes it:
+/// a click on it makes a note, so `without_new_note` takes it from the note's own HTML.
+const NEW_NOTE: &str = "data-new-note";
+
 /// What a page may hold: ammonia's defaults (no scripts, styles, frames, forms or event
 /// handlers, and links only to the web, mail and the like) without image maps, which link
 /// where a click can't be caught, and the page's own marks.
@@ -85,7 +90,13 @@ static CLEAN: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
         .add_tag_attributes("li", ["data-item"])
         .add_tag_attributes(
             "a",
-            ["data-path", "data-subpath", "data-tag", "data-ambiguous"],
+            [
+                "data-path",
+                "data-subpath",
+                "data-tag",
+                "data-ambiguous",
+                NEW_NOTE,
+            ],
         )
         .add_allowed_classes("a", ["external", "unresolved", "ambiguous", "tag"])
         .add_allowed_classes("span", ["task-field"])
@@ -130,8 +141,9 @@ enum Leads {
     Ambiguous(Vec<RelPath>),
     /// Out of the workspace.
     Out(String),
-    /// No file has that path or name.
-    Nowhere,
+    /// No file has that path or name: the name of the note to make there, when one can be
+    /// (`Link::new_note`).
+    Nowhere(Option<String>),
 }
 
 impl Leads {
@@ -151,7 +163,10 @@ impl Leads {
                 format!("<a class=\"ambiguous\" data-ambiguous=\"{files}\">")
             }
             Leads::Out(url) => format!("<a class=\"external\" href=\"{}\">", escaped(url)),
-            Leads::Nowhere => "<a class=\"unresolved\">".into(),
+            Leads::Nowhere(Some(name)) => {
+                format!("<a class=\"unresolved\" {NEW_NOTE}=\"{}\">", escaped(name))
+            }
+            Leads::Nowhere(None) => "<a class=\"unresolved\">".into(),
         }
     }
 }
@@ -225,6 +240,7 @@ impl<'t> Page<'t> {
         match &event {
             Event::Start(Tag::CodeBlock(_) | Tag::Link { .. }) => self.verbatim += 1,
             Event::End(TagEnd::CodeBlock | TagEnd::Link) => self.verbatim -= 1,
+            Event::Html(own) | Event::InlineHtml(own) => return self.raw(without_new_note(own)),
             _ => {}
         }
         let html = match &event {
@@ -247,7 +263,7 @@ impl<'t> Page<'t> {
                 link_type,
                 dest_url,
                 ..
-            }) => self.leads(*link_type, dest_url).link(),
+            }) => self.leads(*link_type, dest_url, false).link(),
             _ => return self.out.push(event),
         };
         self.raw(html);
@@ -262,16 +278,16 @@ impl<'t> Page<'t> {
         self.items.next_if(|item| item.line == line && kind(item))
     }
 
-    fn leads(&self, link_type: LinkType, dest: &str) -> Leads {
-        match parse::as_link(link_type, dest, false) {
+    fn leads(&self, link_type: LinkType, dest: &str, embed: bool) -> Leads {
+        match parse::as_link(link_type, dest, embed) {
             Some((link, _)) => match self.ws.resolve(self.path, &link) {
                 Some(Resolution::Resolved(path)) => Leads::File(path, link.subpath),
                 Some(Resolution::Ambiguous(files)) => Leads::Ambiguous(files),
-                None => Leads::Nowhere,
+                None => Leads::Nowhere(resolve::new_note(self.path, &link)),
             },
             None => match parse::out_of_workspace(link_type, dest) {
                 Some(url) => Leads::Out(url),
-                None => Leads::Nowhere,
+                None => Leads::Nowhere(None),
             },
         }
     }
@@ -282,7 +298,7 @@ impl<'t> Page<'t> {
         let to = link.as_ref().map_or(dest, |(link, _)| &link.target);
         let (alt, size) = parse::sized(to, alt);
         let shown = escaped(if alt.is_empty() { dest } else { alt });
-        match self.leads(link_type, dest) {
+        match self.leads(link_type, dest, true) {
             Leads::File(path, _) if image_type(&path).is_some() => {
                 let size = match size {
                     Some((width, Some(height))) => {
@@ -411,6 +427,20 @@ fn written_checkbox(src: &str, task: &Item, at: usize) -> Option<Range<usize>> {
     Some(at..end)
 }
 
+/// The note's own HTML without `NEW_NOTE` as an attribute. Its first `-` is written as an entity,
+/// which reads the same in text but not in an attribute's name, so the cleaning drops that one.
+fn without_new_note(own: &str) -> String {
+    let mut html = String::with_capacity(own.len());
+    let mut from = 0;
+    for (at, _) in own.to_ascii_lowercase().match_indices(NEW_NOTE) {
+        let dash = at + "data".len();
+        html += &own[from..dash];
+        html += "&#45;";
+        from = dash + 1;
+    }
+    html + &own[from..]
+}
+
 /// The text inside an image, up to its end.
 fn alt<'a>(events: &mut impl Iterator<Item = (Event<'a>, Range<usize>)>) -> String {
     let mut alt = String::new();
@@ -439,7 +469,7 @@ fn escaped(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::write::tests::workspace;
+    use crate::write::tests::{rel, workspace};
 
     fn page(ws: &Workspace, path: &str) -> String {
         note(ws, &RelPath::new(path).unwrap()).unwrap().html
@@ -529,7 +559,7 @@ mod tests {
             "{html}"
         );
         assert!(
-            html.contains("<a class=\"unresolved\">Nowhere</a>"),
+            html.contains("<a class=\"unresolved\" data-new-note=\"Nowhere\">Nowhere</a>"),
             "{html}"
         );
         let either = "[&quot;Lists/Tent.md&quot;,&quot;Shop/Tent.md&quot;]";
@@ -557,13 +587,61 @@ mod tests {
     }
 
     #[test]
+    fn a_link_to_no_note_names_the_one_that_making_it_would_lead_to() {
+        let rows = [
+            ("[[Folder/New Note|Alias]]", Some("Folder/New Note")),
+            ("[[New Note#Packing]]", Some("New Note")),
+            ("![[New Note]]", Some("New Note")),
+            ("[[v1.2]]", Some("v1.2")),
+            ("[[./Beside]]", Some("Trips/Beside")),
+            ("[[../Above]]", Some("Above")),
+            ("[new](New%20Note.md)", Some("New Note.md")),
+            ("![[scale.png]]", None),
+            ("![[song.mp3]]", None),
+            ("[[Report.PDF]]", None),
+            ("[data](data.csv)", None),
+            ("[[../../Outside]]", None),
+            ("[[/Rooted]]", None),
+            ("[words]()", None),
+        ];
+        for (n, (written, want)) in rows.into_iter().enumerate() {
+            let name = format!("render-new-note-{n}");
+            let mut ws = workspace(&name, &[("Trips/Plan.md", written)]);
+            let html = page(&ws, "Trips/Plan.md");
+            let new_note = want.map(|name| format!(" data-new-note=\"{name}\""));
+            let a = format!("<a class=\"unresolved\"{}>", new_note.unwrap_or_default());
+            assert!(html.contains(&a), "{written}: {html}");
+            let plan = rel("Trips/Plan.md");
+            let link = |ws: &Workspace| ws.note(&plan).unwrap().links.first().cloned();
+            let said = link(&ws).and_then(|link| link.new_note);
+            assert_eq!(
+                said.as_deref(),
+                want,
+                "{written}: the note's link says the same"
+            );
+            if let Some(name) = want {
+                let made = ws.create_note(name, "").unwrap().path;
+                let link = link(&ws).unwrap();
+                assert_eq!(
+                    link.resolved(),
+                    Some(&made),
+                    "{written}: it leads to the note made"
+                );
+                assert_eq!(link.new_note, None, "{written}");
+            }
+        }
+    }
+
+    #[test]
     fn the_notes_own_html_is_cleaned() {
         let text = concat!(
             "<script>alert(1)</script>\n\n",
             "<img src=x onerror=alert(2)> <a href=\"javascript:alert(3)\">link</a>\n\n",
             "<iframe src=\"https://example.com\"></iframe>\n\n",
             "<p style=\"color: red\" onclick=\"alert(4)\" id=\"app\">kept</p>\n\n",
-            "<input type=\"text\"> <a href=\"https://example.com\" class=\"external evil\">out</a>\n",
+            "<input type=\"text\"> <a href=\"https://example.com\" class=\"external evil\">out</a>\n\n",
+            "<a href=\"https://example.org/real\" data-new-note=\"#menu\">pasted</a>\n\n",
+            "<p><a href=\"https://example.org/block\" DATA-NEW-NOTE=\"#menu\">data-new-note</a></p>\n",
         );
         let ws = workspace("render-clean", &[("Raw.md", text)]);
         let html = page(&ws, "Raw.md");
@@ -583,5 +661,11 @@ mod tests {
             assert!(!html.contains(gone), "{gone} in {html}");
         }
         assert!(html.contains("kept") && html.contains("out"), "{html}");
+        for link in [
+            "<a href=\"https://example.org/real\">pasted</a>",
+            "<a href=\"https://example.org/block\">data-new-note</a>",
+        ] {
+            assert!(html.contains(link), "only the engine offers a note: {html}");
+        }
     }
 }

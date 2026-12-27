@@ -33,47 +33,67 @@ impl fmt::Display for BadPath {
 
 impl std::error::Error for BadPath {}
 
+/// Why `path` is no path in the mine, when it isn't one.
+fn refused(path: &str) -> Option<&'static str> {
+    let any_name = |rule: fn(&str) -> bool| path.split('/').any(rule);
+    if path.is_empty() {
+        Some("it's empty")
+    } else if path.starts_with('/') {
+        Some("it starts with \"/\"")
+    } else if path.ends_with('/') {
+        Some("it ends with \"/\"")
+    } else if any_name(str::is_empty) {
+        Some("it holds \"//\"")
+    } else if any_name(|name| name.starts_with('.')) {
+        Some(if any_name(|name| name == "..") {
+            "it holds \"..\""
+        } else {
+            "a name in it starts with \".\""
+        })
+    } else if path.contains('\\') {
+        Some("it holds a backslash")
+    } else if path.contains('\0') {
+        Some("it holds a NUL character")
+    } else {
+        None
+    }
+}
+
+/// Whether `path` ends like `.MD`: the scan reads no note there, and `Trip.MD.md` isn't what was
+/// meant.
+fn wrong_ending(path: &str) -> bool {
+    let ending = path.len().checked_sub(3).and_then(|at| path.get(at..));
+    ending.is_some_and(|ending| ending != ".md" && ending.eq_ignore_ascii_case(".md"))
+}
+
+/// Whether `RelPath::of_note` takes `path`, which has no spaces around it, without making its path.
+pub(crate) fn names_a_note(path: &str) -> bool {
+    !wrong_ending(path) && refused(path).is_none()
+}
+
 impl RelPath {
     pub fn new(s: impl Into<String>) -> Result<Self, BadPath> {
-        let s = s.into();
-        let any_name = |rule: fn(&str) -> bool| s.split('/').any(rule);
-        let why = if s.is_empty() {
-            "it's empty"
-        } else if s.starts_with('/') {
-            "it starts with \"/\""
-        } else if s.ends_with('/') {
-            "it ends with \"/\""
-        } else if s.contains("//") {
-            "it holds \"//\""
-        } else if any_name(|name| name == "..") {
-            "it holds \"..\""
-        } else if any_name(|name| name.starts_with('.')) {
-            "a name in it starts with \".\""
-        } else if s.contains('\\') {
-            "it holds a backslash"
-        } else if s.contains('\0') {
-            "it holds a NUL character"
-        } else {
-            return Ok(RelPath(s));
-        };
-        Err(BadPath { path: s, why })
+        let path = s.into();
+        match refused(&path) {
+            Some(why) => Err(BadPath { path, why }),
+            None => Ok(RelPath(path)),
+        }
     }
 
     /// The path of the note a person named, in a dialog or in `.lode.toml`: the spaces around it
-    /// dropped, and `.md` added when missing. An ending like `.MD` is refused: the scan reads no
-    /// note there, and `Trip.MD.md` isn't what was meant.
+    /// dropped, and `.md` added when missing. An ending like `.MD` is refused.
     pub fn of_note(typed: &str) -> Result<Self, BadPath> {
         let path = typed.trim();
-        let ending = path.len().checked_sub(3).and_then(|at| path.get(at..));
-        match ending {
-            Some(".md") => RelPath::new(path),
-            Some(ending) if ending.eq_ignore_ascii_case(".md") => Err(BadPath {
+        if wrong_ending(path) {
+            Err(BadPath {
                 path: path.into(),
                 why: "a note's name ends in \".md\", in lowercase",
-            }),
+            })
+        } else if path.is_empty() || path.ends_with('/') || path.ends_with(".md") {
             // Left for `new` to refuse as they are: `.md` would hide what is wrong.
-            _ if path.is_empty() || path.ends_with('/') => RelPath::new(path),
-            _ => RelPath::new(format!("{path}.md")),
+            RelPath::new(path)
+        } else {
+            RelPath::new(format!("{path}.md"))
         }
     }
 
@@ -498,6 +518,11 @@ pub struct Link {
     /// file has the path or the name it gives. `parse` leaves it `None`; the workspace fills it in.
     #[serde(flatten)]
     pub resolution: Option<Resolution>,
+    /// While it leads nowhere, the name `create_note` makes the note it leads to by; `None` when
+    /// no note can be: it names another kind of file, or a path no note has. Filled in with
+    /// `resolution`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_note: Option<String>,
 }
 
 impl Link {
@@ -980,7 +1005,8 @@ pub struct InboxNote {
 /// A note as HTML for reading. Every task's `<li>` and every heading carries
 /// `data-item="<ItemId>"`, a task's checkbox is `<input type="checkbox" data-item=...>`, a link
 /// to a note or file in the workspace is `<a data-path="<RelPath>">` (`data-subpath` when it
-/// has one; class `unresolved` and no `data-path` when it leads nowhere; class `ambiguous` and
+/// has one; class `unresolved` and no `data-path` when it leads nowhere, with `data-new-note`,
+/// the link's `new_note`, when a note can be made there; class `ambiguous` and
 /// `data-ambiguous`, the files it could mean as a JSON list, when two or more have the name it
 /// gives), an outside link is `<a href>` with class `external`, and an embedded image is
 /// `<img data-path>` for the client to load. A tag is `<a class="tag" data-tag="<name>">`, and

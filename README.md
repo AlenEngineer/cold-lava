@@ -38,7 +38,9 @@ where a new mine goes. A new mine can be made from the first screen.
 In Notes, `i` edits the open note as text, `Ctrl+S` saves it and `Esc` goes back to reading; `N`
 makes a new note from anywhere. Leaving a note with unsaved text asks first, as does closing the
 window or adding a task to that note, and a save is refused when another program changed the file
-since it was opened.
+since it was opened. While editing a list, `Enter` starts the next item, `Tab` puts an item inside
+the one above it and `Shift+Tab` takes it back out. Clicking a link to a note that doesn't exist yet,
+in a note being read or in a task's row, makes it.
 
 ## Writing an extension
 

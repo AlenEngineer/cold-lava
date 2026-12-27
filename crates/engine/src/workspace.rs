@@ -455,11 +455,17 @@ impl Workspace {
     /// there, and whether the set of files changed. A note read again has its links led by the
     /// resolver as it is, so a change to the set of files needs `relink` after.
     fn take(&mut self, path: &RelPath) -> (Option<Event>, bool) {
-        let seen = seen(&self.root, path, &shut(&self.root, [path]));
+        let mut seen = seen(&self.root, path, &shut(&self.root, [path]));
+        if let Seen::Note(note) = &mut seen {
+            for link in &mut note.links {
+                self.resolver.lead(path, link);
+            }
+        }
         self.put(path, seen)
     }
 
-    /// `take` with the file at `path` already read.
+    /// `take` with the file at `path` already read and its links left as they are: `open` leads
+    /// them once, when every file is in.
     fn put(&mut self, path: &RelPath, seen: Seen) -> (Option<Event>, bool) {
         let (listed, new) = match seen {
             Seen::Nothing => (self.files.remove(path), None),
@@ -470,10 +476,7 @@ impl Workspace {
         let path = path.clone();
         let event = match (old, new) {
             (Some(old), Some(new)) if old == new.rev => None,
-            (old, Some(mut new)) => {
-                for link in &mut new.links {
-                    link.resolution = self.resolver.resolve(&path, link);
-                }
+            (old, Some(new)) => {
                 self.notes.insert(path.clone(), new);
                 Some(match old {
                     Some(_) => Event::NoteChanged { path },
@@ -496,9 +499,7 @@ impl Workspace {
         let mut relinked = BTreeSet::new();
         for (path, note) in &mut self.notes {
             for link in &mut note.links {
-                let to = self.resolver.resolve(path, link);
-                if link.resolution != to {
-                    link.resolution = to;
+                if self.resolver.lead(path, link) {
                     relinked.insert(path.clone());
                 }
             }

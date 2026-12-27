@@ -6,7 +6,8 @@
 //! wikilink only. One file named is where the link leads; two or more leave it ambiguous. An
 //! empty target (`[[#Heading]]`) is the linking note itself.
 
-use crate::model::{Link, LinkForm, RelPath, Resolution};
+use crate::model::{Link, LinkForm, RelPath, Resolution, names_a_note};
+use crate::render;
 use std::collections::HashMap;
 
 /// Files by what a link may call them, lowercased (a path or a file name, and a note's also
@@ -51,25 +52,69 @@ impl Resolver {
         if target.is_empty() {
             return Some(Resolution::Resolved(from.clone()));
         }
-        let relative = target.starts_with("./") || target.starts_with("../");
-        let from_folder = relative.then(|| normalize(from.parent().unwrap_or(""), target));
-        let steps = [
-            (&self.paths, Some(target.to_string())),
-            (&self.paths, from_folder.flatten()),
-            (
-                &self.names,
-                (link.form == LinkForm::Wiki).then(|| target.to_string()),
-            ),
-        ];
-        let found = steps.into_iter().find_map(|(called, key)| {
-            let key = key?.to_lowercase();
-            called.get(&key)
-        })?;
+        let key = target.to_lowercase();
+        let from_folder = || {
+            let path = is_relative(&key).then(|| normalize(from.parent().unwrap_or(""), target));
+            self.paths.get(&path.flatten()?.to_lowercase())
+        };
+        let by_name = || self.names.get(&key).filter(|_| link.form == LinkForm::Wiki);
+        let found = (self.paths.get(&key))
+            .or_else(from_folder)
+            .or_else(by_name)?;
         Some(match &found[..] {
             [file] => Resolution::Resolved(file.clone()),
             files => Resolution::Ambiguous(files.to_vec()),
         })
     }
+
+    /// Fills in where `link`, written in the note at `from`, leads: whether that is elsewhere than
+    /// before.
+    pub fn lead(&self, from: &RelPath, link: &mut Link) -> bool {
+        let to = self.resolve(from, link);
+        link.new_note = to.is_none().then(|| new_note(from, link)).flatten();
+        let moved = link.resolution != to;
+        link.resolution = to;
+        moved
+    }
+}
+
+/// What a link's target is called when it is another kind of file than a note: any name with an
+/// extension in an embed or a Markdown link, which give a file's whole name. In a wikilink, where
+/// `[[v1.2]]` is a note's name, only an image's or a PDF's.
+fn names_a_file(link: &Link, target: &str) -> bool {
+    let name = target.rsplit('/').next().unwrap_or(target);
+    let Some((_, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    if extension.is_empty() || !extension.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return false;
+    }
+    if link.embed || link.form == LinkForm::Markdown {
+        return !extension.eq_ignore_ascii_case("md");
+    }
+    extension.eq_ignore_ascii_case("pdf") || render::image_mime(extension).is_some()
+}
+
+/// The name of the note that `link`, written in the note at `from` and leading nowhere, would lead
+/// to once made (`Link::new_note`): its target, from the mine's root.
+pub(crate) fn new_note(from: &RelPath, link: &Link) -> Option<String> {
+    let target = link.target.trim();
+    if names_a_file(link, target) {
+        return None;
+    }
+    let from_folder = if is_relative(target) {
+        Some(normalize(from.parent().unwrap_or(""), target)?)
+    } else {
+        None
+    };
+    // No note can have a path that is refused, so there is none to offer.
+    names_a_note(from_folder.as_deref().unwrap_or(target))
+        .then(|| from_folder.unwrap_or_else(|| target.to_string()))
+}
+
+/// Whether `target` is a path from the linking note's folder.
+fn is_relative(target: &str) -> bool {
+    target.starts_with("./") || target.starts_with("../")
 }
 
 /// `rel` followed from the folder `dir`: `None` when it leaves the workspace.

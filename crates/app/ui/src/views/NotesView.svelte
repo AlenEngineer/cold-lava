@@ -15,9 +15,11 @@
   import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
   import UnsavedBar from "../components/UnsavedBar.svelte";
   import * as api from "../lib/api.js";
-  import { boxOf, could, pageChipsOf, plural, priorityOf, titleOf } from "../lib/format.js";
+  import { NO_FILE, boxOf, could, pageChipsOf, plural, priorityOf, titleOf } from "../lib/format.js";
+  import { entered, tabbed } from "../lib/lines.js";
   import {
     FLASH_MS,
+    addLinkedNote,
     app,
     couldBe,
     external,
@@ -146,8 +148,8 @@
     });
   });
 
-  /** An embed of a file that isn't a note, such as an image, that no file in the workspace answers. */
-  const noFile = (link) => link.embed && /\.[a-z0-9]+$/i.test(link.target) && !/\.md$/i.test(link.target);
+  /** What a link that leads nowhere says: a click makes the note it names (`new_note`, model.rs), when one can be. */
+  const nowhere = (newNote) => (newNote ? `Create “${newNote}”` : NO_FILE);
 
   /** The heading (or the item with the block id) a link's subpath names in the open note. */
   function target(subpath) {
@@ -280,10 +282,10 @@
    * `clicked` follows it: a link the webview followed itself would take the window away from lode.
    */
   function linked(a) {
-    const { path, subpath, tag, ambiguous } = a.dataset;
+    const { path, subpath, tag, ambiguous, newNote } = a.dataset;
     const href = a.getAttribute("href");
     a.removeAttribute("href");
-    if (a.classList.contains("unresolved")) a.title = "No note by this name yet";
+    if (a.classList.contains("unresolved")) a.title = nowhere(newNote);
     else if (ambiguous) a.title = could(a.textContent, JSON.parse(ambiguous));
     else if (tag) a.title = `Query #${tag}`;
     else if (path) a.title = subpath ? `${path} › ${subpath}` : path;
@@ -292,7 +294,7 @@
       a.classList.add("external");
       a.title = href;
     } else a.replaceWith(...a.childNodes);
-    if (tag || path || href || ambiguous) a.tabIndex = 0;
+    if (tag || path || href || ambiguous || newNote) a.tabIndex = 0;
   }
 
   /** The open note's images, each read once: its `data:` URL, or the read while it runs. */
@@ -393,7 +395,10 @@
     }
   });
 
-  /** A click in the page: a link goes where it leads or says what it could mean, a tag to its tasks, and a task's line picks it. */
+  /**
+   * A click in the page: a link goes where it leads, says what it could mean or makes the note it
+   * names, a tag goes to its tasks, and a task's line picks it.
+   */
   function clicked(e) {
     const a = e.target.closest("a");
     const line = e.target.closest("li[data-key] > .own");
@@ -402,7 +407,7 @@
       return;
     }
     e.preventDefault();
-    const { path, subpath, tag, ambiguous } = a.dataset;
+    const { path, subpath, tag, ambiguous, newNote } = a.dataset;
     if (tag) queryTag(tag);
     else if (path)
       openPath(path).then(async () => {
@@ -411,6 +416,7 @@
         reveal(target(subpath));
       });
     else if (ambiguous) couldBe(a.textContent, JSON.parse(ambiguous));
+    else if (newNote) addLinkedNote(newNote);
     else if (a.dataset.href) api.openUrl(a.dataset.href).catch(failed);
   }
 
@@ -424,6 +430,35 @@
     if (e.key !== "Enter" || !e.target.closest("a")) return;
     e.stopPropagation();
     clicked(e);
+  }
+
+  // ---------- the text being edited ----------
+
+  /** Makes an edit (lines.js) to the text in `field` as typing it would, so the field's own undo takes it back. */
+  function applyEdit(field, { from, to, insert, start, end }) {
+    const { value } = field;
+    const edited = value.slice(0, from) + insert + value.slice(to);
+    if (edited !== value) {
+      field.setSelectionRange(from, to);
+      document.execCommand(insert ? "insertText" : "delete", false, insert);
+      // A webview that doesn't take the command loses only the undo.
+      if (field.value !== edited) field.value = edited;
+      app.editor.draft = edited;
+    }
+    field.setSelectionRange(start, end);
+  }
+
+  /** Enter goes on with a list or ends it, and Tab and Shift+Tab move its lines in and out. */
+  function textKeys(e) {
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    const field = e.currentTarget;
+    const { value, selectionStart: start, selectionEnd: end } = field;
+    let edit = null;
+    if (e.key === "Enter" && !e.shiftKey && start === end) edit = entered(value, start);
+    else if (e.key === "Tab") edit = tabbed(value, start, end, e.shiftKey);
+    if (!edit) return;
+    e.preventDefault();
+    applyEdit(field, edit);
   }
 </script>
 
@@ -558,9 +593,12 @@
           {:else if l.ambiguous}
             <span class="unres" title={could(l.target, l.ambiguous)}>{l.target}</span>
             <span class="kind">{l.ambiguous.length} files have this name</span>
+          {:else if l.new_note}
+            <button class="wikilink unres" type="button" title={nowhere(l.new_note)} onclick={() => addLinkedNote(l.new_note)}>{l.target}</button>
+            <span class="kind">no note yet</span>
           {:else}
-            <span class="unres" title={noFile(l) ? "No file by this name in the workspace" : "No note by this name yet"}>{l.target}</span>
-            <span class="kind">{noFile(l) ? "file not found" : "no note yet"}</span>
+            <span class="unres" title={nowhere()}>{l.target}</span>
+            <span class="kind">file not found</span>
           {/if}
           <span class="ln">line {l.line + 1}</span>
           {#if l.ambiguous}
@@ -705,6 +743,7 @@
             spellcheck="false"
             value={editor.draft}
             oninput={(e) => (app.editor.draft = e.currentTarget.value)}
+            onkeydown={textKeys}
           ></textarea>
         {:else}
           <div class="note-body">

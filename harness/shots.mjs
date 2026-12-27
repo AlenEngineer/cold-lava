@@ -364,10 +364,14 @@ const SEASON = "Inbox/Field Season.md";
 const LOOSE = "Inbox/Loose thought.md";
 /** Waits for the note called `title` to be the one in the pane, read or edited. */
 const titled = (page, title) => page.waitForFunction((title) => document.querySelector("#note h1")?.textContent === title, title);
-/** Opens the note at `path` from the Notes list and edits it, with the keys in its text. */
-async function editNote(page, path) {
+/** Opens the note at `path` from the Notes list. */
+async function openNote(page, path) {
   await page.locator(`#nrows .nrow[data-path="${path}"]`).first().click();
   await titled(page, path.split("/").at(-1).replace(".md", ""));
+}
+/** Opens the note at `path` from the Notes list and edits it, with the keys in its text. */
+async function editNote(page, path) {
+  await openNote(page, path);
   await keys(page, "i");
   await page.waitForSelector("#note-text:focus");
 }
@@ -568,6 +572,139 @@ const SCENARIOS = {
       await toast(page, "Saved");
       assert.equal(file("Trips/Packing.md"), "# Packing\n- [ ] Boots");
       await shot(page, "new-note-made", theme);
+    } finally {
+      fixtures();
+    }
+  },
+
+  async editorLists(theme) {
+    // Enter and Tab in the lists of a note being edited.
+    fixtures();
+    const page = await open(theme);
+    const before = file(LOOSE);
+    /** Presses `list`, then checks the text. */
+    const gives = async (want, ...list) => {
+      await keys(page, ...list);
+      assert.equal(await page.inputValue("#note-text"), want, `after ${list.join(", ")}`);
+    };
+    /** Each a text, the keys pressed at its end, and the text they leave. */
+    const CASES = [
+      ["* milk", ["Enter"], "* milk\n* "],
+      ["1. [ ] pay", ["Enter"], "1. [ ] pay\n2. [ ] "],
+      ["- a\n- b", ["Tab", "Tab", "Tab"], "- a\n  - b"],
+      ["- a", ["Tab"], "- a"],
+      ["Words\n\n- a", ["Tab"], "Words\n\n- a"],
+      ["9. a\n10. b\n11. c", ["Tab"], "9. a\n10. b\n    1. c"],
+      ["1. a\n   - b\n     - c", ["Shift+Tab"], "1. a\n   - b\n   - c"],
+      ["1. a\n   1. b", ["Shift+Tab", "Shift+Tab"], "1. a\n2. b"],
+      ["1. a\n   1. b\n   2. c", ["ArrowUp", "Shift+Tab"], "1. a\n2. b\n   1. c"],
+      ["- [ ] a\n\t- [ ] b\n\t\t- [ ] c", ["ArrowUp", "Shift+Tab"], "- [ ] a\n- [ ] b\n    - [ ] c"],
+      ["- [ ] a\n- [ ] b\n  - [ ] c", ["ArrowUp", "Tab"], "- [ ] a\n  - [ ] b\n    - [ ] c"],
+      ["- [ ] a\n\t\t- [ ] b", ["Shift+Tab"], "- [ ] a\n- [ ] b"],
+      ["- [ ] a\n\n\t\t- [ ] b", ["Shift+Tab"], "- [ ] a\n\n- [ ] b"],
+      ["1. a\n   1. b\n      1. x\n   2. c", ["ArrowUp", "ArrowUp", "Shift+Tab"], "1. a\n2. b\n   1. x\n   2. c"],
+      ["1. a\n  - b\n    1. c\n    2. d", ["ArrowUp", "Shift+Tab"], "1. a\n  - b\n  1. c\n     1. d"],
+      ["- a\n- b\n  - c1\n  - c2", ["ArrowUp", "Shift+ArrowUp", "Tab"], "- a\n  - b\n    - c1\n    - c2"],
+      ["- a\n- b\n  more", ["ArrowUp", "Home", "Shift+ArrowDown", "Tab"], "- a\n  - b\n    more"],
+      ["- a\n- b\n  more", ["ArrowUp", "Home", "Shift+ArrowDown", "Tab", "Shift+Tab"], "- a\n- b\n  more"],
+      ["- a\n- b\n\t```make\n\tall:\n\t\tcc\n\t```\nafter", [...Array(5).fill("ArrowUp"), "Tab"], "- a\n  - b\n      ```make\n      all:\n      \tcc\n      ```\nafter"],
+      ["Packing:\n    - [ ] Tent\n    - [ ] Pegs", ["Tab"], "Packing:\n    - [ ] Tent\n    - [ ] Pegs"],
+      ["1. [ ] a\n  1. [ ] b\n    1. [ ] c\n    2. [ ] d", ["ArrowUp", "ArrowUp", "Shift+Tab"], "1. [ ] a\n2. [ ] b\n  1. [ ] c\n  2. [ ] d"],
+      ["1. [ ] a\n2. [ ] b\n  1. [ ] c\n    1. [ ] d\n      1. [ ] e", ["ArrowUp", "ArrowUp", "Tab"], "1. [ ] a\n2. [ ] b\n   1. [ ] c\n     1. [ ] d\n        1. [ ] e"],
+      ["1. [ ] a\n2. [ ] b\n  1. [ ] c\n    1. [ ] d\n      1. [ ] e", ["Shift+ArrowUp", "Shift+ArrowUp", "Shift+ArrowUp", "Tab"], "1. [ ] a\n   1. [ ] b\n   2. [ ] c\n     1. [ ] d\n        1. [ ] e"],
+      ["1. [ ] a\n  1. [ ] b\n    1. [ ] c\n      1. [ ] d\n    2. [ ] e", ["Shift+Tab"], "1. [ ] a\n  1. [ ] b\n    1. [ ] c\n      1. [ ] d\n  2. [ ] e"],
+      ["- a\n- b\n\t\t- c\n\t\t\t- d\n\t\t\t- e", ["ArrowUp", "ArrowUp", "Shift+ArrowUp", "Tab"], "- a\n  - b\n          - c\n              - d\n              - e"],
+      ["1. [ ] Aaa\n      - [ ] Bbb\n            - [ ] Ccc\n      - [ ] Ddd", ["ArrowUp", "Shift+ArrowUp", "Shift+Tab"], "1. [ ] Aaa\n- [ ] Bbb\n      - [ ] Ccc\n  - [ ] Ddd"],
+      ["- a\n- b\n\t\t1. c\n\t\t2. d\n\t\t3. e", ["ArrowUp", "ArrowUp", "Shift+ArrowUp", "Tab"], "- a\n  - b\n          1. c\n          2. d\n          3. e"],
+      ["  1. [ ] Aaa\n    1. [ ] Bbb\n      1. [ ] Ccc\n        1. [ ] Ddd\n      2. [ ] Eee", ["ArrowUp", "ArrowUp", "ArrowUp", "Shift+Tab"], "  1. [ ] Aaa\n  2. [ ] Bbb\n      1. [ ] Ccc\n        1. [ ] Ddd\n      2. [ ] Eee"],
+    ];
+    try {
+      await page.waitForSelector(".agenda .row");
+      await keys(page, "g", "n");
+      await editNote(page, LOOSE);
+      await gives(before, "Tab");
+      assert.notEqual(await page.evaluate(() => document.activeElement.id), "note-text", "Tab leaves the text from a line that is no list's");
+      for (const [text, pressed, want] of CASES) {
+        await page.fill("#note-text", text);
+        await keys(page, "Control+End");
+        await gives(want, ...pressed);
+        assert.equal(await page.evaluate(() => document.activeElement.id), "note-text", `the keys stay in the text after ${text}`);
+      }
+
+      await page.fill("#note-text", "");
+      await page.keyboard.type("- [x] Boots");
+      await gives("- [x] Boots\n- [ ] ", "Enter");
+      await page.keyboard.type("Socks");
+      await gives("- [x] Boots\n  - [ ] Socks", "Tab");
+      await gives("- [x] Boots\n- [ ] Socks", "Control+z");
+      await gives("- [x] Boots\n  - [ ] Socks\n  - [ ] ", "Tab", "End", "Enter");
+      await gives("- [x] Boots\n  - [ ] Socks\n- [ ] ", "Shift+Tab");
+      await gives("- [x] Boots\n  - [ ] Socks\n", "Enter");
+      await page.keyboard.type("1. [ ] Tent");
+      await keys(page, "Enter", "Tab");
+      await page.keyboard.type("Poles");
+      const list = "- [x] Boots\n  - [ ] Socks\n1. [ ] Tent\n   1. [ ] Poles";
+      await gives(`${list}\n   2. [ ] `, "Enter");
+      await page.keyboard.type("Pegs");
+      const nested = "- [x] Boots\n  - [ ] Socks\n1. [ ] Tent\n   1. [ ] Poles\n      1. [ ] Pegs";
+      await gives(nested, "Tab");
+      await gives(`${list}\n   2. [ ] Pegs`, "Shift+Tab");
+      await gives("- [x] Boots\n  - [ ] Socks\n1. [ ] Tent\n2. [ ] Poles\n3. [ ] Pegs", "Shift+ArrowUp", "Shift+Tab");
+      await gives(`${list}\n   2. [ ] Pegs`, "Tab");
+      await shot(page, "editor-lists", theme);
+      await keys(page, "Control+s");
+      await toast(page, "Saved");
+      assert.equal(file(LOOSE), `${list}\n   2. [ ] Pegs`);
+
+      await keys(page, "Escape");
+      await page.waitForSelector("#note .page li.task");
+      const parents = await page.evaluate(() => {
+        const words = (li) => li?.querySelector(".own").textContent.trim() ?? null;
+        return [...document.querySelectorAll("#note .page li.task")].map((li) => [words(li), words(li.parentElement.closest("li.task"))]);
+      });
+      assert.deepEqual(parents, [["Boots", null], ["Socks", "Boots"], ["Tent", null], ["Poles", "Tent"], ["Pegs", "Tent"]], "the page nests what the editor did");
+      await shot(page, "editor-lists-read", theme);
+    } finally {
+      fixtures();
+    }
+  },
+
+  async unresolvedLinks(theme) {
+    // A link to a note not made yet makes it, from the page, the Links beside it and a task's row.
+    fixtures();
+    writeFileSync(`${EX}/${LOOSE}`, "See [[Trips/New Note|the packing list]] and [[Later]].\n\n- [ ] Ask about [[Route]] and [[scale.png]] due:2026-12-09\n");
+    const page = await open(theme);
+    /** Waits for the note made at `path` to be open to edit, and empty. */
+    const made = async (path) => {
+      await page.waitForSelector("#note-text:focus");
+      await titled(page, path.split("/").at(-1).replace(".md", ""));
+      assert.equal(file(path), "");
+      await toast(page, "Made a note");
+      assert.equal(await page.locator(".toast.warn").count(), 0, "nothing says the note wasn't made");
+    };
+    try {
+      await page.waitForSelector(".agenda .row");
+      const row = page.locator(".agenda .row", { hasText: "Ask about" });
+      await row.locator('.wikilink:text-is("scale.png")').click();
+      await toast(page, "No file by this name in the workspace");
+      await page.click(".toast.warn .x");
+      await page.waitForFunction(() => !document.querySelector(".toast.warn"));
+      await row.locator('.wikilink:text-is("Route")').click();
+      await made("Route.md");
+
+      await keys(page, "Escape");
+      await openNote(page, LOOSE);
+      const link = page.locator("#note .page a.unresolved", { hasText: "the packing list" });
+      assert.equal(await link.getAttribute("title"), "Create “Trips/New Note”");
+      assert.equal(await link.evaluate((a) => a.tabIndex), 0, "Tab reaches the link");
+      await shot(page, "links-to-make", theme);
+      await link.press("Enter");
+      await made("Trips/New Note.md");
+
+      await keys(page, "Escape");
+      await openNote(page, LOOSE);
+      await page.dblclick('#note .links button.unres:text-is("Later")');
+      await made("Later.md");
     } finally {
       fixtures();
     }
@@ -1934,7 +2071,6 @@ const SCENARIOS = {
     await sleep(200);
     assert.deepEqual((await calls()).filter(([c]) => c === "open_url"), [["open_url", { url: "https://www.usgs.gov/programs/VHP" }]]);
     assert.match(page.url(), /index\.html$/);
-    await page.click("#note .page a.unresolved");
     await page.click('#note .page a.tag[data-tag="talk"]');
     await page.waitForFunction(() => document.querySelector(".qjson")?.textContent.includes("talk"));
     await keys(page, "g", "n");
