@@ -22,8 +22,13 @@
   let sending = false;
 
   const asText = (v) => String(v ?? "");
-  /** Whether a one-line field can hold the value: not a list, a mapping or text of several lines. */
-  const oneLine = (v) => (typeof v === "string" ? !/[\n\r]/.test(v) : v === null || typeof v !== "object");
+  /** Whether a one-line field can hold the value: not a list, mapping, multi-line text, or unsafe JS integer. */
+  const oneLine = (v) =>
+    typeof v === "string"
+      ? !/[\n\r]/.test(v)
+      : typeof v === "number"
+        ? !Number.isInteger(v) || Number.isSafeInteger(v)
+        : v === null || typeof v !== "object";
 
   const addTag = () => (typed = { op: "add-tag", tag: "" });
   const addProperty = () => (typed = { op: "add-property", key: "", value: "" });

@@ -45,9 +45,8 @@ caret. Clicking a link to a note that doesn't exist yet, in a note being read or
 makes it. Rename, over the open note, gives it another name or takes it to another folder, and
 Delete removes it. Each says first how many other notes link to it, as neither changes those links,
 and `u` undoes it. Under the note's name, Properties holds its tags and frontmatter: `+ Tag` and
-`+ Property` add one, clicking a value edits it, `×` takes one out, and `u` undoes each. A list, or
-text of several lines, is changed with Edit. A tag with no `×` is written in the note's text, not in
-its frontmatter.
+`+ Property` add one, clicking a value edits it, `×` takes one out, and `u` undoes each. A list, a very large whole number, or text of several lines, is changed with
+Edit. A tag with no `×` is written in the note's text, not in its frontmatter.
 
 ## Writing an extension
 

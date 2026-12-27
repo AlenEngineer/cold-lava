@@ -563,7 +563,7 @@ fn a_note_is_read_saved_made_renamed_and_deleted_and_each_refusal_says_its_kind(
 
 #[test]
 fn edit_frontmatter_changes_one_entry_is_undone_and_says_why_not() {
-    let before = "---\ntags: [trip]\n---\n#camp\n";
+    let before = "---\ntags: [trip]\nkeep: 1\n---\n#camp\n";
     let dir = mine("cli-frontmatter", &[("n.md", before)]);
     let root = dir.to_str().unwrap();
     let on_disk = || std::fs::read_to_string(dir.join("n.md")).unwrap();
@@ -577,24 +577,24 @@ fn edit_frontmatter_changes_one_entry_is_undone_and_says_why_not() {
         (
             &["--rev", rev, "--add", "mood", "--calm"][..],
             "mood",
-            "tags: [trip]\nmood: --calm\n",
+            "tags: [trip]\nkeep: 1\nmood: --calm\n",
         ),
         (
             &["--set", "mood", "wild"],
             "mood",
-            "tags: [trip]\nmood: wild\n",
+            "tags: [trip]\nkeep: 1\nmood: wild\n",
         ),
         (
             &["--add-tag", "#sea"],
             "sea",
-            "tags: [trip, sea]\nmood: wild\n",
+            "tags: [trip, sea]\nkeep: 1\nmood: wild\n",
         ),
         (
             &["--remove-tag", "trip"],
             "trip",
-            "tags: [sea]\nmood: wild\n",
+            "tags: [sea]\nkeep: 1\nmood: wild\n",
         ),
-        (&["--remove", "mood"], "mood", "tags: [sea]\n"),
+        (&["--remove", "mood"], "mood", "tags: [sea]\nkeep: 1\n"),
     ] {
         let out = change(flags);
         assert_eq!(out.status.code(), Some(0), "{flags:?}: {out:?}");
@@ -605,6 +605,7 @@ fn edit_frontmatter_changes_one_entry_is_undone_and_says_why_not() {
     for (flags, kind) in [
         (&["--rev", rev, "--add-tag", "a"][..], "changed"),
         (&["--remove-tag", "camp"], "refused"),
+        (&["--add", "keep", "2"], "refused"),
     ] {
         let out = change(flags);
         assert_eq!(out.status.code(), Some(2), "{flags:?}: {out:?}");
