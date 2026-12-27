@@ -170,7 +170,7 @@ COMMANDS = {
     "note": note,
     "read_note": lambda path: lode("read-note", root(), path),
     "save_note": lambda path, expected, text: lode("save-note", root(), path, "--text", text, "--was", expected),
-    "create_note": lambda path, text: lode("create-note", root(), path, "--text", text),
+    "create_note": lambda path: lode("create-note", root(), path),
     "starts_under": lambda path, item, when: lode("starts-under", root(), item, json.dumps(when)),
     "render": render,
     "image": image,

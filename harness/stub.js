@@ -1,6 +1,7 @@
 // Test-only: stands in for Tauri's window.__TAURI__, answering invoke() through server.py.
 (() => {
   const listeners = {};
+  const closing = [];
   window.__TAURI__ = {
     core: {
       async invoke(cmd, args = {}) {
@@ -17,6 +18,19 @@
         return () => {};
       },
     },
+    window: {
+      getCurrentWindow: () => ({
+        onCloseRequested: async (handler) => closing.push(handler),
+        destroy: async () => (window.__harnessClosed = true),
+      }),
+    },
+  };
+  /** Asks the window to close, as Tauri does: it closes unless a handler prevents it. Whether it closed. */
+  window.__harnessClose = async () => {
+    let held = false;
+    for (const handler of closing) await handler({ preventDefault: () => (held = true) });
+    if (!held) window.__harnessClosed = true;
+    return !held;
   };
   window.__harnessEmit = (name, payload) => (listeners[name] ?? []).forEach((handler) => handler({ payload }));
 })();

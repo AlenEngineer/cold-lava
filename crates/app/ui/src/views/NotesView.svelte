@@ -13,6 +13,7 @@
 <script>
   import { tick, untrack } from "svelte";
   import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
+  import UnsavedBar from "../components/UnsavedBar.svelte";
   import * as api from "../lib/api.js";
   import { boxOf, could, pageChipsOf, plural, priorityOf, titleOf } from "../lib/format.js";
   import {
@@ -22,7 +23,6 @@
     external,
     failed,
     keepEditing,
-    leaveEditor,
     notesRows,
     openContextMenu,
     openNewNote,
@@ -495,27 +495,24 @@
   <button class="wikilink" type="button" title={path} onclick={() => openPath(path)}>{text}</button>
 {/snippet}
 
-<!-- The bar over the text being edited: what happens to it when the person leaves, or that its file changed. -->
-{#snippet notice(said, acts)}
+<!-- The bar over the text being edited when its file changed: `kept`, where another program's text was set aside. -->
+{#snippet conflict(kept)}
   <div class="edit-notice" role="alert">
-    <Icon name="alert" size="sm" /><span>{@render said()}</span>
-    <div class="acts">{@render acts()}</div>
+    <Icon name="alert" size="sm" />
+    <span>
+      {#if kept}
+        <b>Another program changed this note on disk</b> while lode was saving it. The note may hold your text; what the other program wrote is kept in
+        <span class="mono">{kept}</span>.
+      {:else}
+        <b>Another program changed this note on disk</b> after it was opened here, so lode saved nothing.
+      {/if}
+      Reloading drops your unsaved text: copy what you need first.
+    </span>
+    <div class="acts">
+      <button class="btn" type="button" onclick={reloadEditor}>Reload from disk</button>
+      <button class="btn" type="button" onclick={keepEditing}>Keep editing</button>
+    </div>
   </div>
-{/snippet}
-
-{#snippet leavingSaid()}<b>Unsaved changes</b>{/snippet}
-{#snippet leavingActs()}
-  <button class="btn primary" type="button" disabled={saving} {@attach (button) => button.focus()} onclick={saveEditor}>Save</button>
-  <button class="btn" type="button" disabled={saving} onclick={leaveEditor}>Discard</button>
-  <button class="btn" type="button" onclick={keepEditing}>Keep editing<Kbd keys="Esc" /></button>
-{/snippet}
-
-{#snippet conflictSaid()}
-  <b>Another program changed this note on disk</b> after it was opened here, so lode saved nothing. Reloading drops your unsaved text: copy what you need first.
-{/snippet}
-{#snippet conflictActs()}
-  <button class="btn" type="button" onclick={reloadEditor}>Reload from disk</button>
-  <button class="btn" type="button" onclick={keepEditing}>Keep editing</button>
 {/snippet}
 
 {#snippet propertiesBody()}
@@ -680,7 +677,7 @@
                 <Icon name="back" size="sm" />Back to {placeName(before)}<Kbd keys={["Alt", "←"]} />
               </button>
             {/if}
-            <h1>{titleOf(shown)}</h1>
+            <h1>{editor?.title ?? note?.title}</h1>
             <div class="path mono">{shown}</div>
           </div>
           <div class="acts">
@@ -697,9 +694,9 @@
         </div>
         {#if editor}
           {#if editor.pendingLeave}
-            {@render notice(leavingSaid, leavingActs)}
+            {#if !app.newTask}<UnsavedBar />{/if}
           {:else if editor.status === "conflict"}
-            {@render notice(conflictSaid, conflictActs)}
+            {@render conflict(editor.kept)}
           {/if}
           <textarea
             class="note-text"

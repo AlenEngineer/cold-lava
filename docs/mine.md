@@ -55,7 +55,7 @@ what the importer translates.
 | Key | Value | Default |
 | --- | --- | --- |
 | `format` | `1`. Required. Any other value, or none, and the folder is not a mine. | none |
-| `inbox` | Where `lode add` writes: one note (`"Inbox.md"`) or a note a day (`"Journal/{date}.md"`). `.md` is added when missing. | `"Inbox.md"` |
+| `inbox` | Where `lode add` writes: one note (`"Inbox.md"`) or a note a day (`"Journal/{date}.md"`). Spaces around it are dropped, `.md` is added when missing, and `.md` in capitals (`Inbox.MD`) is refused. | `"Inbox.md"` |
 | `date` | How `{date}` in `inbox` is written: `YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DDDD`, `DDD`, `DD`, `D`, `dddd`, `ddd`, `d`, `E`, `WW`, `W`, `GGGG`, text in `[brackets]`, and anything that isn't an ASCII letter as itself. It may hold `/`. Month and weekday names are English. Any other ASCII letter makes `date` unreadable, and so do `Do` and `dd`, which Obsidian writes as `9th` and `Sa`. | `"YYYY-MM-DD"` |
 
 No other file holds settings. When `.lode.toml` isn't valid TOML, lode doesn't open the folder

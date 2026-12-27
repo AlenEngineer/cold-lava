@@ -146,6 +146,8 @@ impl Workspace {
         match found(&self.root, path, &shut(&self.root, [path])) {
             Found::Note(text) => Ok(NoteText {
                 path: path.clone(),
+                title: path.stem().into(),
+                eol: edit::eol_of(&text).into(),
                 text,
             }),
             Found::File => Err(EditError::refused(format!(
@@ -180,16 +182,17 @@ impl Workspace {
         })
     }
 
-    /// Makes the note at `path`, with the folders it is in, holding `text`. `Exists` when
-    /// something is there already, and it stays as it is.
-    pub fn create_note(&mut self, path: &RelPath, text: &str) -> Result<NoteSaved, EditError> {
-        edit::markdown(path)?;
+    /// Makes the note `typed` names (`RelPath::of_note`), with the folders it is in, holding
+    /// `text`. `Exists` when something is there already, and it stays as it is.
+    pub fn create_note(&mut self, typed: &str, text: &str) -> Result<NoteSaved, EditError> {
+        let path = RelPath::of_note(typed)?;
+        edit::markdown(&path)?;
         let made = edit::put(self, path.clone(), None, text).map_err(|e| match e {
-            EditError::Changed { what } => EditError::Exists { what },
+            EditError::Changed { what, kept: None } => EditError::Exists { what },
             e => e,
         })?;
         Ok(NoteSaved {
-            path: path.clone(),
+            path,
             undo: Undo { files: vec![made] },
         })
     }
@@ -841,11 +844,15 @@ mod tests {
     #[test]
     fn a_note_is_saved_as_text_only_over_what_was_read() {
         let before = "# Trip\r\n- [ ] Pack\r\n";
-        let mut ws = workspace("workspace-save", &[("n.md", before)]);
+        let mixed = "One\nTwo\r\n";
+        let mut ws = workspace("workspace-save", &[("n.md", before), ("mixed.md", mixed)]);
         crate::history::start(&mut ws);
         let (n, file) = (rel("n.md"), ws.root().join("n.md"));
         let read = ws.read_note(&n).unwrap();
         assert_eq!(read.text, before, "line endings as written");
+        assert_eq!((read.title.as_str(), read.eol.as_str()), ("n", "\r\n"));
+        let first = ws.read_note(&rel("mixed.md")).unwrap().eol;
+        assert_eq!(first, "\n", "a new line ends as the first one does");
 
         let after = "# Trip\r\n- [x] Pack\r\n- [ ] Book\r\n";
         let saved = ws.save_note(&n, &read.text, after).unwrap();
@@ -865,7 +872,10 @@ mod tests {
 
         for (expected, new) in [(before, "mine"), (before, before)] {
             let stale = ws.save_note(&n, expected, new);
-            assert!(matches!(stale, Err(EditError::Changed { .. })), "{stale:?}");
+            assert!(
+                matches!(stale, Err(EditError::Changed { kept: None, .. })),
+                "{stale:?}"
+            );
             assert_eq!(fs::read_to_string(&file).unwrap(), after);
         }
         edit::undo(&mut ws, &saved.undo).unwrap();
@@ -888,18 +898,19 @@ mod tests {
         ];
         let mut ws = workspace("workspace-create", &files);
         let new = rel("Trips/2026/New.md");
-        let made = ws.create_note(&new, "- [ ] Pack\n").unwrap();
+        let made = ws.create_note(" Trips/2026/New ", "- [ ] Pack\n").unwrap();
+        assert_eq!(made.path, new, "named as typed, with .md");
         assert_eq!(ws.read_note(&new).unwrap().text, "- [ ] Pack\n");
         assert_eq!(linking(&ws, new.as_str()), ["a.md"], "links lead to it");
         edit::undo(&mut ws, &made.undo).unwrap();
         assert!(ws.note(&new).is_none() && !new.to_fs(ws.root()).exists());
 
-        let twice = ws.create_note(&rel("a.md"), "");
+        let twice = ws.create_note("a", "");
         assert!(matches!(twice, Err(EditError::Exists { .. })), "{twice:?}");
         let kept = fs::read_to_string(ws.root().join("a.md")).unwrap();
         assert_eq!(kept, "See [[New]].\n");
-        for path in ["n.txt", "Other/New.md", "node_modules/New.md"] {
-            let refused = ws.create_note(&rel(path), "");
+        for path in ["New.MD", "Plans/", "Other/New.md", "node_modules/New.md"] {
+            let refused = ws.create_note(path, "");
             assert!(
                 matches!(refused, Err(EditError::Refused { .. })),
                 "{path}: {refused:?}"

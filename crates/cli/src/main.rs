@@ -48,12 +48,15 @@ mine's root, wherever ROOT is.
                                    have the name it gives, with the note it is in; the link's
                                    `ambiguous` lists those files, and writing a path picks one
   lode note [ROOT] PATH           one note and the links to it
-  lode read-note [ROOT] PATH      the note's whole text as it is on disk, as {path, text}
+  lode read-note [ROOT] PATH      the note's whole text as it is on disk, as `text`, with its
+                                  `path`, its `title` and `eol`, the ending its new lines get
   lode save-note [ROOT] PATH --text TEXT --was SHOWN
                                   write TEXT as the note's whole text; refused as `changed` when
-                                  the note no longer holds SHOWN, the text read before the change
-  lode create-note [ROOT] PATH    a new empty note, with the folders it is in; refused as
-                                  `exists` when something is at PATH
+                                  the note no longer holds SHOWN, the text read before the change;
+                                  with `kept`, PATH may hold TEXT, and what another program wrote
+                                  there meanwhile is in that file
+  lode create-note [ROOT] PATH    a new empty note, with the folders it is in and `.md` added when
+                                  missing; refused as `exists` when something is at PATH
       --text TEXT                  holding TEXT instead
   lode render [ROOT] PATH         one note as HTML for reading
   lode summary [ROOT]             the mine's root, counts, tags, folders, the folders left out
@@ -689,9 +692,7 @@ fn create_note(args: &[String]) -> Result<ExitCode> {
         }
     }
     let (root, rest) = split(&words, 1)?;
-    edited(recorded(&root, |ws| {
-        ws.create_note(&RelPath::new(rest[0].as_str())?, text)
-    })?)
+    edited(recorded(&root, |ws| ws.create_note(&rest[0], text))?)
 }
 
 /// `[ROOT] [--backfill | --opened PATH]`: the history read back, or one of the two instead.

@@ -13,7 +13,7 @@
   import { tick, untrack } from "svelte";
   import * as api from "../lib/api.js";
   import { answerTo } from "../lib/answer.svelte.js";
-  import { addTask, app, closeNewTask, failed, openPlacePicker } from "../lib/store.svelte.js";
+  import { addTask, app, closeNewTask, failed, keepEditing, openPlacePicker } from "../lib/store.svelte.js";
   import { DAY_MEANS, NONE, PRIORITIES, plain, priorityGlyph, sentence, shortDate, today } from "../lib/format.js";
   import Dialog from "../lib/ui/Dialog.svelte";
   import Icon from "../lib/ui/Icon.svelte";
@@ -23,6 +23,7 @@
   import DatePopover from "./DatePopover.svelte";
   import RepeatPopover from "./RepeatPopover.svelte";
   import TimePopover from "./TimePopover.svelte";
+  import UnsavedBar from "./UnsavedBar.svelte";
 
   const opened = app.newTask;
   const { inbox, inboxLabel, daily, fresh, refusing } = opened;
@@ -44,6 +45,8 @@
   let shake = $state(false);
   let adding = $state(false);
   let input = $state(null);
+  /** The note open in the editor has unsaved text to settle first: the task goes there, or the window is closing. */
+  const asked = $derived(Boolean(app.editor?.pendingLeave));
 
   const cur = $derived(parents.at(-1) ?? null);
   /**
@@ -122,6 +125,14 @@
     focus();
   }
 
+  /** Esc while asked puts the question away, as in the note, and keeps the dialog. */
+  function answer(e) {
+    if (e.key !== "Escape" || !asked) return;
+    e.preventDefault();
+    e.stopPropagation();
+    keepEditing();
+  }
+
   function keys(e) {
     if (e.key === "Enter" && !e.isComposing) {
       e.preventDefault();
@@ -136,7 +147,7 @@
   }
 </script>
 
-<Dialog title={cur ? "Subtasks" : "New task"} top class="compose" onclose={closeNewTask} initialFocus="#new-text">
+<Dialog title={cur ? "Subtasks" : "New task"} top class="compose" onclose={closeNewTask} initialFocus="#new-text" onkeydown={answer}>
   {#if cur}
     <div class="outline">
       <div class="parent">
@@ -165,6 +176,7 @@
     aria-label={cur ? `Subtask of ${cur.text}` : "Task"}
     spellcheck="false"
     autocomplete="off"
+    readonly={asked}
     onkeydown={keys}
     oninput={() => (error = null)}
   />
@@ -195,7 +207,11 @@
     {/if}
   {/if}
 
-  {#if error}<Refusal verb="added" {error} />{/if}
+  {#if asked}
+    <div class="asked"><UnsavedBar of={app.editor.title} /></div>
+  {:else if error}
+    <Refusal verb="added" {error} />
+  {/if}
 
   <div class="foot">
     {#if cur}<button type="button" class="btn ghost" onclick={closeNewTask}>Done</button>{/if}
@@ -268,6 +284,7 @@
   .dest .path { color: var(--text-3); font-size: 11.5px; }
   .tip { margin: 8px 2px 0; color: var(--text-3); font-size: 12px; }
   .tip.refused { color: var(--warn); }
+  .asked { margin-top: 12px; border-radius: 8px; overflow: hidden; }
   .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
   .foot .btn[disabled] { opacity: 0.6; }
 </style>

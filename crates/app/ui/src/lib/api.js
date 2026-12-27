@@ -26,12 +26,12 @@ export const search = (text) => invoke("search", { text });
 /** Where a task can go, as places.rs lists them for a `PlacesRequest` (model.rs): `{ places, more }`. */
 export const places = (request) => invoke("places", { request });
 export const note = (path) => invoke("note", { path });
-/** The note's whole text as it is on disk: `{ path, text }`. */
+/** The note's whole text as it is on disk: `{ path, title, text, eol }`, `eol` the ending its new lines get. */
 export const readNote = (path) => invoke("read_note", { path });
 /** Writes `text` over the note while it still holds `expected`: `{ path, undo }`, or rejects with an `EditError` (model.rs). */
 export const saveNote = (path, expected, text) => invoke("save_note", { path, expected, text });
-/** Makes a note, with the folders it is in, and never over a file that is there: `{ path, undo }`, or rejects with an `EditError`. */
-export const createNote = (path, text) => invoke("create_note", { path, text });
+/** Makes an empty note at `path` as typed, `.md` added when missing, and never over a file that is there: `{ path, undo }`, or rejects with an `EditError`. */
+export const createNote = (path) => invoke("create_note", { path });
 /** The day a new task with the days of `when`, added under the task `item`, waits until for the tasks above it (query.rs `starts_under`), or null. */
 export const startsUnder = (path, item, when) => invoke("starts_under", { path, item, when });
 export const render = (path) => invoke("render", { path });
@@ -57,6 +57,12 @@ export const onChanged = (handler) => listen("workspace-changed", handler);
 
 /** Calls `handler` with why, an `Unopened` as `payload` (mine.rs: `{ unopened, why }`), when the open workspace stops opening and is closed. */
 export const onClosed = (handler) => listen("workspace-closed", handler);
+
+/** Calls `handler` when the window is asked to close; it closes unless `handler` calls the event's `preventDefault()`. */
+export const onCloseRequested = (handler) => window.__TAURI__?.window?.getCurrentWindow?.().onCloseRequested(handler);
+
+/** Closes the window without asking. */
+export const destroyWindow = async () => window.__TAURI__?.window?.getCurrentWindow?.().destroy();
 
 /** Files dragged over the window: `enter`, `leave`, and `drop` with their paths. */
 export function onDrag({ enter, leave, drop }) {

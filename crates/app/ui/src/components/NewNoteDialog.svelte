@@ -1,7 +1,6 @@
 <!--
-  The new-note dialog, while `app.newNote` is set: the note's path in the mine, `.md` added when it
-  is left out, and the text it starts with, if any. Enter in the path, or Ctrl+Enter in the text,
-  makes the note and opens it in the editor; a refusal is said here and the dialog stays.
+  The new-note dialog, while `app.newNote` is set: the note's path in the mine. Enter makes the note
+  and opens it in the editor, where its text is written; a refusal is said here and the dialog stays.
 -->
 <script>
   import { tick } from "svelte";
@@ -11,15 +10,10 @@
   import Refusal from "../lib/ui/Refusal.svelte";
 
   let typed = $state("");
-  let text = $state("");
   let error = $state(null);
   let shake = $state(false);
   let making = $state(false);
   let input = $state(null);
-
-  const named = $derived(typed.trim());
-  /** Where the note goes. A path that names a folder is left for the engine to refuse. */
-  const path = $derived(!named || named.endsWith("/") || /\.md$/i.test(named) ? named : `${named}.md`);
 
   function nudge(said) {
     error = said;
@@ -30,16 +24,15 @@
 
   async function submit() {
     if (making) return;
-    if (!path) return nudge({ reason: "Type a name for the note first" });
+    if (!typed.trim()) return nudge({ reason: "Type a name for the note first" });
     making = true;
-    const refused = await addNote(path, text);
+    const refused = await addNote(typed);
     making = false;
     if (refused) nudge(refused);
   }
 
   function keys(e) {
     if (e.key !== "Enter" || e.isComposing) return;
-    if (e.currentTarget !== input && !e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
     submit();
   }
@@ -59,18 +52,7 @@
     onkeydown={keys}
     oninput={() => (error = null)}
   />
-  <p class="tip" id="new-note-goes">
-    {#if path}Makes <span class="mono">{path}</span>{:else}A name, with the folders it is in. A folder that isn't there is made.{/if}
-  </p>
-  <textarea
-    bind:value={text}
-    class="input"
-    id="new-note-text"
-    placeholder="What it starts with (optional)"
-    aria-label="What the note starts with"
-    spellcheck="false"
-    onkeydown={keys}
-  ></textarea>
+  <p class="tip" id="new-note-goes">A name, with the folders it is in. A folder that isn't there is made, and .md is added when you leave it out.</p>
 
   {#if error}<Refusal verb="made" {error} />{/if}
 
@@ -81,10 +63,8 @@
 
 <style>
   #new-note-path { height: 38px; font-size: 14px; }
-  #new-note-text { display: block; height: 120px; min-height: 60px; margin-top: 12px; padding: 8px 10px; line-height: 1.5; resize: vertical; }
   .shake { animation: shake 320ms ease; }
-  .tip { margin: 8px 2px 0; color: var(--text-3); font-size: 12px; overflow-wrap: anywhere; }
-  .tip .mono { color: var(--text-2); font-size: 12px; }
+  .tip { margin: 8px 2px 0; color: var(--text-3); font-size: 12px; }
   .foot { display: flex; justify-content: flex-end; margin-top: 16px; }
   .foot .btn[disabled] { opacity: 0.6; }
 </style>

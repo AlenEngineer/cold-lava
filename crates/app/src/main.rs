@@ -294,16 +294,10 @@ async fn save_note(
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
-/// Makes a note holding `text`. `path` is as the person typed it, so one that can't be a note's is
-/// refused as the engine's other refusals are, not by Tauri as a bad argument.
+/// Makes an empty note. `path` is as the person typed it: the engine adds `.md`, or refuses it.
 #[tauri::command]
-async fn create_note(
-    live: State<'_, Live>,
-    path: String,
-    text: String,
-) -> Result<NoteSaved, EditError> {
-    let path = RelPath::new(path)?;
-    live.with(|ws| ws.create_note(&path, &text))
+async fn create_note(live: State<'_, Live>, path: String) -> Result<NoteSaved, EditError> {
+    live.with(|ws| ws.create_note(&path, ""))
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 

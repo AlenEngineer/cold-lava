@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "The main window: the app's own commands, and listening for the workspace's changes.",
+  "description": "The main window: the app's own commands, listening for the workspace's changes, and closing itself once unsaved text is settled.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-destroy"]
 }

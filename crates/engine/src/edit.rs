@@ -31,6 +31,7 @@ pub fn apply(ws: &mut Workspace, req: &EditRequest, today: Day) -> Result<EditRe
     if item.rev != req.rev {
         return Err(EditError::Changed {
             what: format!("item {} in {}", req.item.0, req.path),
+            kept: None,
         });
     }
     let planned = match req.changes.as_slice() {
@@ -163,6 +164,7 @@ pub fn undo(ws: &mut Workspace, undo: &Undo) -> Result<(), EditError> {
     for file in &undo.files {
         let changed = || EditError::Changed {
             what: file.path.to_string(),
+            kept: None,
         };
         let bytes = fs::read(file.path.to_fs(ws.root())).map_err(|e| match e.kind() {
             io::ErrorKind::NotFound => changed(),
@@ -405,7 +407,7 @@ impl Source {
 }
 
 /// The line ending a text writes: its first one, `\n` when it has none.
-fn eol_of(text: &str) -> &'static str {
+pub(crate) fn eol_of(text: &str) -> &'static str {
     match text.find('\n') {
         Some(n) if text[..n].ends_with('\r') => "\r\n",
         _ => "\n",
@@ -1324,12 +1326,11 @@ fn unwritten(root: &Path, path: &RelPath, e: WriteError) -> EditError {
     match e {
         WriteError::Changed => EditError::Changed {
             what: path.to_string(),
+            kept: None,
         },
         WriteError::Kept(at) => EditError::Changed {
-            what: format!(
-                "{path} (another program wrote it while lode saved, and that text is kept at {})",
-                at.strip_prefix(root).unwrap_or(&at).display()
-            ),
+            what: path.to_string(),
+            kept: Some(at.strip_prefix(root).unwrap_or(&at).display().to_string()),
         },
         WriteError::Link => refused(format!("{path} is a symlink or inside one")),
         WriteError::LeftOut(folder) => refused(format!(
@@ -1364,6 +1365,23 @@ mod tests {
 
     fn set(name: &str, value: Option<&str>) -> Mark {
         Mark::Field(name.into(), value.map(Into::into))
+    }
+
+    /// A client goes by `kept`, not by the words, to say another program's text was set aside.
+    #[test]
+    fn a_write_that_set_another_programs_text_aside_says_where() {
+        let root = Path::new("/mine");
+        for (error, kept) in [
+            (WriteError::Changed, None),
+            (
+                WriteError::Kept(root.join("a/.n.md.tmp")),
+                Some("a/.n.md.tmp"),
+            ),
+        ] {
+            let said = serde_json::to_value(unwritten(root, &rel("a/n.md"), error)).unwrap();
+            assert_eq!(said["what"], "a/n.md");
+            assert_eq!(said.get("kept").and_then(|at| at.as_str()), kept);
+        }
     }
 
     #[test]
