@@ -989,8 +989,9 @@ pub struct FileBefore {
     /// The file's whole text before the change. `None`: the change made the file, and undo
     /// removes it.
     pub before: Option<String>,
-    /// Rev of what the change wrote.
-    pub after: Rev,
+    /// Rev of what the change wrote. `None`: the change removed the file, and undo makes it again,
+    /// only while nothing is at its path.
+    pub after: Option<Rev>,
 }
 
 /// The inbox note on a day: where a new task goes when no place is given, as `.lode.toml`'s
@@ -1032,12 +1033,14 @@ pub struct NoteText {
     pub eol: String,
 }
 
-/// A note's whole text written, by `Workspace::save_note` or `Workspace::create_note`.
+/// A whole note written, made, renamed or deleted, by `Workspace::save_note`, `create_note`,
+/// `rename_note` or `delete_note`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteSaved {
+    /// Where the note is now; for `delete_note`, where it was.
     pub path: RelPath,
-    /// What puts the note back as it was, or removes the one made. No files when the note held
-    /// the text already.
+    /// What puts the note back as it was, where it was, or removes the one made. No files when
+    /// the note held the text, or was at the path, already.
     pub undo: Undo,
 }
 

@@ -183,6 +183,8 @@ COMMANDS = {
     "read_note": lambda path: lode("read-note", root(), path),
     "save_note": lambda path, expected, text: lode("save-note", root(), path, "--text", text, "--was", expected),
     "create_note": lambda path: lode("create-note", root(), path),
+    "rename_note": lambda **args: lode("rename-note", root(), args["from"], args["to"]),
+    "delete_note": lambda path: lode("delete-note", root(), path),
     "add_image": add_image,
     "add_image_file": add_image_file,
     "starts_under": lambda path, item, when: lode("starts-under", root(), item, json.dumps(when)),

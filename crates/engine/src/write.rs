@@ -5,9 +5,10 @@
 //! again: a write another program made after the compare goes back in, and this one is refused.
 //! A text that can't go back is kept beside the file, never deleted.
 //!
-//! A new file appears whole, and never over one that is there. The only file removed is one a
-//! change made, while it still holds what the change wrote. lode's own files under `.lode/` are
-//! only ever made or appended to, and the `.lode.toml` that makes a folder a mine is only ever made.
+//! A new file appears whole, and never over one that is there. A file is removed only while it
+//! still holds what the caller read: one a change made, when it is undone, or a note a person
+//! renames or deletes. lode's own files under `.lode/` are only ever made or appended to, and the
+//! `.lode.toml` that makes a folder a mine is only ever made.
 
 use crate::mine;
 use crate::model::{RelPath, shown};
@@ -258,8 +259,8 @@ fn make(
     })
 }
 
-/// Removes a file a change made, when it still holds `expected`: the only removal of a file in
-/// a workspace. A write another program made in between goes back.
+/// Removes a file when it still holds `expected`: the only removal of a file in a workspace. A
+/// write another program made in between goes back.
 pub fn remove(root: &Path, path: &RelPath, expected: &[u8]) -> Result<(), WriteError> {
     let file = unlinked(root, path.as_str())?;
     if read_entry(&file).map_err(gone)? != expected {

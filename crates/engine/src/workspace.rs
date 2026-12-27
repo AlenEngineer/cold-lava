@@ -5,8 +5,8 @@ use crate::fold::{found_in, search_key};
 use crate::history::History;
 use crate::mine::{self, Unopened};
 use crate::model::{
-    Day, EditError, Event, Hit, ImageSaved, Item, ItemId, ItemKind, Link, Note, NoteRow, NoteSaved,
-    NoteText, RelPath, Resolution, Summary, TagCount, Undo,
+    Day, EditError, Event, FileBefore, Hit, ImageSaved, Item, ItemId, ItemKind, Link, Note,
+    NoteRow, NoteSaved, NoteText, RelPath, Resolution, Rev, Summary, TagCount, Undo,
 };
 use crate::parse;
 use crate::places::INBOX_LABEL;
@@ -189,13 +189,79 @@ impl Workspace {
     pub fn create_note(&mut self, typed: &str, text: &str) -> Result<NoteSaved, EditError> {
         let path = RelPath::of_note(typed)?;
         edit::markdown(&path)?;
-        let made = edit::put(self, path.clone(), None, text).map_err(|e| match e {
-            EditError::Changed { what, kept: None } => EditError::Exists { what },
-            e => e,
-        })?;
+        let made = edit::put(self, path.clone(), None, text).map_err(taken)?;
         Ok(NoteSaved {
             path,
             undo: Undo { files: vec![made] },
+        })
+    }
+
+    /// Takes the note at `from` to the path `typed` names (`RelPath::of_note`), with the folders it
+    /// is in, every byte as it was. Links to it in other notes stay as written. `Exists` when
+    /// something is there already, which on a file system that ignores case is the note itself when
+    /// only the case differs. The new file is written before the old one goes, and the undo makes
+    /// the old one before the new one goes, so either that stops halfway leaves a copy, never a loss.
+    pub fn rename_note(&mut self, from: &RelPath, typed: &str) -> Result<NoteSaved, EditError> {
+        let to = RelPath::of_note(typed)?;
+        edit::markdown(&to)?;
+        self.has_note(from)?;
+        if to == *from {
+            let undo = Undo::default();
+            return Ok(NoteSaved { path: to, undo });
+        }
+        let text = self.read_note(from)?.text;
+        write::create(&self.root, &to, text.as_bytes())
+            .map_err(|e| taken(edit::unwritten(&self.root, &to, e)))?;
+        let removed = write::remove(&self.root, from, text.as_bytes()).map_err(|e| {
+            let e = edit::unwritten(&self.root, from, e);
+            edit::halfway(e, std::slice::from_ref(&to))
+        });
+        self.reload_all([from.clone(), to.clone()]);
+        removed?;
+        let made = FileBefore {
+            path: to.clone(),
+            before: None,
+            after: Some(Rev::of(text.as_bytes())),
+        };
+        let gone = FileBefore {
+            path: from.clone(),
+            before: Some(text),
+            after: None,
+        };
+        Ok(NoteSaved {
+            path: to,
+            undo: Undo {
+                files: vec![gone, made],
+            },
+        })
+    }
+
+    /// Removes the note at `path`, whose whole text the undo holds. Links to it stay as written.
+    pub fn delete_note(&mut self, path: &RelPath) -> Result<NoteSaved, EditError> {
+        self.has_note(path)?;
+        let text = self.read_note(path)?.text;
+        write::remove(&self.root, path, text.as_bytes())
+            .map_err(|e| edit::unwritten(&self.root, path, e))?;
+        self.reload(path);
+        let gone = FileBefore {
+            path: path.clone(),
+            before: Some(text),
+            after: None,
+        };
+        Ok(NoteSaved {
+            path: path.clone(),
+            undo: Undo { files: vec![gone] },
+        })
+    }
+
+    /// Refuses a `path` that names no note of the mine's.
+    fn has_note(&self, path: &RelPath) -> Result<(), EditError> {
+        edit::markdown(path)?;
+        if self.notes.contains_key(path) {
+            return Ok(());
+        }
+        Err(EditError::NotFound {
+            what: path.to_string(),
         })
     }
 
@@ -210,12 +276,7 @@ impl Workspace {
         mime: &str,
         bytes: &[u8],
     ) -> Result<ImageSaved, EditError> {
-        edit::markdown(note)?;
-        if !self.notes.contains_key(note) {
-            return Err(EditError::NotFound {
-                what: note.to_string(),
-            });
-        }
+        self.has_note(note)?;
         let name = name.unwrap_or_default();
         let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
         let extension = render::image_extension(mime, name).ok_or_else(|| {
@@ -471,6 +532,13 @@ impl Workspace {
             self.left_out.extend(walked.left_out);
             paths.extend(walked.files);
         }
+        Ok(self.reload_all(paths))
+    }
+
+    /// `reload` for several files read together, so that a note gone from one path and come to
+    /// another is one note that moved, in the history too: what happened to each, and
+    /// `NoteChanged` for every other note whose links lead elsewhere afterwards.
+    pub(crate) fn reload_all(&mut self, paths: impl IntoIterator<Item = RelPath>) -> Vec<Event> {
         let mut listed = false;
         let mut told = BTreeSet::new();
         let mut events = Vec::new();
@@ -492,7 +560,7 @@ impl Workspace {
         }
         let others = others.difference(&told).cloned();
         events.extend(others.map(|path| Event::NoteChanged { path }));
-        Ok(events)
+        events
     }
 
     /// The note at `path` as it is before it is read again, for the history; `None` when the
@@ -637,6 +705,14 @@ fn found(root: &Path, path: &RelPath, shut: &BTreeSet<&str>) -> Found {
     match fs::read(&abs).map(String::from_utf8) {
         Ok(Ok(text)) => Found::Note(text),
         _ => Found::File,
+    }
+}
+
+/// Why a note wasn't made: a file at its path is there already, rather than changed since.
+fn taken(e: EditError) -> EditError {
+    match e {
+        EditError::Changed { what, kept: None } => EditError::Exists { what },
+        e => e,
     }
 }
 
@@ -999,6 +1075,99 @@ mod tests {
             matches!(left_out, Err(EditError::Refused { .. })),
             "{left_out:?}"
         );
+    }
+
+    /// A note `workspace` can lose, with one that links to it and a folder left out.
+    fn to_lose(name: &str) -> (Workspace, &'static str) {
+        let text = "# Trip\r\n- [ ] Pack\nLast";
+        let files = [
+            ("Trip.md", text),
+            ("a.md", "See [[Trip]].\n"),
+            ("Other/.lode.toml", MINE),
+            ("Other/b.md", "# B\n"),
+        ];
+        let mut ws = workspace(name, &files);
+        crate::history::start(&mut ws);
+        (ws, text)
+    }
+
+    #[test]
+    fn a_note_renamed_is_the_same_note_elsewhere_and_undo_brings_it_back() {
+        let (mut ws, text) = to_lose("workspace-rename");
+        let from = rel("Trip.md");
+        let on_disk = |ws: &Workspace, path: &str| fs::read_to_string(ws.root().join(path)).ok();
+        let key = |ws: &Workspace, path: &str| {
+            let notes = crate::history::activity(ws).notes;
+            let note = notes.into_iter().find(|note| note.path == rel(path));
+            note.unwrap().key
+        };
+        let first = key(&ws, "Trip.md");
+        for (typed, to, linked) in [
+            ("Voyage", "Voyage.md", &[][..]),
+            (" Old/2026/Trip.md ", "Old/2026/Trip.md", &["a.md"]),
+        ] {
+            let moved = ws.rename_note(&from, typed).unwrap();
+            assert_eq!(moved.path, rel(to));
+            assert_eq!(on_disk(&ws, to).as_deref(), Some(text), "every byte");
+            assert_eq!(on_disk(&ws, "Trip.md"), None);
+            assert_eq!(linking(&ws, to), linked, "a link by its name follows it");
+            assert_eq!(key(&ws, to), first, "one note in the history");
+
+            put(ws.root(), &[(to, "theirs")]);
+            let stale = edit::undo(&mut ws, &moved.undo);
+            assert!(matches!(stale, Err(EditError::Changed { .. })), "{stale:?}");
+            assert_eq!(on_disk(&ws, to).as_deref(), Some("theirs"));
+            assert_eq!(on_disk(&ws, "Trip.md"), None, "nothing is put back");
+
+            put(ws.root(), &[(to, text)]);
+            edit::undo(&mut ws, &moved.undo).unwrap();
+            assert_eq!(on_disk(&ws, "Trip.md").as_deref(), Some(text));
+            assert_eq!(on_disk(&ws, to), None);
+            assert_eq!(linking(&ws, "Trip.md"), ["a.md"]);
+            assert_eq!(key(&ws, "Trip.md"), first);
+        }
+
+        let same = ws.rename_note(&from, "Trip").unwrap();
+        assert!(same.undo.files.is_empty(), "{same:?}");
+        for (path, to, kind) in [
+            ("Trip.md", "a", "exists"),
+            ("Trip.md", "Trip.MD", "refused"),
+            ("Trip.md", "Other/Trip", "refused"),
+            ("Gone.md", "New", "not-found"),
+            ("Other/b.md", "New", "not-found"),
+        ] {
+            let refused = ws.rename_note(&rel(path), to).unwrap_err();
+            let said = serde_json::to_value(refused).unwrap();
+            assert_eq!(said["error"], kind, "{path} to {to}");
+        }
+        assert_eq!(on_disk(&ws, "Trip.md").as_deref(), Some(text));
+        assert_eq!(on_disk(&ws, "a.md").as_deref(), Some("See [[Trip]].\n"));
+        assert_eq!(
+            on_disk(&ws, "New.md").or(on_disk(&ws, "Other/Trip.md")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_note_deleted_comes_back_whole_unless_another_took_its_place() {
+        let (mut ws, text) = to_lose("workspace-delete");
+        let (path, file) = (rel("Trip.md"), ws.root().join("Trip.md"));
+        let gone = ws.delete_note(&path).unwrap();
+        assert!(ws.note(&path).is_none() && !file.exists());
+        fs::write(&file, "theirs").unwrap();
+        let stale = edit::undo(&mut ws, &gone.undo);
+        assert!(matches!(stale, Err(EditError::Changed { .. })), "{stale:?}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "theirs");
+        fs::remove_file(&file).unwrap();
+        edit::undo(&mut ws, &gone.undo).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        assert_eq!(linking(&ws, "Trip.md"), ["a.md"]);
+
+        for lost in ["Gone.md", "Other/b.md"] {
+            let lost = ws.delete_note(&rel(lost));
+            assert!(matches!(lost, Err(EditError::NotFound { .. })), "{lost:?}");
+        }
+        assert!(ws.root().join("Other/b.md").exists());
     }
 
     #[test]

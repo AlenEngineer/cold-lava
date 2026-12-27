@@ -509,9 +509,9 @@ fn opened_with_a_log_it_cant_read_exits_1_since_nothing_was_logged() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("couldn't read"));
 }
 
-/// What the app's editor reads, saves and makes, which the harness asks through `lode`.
+/// What the app does to a whole note, which the harness asks through `lode`.
 #[test]
-fn a_note_is_read_saved_and_made_as_text_and_each_refusal_says_its_kind() {
+fn a_note_is_read_saved_made_renamed_and_deleted_and_each_refusal_says_its_kind() {
     let before = "---\ntags: [trip]\r\n---\r\n";
     let dir = mine("cli-note-text", &[("n.md", before)]);
     let root = dir.to_str().unwrap();
@@ -534,8 +534,21 @@ fn a_note_is_read_saved_and_made_as_text_and_each_refusal_says_its_kind() {
     assert_eq!(json(&made)["path"], "Trips/New.md", "{made:?}");
     assert_eq!(on_disk("Trips/New.md"), "# New\n");
 
+    let moved = json(&lode(&["rename-note", root, "Trips/New.md", "Old"]));
+    assert_eq!(moved["path"], "Old.md", "{moved}");
+    assert!(!dir.join("Trips/New.md").exists());
+    let gone = json(&lode(&["delete-note", root, "Old.md"]));
+    assert!(!dir.join("Old.md").exists(), "{gone}");
+    for undo in [&gone["undo"], &moved["undo"]] {
+        let undone = lode(&["undo", root, &undo.to_string()]);
+        assert_eq!(undone.status.code(), Some(0), "{undone:?}");
+    }
+    assert_eq!(on_disk("Trips/New.md"), "# New\n");
+
     for (args, kind) in [
         (&save[..], "changed"),
+        (&["rename-note", root, "Trips/New.md", "n"], "exists"),
+        (&["delete-note", root, "gone.md"], "not-found"),
         (&["create-note", root, "n"], "exists"),
         (&["create-note", root, "n.MD"], "refused"),
         (&["create-note", root, "../n.md"], "refused"),

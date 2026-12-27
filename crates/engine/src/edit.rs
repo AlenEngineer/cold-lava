@@ -157,8 +157,9 @@ pub fn create(
     planned.commit(ws)
 }
 
-/// Puts back each file an edit wrote, in order, when every one still holds what the edit wrote;
-/// else `Changed`, and nothing is written. A file the edit made is removed.
+/// Puts back each file a change wrote, in order, when every one is still as the change left it;
+/// else `Changed`, and nothing is written. A file the change made is removed, and one it removed
+/// is made again.
 pub fn undo(ws: &mut Workspace, undo: &Undo) -> Result<(), EditError> {
     let mut now = Vec::with_capacity(undo.files.len());
     for file in &undo.files {
@@ -166,28 +167,38 @@ pub fn undo(ws: &mut Workspace, undo: &Undo) -> Result<(), EditError> {
             what: file.path.to_string(),
             kept: None,
         };
-        let bytes = fs::read(file.path.to_fs(ws.root())).map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => changed(),
-            _ => EditError::Io {
-                why: format!("{}: {e}", file.path),
-            },
-        })?;
-        if Rev::of(&bytes) != file.after {
+        let held = match fs::read(file.path.to_fs(ws.root())) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => {
+                return Err(EditError::Io {
+                    why: format!("{}: {e}", file.path),
+                });
+            }
+        };
+        if held.as_deref().map(Rev::of) != file.after {
             return Err(changed());
         }
-        now.push(bytes);
+        now.push(held);
     }
     let mut done = Vec::new();
-    for (file, bytes) in undo.files.iter().zip(now) {
-        let put = match &file.before {
-            Some(before) => write::replace(ws.root(), &file.path, &bytes, before.as_bytes()),
-            None => write::remove(ws.root(), &file.path, &bytes),
+    let mut undone = Ok(());
+    for (file, held) in undo.files.iter().zip(now) {
+        let (root, path) = (ws.root(), &file.path);
+        let put = match (held, &file.before) {
+            (Some(held), Some(before)) => write::replace(root, path, &held, before.as_bytes()),
+            (Some(held), None) => write::remove(root, path, &held),
+            (None, Some(before)) => write::create(root, path, before.as_bytes()),
+            (None, None) => Ok(()),
         };
-        put.map_err(|e| halfway(unwritten(ws.root(), &file.path, e), &done))?;
-        ws.reload(&file.path);
-        done.push(file.path.clone());
+        if let Err(e) = put {
+            undone = Err(halfway(unwritten(root, path, e), &done));
+            break;
+        }
+        done.push(path.clone());
     }
-    Ok(())
+    ws.reload_all(done);
+    undone
 }
 
 /// A change ready to write: each note's new text, read back as meant, and what the result says.
@@ -238,14 +249,14 @@ pub(crate) fn put(
     written.map_err(|e| unwritten(ws.root(), &path, e))?;
     ws.reload(&path);
     Ok(FileBefore {
-        after: Rev::of(new.as_bytes()),
+        after: Some(Rev::of(new.as_bytes())),
         path,
         before: old,
     })
 }
 
 /// A write that failed after others were made says which were.
-fn halfway(e: EditError, done: &[RelPath]) -> EditError {
+pub(crate) fn halfway(e: EditError, done: &[RelPath]) -> EditError {
     if done.is_empty() {
         return e;
     }

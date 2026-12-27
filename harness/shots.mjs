@@ -555,7 +555,7 @@ const SCENARIOS = {
       await page.waitForSelector(".compose .err");
       await mustSee(page, "new-note-exists", theme, {
         "why the note wasn't made": ".compose .err",
-        "what lode makes of the name": "#new-note-goes",
+        "what lode makes of the name": "#note-goes",
         "how to make it": '.compose .foot .btn:has-text("Make note")',
       });
       await page.fill("#new-note-path", "Trips/Packing");
@@ -572,6 +572,94 @@ const SCENARIOS = {
       await toast(page, "Saved");
       assert.equal(file("Trips/Packing.md"), "# Packing\n- [ ] Boots");
       await shot(page, "new-note-made", theme);
+    } finally {
+      fixtures();
+    }
+  },
+
+  async noteRenameDelete(theme) {
+    // A note three others link to, renamed into a new folder and deleted, each undone.
+    fixtures();
+    const TRIP = "Projects/Prospecting Trip.md";
+    const MOVED = "Trips/Nevada.md";
+    const page = await open(theme);
+    const before = file(TRIP);
+    const button = (name) => page.click(`#note .note-head .btn:text-is("${name}")`);
+    /** Waits for the list to hold the note at one path and not at the other, null for neither. */
+    const listed = (path, not) =>
+      page.waitForFunction(
+        ([path, not]) => {
+          const paths = [...document.querySelectorAll("#nrows .nrow")].map((row) => row.dataset.path);
+          return paths.length && (!path || paths.includes(path)) && !paths.includes(not);
+        },
+        [path, not],
+      );
+    try {
+      await page.waitForSelector(".agenda .row");
+      await keys(page, "g", "n");
+      await openNote(page, TRIP);
+      // Into the note, which then stays in sight where only it or the list fits.
+      await keys(page, "Enter");
+      await mustSee(page, "note-actions", theme, {
+        "which note it is": "#note h1",
+        "how to edit it": '#note .note-head .btn:has-text("Edit")',
+        "how to open it in Obsidian": '#note .note-head .btn:has-text("Obsidian")',
+        "how to open it in the editor": '#note .note-head .btn:has-text("Open in editor")',
+        "how to rename or move it": '#note .note-head .btn:text-is("Rename")',
+        "how to delete it": '#note .note-head .btn:text-is("Delete")',
+      });
+
+      await button("Rename");
+      await page.waitForSelector("#rename-note-path:focus");
+      assert.equal(await page.inputValue("#rename-note-path"), TRIP.replace(".md", ""));
+      assert.match(await page.textContent(".compose .linked"), /^\d+ notes link to this note\. Renaming won't rewrite those links\.$/);
+      await page.fill("#rename-note-path", LOOSE);
+      await keys(page, "Enter");
+      await page.waitForSelector(".compose .err");
+      await mustSee(page, "note-rename", theme, {
+        "the note's path, to change": "#rename-note-path",
+        "that links to it stay as they are": ".compose .linked",
+        "why it wasn't renamed": ".compose .err",
+        "how to rename it": '.compose .foot .btn:has-text("Rename")',
+      });
+      await page.fill("#rename-note-path", MOVED.replace(".md", ""));
+      await keys(page, "Enter");
+      await toast(page, "Renamed");
+      await listed(MOVED, TRIP);
+      await titled(page, "Nevada");
+      assert.equal(file(MOVED), before);
+      assert.equal(existsSync(`${EX}/${TRIP}`), false);
+      await shot(page, "note-renamed", theme);
+      await keys(page, "u");
+      await toast(page, "Put back");
+      await listed(TRIP, MOVED);
+      await titled(page, "Prospecting Trip");
+      assert.equal(file(TRIP), before);
+      assert.equal(existsSync(`${EX}/${MOVED}`), false);
+
+      await button("Delete");
+      await page.waitForSelector(".compose .cancel:focus");
+      await mustSee(page, "note-delete", theme, {
+        "which note goes": ".compose .which",
+        "that others link to it": '.compose .linked:has-text("link to this note")',
+        "how to keep it": '.compose .foot .btn:has-text("Cancel")',
+        "how to delete it": '.compose .foot .btn:has-text("Delete")',
+      });
+      await keys(page, "Enter");
+      await page.waitForFunction(() => !document.querySelector(".compose"));
+      assert.equal(file(TRIP), before, "Enter on opening keeps the note");
+      await button("Delete");
+      await page.click(".compose .btn.danger");
+      await toast(page, "Deleted");
+      await listed(null, TRIP);
+      assert.equal(existsSync(`${EX}/${TRIP}`), false);
+      assert.notEqual(await page.textContent("#note h1"), "Prospecting Trip");
+      await shot(page, "note-deleted", theme);
+      await keys(page, "u");
+      await toast(page, "Put back");
+      await listed(TRIP, MOVED);
+      await titled(page, "Prospecting Trip");
+      assert.equal(file(TRIP), before);
     } finally {
       fixtures();
     }

@@ -42,7 +42,9 @@ since it was opened. While editing a list, `Enter` starts the next item, `Tab` p
 the one above it and `Shift+Tab` takes it back out. An image pasted into the text, or dropped on the
 window while a note is edited, is saved in the note's folder, and its `![[image.png]]` goes at the
 caret. Clicking a link to a note that doesn't exist yet, in a note being read or in a task's row,
-makes it.
+makes it. Rename, over the open note, gives it another name or takes it to another folder, and
+Delete removes it. Each says first how many notes link to it, as neither changes those links, and
+`u` undoes it.
 
 ## Writing an extension
 
@@ -134,8 +136,9 @@ To change a note as text, `lode read-note PATH` prints it whole, as `{path, titl
 when the note no longer holds it, lode writes nothing, prints `{"error": "changed", …}` and exits
 with 2. A `kept` there means another program wrote the note while lode did: its text is in that
 file, and the note may hold TEXT. `lode create-note PATH` makes a new note, with the folders it is
-in and `.md` added when missing, and never over a file that is there (`"error": "exists"`). Both
-print an `undo` too. `lode add-image PATH --mime image/png < shot.png` puts an image beside the note
+in and `.md` added when missing, and never over a file that is there (`"error": "exists"`).
+`lode rename-note PATH TO` renames or moves a note under the same rules, and `lode delete-note PATH`
+removes one; neither changes the links to it. All four print an `undo` too. `lode add-image PATH --mime image/png < shot.png` puts an image beside the note
 at PATH and prints `{path, embed}`, with `embed` the text that shows it there; the note stays as it is.
 
 `lode add "Call Ana due:2026-12-24"` writes a new task at the end of today's inbox note. The

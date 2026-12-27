@@ -53,6 +53,8 @@ fn main() {
             read_note,
             save_note,
             create_note,
+            rename_note,
+            delete_note,
             add_image,
             add_image_file,
             starts_under,
@@ -304,6 +306,25 @@ async fn create_note(live: State<'_, Live>, path: String) -> Result<NoteSaved, E
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
+/// Takes the note at `from` to the path `to`, as the person typed it: the engine adds `.md`, or
+/// refuses it.
+#[tauri::command]
+async fn rename_note(
+    live: State<'_, Live>,
+    from: RelPath,
+    to: String,
+) -> Result<NoteSaved, EditError> {
+    live.with(|ws| ws.rename_note(&from, &to))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
+/// Removes the note at `path`.
+#[tauri::command]
+async fn delete_note(live: State<'_, Live>, path: RelPath) -> Result<NoteSaved, EditError> {
+    live.with(|ws| ws.delete_note(&path))
+        .unwrap_or_else(|why| Err(EditError::Io { why }))
+}
+
 /// Puts an image pasted in the page, `data` in base64, in the folder of `note`.
 #[tauri::command]
 async fn add_image(
@@ -440,8 +461,8 @@ async fn create(live: State<'_, Live>, req: CreateRequest) -> Result<EditResult,
         .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
-/// Puts back what an earlier `edit`, `create`, `save_note` or `create_note` wrote, from its
-/// result's `undo`.
+/// Puts back what an earlier `edit`, `create`, `save_note`, `create_note`, `rename_note` or
+/// `delete_note` wrote or removed, from its result's `undo`.
 #[tauri::command]
 async fn undo(live: State<'_, Live>, undo: Undo) -> Result<(), EditError> {
     live.with(|ws| lode_engine::edit::undo(ws, &undo))

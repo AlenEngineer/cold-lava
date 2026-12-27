@@ -31,7 +31,8 @@
   import FirstRun from "./components/FirstRun.svelte";
   import SettingsDialog from "./components/SettingsDialog.svelte";
   import ShortcutsDialog from "./components/ShortcutsDialog.svelte";
-  import NewNoteDialog from "./components/NewNoteDialog.svelte";
+  import DeleteNoteDialog from "./components/DeleteNoteDialog.svelte";
+  import NotePathDialog from "./components/NotePathDialog.svelte";
   import NewTaskDialog from "./components/NewTaskDialog.svelte";
   import WhenDialog from "./components/WhenDialog.svelte";
   import PlacePickerDialog from "./components/PlacePickerDialog.svelte";
@@ -228,8 +229,12 @@
 <SettingsDialog />
 <ShortcutsDialog />
 
-{#if app.newNote}
-  <NewNoteDialog />
+{#if app.newNote || app.renameNote}
+  <NotePathDialog />
+{/if}
+
+{#if app.deleteNote}
+  <DeleteNoteDialog />
 {/if}
 
 {#if app.newTask}

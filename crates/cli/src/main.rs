@@ -58,6 +58,11 @@ mine's root, wherever ROOT is.
   lode create-note [ROOT] PATH    a new empty note, with the folders it is in and `.md` added when
                                   missing; refused as `exists` when something is at PATH
       --text TEXT                  holding TEXT instead
+  lode rename-note [ROOT] PATH TO
+                                  take the note at PATH to TO, a path from the mine's root, with
+                                  the folders it is in and `.md` added when missing; links to it
+                                  stay as written; refused as `exists` when something is at TO
+  lode delete-note [ROOT] PATH    remove the note; links to it stay as written
   lode add-image [ROOT] PATH --mime MIME
                                   put the image on stdin, 16 MB at most, in the folder of the
                                   note at PATH, never over a file that is there: prints its
@@ -135,8 +140,8 @@ mine's root, wherever ROOT is.
   lode toggle [ROOT] ITEM_ID      tick or untick a task as it is now
   lode cancel [ROOT] ITEM_ID      cancel a task as it is now
   lode delete [ROOT] ITEM_ID      take out an item and everything nested under it
-  lode undo [ROOT] UNDO           put back the files an edit, save-note or create-note wrote
-                                  (its result's `undo`)
+  lode undo [ROOT] UNDO           put back the files an edit, save-note, create-note, rename-note
+                                  or delete-note wrote or removed (its result's `undo`)
   lode repeat RULE                the next days a task repeating by RULE (`every week on Monday`)
                                   is on, as ticking it would write them, as `next`, and `ends`
                                   when none follows them; a rule lode can't follow prints its
@@ -163,8 +168,8 @@ or .obsidian/ is left out of the mine around it, and `lode summary` lists it in 
 says why in `left_out_why`.
 Commands that change notes, `watch` and `history` log what happened in `.lode/history/`.
 Errors go to stderr with exit code 1. A refused edit, query or find, or a note lode won't
-read, save or create, or an image it won't add, prints its JSON and exits with 2. A refused edit's `fixes`, when lode has
-any, are the changes that get past it.
+read, save, create, rename or delete, or an image it won't add, prints its JSON and exits with
+2. A refused edit's `fixes`, when lode has any, are the changes that get past it.
 LODE_TODAY=YYYY-MM-DD makes lode take that day as today; empty, it is as if unset. Set to
 anything else, the commands that use today fail (summary, agenda, edit, toggle, cancel,
 delete, add, create, repeat without --from, and settings --preview) and the others, help among
@@ -225,6 +230,18 @@ fn run(args: &[String]) -> Result<ExitCode> {
         }
         "save-note" => save_note(words),
         "create-note" => create_note(words),
+        "rename-note" => {
+            let (root, rest) = split(words, 2)?;
+            edited(recorded(&root, |ws| {
+                ws.rename_note(&RelPath::new(rest[0].as_str())?, &rest[1])
+            })?)
+        }
+        "delete-note" => {
+            let (root, rest) = split(words, 1)?;
+            edited(recorded(&root, |ws| {
+                ws.delete_note(&RelPath::new(rest[0].as_str())?)
+            })?)
+        }
         "add-image" => add_image(words),
         "render" => {
             let (root, rest) = split(words, 1)?;

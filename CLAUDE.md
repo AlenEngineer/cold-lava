@@ -102,7 +102,7 @@ Set by the operator on 2026-12-10, in substance: green has to mean it works.
 
 - `CONTRIBUTING.md` is how a change gets merged, and the `ship` skill runs it.
 - Workspace files change only through `write.rs` (`replace`, `create`, and `remove` for a file
-  a change made, on undo). Never `std::fs::write` a workspace file.
+  a change made, on undo, or a note a person renames or deletes). Never `std::fs::write` a workspace file.
 - Keep tests few and behavioural. A test that pins internals gets deleted.
 - Don't leave TODOs in code: open an issue.
 

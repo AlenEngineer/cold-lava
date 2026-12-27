@@ -32,6 +32,10 @@ export const readNote = (path) => invoke("read_note", { path });
 export const saveNote = (path, expected, text) => invoke("save_note", { path, expected, text });
 /** Makes an empty note at `path` as typed, `.md` added when missing, and never over a file that is there: `{ path, undo }`, or rejects with an `EditError`. */
 export const createNote = (path) => invoke("create_note", { path });
+/** Takes the note at `from` to the path `to`, as typed, `.md` added when missing: `{ path, undo }`, `undo.files` empty when it was there already, or rejects with an `EditError`. */
+export const renameNote = (from, to) => invoke("rename_note", { from, to });
+/** Removes the note at `path`: `{ path, undo }`, or rejects with an `EditError`. */
+export const deleteNote = (path) => invoke("delete_note", { path });
 /** Puts an image, `data` in base64, in the folder of `note`: `{ path, embed }`, `embed` what shows it there (model.rs `ImageSaved`), or rejects with an `EditError`. */
 export const addImage = (note, name, mime, data) => invoke("add_image", { note, name, mime, data });
 /** `addImage` for the file at the path `file`, dropped on the window; null when it is a folder. */
