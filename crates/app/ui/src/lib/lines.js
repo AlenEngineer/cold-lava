@@ -85,12 +85,8 @@ function leave(open, column) {
   return left;
 }
 
-/**
- * Whether `column` isn't so far past what it is in that a line there is code, or more of the words
- * above it. An item read as one though it is that `far` has what is indented like it near too.
- */
-const near = (open, column) =>
-  column - (open.findLast((item) => item.inside <= column)?.inside ?? 0) < 4 || open.some((item) => item.far && item.column <= column);
+/** Whether `column` isn't so far past what it is in that a line there is code, or more of the words above it. */
+const near = (open, column) => column - (open.findLast((item) => item.inside <= column)?.inside ?? 0) < 4;
 
 /** What ends a list with no blank line before it, being no more of its last item's words. */
 const BLOCK = /^[ \t]*(?:#{1,6}(?: |$)|>|`{3,}[^`]*$|~~~|<|\$\$|%%[ \t]*$|([-*_])\1{2,}[ \t]*$)/;
@@ -99,8 +95,7 @@ const BLOCK = /^[ \t]*(?:#{1,6}(?: |$)|>|`{3,}[^`]*$|~~~|<|\$\$|%%[ \t]*$|([-*_]
 const FENCE = /^[ \t]*(`{3,}(?=[^`]*$)|~{3,})/;
 
 /** Whether `item`, right after `left` if anything, is an item: a list right under words starts at no number but 1 (docs/mine.md). */
-const stands = (at, item, left, isNear = near(at.open, item.column)) =>
-  isNear && Boolean(left?.stands || !at.words || !item.punct || item.number === 1);
+const stands = (at, item, left) => Boolean(left?.stands || !at.words || !item.punct || item.number === 1);
 
 /**
  * Reads the line that comes next into `at`: `open`, the items it could be in or come right after,
@@ -108,16 +103,15 @@ const stands = (at, item, left, isNear = near(at.open, item.column)) =>
  * `fence`, the code block it is in. Gives the line's `item`; the one it is in, `holder`; the one it
  * comes right after, `left`; whether it `starts` an item or block, being no code nor more words;
  * the `fence` whose code it is; and `text`, the column past which its indent is the code's own.
- * With `asItem`, a list line is an item even in code or too far in to be one.
  */
-function read(at, line, asItem = false) {
+function read(at, line) {
   if (!line.trim()) {
     at.words = false;
     return {};
   }
   const column = columns(indentOf(line));
   const { fence } = at;
-  if (fence && !asItem && column >= (at.open.at(-1)?.inside ?? 0)) {
+  if (fence && column >= (at.open.at(-1)?.inside ?? 0)) {
     const [mark, after] = [FENCE.exec(line)?.[1] ?? "", line.trim()];
     if (mark === after && mark.startsWith(fence.mark)) at.fence = null;
     return { fence, text: fence.column };
@@ -125,13 +119,12 @@ function read(at, line, asItem = false) {
   at.fence = null;
   const item = itemOf(line);
   const words = item ? item.rest : line;
-  const far = !near(at.open, column);
-  const close = asItem || !far;
+  const close = near(at.open, column);
   const block = close && BLOCK.test(words);
   const goesOn = at.words && !block && !(item && close);
   const left = goesOn ? undefined : leave(at.open, column);
   const holder = at.open.at(-1);
-  if (item) Object.assign(item, { far: column - (holder?.inside ?? 0) >= 4, stands: asItem || stands(at, item, left, close) });
+  if (item) item.stands = close && stands(at, item, left);
   const starts = item ? item.stands : close && !goesOn;
   const code = !close && !at.words;
   if (close) {
@@ -177,7 +170,7 @@ export function tabbed(text, start, end, back) {
   const moved = [];
   for (const line of lines) {
     const selected = moved.length < selectedCount;
-    const { item, holder, left, starts, fence, text: upTo } = read(was, line, selected);
+    const { item, holder, left, starts, fence, text: upTo } = read(was, line);
     let shift = 0;
     if (fence) shift = fence.shift;
     else if (holder?.moved) shift = holder.moved.inside - holder.inside;
@@ -200,7 +193,7 @@ export function tabbed(text, start, end, back) {
       else if (starts && !stands({ ...now, open }, at, after)) number = 1;
       if (number !== item.number) written = written.replace(/\d+/, number);
     }
-    read(now, written, selected);
+    read(now, written);
     if (item) item.moved = itemOf(written);
     if (was.fence) was.fence.shift ??= item ? item.moved.inside - item.inside : shift;
     moved.push(written);
