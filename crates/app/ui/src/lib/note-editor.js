@@ -21,13 +21,14 @@ const historySlot = new Compartment();
 
 /**
  * Updates `view` to `text` from disk, by the lines that differ (`lineChanges`). The scroll stays in
- * place and undo starts over. A caret or selection that no change touches stays with its text. A
- * selection with any of a change in it, even a line added between its own, becomes a caret at a
- * line's end, so typing never deletes text that wasn't selected or was just added. A caret in lines
- * deleted, or rewritten as more or fewer (`blocks`), goes to the end of the new line at the same
- * place, or of the block's or the note's last: never the middle of a checkbox or a date. Where as
- * many lines replace them, it stays at the same place in its line, which may now be another task's
- * if the lines moved up or down (#764).
+ * place and undo starts over. A caret or selection that no change touches stays with its text, and a
+ * caret at a line's start or before a word stays after text put in ahead of it, except lines added
+ * at the note's end. A selection with any of a change in it, and a caret touching text replaced or
+ * deleted or lines rewritten as more or fewer (`blocks`), becomes a caret at the end of the line it
+ * ended on, never inside a checkbox or a date. A selection of whole lines ended on the last of them.
+ * In `blocks` that line is the new one at the same place, or the block's or the note's last. Where
+ * neighbouring lines change together, or over 2,000 edits come at once, it may now be another
+ * task's (#764).
  */
 export function reload(view, text) {
   const { state } = view;
@@ -35,25 +36,28 @@ export function reload(view, text) {
   const changes = state.changes(raw);
   const next = changes.apply(state.doc);
   const ranges = state.selection.ranges.map((range) => {
-    // A selection that only ends where a block starts, or starts where it ends, has none of it.
-    const hit = blocks.find(({ from, to }) =>
-      range.empty ? range.from <= to && range.to >= from : range.from < to && range.to > from,
-    );
-    if (hit) {
-      const place = Math.max(0, state.doc.lineAt(range.head).number - 1 - hit.a0);
-      const target = hit.b0 === hit.b1 ? Math.min(hit.b0, next.lines - 1) : Math.min(hit.b0 + place, hit.b1 - 1);
-      return EditorSelection.cursor(next.line(target + 1).to);
-    }
-    if (!range.empty && raw.some((c) => c.from < range.to && c.to > range.from)) {
-      return EditorSelection.cursor(next.lineAt(changes.mapPos(range.head, -1)).to);
-    }
-    const line = state.doc.lineAt(range.from);
+    const cut = !range.empty && raw.some((c) => c.from < range.to && c.to > range.from);
+    // A selection of whole lines ends at the start of the next one, which isn't in it.
+    const wholeLines = cut && range.head === range.to && state.doc.lineAt(range.to).from === range.to;
+    const head = wholeLines ? range.to - 1 : range.head;
+    const line = state.doc.lineAt(head);
     // A trailing append starts with `\n` at EOF; keep a blank-line caret before it,
-    // and every other line-start caret after lines inserted above it.
+    // and a line-start or before-word caret after text inserted ahead of it.
     const isAppend =
-      range.from === state.doc.length &&
-      raw.some((c) => c.from === range.from && c.to === range.from && c.insert.startsWith("\n"));
-    const assoc = range.empty && line.from === range.from && !isAppend ? 1 : -1;
+      head === state.doc.length && raw.some((c) => c.from === head && c.to === head && c.insert.startsWith("\n"));
+    const beforeWord = head < line.to && /\S/.test(state.doc.sliceString(head, head + 1));
+    const assoc = (line.from === head || beforeWord) && !isAppend ? 1 : -1;
+    if (range.empty || cut) {
+      const hit = blocks.find(({ from, to }) => from <= head && head <= to);
+      if (hit) {
+        const place = line.number - 1 - hit.a0;
+        const target = hit.b0 === hit.b1 ? Math.min(hit.b0, next.lines - 1) : Math.min(hit.b0 + place, hit.b1 - 1);
+        return EditorSelection.cursor(next.line(target + 1).to);
+      }
+      if (cut || raw.some((c) => c.from < c.to && c.from <= head && c.to >= head)) {
+        return EditorSelection.cursor(next.lineAt(changes.mapPos(head, assoc)).to);
+      }
+    }
     return range.map(changes, assoc);
   });
   view.dispatch({

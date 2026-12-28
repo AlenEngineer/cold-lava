@@ -742,6 +742,44 @@ const SCENARIOS = {
         ["- [ ] Boots\n- [ ] Tent\n", ["Control+Home", "ArrowDown", "End"], "- [ ] Tent\n", " two", "- [ ] Tent two\n"],
         ["- [ ] Boots\n- [ ] Tent\nEnd.", ["Control+Home", "End"], "- [ ] Tent\nEnd.", " two", "- [ ] Tent two\nEnd."],
         ["- [ ] Boots\n- [ ] Tent", ["Control+End"], "- [ ] Boots", " two", "- [ ] Boots two"],
+        // A plain line or a bullet made a task: the caret stays before its word, never in the new checkbox.
+        [
+          "ring ana about rent\n- [ ] Tent\n",
+          ["Control+Home", ...Array(9).fill("ArrowRight")],
+          "- [ ] Call Ana about the rent due:2026-12-30\n- [ ] Tent\n",
+          " two",
+          "- [ ] Call Ana  twoabout the rent due:2026-12-30\n- [ ] Tent\n",
+        ],
+        [
+          "- Buy milk\n- [ ] Tent\n",
+          ["Control+Home", "ArrowRight", "ArrowRight"],
+          "- [ ] Buy milk\n- [ ] Tent\n",
+          " two",
+          "- [ ]  twoBuy milk\n- [ ] Tent\n",
+        ],
+        // A changed selection's caret goes to the line it ended on: the ticked one, not the one after it,
+        // and an unchanged one below a deleted task. A selection no change touches is still typed over.
+        [
+          "- [ ] Boots\n- [ ] Tent\n",
+          ["Control+Home", "Shift+ArrowDown"],
+          "- [x] Boots\n- [ ] Tent\n",
+          " two",
+          "- [x] Boots two\n- [ ] Tent\n",
+        ],
+        [
+          "- [ ] Boots\n- [ ] Tent\n- [ ] Map\nEnd.",
+          ["Control+Home", "Shift+ArrowDown", "Shift+ArrowDown", "Shift+End"],
+          "- [ ] Tent\n- [ ] Map\nEnd.",
+          " two",
+          "- [ ] Tent\n- [ ] Map two\nEnd.",
+        ],
+        [
+          "- [ ] Boots\n- [ ] Tent\n",
+          ["Control+Home", "ArrowDown", "Shift+End"],
+          "- [ ] Boots\n- [ ] Socks\n- [ ] Tent\n",
+          " two",
+          "- [ ] Boots\n- [ ] Socks\n two\n",
+        ],
       ];
       for (const [initial, moveKeys, synced, typed, afterTyped] of SYNC_CASES) {
         await typeOver(page, initial);
