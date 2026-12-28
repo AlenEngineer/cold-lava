@@ -700,9 +700,44 @@ const SCENARIOS = {
         [
           "# Packing\n- [ ] Prix\u00a0: 5\u00a0€\n- [ ] Tent",
           ["Control+End"],
-          "# Packing\n- [x] Tent",
+          "# Packing\n- [x] Prix\u00a0: 6\u00a0€\n- [ ] Tent",
           " two",
-          "# Packing\n- [x] Tent two",
+          "# Packing\n- [x] Prix\u00a0: 6\u00a0€\n- [ ] Tent two",
+        ],
+        [
+          "- [ ] Buy milk due:2026-12-28\n",
+          ["Control+Home", "End"],
+          "- [x] Buy milk due:2026-12-28 done:2026-12-28\n- [ ] Buy eggs due:2026-12-28\n",
+          " two",
+          "- [x] Buy milk due:2026-12-28 two done:2026-12-28\n- [ ] Buy eggs due:2026-12-28\n",
+        ],
+        [
+          "- [ ] Call Ana\n",
+          ["Control+Home", "End"],
+          "- [ ] Call Bo\n- [x] Call Ana done:2026-12-28\n",
+          " two",
+          "- [ ] Call Bo\n- [x] Call Ana two done:2026-12-28\n",
+        ],
+        [
+          "- [ ] Water the plants Monday\n- [ ] Water the plants Tuesday\nEnd.\n",
+          ["Control+Home", "ArrowDown", "End"],
+          "- [x] Water the plants Tuesday\n- [ ] Water the plants Wednesday\nEnd.\n",
+          " 2pm",
+          "- [x] Water the plants Tuesday 2pm\n- [ ] Water the plants Wednesday\nEnd.\n",
+        ],
+        [
+          "- [ ] Eggs\n- [ ] Colour\nEnd.\n",
+          ["Control+Home", "ArrowDown", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"],
+          "- [x] Eggs\n- [x] Color\nEnd.\n",
+          "Red ",
+          "- [x] Eggs\n- [x] Red Color\nEnd.\n",
+        ],
+        [
+          `${Array.from({ length: 51 }, (_, i) => `- [ ] Item ${i + 1}`).join("\n")}\n`,
+          ["Control+Home", ...Array(24).fill("ArrowDown"), "End"],
+          `${Array.from({ length: 51 }, (_, i) => `- [x] Item ${i + 1}`).join("\n")}\n`,
+          " two",
+          `${Array.from({ length: 51 }, (_, i) => `- [x] Item ${i + 1}${i === 24 ? " two" : ""}`).join("\n")}\n`,
         ],
         [
           "- [ ] Boots\n- [ ] Tent\nEnd.\n",
@@ -751,13 +786,26 @@ const SCENARIOS = {
       await typeOver(page, longInit);
       await saveNote();
       await keys(page, "Control+Home", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "End");
-      const { beforeScroll, shownLine } = await page.evaluate(async () => {
+      await page.evaluate(() => {
+        document.querySelector("#note-text .cm-scroller").scrollTop = 3000;
+      });
+      await page.waitForFunction(() => {
         const scroller = document.querySelector("#note-text .cm-scroller");
-        scroller.scrollTop = 3000;
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const box = scroller.getBoundingClientRect();
+        return [...document.querySelectorAll("#note-text .cm-line")].some((el) => {
+          const r = el.getBoundingClientRect();
+          return /^Line \d+\.$/.test(el.textContent) && el.textContent !== "Line 2." && r.top >= box.top && r.bottom <= box.bottom;
+        });
+      });
+      const { beforeScroll, shownLine } = await page.evaluate(() => {
+        const scroller = document.querySelector("#note-text .cm-scroller");
+        const box = scroller.getBoundingClientRect();
         const shown = [...document.querySelectorAll("#note-text .cm-line")]
-          .map((el) => el.textContent)
-          .find((t) => /^Line \d+\.$/.test(t));
+          .find((el) => {
+            const r = el.getBoundingClientRect();
+            return /^Line \d+\.$/.test(el.textContent) && el.textContent !== "Line 2." && r.top >= box.top && r.bottom <= box.bottom;
+          })
+          ?.textContent;
         return { beforeScroll: scroller.scrollTop, shownLine: shown };
       });
       assert.ok(beforeScroll > 0 && shownLine, "scrolled to a visible line");

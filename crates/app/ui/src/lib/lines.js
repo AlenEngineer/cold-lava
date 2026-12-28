@@ -314,7 +314,11 @@ function lineBag(text) {
   return { text, counts, total };
 }
 
-/** Similarity in `[0, 1]` between two lines by shared word characters (or characters when neither has words). */
+/**
+ * Word-preservation score for pairing old line `a` with new line `b`: weights shared word
+ * characters by the square of `a`'s preserved share (so gaining words like `done:` doesn't
+ * penalize a line, and one near-exact match beats two half-matches), with Dice breaking ties.
+ */
 function lineScore(a, b) {
   if (a.total > 0 && b.total > 0) {
     let shared = 0;
@@ -322,7 +326,9 @@ function lineScore(a, b) {
       const m = b.counts.get(w);
       if (m) shared += Math.min(n, m) * w.length;
     }
-    return shared ? (2 * shared) / (a.total + b.total) : 0;
+    if (!shared) return 0;
+    const keep = shared / a.total;
+    return shared * keep * keep + ((2 * shared) / (a.total + b.total)) * 0.01;
   }
   if (a.total === 0 && b.total === 0) {
     if (!a.text.length && !b.text.length) return 1;
@@ -337,12 +343,17 @@ function lineScore(a, b) {
         chars.set(ch, n - 1);
       }
     }
-    return shared ? (2 * shared) / (a.text.length + b.text.length) : 0;
+    if (!shared) return 0;
+    const keep = shared / a.text.length;
+    return shared * keep * keep + ((2 * shared) / (a.text.length + b.text.length)) * 0.01;
   }
   return 0;
 }
 
-/** Monotone maximum-weight line pairing for a changed region; returns `null` above 2,500 pairs. */
+/**
+ * Monotone maximum-weight line pairing for a changed region; caps `m * n` at 2,500 (~20 KB DP
+ * table, ~2 ms at 50×50), falling back to `tokenChanges` over the region above that.
+ */
 function pairLines(aSlice, bSlice) {
   const [m, n] = [aSlice.length, bSlice.length];
   if (m * n > 2500) return null;
@@ -407,19 +418,22 @@ export function lineChanges(was, now) {
       if (a1 < a.length) out.push({ from: starts[a0], to: starts[a1], insert: "" });
       else out.push({ from: starts[a0] - 1, to: was.length, insert: "" });
     } else {
+      const emitUnpaired = (from, to, insert) => {
+        if (from < to && insert) out.push(...tokenChanges(was, from, to, insert));
+        else if (from < to || insert) out.push({ from, to, insert });
+      };
       const regionFrom = starts[a0];
       const regionTo = a1 < a.length ? starts[a1] - 1 : was.length;
       const aSlice = a.slice(a0, a1);
       const bSlice = b.slice(b0, b1);
       const pairs = pairLines(aSlice, bSlice);
       if (!pairs?.length) {
-        out.push(changed(was.slice(regionFrom, regionTo), bSlice.join("\n"), regionFrom));
+        emitUnpaired(regionFrom, regionTo, bSlice.join("\n"));
         continue;
       }
       const [firstP, firstQ] = pairs[0];
       if (firstP > 0 || firstQ > 0) {
-        const insert = firstQ > 0 ? `${bSlice.slice(0, firstQ).join("\n")}\n` : "";
-        out.push({ from: regionFrom, to: starts[a0 + firstP], insert });
+        emitUnpaired(regionFrom, starts[a0 + firstP], firstQ > 0 ? `${bSlice.slice(0, firstQ).join("\n")}\n` : "");
       }
       for (let k = 0; k < pairs.length; k++) {
         const [pi, pj] = pairs[k];
@@ -427,16 +441,15 @@ export function lineChanges(was, now) {
         out.push(...tokenChanges(was, lineStart, lineStart + aSlice[pi].length, bSlice[pj]));
         if (k + 1 < pairs.length) {
           const [npi, npj] = pairs[k + 1];
-          const from = starts[a0 + pi + 1];
-          const to = starts[a0 + npi];
-          const insert = npj > pj + 1 ? `${bSlice.slice(pj + 1, npj).join("\n")}\n` : "";
-          if (from < to || insert) out.push({ from, to, insert });
+          emitUnpaired(starts[a0 + pi + 1], starts[a0 + npi], npj > pj + 1 ? `${bSlice.slice(pj + 1, npj).join("\n")}\n` : "");
         }
       }
       const [lastP, lastQ] = pairs.at(-1);
-      const tailFrom = starts[a0 + lastP] + aSlice[lastP].length;
-      const tailInsert = lastQ + 1 < bSlice.length ? `\n${bSlice.slice(lastQ + 1).join("\n")}` : "";
-      if (tailFrom < regionTo || tailInsert) out.push({ from: tailFrom, to: regionTo, insert: tailInsert });
+      emitUnpaired(
+        starts[a0 + lastP] + aSlice[lastP].length,
+        regionTo,
+        lastQ + 1 < bSlice.length ? `\n${bSlice.slice(lastQ + 1).join("\n")}` : "",
+      );
     }
   }
   return out;
