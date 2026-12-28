@@ -1,0 +1,49 @@
+<!--
+  The text of the note `app.editor` holds when this is mounted, to edit. Mounted anew for each
+  `app.editor`, so one note's undo never reaches another's text. What is typed goes to its draft,
+  and a draft changed from outside, as when the file is read again, comes back into the text.
+-->
+<script>
+  import { EditorView } from "@codemirror/view";
+  import { onMount } from "svelte";
+  import { apply, extensions, minimalChange } from "../lib/note-editor.js";
+  import { addImages, app, holdText } from "../lib/store.svelte.js";
+
+  const editor = app.editor;
+  let host;
+  let view;
+  /** The text as `view` has it. */
+  let held = editor.draft;
+
+  onMount(() => {
+    const onChange = (text) => (editor.draft = held = text);
+    view = new EditorView({ doc: held, extensions: extensions({ onChange, onPasteImages: addImages }), parent: host });
+    const letGo = holdText({
+      focus(at) {
+        if (at !== null) view.dispatch({ selection: { anchor: at }, scrollIntoView: true });
+        view.focus();
+      },
+      insert(text, over) {
+        const { from, to } = view.state.selection.main;
+        const start = over ? from : to;
+        const end = start + text.length;
+        view.focus();
+        apply(view, { from: start, to, insert: text, start: end, end }, "input.paste");
+      },
+    });
+    return () => {
+      letGo();
+      view.destroy();
+    };
+  });
+
+  $effect(() => {
+    if (editor.draft !== held) view.dispatch(minimalChange(view.state.doc, editor.draft));
+  });
+</script>
+
+<div class="note-editor" id="note-text" bind:this={host}></div>
+
+<style>
+  .note-editor { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+</style>

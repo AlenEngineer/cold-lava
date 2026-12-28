@@ -381,7 +381,39 @@ async function openNote(page, path) {
 async function editNote(page, path) {
   await openNote(page, path);
   await keys(page, "i");
-  await page.waitForSelector("#note-text:focus");
+  await page.waitForSelector("#note-text .cm-content:focus");
+}
+/** The text being edited, as the editor shows it: all of it, or an error when some is too far off to be drawn. */
+const textOf = (page) =>
+  page.evaluate(() => {
+    const text = document.querySelector("#note-text");
+    if (text.querySelector(".cm-gap")) throw new Error("the editor hasn't drawn all of its text");
+    return [...text.querySelectorAll(".cm-line")].map((line) => line.textContent).join("\n");
+  });
+/** Waits for the text being edited to be `want`. */
+async function holds(page, want) {
+  for (let i = 0; i < 40 && (await textOf(page)) !== want; i++) await sleep(50);
+  assert.equal(await textOf(page), want);
+}
+/** Whether the keys are in the text being edited. */
+const inText = (page) => page.evaluate(() => Boolean(document.activeElement.closest("#note-text")));
+/** Pastes `text`, and a 1x1 PNG called `png` when given, into the text being edited. */
+const pasteIn = (page, { text = "", png = null }) =>
+  page.evaluate(
+    ({ text, png }) => {
+      const bytes = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+      const held = new DataTransfer();
+      if (png) held.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], png, { type: "image/png" }));
+      if (text) held.items.add(text, "text/plain");
+      document.querySelector("#note-text .cm-content").dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: held }));
+    },
+    { text, png },
+  );
+/** Puts `text` in place of all the text being edited, with the keys in it. */
+async function typeOver(page, text) {
+  await page.focus("#note-text .cm-content");
+  await keys(page, "Control+a", "Delete");
+  if (text) await pasteIn(page, { text });
 }
 const agendaPicked = (page) => page.textContent(".agenda .row.selected .text");
 const focusedRow = (page) => page.evaluate(() => document.activeElement.closest(".row")?.querySelector(".text").textContent ?? document.activeElement.tagName);
@@ -492,8 +524,8 @@ const SCENARIOS = {
         "a way to stay": '.edit-notice .btn:has-text("Keep editing")',
       });
       await keys(page, "Escape");
-      await page.waitForSelector("#note-text:focus");
-      assert.equal(await page.inputValue("#note-text"), `Tomorrow. ${saved.replaceAll("\r", "")}`, "Esc keeps the note and its unsaved text");
+      await page.waitForSelector("#note-text .cm-content:focus");
+      assert.equal(await textOf(page), `Tomorrow. ${saved.replaceAll("\r", "")}`, "Esc keeps the note and its unsaved text");
       await row(SEASON).click();
       await page.click('.edit-notice .btn:has-text("Discard")');
       await titled(page, "Field Season");
@@ -548,7 +580,18 @@ const SCENARIOS = {
       });
       assert.equal(file(LOOSE), "Written in Obsidian.\n", "what the other program wrote stays");
       await page.click('.edit-notice .btn:has-text("Reload from disk")');
-      await page.waitForFunction(() => document.querySelector("#note-text")?.value === "Written in Obsidian.\n");
+      await holds(page, "Written in Obsidian.\n");
+
+      // Nothing is unsaved, so what another program writes comes in, around the caret (#740).
+      await keys(page, "ArrowRight", "ArrowRight");
+      writeFileSync(`${EX}/${LOOSE}`, "Synced.\nWritten in Obsidian.\n");
+      await page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), LOOSE);
+      await holds(page, "Synced.\nWritten in Obsidian.\n");
+      await page.keyboard.type("[it's] ");
+      await holds(page, "Synced.\nWr[it's] itten in Obsidian.\n");
+      await keys(page, "Control+z");
+      await holds(page, "Synced.\nWritten in Obsidian.\n");
+      assert.equal(await page.textContent("#note .unsaved"), "", "undo takes back what was typed, not what was read");
     } finally {
       fixtures();
     }
@@ -575,7 +618,7 @@ const SCENARIOS = {
       await page.keyboard.type("un");
       assert.equal(await page.locator("#new-note-path").count(), 1, "the dialog keeps the keys until the note is open");
       await summary();
-      await page.waitForSelector("#note-text:focus");
+      await page.waitForSelector("#note-text .cm-content:focus");
       await titled(page, "Packing");
       assert.equal(await page.locator("#new-note-path").count(), 0);
       await page.keyboard.type("# Packing\n- [ ] Boots");
@@ -685,7 +728,7 @@ const SCENARIOS = {
 
       await find("Control+p", "Inbox/Quick Note", "Create “Inbox/Quick Note”");
       await keys(page, "Enter");
-      await page.waitForSelector("#note-text:focus");
+      await page.waitForSelector("#note-text .cm-content:focus");
       await titled(page, "Quick Note");
       await closed();
       assert.equal(file("Inbox/Quick Note.md"), "");
@@ -696,8 +739,8 @@ const SCENARIOS = {
       await page.waitForSelector(leaving);
       await shot(page, "quick-switcher-unsaved", theme);
       await keys(page, "Escape");
-      await page.waitForSelector("#note-text:focus");
-      assert.equal(await page.inputValue("#note-text"), TYPED, "Esc keeps the note and its unsaved text");
+      await page.waitForSelector("#note-text .cm-content:focus");
+      assert.equal(await textOf(page), TYPED, "Esc keeps the note and its unsaved text");
 
       await find("Control+k", "../outside", "Create “../outside”");
       await keys(page, "Enter");
@@ -940,7 +983,7 @@ const SCENARIOS = {
     /** Presses `list`, then checks the text. */
     const gives = async (want, ...list) => {
       await keys(page, ...list);
-      assert.equal(await page.inputValue("#note-text"), want, `after ${list.join(", ")}`);
+      assert.equal(await textOf(page), want, `after ${list.join(", ")}`);
     };
     /** Each a text, the keys pressed at its end, and the text they leave. */
     const CASES = [
@@ -977,15 +1020,15 @@ const SCENARIOS = {
       await atNotes(page);
       await editNote(page, LOOSE);
       await gives(before, "Tab");
-      assert.notEqual(await page.evaluate(() => document.activeElement.id), "note-text", "Tab leaves the text from a line that is no list's");
+      assert.equal(await inText(page), false, "Tab leaves the text from a line that is no list's");
       for (const [text, pressed, want] of CASES) {
-        await page.fill("#note-text", text);
+        await typeOver(page, text);
         await keys(page, "Control+End");
         await gives(want, ...pressed);
-        assert.equal(await page.evaluate(() => document.activeElement.id), "note-text", `the keys stay in the text after ${text}`);
+        assert.equal(await inText(page), true, `the keys stay in the text after ${text}`);
       }
 
-      await page.fill("#note-text", "");
+      await typeOver(page, "");
       await page.keyboard.type("- [x] Boots");
       await gives("- [x] Boots\n- [ ] ", "Enter");
       await page.keyboard.type("Socks");
@@ -1027,48 +1070,38 @@ const SCENARIOS = {
     // Images pasted, and dropped on the window as the app hears it.
     fixtures();
     const page = await open(theme);
-    /** Pastes a 1x1 PNG called `name`, with `text` beside it when given: whether the paste is left to the field. */
-    const paste = (name, text = "") =>
-      page.evaluate(
-        ([name, text]) => {
-          const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-          const held = new DataTransfer();
-          held.items.add(new File([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], name, { type: "image/png" }));
-          if (text) held.items.add(text, "text/plain");
-          return document.querySelector("#note-text").dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: held }));
-        },
-        [name, text],
-      );
     const drag = (name, payload) => page.evaluate(([name, payload]) => window.__harnessEmit(`tauri://drag-${name}`, payload), [name, payload]);
-    const holds = (want) => page.waitForFunction((want) => document.querySelector("#note-text").value === want, want);
     // Another note embeds it by its name, so each copy gets a name of its own.
     const scale = `${EX}/Volcanoes/vei-scale.png`;
     try {
       await atNotes(page);
       await editNote(page, LOOSE);
-      await page.fill("#note-text", "");
-      assert.equal(await paste("cells.png", "Basalt\t12"), true, "a paste with text in it is the field's own");
-      assert.equal(await paste("image.png"), false);
-      await holds("![[image.png]]");
+      await typeOver(page, "");
+      await pasteIn(page, { text: "Basalt\t12", png: "cells.png" });
+      await holds(page, "Basalt\t12");
+      assert.deepEqual((await calls()).filter(([cmd]) => cmd === "add_image"), [], "a paste with text in it is only its text");
+      await keys(page, "Control+a");
+      await pasteIn(page, { png: "image.png" });
+      await holds(page, "![[image.png]]");
       await keys(page, "Enter");
       await drag("enter", {});
       await mustSee(page, "editor-images-window", theme, { "what a drop does": '#drop p:has-text("image")' });
       await drag("drop", { paths: [scale] });
       const both = "![[image.png]]\n![[vei-scale-2.png]]";
-      await holds(both);
+      await holds(page, both);
       await keys(page, "Control+z");
-      await holds("![[image.png]]\n");
-      await keys(page, "Control+Shift+z");
-      await holds(both);
+      await holds(page, "![[image.png]]\n");
+      await keys(page, "Control+Shift+Z"); // as a keyboard sends it: with `z`, Playwright holds Shift and still sends a small one
+      await holds(page, both);
 
       // Several at once go after the text selected, and one that isn't an image stops none of them.
       await keys(page, "Enter", "Control+a");
       await drag("drop", { paths: [scale, `${EX}/Volcanoes/Eruptions.csv`, scale] });
       const text = `${both}\n![[vei-scale-3.png]]\n![[vei-scale-4.png]]`;
-      await holds(text);
+      await holds(page, text);
       await page.waitForFunction(() => document.querySelector(".toast.warn .d")?.textContent.includes("Eruptions.csv isn't an image"));
       await page.click(".toast.warn .x");
-      await page.focus("#note-text");
+      await page.focus("#note-text .cm-content");
       await keys(page, "Control+s");
       await toast(page, "Saved");
       assert.equal(file(LOOSE), text);
@@ -1089,7 +1122,7 @@ const SCENARIOS = {
       await editNote(page, ASH);
       await release();
       await page.waitForFunction(() => document.querySelector(".toast.warn .d")?.textContent === "Kept, but not in the note: Inbox/vei-scale-5.png. Not added: 1 more.");
-      await holds(file(ASH));
+      await holds(page, file(ASH));
       assert.equal(existsSync(`${EX}/Volcanoes/vei-scale-6.png`), false);
 
       await drag("drop", { paths: [FRESH] });
@@ -1107,7 +1140,7 @@ const SCENARIOS = {
     const page = await open(theme);
     /** Waits for the note made at `path` to be open to edit, and empty. */
     const made = async (path) => {
-      await page.waitForSelector("#note-text:focus");
+      await page.waitForSelector("#note-text .cm-content:focus");
       await titled(page, path.split("/").at(-1).replace(".md", ""));
       assert.equal(file(path), "");
       await toast(page, "Made a note");
@@ -2338,7 +2371,7 @@ const SCENARIOS = {
     await page.fill("#fr-path", EX);
     await page.click('#firstrun button:text-is("Open")');
     await page.waitForSelector("#note-text");
-    assert.equal(await page.inputValue("#note-text"), `Unsaved. ${file(LOOSE)}`, "the first mine's unsaved text is back");
+    assert.equal(await textOf(page), `Unsaved. ${file(LOOSE)}`, "the first mine's unsaved text is back");
     await page.click('#note .note-head .btn:has-text("Done")');
     await page.click('.edit-notice .btn:has-text("Discard")');
     await page.waitForSelector("#note-text", { state: "detached" });
@@ -2348,7 +2381,7 @@ const SCENARIOS = {
 
     await page.click('#firstrun button:text-is("Open")');
     await page.waitForSelector("#note-text");
-    assert.ok((await page.inputValue("#note-text")).startsWith("Second. "), "the second mine's unsaved text is back");
+    assert.ok((await textOf(page)).startsWith("Second. "), "the second mine's unsaved text is back");
     await page.click('#note .note-head .btn:has-text("Done")');
     await page.click('.edit-notice .btn:has-text("Discard")');
     await page.waitForSelector("#note-text", { state: "detached" });

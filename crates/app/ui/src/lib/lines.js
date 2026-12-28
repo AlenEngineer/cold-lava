@@ -1,9 +1,9 @@
-// A note's text as the editor's <textarea> holds it, every line ending in `\n`, and back to the
+// A note's text as the editor holds it, every line ending in `\n`, and back to the
 // line endings the file has; and what Enter and Tab do to its lists. No DOM.
 
 const linesOf = (text) => text.match(/[^\r\n]*(?:\r\n?|\n)|[^\r\n]+$/g) ?? [];
 
-/** `text` as a <textarea> holds it. */
+/** `text` as the editor holds it. */
 export const shown = (text) => text.replace(/\r\n?/g, "\n");
 
 /**

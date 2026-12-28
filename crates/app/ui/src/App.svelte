@@ -111,7 +111,7 @@
 
   function inField(e) {
     const field = e.target;
-    if (field.id === "note-text") {
+    if (field.closest("#note-text")) {
       // Esc while an input method composes a character is that character's.
       if (e.key !== "Escape" || e.isComposing) return;
       e.preventDefault();
@@ -147,7 +147,7 @@
       }
       return;
     }
-    const field = e.target?.matches?.("input, select, textarea");
+    const field = e.target?.matches?.("input, select, textarea, [contenteditable]");
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === ",") {
       e.preventDefault();
       return openSettings();

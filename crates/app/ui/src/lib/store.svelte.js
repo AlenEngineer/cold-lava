@@ -888,27 +888,20 @@ export function leaveEditor() {
   run?.(true);
 }
 
-/** Puts the keys in the editor's text, with the caret `at` when given. */
-function focusText(at = null) {
-  const field = document.getElementById("note-text");
-  field?.focus();
-  if (at !== null) field?.setSelectionRange(at, at);
+/** The text on screen (NoteEditor.svelte), while a note is edited: `focus(at)` and `insert(text, over)`. */
+let noteText = null;
+
+/** Takes `text` for the one on screen; what it gives lets it go. */
+export function holdText(text) {
+  noteText = text;
+  return () => {
+    // The next note's text may be on screen before this one's is gone.
+    if (noteText === text) noteText = null;
+  };
 }
 
-/** Makes an edit (lines.js) to the text in `field` as typing it would, so the field's own undo takes it back. */
-export function applyEdit(field, { from, to, insert, start, end }) {
-  const { value } = field;
-  const edited = value.slice(0, from) + insert + value.slice(to);
-  if (edited !== value) {
-    field.setSelectionRange(from, to);
-    // The command writes wherever the keys are, which a dialog may hold.
-    if (document.activeElement === field) document.execCommand(insert ? "insertText" : "delete", false, insert);
-    // A webview that doesn't take the command loses only the undo.
-    if (field.value !== edited) field.value = edited;
-    app.editor.draft = edited;
-  }
-  field.setSelectionRange(start, end);
-}
+/** Puts the keys in the editor's text, with the caret `at` when given. */
+const focusText = (at = null) => noteText?.focus(at);
 
 /** The bytes of `file` in base64. */
 const base64 = (file) =>
@@ -921,13 +914,8 @@ const base64 = (file) =>
 
 /** Writes what shows each of `images` (`{ path, embed }`), a line each, at the caret: over the selected text with `replace`, else after it. */
 function embedImages(images, replace) {
-  const insert = images.map((image) => image.embed).join("\n");
-  const field = document.getElementById("note-text");
-  if (!insert || !field) return;
-  field.focus();
-  const to = field.selectionEnd;
-  const from = replace ? field.selectionStart : to;
-  applyEdit(field, { from, to, insert, start: from + insert.length, end: from + insert.length });
+  const text = images.map((image) => image.embed).join("\n");
+  if (text) noteText?.insert(text, replace);
 }
 
 /**
