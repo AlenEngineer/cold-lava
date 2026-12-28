@@ -19,12 +19,31 @@ const theme = EditorView.theme({
 
 const historySlot = new Compartment();
 
-/** Updates `view` to `text` from disk, keeping caret by its words and scroll in place while resetting undo. */
+/**
+ * Updates `view` to `text` from disk, by the lines that differ (`lineChanges`). The scroll stays in
+ * place and undo starts over. A caret or selection stays with its unchanged line, and in a line
+ * rewritten as one, with the words around it that didn't change. Where neighbouring lines were
+ * rewritten together (`blocks`), nothing says which new line is which old one, even with as many as
+ * before: one may be gone and another added. So a selection with any of them in it becomes a caret,
+ * or typing could replace one that wasn't selected. It goes to the end of the new line at the same
+ * place in the block, or of its last: maybe another task's line, but not the middle of a checkbox
+ * or a date. A caret does the same where there are more or fewer lines than before, and otherwise
+ * stays with the words around it.
+ */
 export function reload(view, text) {
   const { state } = view;
-  const raw = lineChanges(state.doc.toString(), text);
+  const { changes: raw, blocks } = lineChanges(state.doc.toString(), text);
   const changes = state.changes(raw);
+  const next = changes.apply(state.doc);
   const ranges = state.selection.ranges.map((range) => {
+    // A selection that only ends where a block starts, or starts where it ends, has none of it.
+    const hit = blocks.find(({ from, to, even }) =>
+      range.empty ? !even && range.from <= to && range.to >= from : range.from < to && range.to > from,
+    );
+    if (hit) {
+      const place = Math.max(0, state.doc.lineAt(range.head).number - 1 - hit.a0);
+      return EditorSelection.cursor(next.line(Math.min(hit.b0 + place, hit.b1 - 1) + 1).to);
+    }
     const line = state.doc.lineAt(range.from);
     // A trailing append starts with `\n` at EOF; keep a blank-line caret before it,
     // and every other line-start caret after lines inserted above it.

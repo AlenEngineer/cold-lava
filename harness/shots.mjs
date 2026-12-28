@@ -649,13 +649,6 @@ const SCENARIOS = {
           "# Packing\n- [ ] Boots!\n- [ ] Socks",
         ],
         [
-          "- [ ] Boots\n\nEnd.\n",
-          ["Control+Home", "ArrowDown"],
-          "- [ ] Boots\n- [ ] Socks\n\nEnd.\n",
-          "Mine.",
-          "- [ ] Boots\n- [ ] Socks\nMine.\nEnd.\n",
-        ],
-        [
           "- [ ] Tent\n\n- [ ] Socks\n",
           ["Control+Home", "ArrowDown"],
           "- [ ] Tent\n- [ ] Boots\n\n- [x] Socks\n",
@@ -690,6 +683,48 @@ const SCENARIOS = {
           " Today.",
           "---\nmodified: 2026-12-09\n---\nWe drove to Hilo. Today.\nEnd.\nAdded.\n",
         ],
+        // Neighbouring lines edited, as many as before: each keeps its own caret.
+        [
+          "- [ ] Boots\n- [ ] Tent\n",
+          ["Control+Home", "End"],
+          "- [x] Boots done:2026-12-28\n- [x] Tent done:2026-12-28\n",
+          " two",
+          "- [x] Boots two done:2026-12-28\n- [x] Tent done:2026-12-28\n",
+        ],
+        [
+          "- [ ] Call Ana due:2026-12-28\n- [ ] Pay rent due:2026-12-28\n",
+          ["Control+Home", "End"],
+          "- [ ] Call Ana due:2026-12-29\n- [ ] Pay rent due:2026-12-29\n",
+          " two",
+          "- [ ] Call Ana due:2026-12-29 two\n- [ ] Pay rent due:2026-12-29\n",
+        ],
+        // More lines than before: the caret goes to a line's end, never into a checkbox, and a
+        // selection becomes a caret, so typing over it never deletes the line that was added.
+        [
+          "- [ ] Boots\n",
+          ["Control+Home", "End"],
+          "- [x] Boots\n- [ ] Socks\n",
+          " two",
+          "- [x] Boots two\n- [ ] Socks\n",
+        ],
+        [
+          "- [ ] Tent\nEnd.\n",
+          ["Control+Home", "Shift+End"],
+          "- [x] Tent\n- [ ] Socks\nEnd.\n",
+          " two",
+          "- [x] Tent two\n- [ ] Socks\nEnd.\n",
+        ],
+        // As many lines as before, but moved up one: the selection becomes a caret, so typing never deletes Cleo.
+        [
+          "- [ ] Ana\n- [ ] Bob\n- [ ] Cleo\n",
+          ["Control+Home", "Shift+ArrowDown", "Shift+End"],
+          "- [x] Bob\n- [x] Cleo\n- [ ] Dan\n",
+          " two",
+          "- [x] Bob\n- [x] Cleo two\n- [ ] Dan\n",
+        ],
+        // Lines deleted: one above the caret, and the caret's own, last in a note with no final newline.
+        ["- [ ] Boots\n- [ ] Tent\n", ["Control+Home", "ArrowDown", "End"], "- [ ] Tent\n", " two", "- [ ] Tent two\n"],
+        ["- [ ] Boots\n- [ ] Tent", ["Control+End"], "- [ ] Boots", " two", "- [ ] Boots two"],
       ];
       for (const [initial, moveKeys, synced, typed, afterTyped] of SYNC_CASES) {
         await typeOver(page, initial);

@@ -1,5 +1,6 @@
 // A note's text as the editor holds it, every line ending in `\n`, and back to the
-// line endings the file has; and what Enter and Tab do to its lists. No DOM.
+// line endings the file has; what Enter and Tab do to its lists; and what differs between two
+// texts, line by line. No DOM.
 
 const linesOf = (text) => text.match(/[^\r\n]*(?:\r\n?|\n)|[^\r\n]+$/g) ?? [];
 
@@ -303,12 +304,15 @@ function tokenChanges(was, from, to, insert) {
 }
 
 /**
- * Diffs `was` to `now` (both `\n`-only) with Myers over lines without terminators. Single-line
- * edits (`1 → 1`) are refined by tokens so unchanged words on that line stay untouched; multi-line
- * overlapping rewrites in the same hunk are emitted as one block.
+ * Diffs `was` to `now` (both `\n`-only) with Myers over lines without terminators. A hunk with as
+ * many new lines as old ones is refined by tokens, each line against the one at its place, so
+ * unchanged words stay untouched. Any other rewrite replaces its lines whole, from the first one's
+ * start to the last one's end. Each rewrite of more than one line for one is also in `blocks`: its
+ * span in `was`, `a0`, the first line it replaces, `b0` to `b1`, the lines of `now` it puts there
+ * (counted from 0, `b1` not in it), and whether it is `even`, as many new lines as old ones.
  */
 export function lineChanges(was, now) {
-  if (was === now) return [];
+  if (was === now) return { changes: [], blocks: [] };
   const a = was.split("\n");
   const b = now.split("\n");
   const starts = new Int32Array(a.length);
@@ -321,25 +325,28 @@ export function lineChanges(was, now) {
   let tail = 0;
   while (tail < a.length - head && tail < b.length - head && a.at(-1 - tail) === b.at(-1 - tail)) tail++;
   const hunks = myersHunks(a.slice(head, a.length - tail), b.slice(head, b.length - tail));
-  const out = [];
+  const changes = [];
+  const blocks = [];
   for (const [i0, i1, j0, j1] of hunks) {
     const [a0, a1, b0, b1] = [head + i0, head + i1, head + j0, head + j1];
     if (a0 === a1) {
       const extra = b.slice(b0, b1).join("\n");
-      if (a0 < a.length) out.push({ from: starts[a0], to: starts[a0], insert: `${extra}\n` });
-      else out.push({ from: was.length, to: was.length, insert: `\n${extra}` });
+      if (a0 < a.length) changes.push({ from: starts[a0], to: starts[a0], insert: `${extra}\n` });
+      else changes.push({ from: was.length, to: was.length, insert: `\n${extra}` });
     } else if (b0 === b1) {
-      if (a1 < a.length) out.push({ from: starts[a0], to: starts[a1], insert: "" });
-      else out.push({ from: starts[a0] - 1, to: was.length, insert: "" });
+      if (a1 < a.length) changes.push({ from: starts[a0], to: starts[a1], insert: "" });
+      else changes.push({ from: starts[a0] - 1, to: was.length, insert: "" });
     } else {
-      const from = starts[a0];
-      const to = a1 < a.length ? starts[a1] - 1 : was.length;
-      if (a1 - a0 === 1 && b1 - b0 === 1) {
-        out.push(...tokenChanges(was, from, to, b[b0]));
-      } else {
-        out.push(changed(was.slice(from, to), b.slice(b0, b1).join("\n"), from));
-      }
+      const [from, to] = [starts[a0], starts[a1 - 1] + a[a1 - 1].length];
+      const even = a1 - a0 === b1 - b0;
+      if (even) {
+        for (let k = 0; k < a1 - a0; k++) {
+          const [line, at] = [a[a0 + k], starts[a0 + k]];
+          if (line !== b[b0 + k]) changes.push(...tokenChanges(was, at, at + line.length, b[b0 + k]));
+        }
+      } else changes.push({ from, to, insert: b.slice(b0, b1).join("\n") });
+      if (!even || a1 - a0 > 1) blocks.push({ from, to, a0, b0, b1, even });
     }
   }
-  return out;
+  return { changes, blocks };
 }
