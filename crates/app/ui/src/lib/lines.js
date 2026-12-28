@@ -307,9 +307,9 @@ function tokenChanges(was, from, to, insert) {
  * Diffs `was` to `now` (both `\n`-only) with Myers over lines without terminators. A hunk with as
  * many new lines as old ones is refined by tokens, each line against the one at its place, so
  * unchanged words stay untouched. Any other rewrite replaces its lines whole, from the first one's
- * start to the last one's end. Each rewrite of more than one line for one is also in `blocks`: its
- * span in `was`, `a0`, the first line it replaces, `b0` to `b1`, the lines of `now` it puts there
- * (counted from 0, `b1` not in it), and whether it is `even`, as many new lines as old ones.
+ * start to the last one's end. Each of those, and each deletion, is also in `blocks`: the span of its
+ * lines in `was`, `a0`, the first of them, and `b0` to `b1`, the lines of `now` put there (counted
+ * from 0, `b1` not in it). A deletion puts none there: its `b0` and `b1` are the line after it.
  */
 export function lineChanges(was, now) {
   if (was === now) return { changes: [], blocks: [] };
@@ -333,19 +333,17 @@ export function lineChanges(was, now) {
       const extra = b.slice(b0, b1).join("\n");
       if (a0 < a.length) changes.push({ from: starts[a0], to: starts[a0], insert: `${extra}\n` });
       else changes.push({ from: was.length, to: was.length, insert: `\n${extra}` });
-    } else if (b0 === b1) {
-      if (a1 < a.length) changes.push({ from: starts[a0], to: starts[a1], insert: "" });
-      else changes.push({ from: starts[a0] - 1, to: was.length, insert: "" });
+    } else if (a1 - a0 === b1 - b0) {
+      for (let k = 0; k < a1 - a0; k++) {
+        const [line, at] = [a[a0 + k], starts[a0 + k]];
+        if (line !== b[b0 + k]) changes.push(...tokenChanges(was, at, at + line.length, b[b0 + k]));
+      }
     } else {
       const [from, to] = [starts[a0], starts[a1 - 1] + a[a1 - 1].length];
-      const even = a1 - a0 === b1 - b0;
-      if (even) {
-        for (let k = 0; k < a1 - a0; k++) {
-          const [line, at] = [a[a0 + k], starts[a0 + k]];
-          if (line !== b[b0 + k]) changes.push(...tokenChanges(was, at, at + line.length, b[b0 + k]));
-        }
-      } else changes.push({ from, to, insert: b.slice(b0, b1).join("\n") });
-      if (!even || a1 - a0 > 1) blocks.push({ from, to, a0, b0, b1, even });
+      if (b0 < b1) changes.push({ from, to, insert: b.slice(b0, b1).join("\n") });
+      else if (a1 < a.length) changes.push({ from, to: starts[a1], insert: "" });
+      else changes.push({ from: from - 1, to, insert: "" });
+      blocks.push({ from, to, a0, b0, b1 });
     }
   }
   return { changes, blocks };

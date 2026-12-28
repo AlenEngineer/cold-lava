@@ -722,8 +722,25 @@ const SCENARIOS = {
           " two",
           "- [x] Bob\n- [x] Cleo two\n- [ ] Dan\n",
         ],
-        // Lines deleted: one above the caret, and the caret's own, last in a note with no final newline.
+        // A task added between the two selected, or one of them gone: a caret too.
+        [
+          "- [ ] Boots\n- [ ] Tent\nEnd.",
+          ["Control+Home", "Shift+ArrowDown", "Shift+End"],
+          "- [ ] Boots\n- [ ] Socks\n- [ ] Tent\nEnd.",
+          " two",
+          "- [ ] Boots\n- [ ] Socks\n- [ ] Tent two\nEnd.",
+        ],
+        [
+          "- [ ] Boots\n- [ ] Tent\nEnd.",
+          ["Control+Home", "Shift+ArrowDown", "Shift+End"],
+          "- [x] Tent\nEnd.",
+          " two",
+          "- [x] Tent two\nEnd.",
+        ],
+        // Lines deleted: one above the caret, and the caret's own, with a task below it or last in a
+        // note with no final newline.
         ["- [ ] Boots\n- [ ] Tent\n", ["Control+Home", "ArrowDown", "End"], "- [ ] Tent\n", " two", "- [ ] Tent two\n"],
+        ["- [ ] Boots\n- [ ] Tent\nEnd.", ["Control+Home", "End"], "- [ ] Tent\nEnd.", " two", "- [ ] Tent two\nEnd."],
         ["- [ ] Boots\n- [ ] Tent", ["Control+End"], "- [ ] Boots", " two", "- [ ] Boots two"],
       ];
       for (const [initial, moveKeys, synced, typed, afterTyped] of SYNC_CASES) {
@@ -738,13 +755,13 @@ const SCENARIOS = {
         await holds(page, synced);
       }
 
-      // Selection inside text replaced by a sync collapses instead of producing an inverted range on paste.
+      // A selection inside text replaced by a sync becomes a caret at its line's end, so the paste throws nothing and splits no word.
       await typeOver(page, "We drove to Hilo today.\n");
       await saveNote();
       await keys(page, "Control+Home", ...Array(13).fill("ArrowRight"), "Shift+ArrowRight", "Shift+ArrowRight", "Control+c");
       await syncDisk("We drove to Kona today.\n");
       await keys(page, "Control+v");
-      await holds(page, "We drove to ilKona today.\n");
+      await holds(page, "We drove to Kona today.il\n");
 
       // Long note (>500 lines): edits at both ends keep scroll position and caret on its line (checked via saved file).
       const body = Array.from({ length: 600 }, (_, i) => `Line ${i + 1}.`).join("\n");

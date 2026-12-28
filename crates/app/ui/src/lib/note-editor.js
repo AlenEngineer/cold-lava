@@ -21,14 +21,13 @@ const historySlot = new Compartment();
 
 /**
  * Updates `view` to `text` from disk, by the lines that differ (`lineChanges`). The scroll stays in
- * place and undo starts over. A caret or selection stays with its unchanged line, and in a line
- * rewritten as one, with the words around it that didn't change. Where neighbouring lines were
- * rewritten together (`blocks`), nothing says which new line is which old one, even with as many as
- * before: one may be gone and another added. So a selection with any of them in it becomes a caret,
- * or typing could replace one that wasn't selected. It goes to the end of the new line at the same
- * place in the block, or of its last: maybe another task's line, but not the middle of a checkbox
- * or a date. A caret does the same where there are more or fewer lines than before, and otherwise
- * stays with the words around it.
+ * place and undo starts over. A caret or selection that no change touches stays with its text. A
+ * selection with any of a change in it, even a line added between its own, becomes a caret at a
+ * line's end, so typing never deletes text that wasn't selected or was just added. A caret in lines
+ * deleted, or rewritten as more or fewer (`blocks`), goes to the end of the new line at the same
+ * place, or of the block's or the note's last: never the middle of a checkbox or a date. Where as
+ * many lines replace them, it stays at the same place in its line, which may now be another task's
+ * if the lines moved up or down (#764).
  */
 export function reload(view, text) {
   const { state } = view;
@@ -37,12 +36,16 @@ export function reload(view, text) {
   const next = changes.apply(state.doc);
   const ranges = state.selection.ranges.map((range) => {
     // A selection that only ends where a block starts, or starts where it ends, has none of it.
-    const hit = blocks.find(({ from, to, even }) =>
-      range.empty ? !even && range.from <= to && range.to >= from : range.from < to && range.to > from,
+    const hit = blocks.find(({ from, to }) =>
+      range.empty ? range.from <= to && range.to >= from : range.from < to && range.to > from,
     );
     if (hit) {
       const place = Math.max(0, state.doc.lineAt(range.head).number - 1 - hit.a0);
-      return EditorSelection.cursor(next.line(Math.min(hit.b0 + place, hit.b1 - 1) + 1).to);
+      const target = hit.b0 === hit.b1 ? Math.min(hit.b0, next.lines - 1) : Math.min(hit.b0 + place, hit.b1 - 1);
+      return EditorSelection.cursor(next.line(target + 1).to);
+    }
+    if (!range.empty && raw.some((c) => c.from < range.to && c.to > range.from)) {
+      return EditorSelection.cursor(next.lineAt(changes.mapPos(range.head, -1)).to);
     }
     const line = state.doc.lineAt(range.from);
     // A trailing append starts with `\n` at EOF; keep a blank-line caret before it,
@@ -51,10 +54,7 @@ export function reload(view, text) {
       range.from === state.doc.length &&
       raw.some((c) => c.from === range.from && c.to === range.from && c.insert.startsWith("\n"));
     const assoc = range.empty && line.from === range.from && !isAppend ? 1 : -1;
-    const mapped = range.map(changes, assoc);
-    // CodeMirror's SelectionRange.map can return from > to when a non-empty selection sat inside
-    // replaced text; collapse to a cursor at the replacement start so later edits never throw.
-    return mapped.from > mapped.to ? EditorSelection.cursor(mapped.to) : mapped;
+    return range.map(changes, assoc);
   });
   view.dispatch({
     changes,
