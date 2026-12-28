@@ -6,17 +6,19 @@
 <script>
   import { EditorView } from "@codemirror/view";
   import { onMount } from "svelte";
-  import { apply, extensions, minimalChange } from "../lib/note-editor.js";
+  import { apply, extensions, reloadedState } from "../lib/note-editor.js";
   import { addImages, app, holdText } from "../lib/store.svelte.js";
 
   const editor = app.editor;
   let host;
   let view;
+  let exts;
   /** The text as `view` has it. */
   let held = editor.draft;
 
   onMount(() => {
     const onChange = (text) => (editor.draft = held = text);
+    exts = extensions({ onChange, onPasteImages: addImages });
     // With nothing selected, keep cut and copy from reaching CodeMirror's line-wise handler
     // without preventDefault, which would clear the clipboard.
     const noEmptyClip = (event) => {
@@ -24,7 +26,7 @@
     };
     host.addEventListener("cut", noEmptyClip, true);
     host.addEventListener("copy", noEmptyClip, true);
-    view = new EditorView({ doc: held, extensions: extensions({ onChange, onPasteImages: addImages }), parent: host });
+    view = new EditorView({ doc: held, extensions: exts, parent: host });
     const letGo = holdText({
       focus(at) {
         if (at !== null) view.dispatch({ selection: { anchor: at }, scrollIntoView: true });
@@ -47,7 +49,10 @@
   });
 
   $effect(() => {
-    if (editor.draft !== held) view.dispatch(minimalChange(view.state, editor.draft));
+    if (editor.draft !== held) {
+      held = editor.draft;
+      view.setState(reloadedState(view.state, held, exts));
+    }
   });
 </script>
 

@@ -611,15 +611,16 @@ const SCENARIOS = {
         await page.waitForFunction(() => document.querySelector("#note .unsaved")?.textContent === "");
       };
 
-      // Sibling task inserted above a saved task: Ctrl+Z leaves the synced task intact.
-      await typeOver(page, "# Packing\n");
+      // External disk reload resets undo history so Ctrl+Z never alters synced text (e.g. a ticked repeating task).
+      await typeOver(page, "# Home\n");
       await saveNote();
       await keys(page, "Control+End");
-      await page.keyboard.type("- [ ] Boots");
+      await page.keyboard.type("- [ ] Water the plants every:day due:2026-12-09");
       await saveNote();
-      await syncDisk("# Packing\n- [ ] Socks\n- [ ] Boots");
+      const repeated = "# Home\n- [ ] Water the plants every:day due:2026-12-10\n- [x] Water the plants every:day due:2026-12-09 done:2026-12-09";
+      await syncDisk(repeated);
       await keys(page, "Control+z");
-      await holds(page, "# Packing\n- [ ] Socks\n");
+      await holds(page, repeated);
 
       // External sync cases (#740): [initial, moveKeys, synced, typed, afterTyped].
       const SYNC_CASES = [
@@ -638,6 +639,20 @@ const SCENARIOS = {
           "# Packing\n- [ ] Boots\n- [ ] Socks\n- [ ] Tent",
         ],
         [
+          "# Packing\n",
+          ["Control+End"],
+          "# Packing\n\n- [ ] Socks",
+          "- [ ] Tent",
+          "# Packing\n- [ ] Tent\n- [ ] Socks",
+        ],
+        [
+          "# Packing\n- [ ] Boots",
+          ["Control+End"],
+          "# Packing\n- [ ] Boots\n- [ ] Socks",
+          "!",
+          "# Packing\n- [ ] Boots!\n- [ ] Socks",
+        ],
+        [
           "- [ ] Boots\n\nEnd.\n",
           ["Control+Home", "ArrowDown"],
           "- [ ] Boots\n- [ ] Socks\n\nEnd.\n",
@@ -650,6 +665,27 @@ const SCENARIOS = {
           "# Trip\nWe drove to Hilo.\nAdded.\n",
           " fast",
           "# Trip\nWe drove fast to Hilo.\nAdded.\n",
+        ],
+        [
+          "- [ ] Tent\n",
+          ["Control+Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"],
+          "- [x] Tent done:2026-12-28\n",
+          " two",
+          "- [x] Te twont done:2026-12-28\n",
+        ],
+        [
+          "- [ ] Tent\nEnd.\n",
+          ["Control+Home", "End"],
+          "- [ ] Socks\n- [x] Tent\nEnd.\n",
+          " two",
+          "- [ ] Socks\n- [x] Tent two\nEnd.\n",
+        ],
+        [
+          "- [ ] Boots\n- [ ] Tent\nEnd.\n",
+          ["Control+Home", "ArrowDown", "End"],
+          "- [x] Tent\nEnd.\n",
+          " two",
+          "- [x] Tent two\nEnd.\n",
         ],
         [
           "- [ ] Boots\n- [ ] Tent\nEnd.\n",
@@ -680,17 +716,9 @@ const SCENARIOS = {
         await syncDisk(synced);
         await page.keyboard.type(typed);
         await holds(page, afterTyped);
-        await keys(page, "Control+z");
+        await keys(page, "Control+z", "Control+z");
         await holds(page, synced);
       }
-
-      // No-final-newline append preserves undo of an earlier mid-line deletion.
-      await typeOver(page, "We drove slowly to Hilo.");
-      await keys(page, "Control+Home", ...Array(9).fill("ArrowRight"), ...Array(7).fill("Delete"));
-      await saveNote();
-      await syncDisk("We drove to Hilo.\nAdded.\n");
-      await keys(page, "Control+z");
-      await holds(page, "We drove slowly to Hilo.\nAdded.\n");
 
       // Long note (>500 lines): edits at both ends keep a mid-note caret on its line (checked via saved file).
       const body = Array.from({ length: 600 }, (_, i) => `Line ${i + 1}.`).join("\n");

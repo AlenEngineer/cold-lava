@@ -228,12 +228,15 @@ export function changed(was, now, at = 0) {
   return { from: at + head, to: at + was.length - tail, insert: now.slice(head, now.length - tail) };
 }
 
-/** Myers O((N+M)D) line diff returning differing `[i0, i1, j0, j1]` hunks between `a` and `b`. */
+/**
+ * Myers O((N+M)D) diff returning differing `[i0, i1, j0, j1]` hunks between `a` and `b` (lines or
+ * tokens). Edit distance `d` counts insertions plus deletions (an edited item is two), capped at
+ * 2,000 (~16 MB worst-case trace); above that, one hunk covers the remaining slice.
+ */
 function myersHunks(a, b) {
   const [m, n] = [a.length, b.length];
   if (!m && !n) return [];
   if (!m || !n) return [[0, m, 0, n]];
-  // Only reached when more than 2,000 lines actually differ; paired line trimming still applies to the fallback hunk.
   const limit = Math.min(m + n, 2000);
   const off = limit;
   const v = new Int32Array(2 * limit + 1);
@@ -282,9 +285,26 @@ function myersHunks(a, b) {
   return hunks;
 }
 
+const TOKENS = /\n|[ \t]+|\p{L}+|\p{N}+|[^\s\p{L}\p{N}]/gu;
+
+/** Refines a changed slice `[from, to]` of `was` against `insert` by word, space and punctuation tokens. */
+function tokenChanges(was, from, to, insert) {
+  const oldTokens = was.slice(from, to).match(TOKENS) ?? [];
+  const newTokens = insert.match(TOKENS) ?? [];
+  const starts = new Int32Array(oldTokens.length + 1);
+  for (let i = 0, pos = from; i < oldTokens.length; i++) {
+    starts[i] = pos;
+    pos += oldTokens[i].length;
+  }
+  starts[oldTokens.length] = to;
+  return myersHunks(oldTokens, newTokens).map(([i0, i1, j0, j1]) =>
+    changed(was.slice(starts[i0], starts[i1]), newTokens.slice(j0, j1).join(""), starts[i0]),
+  );
+}
+
 /**
- * Diffs `was` to `now` (both `\n`-only) by lines without attaching terminators, refining each
- * paired edited line by characters so unchanged text around the caret is never replaced.
+ * Diffs `was` to `now` (both `\n`-only) in two Myers passes: lines without terminators, then word,
+ * space and punctuation tokens inside each changed region so shared words stay untouched.
  */
 export function lineChanges(was, now) {
   if (was === now) return [];
@@ -303,18 +323,17 @@ export function lineChanges(was, now) {
   const out = [];
   for (const [i0, i1, j0, j1] of hunks) {
     const [a0, a1, b0, b1] = [head + i0, head + i1, head + j0, head + j1];
-    const pairs = Math.min(a1 - a0, b1 - b0);
-    for (let p = 0; p < pairs; p++) {
-      out.push(changed(a[a0 + p], b[b0 + p], starts[a0 + p]));
-    }
-    const ai = a0 + pairs;
-    if (b1 - b0 > pairs) {
-      const extra = b.slice(b0 + pairs, b1).join("\n");
-      if (ai < a.length) out.push({ from: starts[ai], to: starts[ai], insert: `${extra}\n` });
+    if (a0 === a1) {
+      const extra = b.slice(b0, b1).join("\n");
+      if (a0 < a.length) out.push({ from: starts[a0], to: starts[a0], insert: `${extra}\n` });
       else out.push({ from: was.length, to: was.length, insert: `\n${extra}` });
-    } else if (a1 - a0 > pairs) {
-      if (a1 < a.length) out.push({ from: starts[ai], to: starts[a1], insert: "" });
-      else out.push({ from: starts[ai] - 1, to: was.length, insert: "" });
+    } else if (b0 === b1) {
+      if (a1 < a.length) out.push({ from: starts[a0], to: starts[a1], insert: "" });
+      else out.push({ from: starts[a0] - 1, to: was.length, insert: "" });
+    } else {
+      const from = starts[a0];
+      const to = a1 < a.length ? starts[a1] - 1 : was.length;
+      out.push(...tokenChanges(was, from, to, b.slice(b0, b1).join("\n")));
     }
   }
   return out;

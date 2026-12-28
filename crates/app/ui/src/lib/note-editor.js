@@ -3,7 +3,7 @@
 
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { history, historyKeymap, insertNewline, standardKeymap } from "@codemirror/commands";
-import { EditorSelection, EditorState, Transaction } from "@codemirror/state";
+import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { changed, entered, lineChanges, tabbed } from "./lines.js";
 
@@ -17,26 +17,29 @@ const theme = EditorView.theme({
   ".cm-line": { padding: "0" },
 });
 
-/** What makes `state` hold `text`, as read from the file: the caret stays by its words, and undo doesn't take it back. */
-export function minimalChange(state, text) {
-  const changes = state.changes(lineChanges(state.doc.toString(), text));
+/** Fresh editor state holding `text` from disk, with the caret kept by its words and undo reset at the reload. */
+export function reloadedState(state, text, exts) {
+  const raw = lineChanges(state.doc.toString(), text);
+  const changes = state.changes(raw);
   const ranges = state.selection.ranges.map((range) => {
     const line = state.doc.lineAt(range.from);
-    // Keep any line-start caret (including on a blank line) after lines inserted at that spot.
-    const assoc = range.empty && line.from === range.from ? 1 : -1;
+    // A trailing append starts with `\n` after the last line; keep a blank-line caret before it,
+    // and every other line-start caret after lines inserted above it.
+    const isAppend = raw.some((c) => c.from === range.from && c.to === range.from && c.insert.startsWith("\n"));
+    const assoc = range.empty && line.from === range.from && !isAppend ? 1 : -1;
     return range.map(changes, assoc);
   });
-  return {
-    changes,
+  return EditorState.create({
+    doc: text,
     selection: EditorSelection.create(ranges, state.selection.mainIndex),
-    annotations: Transaction.addToHistory.of(false),
-  };
+    extensions: exts,
+  });
 }
 
 let warmed = false;
 /** Builds and destroys one detached view on idle so the first real edit has no CodeMirror warm-up cost. */
 export function warmEditor() {
-  if (warmed || typeof document === "undefined") return;
+  if (warmed) return;
   warmed = true;
   const view = new EditorView({
     doc: "",
