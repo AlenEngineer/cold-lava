@@ -21,14 +21,14 @@ const historySlot = new Compartment();
 
 /**
  * Updates `view` to `text` from disk, by the lines that differ (`lineChanges`). The scroll stays in
- * place and undo starts over. A caret or selection that no change touches stays with its text, and a
- * caret at a line's start or before a word stays after text put in ahead of it, except lines added
- * at the note's end. A selection with any of a change in it, and a caret touching text replaced or
- * deleted or lines rewritten as more or fewer (`blocks`), becomes a caret at the end of the line it
- * ended on, never inside a checkbox or a date. A selection of whole lines ended on the last of them.
- * In `blocks` that line is the new one at the same place, or the block's or the note's last. Where
- * neighbouring lines change together, or over 2,000 edits come at once, it may now be another
- * task's (#764).
+ * place and undo starts over. A caret or selection that no change touches stays with its text. Text
+ * put in right at such a caret goes ahead of it, unless the caret is right after a character that is
+ * no space, or lines are only added after it at the note's end. A selection with any of a change in
+ * it, and a caret touching text replaced on its own line, or lines deleted or rewritten as more or
+ * fewer (`blocks`), becomes a caret at the end of the line it ended on, never inside a checkbox or a
+ * date. A selection of whole lines ended on the last of them. In `blocks` that line is the new one at
+ * the same place, or the block's or the note's last. Where neighbouring lines change together, or
+ * over 2,000 edits come at once, it may now be another task's (#764).
  */
 export function reload(view, text) {
   const { state } = view;
@@ -41,12 +41,11 @@ export function reload(view, text) {
     const wholeLines = cut && range.head === range.to && state.doc.lineAt(range.to).from === range.to;
     const head = wholeLines ? range.to - 1 : range.head;
     const line = state.doc.lineAt(head);
-    // A trailing append starts with `\n` at EOF; keep a blank-line caret before it,
-    // and a line-start or before-word caret after text inserted ahead of it.
-    const isAppend =
-      head === state.doc.length && raw.some((c) => c.from === head && c.to === head && c.insert.startsWith("\n"));
-    const beforeWord = head < line.to && /\S/.test(state.doc.sliceString(head, head + 1));
-    const assoc = (line.from === head || beforeWord) && !isAppend ? 1 : -1;
+    const atEnd = head === state.doc.length ? raw.filter((c) => c.from === head && c.to === head) : [];
+    const isAppend = atEnd.length > 0 && atEnd.every((c) => c.insert.startsWith("\n"));
+    // Text put in at the caret goes ahead of it, unless the caret is right after a word or at an EOF append.
+    const afterWord = /\S/.test(state.doc.sliceString(Math.max(line.from, head - 1), head));
+    const assoc = afterWord || isAppend ? -1 : 1;
     if (range.empty || cut) {
       const hit = blocks.find(({ from, to }) => from <= head && head <= to);
       if (hit) {
@@ -54,7 +53,7 @@ export function reload(view, text) {
         const target = hit.b0 === hit.b1 ? Math.min(hit.b0, next.lines - 1) : Math.min(hit.b0 + place, hit.b1 - 1);
         return EditorSelection.cursor(next.line(target + 1).to);
       }
-      if (cut || raw.some((c) => c.from < c.to && c.from <= head && c.to >= head)) {
+      if (cut || raw.some((c) => c.from >= line.from && c.from < c.to && c.from <= head && c.to >= head)) {
         return EditorSelection.cursor(next.lineAt(changes.mapPos(head, assoc)).to);
       }
     }

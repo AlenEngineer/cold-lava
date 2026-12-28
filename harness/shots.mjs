@@ -742,13 +742,24 @@ const SCENARIOS = {
         ["- [ ] Boots\n- [ ] Tent\n", ["Control+Home", "ArrowDown", "End"], "- [ ] Tent\n", " two", "- [ ] Tent two\n"],
         ["- [ ] Boots\n- [ ] Tent\nEnd.", ["Control+Home", "End"], "- [ ] Tent\nEnd.", " two", "- [ ] Tent two\nEnd."],
         ["- [ ] Boots\n- [ ] Tent", ["Control+End"], "- [ ] Boots", " two", "- [ ] Boots two"],
-        // A plain line or a bullet made a task: the caret stays before its word, never in the new checkbox.
+        // A line deleted above a caret at a line's start: the caret stays at that start.
+        ["Old plan.\nWe drove to Hilo.\n", ["Control+Home", "ArrowDown"], "We drove to Hilo.\n", "Now. ", "Now. We drove to Hilo.\n"],
+        // Lines put in both above and below a blank last line: the caret goes after them.
+        [
+          "# Packing\n",
+          ["Control+End"],
+          "# Packing\n- [ ] Tent\n\n- [ ] Socks",
+          " two",
+          "# Packing\n- [ ] Tent\n\n- [ ] Socks two",
+        ],
+        // A plain line or a bullet made a task: a caret at a replaced word goes to the line's end, and one
+        // at a word that stays keeps before it, never in the new checkbox.
         [
           "ring ana about rent\n- [ ] Tent\n",
-          ["Control+Home", ...Array(9).fill("ArrowRight")],
+          ["Control+Home", ...Array(5).fill("ArrowRight")],
           "- [ ] Call Ana about the rent due:2026-12-30\n- [ ] Tent\n",
           " two",
-          "- [ ] Call Ana  twoabout the rent due:2026-12-30\n- [ ] Tent\n",
+          "- [ ] Call Ana about the rent due:2026-12-30 two\n- [ ] Tent\n",
         ],
         [
           "- Buy milk\n- [ ] Tent\n",
@@ -757,6 +768,15 @@ const SCENARIOS = {
           " two",
           "- [ ]  twoBuy milk\n- [ ] Tent\n",
         ],
+        // Words or a field put in after a line's trailing space, where the caret is: it goes after them.
+        [
+          "- [ ] Boots \n- [ ] Tent\n",
+          ["Control+Home", "End"],
+          "- [ ] Boots due:2026-12-30 \n- [ ] Tent\n",
+          "two",
+          "- [ ] Boots due:2026-12-30 two\n- [ ] Tent\n",
+        ],
+        ["- \n- [ ] Tent\n", ["Control+Home", "End"], "- [ ] Buy milk\n- [ ] Tent\n", " two", "- [ ] Buy milk two\n- [ ] Tent\n"],
         // A changed selection's caret goes to the line it ended on: the ticked one, not the one after it,
         // and an unchanged one below a deleted task. A selection no change touches is still typed over.
         [
