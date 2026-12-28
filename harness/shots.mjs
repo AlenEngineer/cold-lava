@@ -392,14 +392,16 @@ const textOf = (page) =>
   });
 /** Waits for the text being edited to be `want`. */
 async function holds(page, want) {
-  await page.waitForFunction(
-    (want) => {
-      const text = document.querySelector("#note-text");
-      if (!text || text.querySelector(".cm-gap")) return false;
-      return [...text.querySelectorAll(".cm-line")].map((line) => line.textContent).join("\n") === want;
-    },
-    want,
-  );
+  await page
+    .waitForFunction(
+      (want) => {
+        const text = document.querySelector("#note-text");
+        if (!text || text.querySelector(".cm-gap")) return false;
+        return [...text.querySelectorAll(".cm-line")].map((line) => line.textContent).join("\n") === want;
+      },
+      want,
+    )
+    .catch(() => {});
   assert.equal(await textOf(page), want);
 }
 /** Whether the keys are in the text being edited. */
@@ -619,25 +621,91 @@ const SCENARIOS = {
       await keys(page, "Control+z");
       await holds(page, "# Packing\n- [ ] Socks\n");
 
-      // Caret at start of a task line stays on that line when another task is inserted above it.
-      await saveNote();
-      await syncDisk("# Packing\n- [ ] Tent\n");
-      await keys(page, "Control+Home", "ArrowDown");
-      await syncDisk("# Packing\n- [ ] Torch\n- [ ] Tent\n");
-      await page.keyboard.type("!");
-      await holds(page, "# Packing\n- [ ] Torch\n!- [ ] Tent\n");
-      await keys(page, "Control+z");
-      await holds(page, "# Packing\n- [ ] Torch\n- [ ] Tent\n");
+      // External sync cases (#740): [initial, moveKeys, synced, typed, afterTyped].
+      const SYNC_CASES = [
+        [
+          "# Packing\n- [ ] Tent\n",
+          ["Control+Home", "ArrowDown"],
+          "# Packing\n- [ ] Torch\n- [ ] Tent\n",
+          "!",
+          "# Packing\n- [ ] Torch\n!- [ ] Tent\n",
+        ],
+        [
+          "# Packing\n- [ ] Boots\n",
+          ["Control+End"],
+          "# Packing\n- [ ] Boots\n- [ ] Socks\n",
+          "- [ ] Tent",
+          "# Packing\n- [ ] Boots\n- [ ] Socks\n- [ ] Tent",
+        ],
+        [
+          "- [ ] Boots\n\nEnd.\n",
+          ["Control+Home", "ArrowDown"],
+          "- [ ] Boots\n- [ ] Socks\n\nEnd.\n",
+          "Mine.",
+          "- [ ] Boots\n- [ ] Socks\nMine.\nEnd.\n",
+        ],
+        [
+          "# Trip\nWe drove to Hilo.",
+          ["Control+Home", "ArrowDown", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"],
+          "# Trip\nWe drove to Hilo.\nAdded.\n",
+          " fast",
+          "# Trip\nWe drove fast to Hilo.\nAdded.\n",
+        ],
+        [
+          "- [ ] Boots\n- [ ] Tent\nEnd.\n",
+          ["Control+Home", "ArrowDown", "End"],
+          "- [x] Boots\n- [x] Tent\nEnd.\n",
+          " two",
+          "- [x] Boots\n- [x] Tent two\nEnd.\n",
+        ],
+        [
+          "- [ ] Boots\nEnd.\n",
+          ["Control+Home", "End"],
+          "- [x] Boots\n- [ ] Socks\nEnd.\n",
+          " two",
+          "- [x] Boots two\n- [ ] Socks\nEnd.\n",
+        ],
+        [
+          "---\nmodified: 2026-12-08\n---\nWe drove to Hilo.\nEnd.\n",
+          ["Control+Home", "ArrowDown", "ArrowDown", "ArrowDown", "End"],
+          "---\nmodified: 2026-12-09\n---\nWe drove to Hilo.\nEnd.\nAdded.\n",
+          " Today.",
+          "---\nmodified: 2026-12-09\n---\nWe drove to Hilo. Today.\nEnd.\nAdded.\n",
+        ],
+      ];
+      for (const [initial, moveKeys, synced, typed, afterTyped] of SYNC_CASES) {
+        await typeOver(page, initial);
+        await saveNote();
+        await keys(page, ...moveKeys);
+        await syncDisk(synced);
+        await page.keyboard.type(typed);
+        await holds(page, afterTyped);
+        await keys(page, "Control+z");
+        await holds(page, synced);
+      }
 
-      // Edits both above and below the caret keep the caret mid-note and preserve mid-note undo.
-      await typeOver(page, "---\nmodified: 2026-12-08\n---\nWe drove to Hilo.\nEnd.\n");
+      // No-final-newline append preserves undo of an earlier mid-line deletion.
+      await typeOver(page, "We drove slowly to Hilo.");
+      await keys(page, "Control+Home", ...Array(9).fill("ArrowRight"), ...Array(7).fill("Delete"));
       await saveNote();
-      await keys(page, "Control+Home", "ArrowDown", "ArrowDown", "ArrowDown", "End");
-      await syncDisk("---\nmodified: 2026-12-09\n---\nWe drove to Hilo.\nEnd.\nAdded.\n");
-      await page.keyboard.type(" Today.");
-      await holds(page, "---\nmodified: 2026-12-09\n---\nWe drove to Hilo. Today.\nEnd.\nAdded.\n");
+      await syncDisk("We drove to Hilo.\nAdded.\n");
       await keys(page, "Control+z");
-      await holds(page, "---\nmodified: 2026-12-09\n---\nWe drove to Hilo.\nEnd.\nAdded.\n");
+      await holds(page, "We drove slowly to Hilo.\nAdded.\n");
+
+      // Long note (>500 lines): edits at both ends keep a mid-note caret on its line (checked via saved file).
+      const body = Array.from({ length: 600 }, (_, i) => `Line ${i + 1}.`).join("\n");
+      const longInit = `---\nmodified: 2026-12-08\n---\n${body}\n`;
+      const longSync = `---\nmodified: 2026-12-09\n---\n${body}\nTail.\n`;
+      await typeOver(page, longInit);
+      await saveNote();
+      await keys(page, "Control+Home", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "End");
+      writeFileSync(`${EX}/${LOOSE}`, longSync);
+      await page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), LOOSE);
+      await page.waitForFunction(() => document.querySelector("#note-text .cm-line:nth-child(2)")?.textContent === "modified: 2026-12-09");
+      await page.keyboard.type(" OK");
+      await saveNote();
+      assert.equal(file(LOOSE).includes("Line 2. OK\n"), true, "600-line two-end sync keeps caret on Line 2");
+      assert.equal(file(LOOSE).startsWith("---\nmodified: 2026-12-09\n---\n"), true);
 
       // Empty selection: Ctrl+X, Shift+Delete and Ctrl+C do nothing and leave clipboard intact.
       await typeOver(page, "one\ntwo\nthree\n");

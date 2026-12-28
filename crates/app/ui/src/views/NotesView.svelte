@@ -51,12 +51,17 @@
 
   let Editor = $state(null);
   let loadingEditor = null;
-  const loadEditor = () => (loadingEditor ??= import("../components/NoteEditor.svelte").then((m) => (Editor = m.default)));
+  // The editor chunk ships inside the app's own dist bundle, so this local import never fails in production.
+  const loadEditor = (warm = false) =>
+    (loadingEditor ??= Promise.all([import("../components/NoteEditor.svelte"), import("../lib/note-editor.js")]).then(([comp, mod]) => {
+      Editor = comp.default;
+      if (warm) mod.warmEditor();
+    }));
   onMount(() => {
     const idle = globalThis.requestIdleCallback ?? ((fn) => setTimeout(fn, 0));
     const cancel = globalThis.cancelIdleCallback ?? clearTimeout;
     const id = idle(() => {
-      loadEditor();
+      loadEditor(true);
     });
     return () => cancel(id);
   });
