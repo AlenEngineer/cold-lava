@@ -32,9 +32,9 @@ const THEMES: &[NamedChoice] = &[
 ];
 /// The app's views, in the sidebar's order.
 const VIEWS: &[NamedChoice] = &[
+    choice("notes", "Notes"),
     choice("agenda", "Agenda"),
     choice("day", "Day"),
-    choice("notes", "Notes"),
     choice("query", "Query"),
     choice("history", "History"),
     choice("map", "Map"),
@@ -64,7 +64,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: "system".into(),
-            start_view: "agenda".into(),
+            start_view: "notes".into(),
             show_unstarted: false,
             mines_dir: None,
             recent: Vec::new(),

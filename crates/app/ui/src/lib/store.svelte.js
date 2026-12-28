@@ -120,6 +120,8 @@ function start(prefs) {
     /** The dialog that renames or moves a note, or the one that deletes it: `{ path, linked }`, `linked` as `api.note` gives it. */
     renameNote: null,
     deleteNote: null,
+    /** The quick switcher: `{ words, error }`, the words typed as it opens and why a note by that name wasn't made, if one was tried. */
+    switcher: null,
   };
 }
 
@@ -167,7 +169,7 @@ export const toasts = $state([]);
 
 /** Whether a dialog or menu holds the keys. */
 export const dialogOpen = () =>
-  Boolean(app.newTask || app.newNote || app.renameNote || app.deleteNote || app.settings || app.placePicker || app.whenPicker || app.contextMenu);
+  Boolean(app.newTask || app.newNote || app.renameNote || app.deleteNote || app.switcher || app.settings || app.placePicker || app.whenPicker || app.contextMenu);
 
 /** Whether what is dropped on the window goes into the note being edited. */
 export const dropsIntoNote = () => Boolean(app.editor && !dialogOpen());
@@ -567,6 +569,20 @@ export function select(name, key) {
 /** Picks a row element, by its `data-zone` and `data-key`. */
 export const selectRow = (row) => select(row.dataset.zone, row.dataset.key);
 
+/** Moves from the notes list into the open note (its tasks on wide screens, or the note pane on narrow screens). */
+export function enterNote() {
+  if (app.view !== "notes" || app.inNote || !app.page) return;
+  if (!rowKeys("task").length && !narrow.matches) return;
+  const step = () => {
+    if (!rowKeys("task").includes(app.sel.task?.key)) app.sel.task = undefined;
+    app.inNote = true;
+    syncSelection();
+    pickedRow()?.scrollIntoView({ block: "nearest" });
+  };
+  if (narrow.matches) navigate(step);
+  else step();
+}
+
 /** A click handler for a control in a row: runs `run`, without the click picking the row too. */
 export const stop = (run) => (e) => {
   e.stopPropagation();
@@ -688,7 +704,7 @@ function showNote(path, item) {
   navigate(() => {
     if (app.view !== "notes") app.back = app.view;
     app.view = "notes";
-    app.inNote = Boolean(item);
+    app.inNote = Boolean(item) || narrow.matches;
     clearHiding((row) => row.kind === "note" && row.place.path === path);
     app.sel.notes = pickOf(noteRow({ path }));
     if (item) app.sel.task = { key: item };
@@ -1083,11 +1099,47 @@ export async function addNote(path) {
   await openNote(made.path);
   await startEditing();
   closeNewNote();
+  closeSwitcher();
   // Closing, the dialog puts the focus back where it was before it opened.
   await tick();
   focusText();
   wroteNote("Made a note", "making", made.path, made.undo);
   return null;
+}
+
+/** Opens the quick switcher, to jump to a note or make one, unless another dialog holds the keys. */
+export function openSwitcher() {
+  if (dialogOpen() || app.keysOpen || app.firstRun || !app.summary) return;
+  app.switcher = { words: "", error: null };
+}
+
+export const closeSwitcher = () => (app.switcher = null);
+
+/** Closes the switcher and waits for it to put the focus back where it was, so what comes next can move it. */
+async function leaveSwitcher() {
+  closeSwitcher();
+  await tick();
+}
+
+/** Opens the note at `path`, picked in the switcher. */
+export async function jumpTo(path) {
+  await leaveSwitcher();
+  // The keys go to the note, not on into the search it was found without.
+  if (document.activeElement?.id === "search") document.activeElement.blur();
+  return openNote(path);
+}
+
+/**
+ * Makes the note named in the switcher, as `addNote` does. Unsaved text is saved or let go first,
+ * with the switcher away so that the question is in sight: a refusal then opens it again.
+ */
+export async function addNamed(words) {
+  if (!unsaved()) return addNote(words);
+  await leaveSwitcher();
+  return leaveNote(async () => {
+    const error = await addNote(words);
+    if (error) app.switcher = { words, error };
+  });
 }
 
 /** The notes `addLinkedNote` is making. */
@@ -1962,6 +2014,7 @@ function askToClose(e) {
   e.preventDefault();
   app.keysOpen = false;
   closeSettings();
+  closeSwitcher();
   closeContextMenu();
   closePlacePicker();
   closeWhenPicker();

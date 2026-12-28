@@ -35,6 +35,10 @@ In the app, Settings holds the mine's inbox and date format, saved to its `.lode
 app's own: its theme, the view a mine opens on, whether Agenda shows tasks not started yet, and
 where a new mine goes. A new mine can be made from the first screen.
 
+A mine opens on Notes, unless Settings says another view. `Ctrl+K` or `Ctrl+P` opens the quick
+switcher from any view: type part of a note's title, path or tags and press `Enter` to jump to it,
+or, when no note has that name, to make it.
+
 In Notes, `i` edits the open note as text, `Ctrl+S` saves it and `Esc` goes back to reading; `N`
 makes a new note from anywhere. Leaving a note with unsaved text asks first, as does closing the
 window or adding a task to that note, and a save is refused when another program changed the file

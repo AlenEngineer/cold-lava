@@ -21,12 +21,12 @@ install -Dm644 /dev/stdin "$data/applications/lode.desktop" <<EOF
 Type=Application
 Name=lode
 GenericName=Notes
-Comment=Your notes as data: agenda, tasks, queries
+Comment=Your Markdown notes as data
 Exec=$bin/lode-app %f
 Icon=lode
 Terminal=false
 Categories=Office;
-Keywords=tasks;todo;obsidian;markdown;agenda;
+Keywords=notes;markdown;obsidian;tasks;agenda;
 EOF
 
 echo "Installed lode-app and lode to $bin; lode is in the app launcher."

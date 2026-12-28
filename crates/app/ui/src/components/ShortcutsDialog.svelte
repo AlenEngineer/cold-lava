@@ -9,12 +9,13 @@
     [
       "Anywhere",
       [
+        [["g", "n"], "Notes"],
         [["g", "a"], "Agenda"],
         [["g", "d"], "Day"],
-        [["g", "n"], "Notes"],
         [["g", "q"], "Query"],
         [["g", "h"], "History"],
         [["g", "m"], "Map"],
+        [["Ctrl", "K"], ["Jump to or create a note, as ", { kbd: "Ctrl" }, { kbd: "P" }, " does"]],
         ["N", "New note"],
         ["/", "Search notes, or the query's text"],
         [",", "Settings"],

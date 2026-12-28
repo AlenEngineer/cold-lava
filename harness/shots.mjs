@@ -190,6 +190,14 @@ async function mustSee(page, name, theme, must) {
 const keys = async (page, ...list) => {
   for (const key of list) await page.keyboard.press(key);
 };
+/** Waits for the app to open, on Notes with its first row picked. */
+const atNotes = (page) => page.waitForSelector("#nrows .nrow.selected");
+/** Goes to the agenda once the app is open, and waits for it to be read, with its first task picked. */
+async function toAgenda(page) {
+  await atNotes(page);
+  await keys(page, "g", "a");
+  await page.waitForSelector(".agenda .row.selected");
+}
 const pickRow = (page, text) =>
   page.evaluate((text) => {
     const row = [...document.querySelectorAll("#main .row, #main tbody tr")].find((r) => r.textContent.includes(text));
@@ -299,7 +307,7 @@ const dayPicked = (page) => page.evaluate(() => document.querySelector("#main .d
 const dayHead = (page) =>
   page.evaluate(() => [document.querySelector(".view-head h1").textContent, document.querySelector(".view-head .sub").textContent]);
 async function openDay(page) {
-  await page.waitForSelector(".agenda .row");
+  await atNotes(page);
   await keys(page, "g", "d");
   await page.waitForSelector(".dayview .block");
 }
@@ -331,14 +339,14 @@ async function openRefused(theme) {
   fixtures();
   writeFileSync(`${EX}/.lode.toml`, '# by hand\nformat = 1\ninbox = "Journal/{date}"\ndate = "Do MMMM YYYY"\n');
   const page = await open(theme);
-  await page.waitForSelector(".agenda .row");
+  await toAgenda(page);
   await toast(page, "Can't follow a setting");
   return page;
 }
 
 /** Opens the journal note, which has tasks, links, tags, a table and an image, from the agenda. */
 async function openJournal(page) {
-  await page.waitForSelector(".agenda .row");
+  await toAgenda(page);
   await pickRow(page, "Finish the");
   await keys(page, "Enter");
   await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "2026-12-08");
@@ -346,8 +354,8 @@ async function openJournal(page) {
 }
 /** Opens the journal note from the Notes view's own list, not from the agenda. */
 async function journalInNotes(page) {
-  await page.waitForSelector(".agenda .row");
-  await keys(page, "g", "n", "/");
+  await atNotes(page);
+  await keys(page, "/");
   await page.waitForSelector("#search:focus");
   await page.keyboard.type("2026-12-08");
   await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "2026-12-08");
@@ -390,7 +398,7 @@ const SCENARIOS = {
     writeFileSync(inbox, "- [ ] Sort the field photos created:2026-12-02\n");
     try {
       const page = await open(theme);
-      await page.waitForSelector(".agenda .row");
+      await toAgenda(page);
       const g = await groups(page);
       if (theme === "light") console.log(JSON.stringify(g, null, 1));
       assert.deepEqual(
@@ -412,11 +420,10 @@ const SCENARIOS = {
 
   async notes(theme) {
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Book the flight");
     await keys(page, "Enter");
-    await page.waitForSelector("#note h1");
-    assert.equal(await page.textContent("#note h1"), "Field Season");
+    await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Field Season");
     assert.match(await page.textContent("#note .back"), /Back to Agenda/);
     assert.match(await selectedTask(page), /Book the flight/, "Enter on a task in the agenda picks it in its note");
     await shot(page, "notes", theme);
@@ -438,8 +445,7 @@ const SCENARIOS = {
     const leaving = '.edit-notice .btn.primary:focus';
     const page = await open(theme);
     try {
-      await page.waitForSelector(".agenda .row");
-      await keys(page, "g", "n");
+      await atNotes(page);
       await editNote(page, LOOSE);
       assert.equal(await holdsReload(page), false, "nothing to lose yet");
       await page.keyboard.type("Ask Ana.\n");
@@ -547,7 +553,7 @@ const SCENARIOS = {
     fixtures();
     const page = await open(theme);
     try {
-      await page.waitForSelector(".agenda .row");
+      await toAgenda(page);
       await keys(page, "N");
       await page.waitForSelector("#new-note-path:focus");
       await page.keyboard.type("Inbox/Loose thought");
@@ -577,6 +583,89 @@ const SCENARIOS = {
     }
   },
 
+  async quickSwitcher(theme) {
+    // A mine opens on Notes; from any view the switcher jumps to a note or makes one, and never
+    // takes unsaved text with it.
+    fixtures();
+    const page = await open(theme);
+    const TYPED = "Not saved yet.";
+    const leaving = ".edit-notice .btn.primary:focus";
+    /** Opens the switcher with `key`, types `words` and waits for the row it picks to read `first`. */
+    const find = async (key, words, first) => {
+      await keys(page, key);
+      await page.waitForSelector("#switcher-input:focus");
+      await page.keyboard.type(words);
+      await shows(page, "#switcher .places .selected .t", first);
+    };
+    const closed = () => page.waitForSelector("#switcher", { state: "detached" });
+    try {
+      await atNotes(page);
+      assert.deepEqual(await page.locator(".nav .label").allTextContents(), ["Notes", "Agenda", "Day", "Query", "History", "Map"]);
+      await mustSee(page, "sidebar", theme, {
+        "how to jump to a note": "#quick-open",
+        "how to make a note": "#new-note-side",
+        "how to add a task": "#new-task",
+      });
+
+      await toAgenda(page);
+      const task = await focusedRow(page);
+      await find("Control+k", "lode", "Lode");
+      await keys(page, "Control+k");
+      await closed();
+      assert.equal(await focusedRow(page), task, "closed, it gives the keys back");
+      await find("Control+k", "Lode", "Lode");
+      await keys(page, "Enter");
+      await shows(page, "#note .path", "Concepts/Lode.md", "the note with the whole title comes before those that only hold it");
+      assert.match(await page.textContent("#note .back"), /Back to Agenda/);
+
+      await find("Control+k", "krak", "Krakatoa");
+      await mustSee(page, "quick-switcher", theme, {
+        "the words typed": "#switcher-input",
+        "the note found": "#switcher .places .selected .t",
+        "its folder": "#switcher .places .selected .where",
+        "its tags": "#switcher .places .selected .tags",
+        "that a note can be made by that name": '#switcher .places li:last-child .t:text-is("Create “krak”")',
+      });
+      await keys(page, "Escape");
+      await closed();
+
+      await find("Control+p", "Inbox/Quick Note", "Create “Inbox/Quick Note”");
+      await keys(page, "Enter");
+      await page.waitForSelector("#note-text:focus");
+      await titled(page, "Quick Note");
+      await closed();
+      assert.equal(file("Inbox/Quick Note.md"), "");
+
+      await page.keyboard.type(TYPED);
+      await find("Control+k", "Lode", "Lode");
+      await keys(page, "Enter");
+      await page.waitForSelector(leaving);
+      await shot(page, "quick-switcher-unsaved", theme);
+      await keys(page, "Escape");
+      await page.waitForSelector("#note-text:focus");
+      assert.equal(await page.inputValue("#note-text"), TYPED, "Esc keeps the note and its unsaved text");
+
+      await find("Control+k", "../outside", "Create “../outside”");
+      await keys(page, "Enter");
+      await page.waitForSelector(leaving);
+      await page.click('.edit-notice .btn:has-text("Discard")');
+      await page.waitForSelector("#switcher .err"); // refused once the text is let go, it opens again to say so
+      assert.equal(await page.inputValue("#switcher-input"), "../outside");
+      await page.fill("#switcher-input", "../elsewhere");
+      await page.waitForSelector("#switcher .err", { state: "detached" });
+      await keys(page, "Enter");
+      await page.waitForSelector("#switcher .err");
+      await mustSee(page, "quick-switcher-refused", theme, {
+        "the name typed": "#switcher-input",
+        "why the note wasn't made": "#switcher .err",
+      });
+      assert.equal(existsSync(`${HERE}ws/outside.md`) || existsSync(`${HERE}ws/elsewhere.md`), false);
+      assert.equal(file("Inbox/Quick Note.md"), "", "discarded text isn't written");
+    } finally {
+      fixtures();
+    }
+  },
+
   async noteRenameDelete(theme) {
     // A note two others link to, renamed into a new folder and deleted, each undone; and one
     // renamed so that the search it was found by no longer finds it.
@@ -598,8 +687,7 @@ const SCENARIOS = {
         [path, not],
       );
     try {
-      await page.waitForSelector(".agenda .row");
-      await keys(page, "g", "n");
+      await atNotes(page);
       await openNote(page, TRIP);
       // Seen, left and seen again: the first is a place in the history when the note is renamed.
       await keys(page, "g", "a");
@@ -724,8 +812,7 @@ const SCENARIOS = {
     };
     const BOARD = "property kanban-plugin";
     try {
-      await page.waitForSelector(".agenda .row");
-      await keys(page, "g", "n");
+      await atNotes(page);
       await openNote(page, SEASON);
       await reads(["#trip", BOARD], ["basic"], "tags: [trip]\nkanban-plugin: basic");
       assert.equal(await page.locator('#note .props .chip:text-is("#admin")').count(), 1, "a tag in the text is shown");
@@ -833,8 +920,7 @@ const SCENARIOS = {
       ["  1. [ ] Aaa\n    1. [ ] Bbb\n      1. [ ] Ccc\n        1. [ ] Ddd\n      2. [ ] Eee", ["ArrowUp", "ArrowUp", "ArrowUp", "Shift+Tab"], "  1. [ ] Aaa\n  2. [ ] Bbb\n      1. [ ] Ccc\n        1. [ ] Ddd\n      2. [ ] Eee"],
     ];
     try {
-      await page.waitForSelector(".agenda .row");
-      await keys(page, "g", "n");
+      await atNotes(page);
       await editNote(page, LOOSE);
       await gives(before, "Tab");
       assert.notEqual(await page.evaluate(() => document.activeElement.id), "note-text", "Tab leaves the text from a line that is no list's");
@@ -904,8 +990,7 @@ const SCENARIOS = {
     // Another note embeds it by its name, so each copy gets a name of its own.
     const scale = `${EX}/Volcanoes/vei-scale.png`;
     try {
-      await page.waitForSelector(".agenda .row");
-      await keys(page, "g", "n");
+      await atNotes(page);
       await editNote(page, LOOSE);
       await page.fill("#note-text", "");
       assert.equal(await paste("cells.png", "Basalt\t12"), true, "a paste with text in it is the field's own");
@@ -955,7 +1040,7 @@ const SCENARIOS = {
 
       await drag("drop", { paths: [FRESH] });
       await shows(page, "#ws .path", FRESH, "a folder dropped on a note opens");
-      await page.waitForSelector(".agenda");
+      await atNotes(page);
     } finally {
       fixtures();
     }
@@ -975,7 +1060,7 @@ const SCENARIOS = {
       assert.equal(await page.locator(".toast.warn").count(), 0, "nothing says the note wasn't made");
     };
     try {
-      await page.waitForSelector(".agenda .row");
+      await toAgenda(page);
       const row = page.locator(".agenda .row", { hasText: "Ask about" });
       await row.locator('.wikilink:text-is("scale.png")').click();
       await toast(page, "No file by this name in the workspace");
@@ -1004,7 +1089,7 @@ const SCENARIOS = {
 
   async search(theme) {
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await atNotes(page);
     await keys(page, "/");
     await page.waitForSelector("#search:focus");
     await page.keyboard.type("krakatoa");
@@ -1051,7 +1136,7 @@ const SCENARIOS = {
 
   async query(theme) {
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await atNotes(page);
     await keys(page, "g", "q");
     await page.waitForSelector(".results tbody tr");
     await shot(page, "query", theme);
@@ -1124,7 +1209,7 @@ const SCENARIOS = {
 
   async keyboard(theme) {
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await atNotes(page);
     await keys(page, "?");
     await page.waitForSelector("#keys:not([hidden])");
     assert.equal(await page.evaluate(() => document.querySelectorAll("#task-keys dt").length), 11, "every action on a task, Add subtask among them");
@@ -1174,7 +1259,7 @@ const SCENARIOS = {
     fixtures();
     const before = file("Inbox/Field Season.md");
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Pack the gas masks");
     await keys(page, "x");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Ticked");
@@ -1204,7 +1289,7 @@ const SCENARIOS = {
   async recurring(theme) {
     fixtures();
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Review the eruption timeline board");
     await keys(page, "x");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent.startsWith("Ticked"));
@@ -1221,7 +1306,7 @@ const SCENARIOS = {
   async escCloses(theme) {
     fixtures();
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await keys(page, "n");
     await page.waitForSelector("#new-text:focus");
     await keys(page, "Escape");
@@ -1238,7 +1323,7 @@ const SCENARIOS = {
   async newTask(theme) {
     fixtures();
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await keys(page, "n");
     await page.waitForSelector("#new-text:focus");
     assert.match(await page.textContent(".dest"), /Inbox\.md/);
@@ -1312,7 +1397,7 @@ const SCENARIOS = {
     fixtures();
     writeFileSync(`${EX}/.lode.toml`, 'format = 1\ninbox = "Journal/Virginia City field season {date}"\ndate = "dddd D MMMM YYYY"\n');
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await keys(page, "n");
     await page.waitForSelector("#new-text:focus");
     assert.equal(await page.textContent(".dest"), "InboxJournal/Virginia City field season Wednesday 9 December 2026.mdnew note");
@@ -1399,7 +1484,7 @@ const SCENARIOS = {
     const themes = page.locator("[aria-labelledby=set-theme] button");
     assert.deepEqual(await themes.allTextContents(), ["System", "Light", "Dark"]);
     assert.equal(await themes.first().getAttribute("aria-pressed"), "true");
-    assert.equal(await page.textContent("#set-start-view .ui-select-value"), "Agenda");
+    assert.equal(await page.textContent("#set-start-view .ui-select-value"), "Notes");
     await shot(page, "settings-app", theme);
 
     // An inbox that isn't a string: Settings says lode refuses it, and saves lode's own over it.
@@ -1432,7 +1517,7 @@ const SCENARIOS = {
     const SEASON = "Inbox/Field Season.md";
     const before = file(SEASON);
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Pack the gas masks");
     await keys(page, "d");
     await page.waitForSelector(".dialog.when");
@@ -1506,7 +1591,7 @@ const SCENARIOS = {
     fixtures();
     const ash = file(ASH);
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Review the eruption timeline board");
     await keys(page, "d");
     await page.waitForSelector(".dialog.when");
@@ -1612,7 +1697,7 @@ const SCENARIOS = {
   async datesNewTask(theme) {
     fixtures();
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await keys(page, "n");
     await page.waitForSelector("#new-text:focus");
     assert.equal(await page.locator(".compose .pill.set").count(), 0, "a new task has no day, time or repeat until one is picked");
@@ -1739,7 +1824,7 @@ const SCENARIOS = {
   async whenRoundTrip(theme) {
     fixtures();
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await atNotes(page);
     const lines = [
       "due:2026-12-24",
       "time:09:00-10:15 every:week-on-monday,thursday until:2027-01-31 scheduled:2026-12-10",
@@ -1767,7 +1852,7 @@ const SCENARIOS = {
     fixtures();
     const before = file("Inbox/Field Season.md");
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Pack the gas masks");
     await keys(page, "r");
     await page.waitForSelector("#rewrite:focus");
@@ -1807,7 +1892,7 @@ const SCENARIOS = {
     fixtures();
     const [season, journal] = [file("Inbox/Field Season.md"), file("Journal/2026-12-08.md")];
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Draft the VEI comparison table");
     await keys(page, "m");
     await page.waitForSelector("#pick-filter:focus");
@@ -1843,7 +1928,7 @@ const SCENARIOS = {
     fixtures();
     const season = file("Inbox/Field Season.md");
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     const rows = () => page.evaluate(() => [...document.querySelectorAll(".places li")].map((li) => li.textContent.trim()));
     const picking = () => page.evaluate(() => Boolean(document.querySelector(".picker")));
     const toasted = (title) => page.evaluate((title) => [...document.querySelectorAll(".toast .t")].filter((t) => t.textContent === title).length, title);
@@ -1926,7 +2011,7 @@ const SCENARIOS = {
     fixtures();
     const before = file("Inbox/Field Season.md");
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Pack the gas masks");
     await keys(page, "Enter");
     await page.waitForSelector("#note h1");
@@ -1954,7 +2039,7 @@ const SCENARIOS = {
     fixtures();
     const before = file("Inbox/Field Season.md");
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Pack the gas masks");
     await keys(page, "Delete");
     await toast(page, "Task cancelled");
@@ -1972,7 +2057,7 @@ const SCENARIOS = {
     fixtures();
     const before = file("Inbox/Field Season.md");
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Pack the gas masks");
     await keys(page, "Delete");
     await toast(page, "Task cancelled");
@@ -1992,7 +2077,7 @@ const SCENARIOS = {
   async noticesStay(theme) {
     fixtures();
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Pack the gas masks");
     await keys(page, "x");
     await toast(page, "Ticked");
@@ -2009,7 +2094,7 @@ const SCENARIOS = {
     fixtures();
     const before = file("Journal/2026-12-08.md");
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Draft the VEI comparison table");
     await keys(page, "Shift+Delete");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Deleted");
@@ -2025,7 +2110,7 @@ const SCENARIOS = {
     fixtures();
     const before = file("Inbox/Field Season.md");
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await page.locator(".agenda .row", { hasText: "Pack the gas masks" }).click({ button: "right" });
     await page.waitForSelector(".menu");
     assert.deepEqual(await menuLabels(page), [
@@ -2055,7 +2140,7 @@ const SCENARIOS = {
   async refusedChanged(theme) {
     fixtures();
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     const path = `${EX}/Inbox/Field Season.md`;
     writeFileSync(path, file("Inbox/Field Season.md").replace("Pack the gas masks #trip due:2026-12-12", "Pack the gas masks #trip due:2026-12-10"));
     await pickRow(page, "Pack the gas masks");
@@ -2075,7 +2160,7 @@ const SCENARIOS = {
   async watch(theme) {
     fixtures();
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     const path = `${EX}/Inbox/Loose thought.md`;
     writeFileSync(path, `${file("Inbox/Loose thought.md")}\n- [ ] Call the observatory due:2026-12-09\n`);
     await page.evaluate(() => window.__harnessEmit("workspace-changed", [{ kind: "note-changed" }]));
@@ -2087,7 +2172,7 @@ const SCENARIOS = {
     fixtures();
     const before = file("Inbox/Field Season.md");
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Read up on");
     await keys(page, "x");
     await page.waitForFunction(() => document.querySelector(".toast .t")?.textContent === "Ticked");
@@ -2102,7 +2187,7 @@ const SCENARIOS = {
     fixtures();
     const before = file(ASH);
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     const box = '.agenda .row:has-text("Add photos of the 2010 ash plume") .check';
     assert.equal(await page.textContent(box), "?", "the box shows its symbol, not an empty todo box");
     assert.match(await page.getAttribute(box, "title"), /^Todo\. lode can't know what \[\?\] means/, "and says why before a tick");
@@ -2127,8 +2212,7 @@ const SCENARIOS = {
   async closed(theme) {
     fixtures();
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
-    await keys(page, "g", "n");
+    await atNotes(page);
     await editNote(page, LOOSE);
     await page.keyboard.type("Unsaved. ");
     const mine = readFileSync(`${EX}/.lode.toml`, "utf8");
@@ -2182,7 +2266,6 @@ const SCENARIOS = {
     await page.waitForSelector("#firstrun", { state: "detached" });
 
     // A second mine stops opening with unsaved text: both mines' texts are kept and named.
-    await keys(page, "g", "n");
     await editNote(page, "Trip.md");
     await page.keyboard.type("Second. ");
     await fetch(`${ORIGIN}/harness/reset`, { method: "POST", body: "{}" });
@@ -2223,11 +2306,9 @@ const SCENARIOS = {
     writeFileSync(`${NESTED}/Plans/Week.md`, "# Week\n\n- [ ] Weigh the samples due:2026-12-10\n");
     // Opened from a folder in the mine, it is the mine that opens, as in the app.
     const page = await open(theme, { startup: `${NESTED}/Plans` });
-    await page.waitForSelector(".agenda .row");
+    await atNotes(page);
     const opened = await page.evaluate(() => ["#ws .name", "#ws .path"].map((s) => document.querySelector(s).textContent));
     assert.deepEqual(opened, ["nested", NESTED]);
-    await keys(page, "g", "n");
-    await page.waitForSelector(".nrow");
     const sub = "2 notes in 1 folder · Their notes, Their vault have their own .lode.toml or .obsidian/, so they're left out";
     assert.equal(await page.textContent(".view-head .sub"), sub);
     await shot(page, "left-out", theme);
@@ -2252,7 +2333,7 @@ const SCENARIOS = {
     const before = file(SEASON);
     const why = `lode can't follow the repeat rule "every fortnightly": lode doesn't read "fortnightly" there`;
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     const mark = page.locator(".agenda .row", { hasText: "Pack the gas masks" }).locator(".problems");
     assert.equal(await mark.textContent(), `every:fortnightly${why}`, "the task shows the field word lode can't trust, and why");
     await pickRow(page, "Pack the gas masks");
@@ -2404,7 +2485,7 @@ const SCENARIOS = {
     fixtures();
     const before = file(ASH);
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Add photos of the 2010 ash plume");
     await keys(page, "Enter");
     await page.waitForSelector("#note .page li.task");
@@ -2453,9 +2534,7 @@ const SCENARIOS = {
     const could = "“Lode” could be Concepts/Lode.md or Mines/Lode.md";
     try {
       const page = await open(theme, { height: 900 });
-      await page.waitForSelector(".agenda .row");
-      await keys(page, "g", "n");
-      await page.waitForSelector("#nrows .nrow");
+      await atNotes(page);
       const toFix = () =>
         page.evaluate(() => {
           const rows = [];
@@ -2560,7 +2639,7 @@ const SCENARIOS = {
     writeFileSync(ROWS, `- [ ] Check [the alert levels](${ALERTS}) for [[Kīlauea]] #trip \`[[not a link]]\`\n`);
     try {
       const page = await open(theme);
-      await page.waitForSelector(".agenda .row");
+      await atNotes(page);
       await keys(page, "g", "q");
       await page.waitForSelector(".results tbody tr");
       await keys(page, "/");
@@ -2586,8 +2665,8 @@ const SCENARIOS = {
 
   async rawHtml(theme) {
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
-    await keys(page, "g", "n", "/");
+    await atNotes(page);
+    await keys(page, "/");
     await page.waitForSelector("#search:focus");
     await page.keyboard.type("pasted");
     await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Pasted page");
@@ -2709,9 +2788,7 @@ const SCENARIOS = {
 
   async narrow(theme) {
     const page = await open(theme, { width: 640, height: 720 });
-    await page.waitForSelector(".agenda .row");
-    await keys(page, "g", "n");
-    await page.waitForSelector("#nrows .nrow");
+    await atNotes(page);
     assert.equal(await page.isVisible("#nrows"), true);
     await shot(page, "notes-640-list", theme);
     await page.click("#nrows .nrow >> nth=3");
@@ -2724,7 +2801,7 @@ const SCENARIOS = {
 
   async agendaRules(theme) {
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     const texts = (sel) => page.evaluate((sel) => [...document.querySelectorAll(sel)].map((t) => t.textContent), sel);
     const today = await texts("#g-today .row .text");
     assert.ok(today.some((t) => t.startsWith("Draft the claim application")), "planned for today by scheduled:, though due on the 11th");
@@ -2861,7 +2938,7 @@ const SCENARIOS = {
 
   async datesTab(theme) {
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Pack the gas masks");
     await keys(page, "d");
     await page.waitForSelector(".dialog.when");
@@ -2933,7 +3010,7 @@ const SCENARIOS = {
 
   async counts(theme) {
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     const chips = await page.evaluate(() =>
       Object.fromEntries([...document.querySelectorAll(".view-head .summary .pill")].map((p) => [p.textContent.replace(/^\d+/, ""), Number(p.querySelector("b").textContent)])),
     );
@@ -2964,8 +3041,8 @@ const SCENARIOS = {
     writeFileSync(`${EX}/${PLAN}`, `${file(PLAN)}- [ ] Unread due:friday end due:2026-12-16\n`);
     const before = file(PLAN);
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
-    await keys(page, "g", "n", "/");
+    await atNotes(page);
+    await keys(page, "/");
     await page.waitForSelector("#search:focus");
     await page.keyboard.type("2026-12-09");
     await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "2026-12-09");
@@ -3033,7 +3110,7 @@ const SCENARIOS = {
     fixtures();
     const [season, journal] = [file(SEASON), file(JOURNAL)];
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Pack the gas masks");
     await keys(page, "Delete");
     await toast(page, "Task cancelled");
@@ -3070,7 +3147,7 @@ const SCENARIOS = {
     fixtures();
     const journal = file(JOURNAL);
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     for (const [task, path] of [
       ["Read up on", SEASON],
       ["Finish the", JOURNAL],
@@ -3099,7 +3176,7 @@ const SCENARIOS = {
 
   async focus(theme) {
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row.selected");
+    await toAgenda(page);
     await keys(page, "j", "j");
     const picked = await agendaPicked(page);
     assert.equal(await focusedRow(page), picked, "j moves the focus with the highlight");
@@ -3123,7 +3200,7 @@ const SCENARIOS = {
 
   async backForward(theme) {
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await toAgenda(page);
     await pickRow(page, "Pack the gas masks");
     await keys(page, "Enter");
     await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Field Season");
@@ -3158,9 +3235,7 @@ const SCENARIOS = {
 
   async narrowBack(theme) {
     const page = await open(theme, { width: 640, height: 720 });
-    await page.waitForSelector(".agenda .row");
-    await keys(page, "g", "n");
-    await page.waitForSelector("#nrows .nrow");
+    await atNotes(page);
     await page.click("#nrows .nrow >> nth=3");
     await page.waitForFunction(() => document.querySelector("#notes.has-note #note .back")?.textContent.startsWith("Back to Notes"));
     await shot(page, "notes-640-back", theme);
@@ -3182,7 +3257,7 @@ const SCENARIOS = {
 
   async history(theme) {
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await atNotes(page);
     await keys(page, "g", "h");
     await page.waitForSelector("#main .year .cell");
     assert.equal(await page.locator("#main .year .cell").count(), 367, "53 weeks, Monday 8 December 2025 to today");
@@ -3211,7 +3286,7 @@ const SCENARIOS = {
 
   async historyQuiet(theme) {
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await atNotes(page);
     await keys(page, "g", "h");
     await page.waitForSelector("#main .qrow");
     const quiet = await page.$$eval('#main [aria-label="Gone quiet"] .qrow', (rows) => rows.map((r) => [r.dataset.path, r.querySelector(".ago").textContent]));
@@ -3237,7 +3312,7 @@ const SCENARIOS = {
   async historyEmpty(theme) {
     fixtures();
     const page = await open(theme, { startup: FRESH });
-    await page.waitForSelector(".agenda");
+    await atNotes(page);
     await keys(page, "g", "h");
     await page.waitForSelector("#main .early");
     assert.match(await page.textContent("#main .early b"), /A short history/, "lode's history starts with what it found on opening the folder");
@@ -3258,7 +3333,7 @@ const SCENARIOS = {
 
   async historyNoRepo(theme) {
     const page = await open(theme, { startup: EX });
-    await page.waitForSelector(".agenda .row");
+    await atNotes(page);
     await keys(page, "g", "h");
     await page.waitForSelector("#main .year");
     assert.equal(await page.isVisible("#backfill"), false, "a folder that isn't a git repository has no history to read");
@@ -3268,7 +3343,7 @@ const SCENARIOS = {
 
   async map(theme) {
     const page = await open(theme);
-    await page.waitForSelector(".agenda .row");
+    await atNotes(page);
     await keys(page, "g", "m");
     await page.waitForSelector("#main .mapcanvas");
     const counts = await page.$$eval("#main .maplegend b", (bs) => bs.map((b) => Number(b.textContent)));
@@ -3282,8 +3357,9 @@ const SCENARIOS = {
     assert.ok(await page.textContent("#main .mapstatus b"));
     await keys(page, "+", "+", "+");
     await shot(page, "map-zoomed", theme);
+    const picked = await page.textContent("#main .mapstatus b");
     await keys(page, "0", "Enter");
-    await page.waitForSelector("#note h1");
+    await page.waitForFunction((t) => document.querySelector("#note h1")?.textContent === t, picked);
     const opened = await page.textContent("#note h1");
     assert.match(await page.textContent("#note .back"), /Back to Map/);
     await keys(page, "Escape");
@@ -3315,7 +3391,7 @@ const SCENARIOS = {
         });
     };
     const page = await open(theme, { startup: BIG, clock: false, init: timed });
-    await page.waitForSelector(".agenda");
+    await atNotes(page);
     await keys(page, "g", "m");
     await page.waitForSelector("#main .mapcanvas", { timeout: 240000 });
     const legend = await page.$$eval("#main .maplegend b", (bs) => bs.reduce((n, b) => n + Number(b.textContent), 0));

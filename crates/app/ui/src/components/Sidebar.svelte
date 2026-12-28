@@ -1,15 +1,17 @@
 <!--
-  The window's left column: the mine open (a click opens or makes another), New task, the views
+  The window's left column: the mine open (a click opens or makes another), ways to
+  jump to a note and to make a note or a task, the views
   with the agenda's overdue-and-today count and the number of notes, and at its foot whether lode
   is watching the mine for changes, Settings and the list of keys.
 -->
 <script>
-  import { app, chooseMine, go, openNewTask, openSettings } from "../lib/store.svelte.js";
+  import { app, chooseMine, go, openNewNote, openNewTask, openSettings, openSwitcher } from "../lib/store.svelte.js";
   import { plural } from "../lib/format.js";
   import Icon from "../lib/ui/Icon.svelte";
+  import Kbd from "../lib/ui/Kbd.svelte";
 
   /** Each view's key after `g`. */
-  const KEYS = { agenda: "a", day: "d", notes: "n", query: "q", history: "h", map: "m" };
+  const KEYS = { notes: "n", agenda: "a", day: "d", query: "q", history: "h", map: "m" };
 
   const tally = $derived(app.agenda?.tally ?? { overdue: 0, today: 0 });
   const due = $derived(tally.overdue + tally.today);
@@ -36,9 +38,17 @@
     <span class="name"><Icon name="folder" size="sm" /><span>{app.ws?.name ?? ""}</span></span>
     <span class="path mono">{app.ws?.root ?? ""}</span>
   </button>
-  <button class="new-task" id="new-task" type="button" title="New task (n)" onclick={() => openNewTask()}>
-    <Icon name="plus" /><span class="label">New task</span><kbd>n</kbd>
-  </button>
+  <div class="quick">
+    <button class="jump" id="quick-open" type="button" title="Jump to note (Ctrl+K)" onclick={() => openSwitcher()}>
+      <Icon name="search" /><span class="label">Quick jump</span><Kbd keys={["Ctrl", "K"]} />
+    </button>
+    <button id="new-note-side" type="button" title="New note (N)" onclick={openNewNote}>
+      <Icon name="edit" /><span class="label">New note</span><Kbd keys="N" />
+    </button>
+    <button id="new-task" type="button" title="New task (n)" onclick={() => openNewTask()}>
+      <Icon name="plus" /><span class="label">New task</span><Kbd keys="n" />
+    </button>
+  </div>
   <nav class="nav" aria-label="Views">
     {#each app.prefs.views as { id: view, name } (view)}
       <button
