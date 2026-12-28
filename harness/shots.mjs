@@ -603,6 +603,27 @@ const SCENARIOS = {
       assert.deepEqual(await page.locator(".nav .label").allTextContents(), ["Notes", "Agenda", "Day", "Query", "History", "Map"]);
       await sleep(1150);
       assert.deepEqual((await calls()).filter(([cmd]) => cmd === "opened"), [], "auto-picking row 0 at launch doesn't log opened");
+      const firstPath = await page.textContent("#note .path");
+      await page.click("#nrows .nrow >> nth=0");
+      for (let i = 0; i < 30 && !(await calls()).some(([cmd]) => cmd === "opened"); i++) await sleep(100);
+      await page.click("#nrows .nrow >> nth=0");
+      await sleep(1150);
+      assert.deepEqual(
+        (await calls()).filter(([cmd]) => cmd === "opened"),
+        [["opened", { path: firstPath }]],
+        "clicking row 0 after launch logs it once",
+      );
+      await keys(page, "/");
+      await page.waitForSelector("#search:focus");
+      await page.keyboard.type("krakatoa");
+      await titled(page, "Krakatoa");
+      for (let i = 0; i < 30 && !(await calls()).some(([cmd, a]) => cmd === "opened" && a.path === "Volcanoes/Krakatoa.md"); i++) await sleep(100);
+      assert.ok(
+        (await calls()).some(([cmd, a]) => cmd === "opened" && a.path === "Volcanoes/Krakatoa.md"),
+        "reading a searched note logs opened",
+      );
+      await keys(page, "Escape", "Escape");
+      await page.waitForFunction(() => document.getElementById("search")?.value === "" && document.activeElement?.id !== "search");
       await mustSee(page, "sidebar", theme, {
         "how to jump to a note": "#quick-open",
         "how to make a note": "#new-note-side",
@@ -633,13 +654,13 @@ const SCENARIOS = {
       await closed();
       assert.equal(await focusedRow(page), task, "closed, it gives the keys back");
       await find("Control+k", "lava", "Lava");
-      assert.equal(await page.locator('#switcher .places li .t:text-is("Create “lava”")').count(), 0, "exact title hides Create");
+      await page.waitForSelector('#switcher .places li .t:text-is("Create “lava”")', { state: "detached" });
       await keys(page, "Enter");
       await shows(page, "#note .path", "Concepts/Lava.md", "exact title beats tag-only ʻAʻā that by_path lists first");
       assert.match(await page.textContent("#note .back"), /Back to Agenda/);
 
       await find("Control+k", "kilauea", "Kīlauea");
-      assert.equal(await page.locator('#switcher .places li .t:text-is("Create “kilauea”")').count(), 0, "folded exact title hides Create");
+      await page.waitForSelector('#switcher .places li .t:text-is("Create “kilauea”")', { state: "detached" });
       await keys(page, "Escape");
       await closed();
 

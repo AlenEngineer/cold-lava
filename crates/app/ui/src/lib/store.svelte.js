@@ -348,7 +348,7 @@ const LOADERS = {
     ]);
     const now = notesRows({ search: app.search, list, matches, hits, ambiguous });
     const notesSel = kept(app.sel.notes, now, list);
-    const picked = Boolean(app.sel.notes && notesSel.place?.path === app.sel.notes.place?.path);
+    const picked = Boolean(words || (app.sel.notes && notesSel.place?.path === app.sel.notes.place?.path));
     const page = await readPage(notesSel.place?.path, { log: picked });
     return { list, matches, hits, ambiguous, sel: { notes: notesSel }, ...(page ?? {}) };
   },
@@ -410,8 +410,9 @@ async function readPage(path, { log = true } = {}) {
   const [page, rendered] = path ? await Promise.all([api.note(path), api.render(path)]) : [];
   if (mine !== pageAsked) return null;
   if (page && path !== app.page?.note.path) {
-    if (log) opening(path);
-    else clearTimeout(dwell);
+    stopOpening();
+    loggedPath = null;
+    if (log) noteOpened(path);
   }
   return { page: page ? { ...page, rendered } : null };
 }
@@ -427,13 +428,26 @@ export async function showPage() {
 /** How long a note stays on screen before it counts as opened: passing it on the way down the list doesn't. */
 const OPENED_AFTER = 1000;
 let dwell = 0;
+let pendingPath = null;
+let loggedPath = null;
+
+function stopOpening() {
+  clearTimeout(dwell);
+  pendingPath = null;
+}
 
 /** Tells the history the note was opened, once it has stayed on screen a moment. */
-function opening(path) {
+function noteOpened(path) {
+  if (!path || path === loggedPath || path === pendingPath) return;
   clearTimeout(dwell);
+  pendingPath = path;
   dwell = setTimeout(() => {
-    // The history is a side record: failing to write it must not get in the way of reading.
-    if (app.view === "notes" && app.page?.note.path === path) api.opened(path).catch(() => {});
+    pendingPath = null;
+    if (app.view === "notes" && app.page?.note.path === path && loggedPath !== path) {
+      loggedPath = path;
+      // The history is a side record: failing to write it must not get in the way of reading.
+      api.opened(path).catch(() => {});
+    }
   }, OPENED_AFTER);
 }
 
@@ -553,7 +567,10 @@ function pick(name, key) {
     app.sel[name] = pickOf(row);
     await tick();
     syncSelection();
-    if (name === "notes" && moved) await showPage();
+    if (name === "notes") {
+      if (moved) await showPage();
+      else noteOpened(app.page?.note.path);
+    }
   };
   return name === "notes" ? leaveNoteFor(row.place?.path, run) : run();
 }
@@ -576,6 +593,7 @@ export const selectRow = (row) => select(row.dataset.zone, row.dataset.key);
 /** Moves from the notes list into the open note (its tasks on wide screens, or the note pane on narrow screens). */
 export function enterNote() {
   if (app.view !== "notes" || app.inNote || !app.page) return;
+  noteOpened(app.page.note.path);
   if (!rowKeys("task").length && !narrow.matches) return;
   const step = () => {
     if (!rowKeys("task").includes(app.sel.task?.key)) app.sel.task = undefined;
@@ -714,6 +732,7 @@ function showNote(path, item) {
     if (item) app.sel.task = { key: item };
   });
   return refresh().then(async () => {
+    if (app.page?.note.path === path) noteOpened(path);
     if (item && !rowKeys("task").includes(item)) {
       app.inNote = narrow.matches;
       await tick();
@@ -1315,6 +1334,8 @@ export function closeFirstRun() {
 }
 
 function reset(ws) {
+  stopOpening();
+  loggedPath = null;
   refusing = { said: "", warnings: [] };
   drawnView = null;
   Object.assign(app, start(app.prefs), { ws, summary: null, contextMenu: null });

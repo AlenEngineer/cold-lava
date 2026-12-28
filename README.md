@@ -92,7 +92,8 @@ left out with why, and says in `inbox_label` what the inbox is called where a ta
 `lode search TEXT` finds the lines of notes that hold TEXT, case and accents aside: `dvorak` finds Dvořák, and `tromso` Tromsø. Each line comes with `found`, its words cut
 into `{"text": …}` and `{"found": …}` pieces, so a program can mark what matched. `lode notes`
 lists every note with its title, folder, tags and open tasks, and `lode notes --search WORDS`
-only the notes whose path or tags hold every word, their titles marked the same way.
+only the notes whose path or tags hold every word, their titles marked the same way and with
+`fit` (`exact`, `prefix`, `title` or `other`) saying how closely each note's name matches.
 `lode places '{"words": "field doing", "limit": 80}'` lists where a task can go, as the app's
 place picker does: every note and its sections, the notes folder by folder with the top level
 first, only those holding each word, case and accents aside. `lode settings` prints the mine's inbox and date format as its

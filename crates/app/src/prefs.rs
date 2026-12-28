@@ -173,26 +173,31 @@ pub fn save(app: &AppHandle, mut next: AppSettings) -> Result<AppSettingsView, S
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
     let file = settings_file(app)?;
-    // Keep the recent list on disk, so a save from a window that read none never wipes it. A file
-    // that can't be read has none to keep: saving from Settings is the person replacing it.
-    if next.recent.is_empty()
-        && let Ok(existing) = read(&file)
-    {
-        next.recent = existing.recent;
-    }
-    write_stored(&file, &stored_for_save(&next))?;
+    save_in(&file, &mut next)?;
     Ok(view(app, next, tilde(app, &file), None))
 }
 
-fn stored_for_save(settings: &AppSettings) -> StoredSettings {
-    StoredSettings {
-        theme: Some(settings.theme.clone()),
-        start_view: Some(settings.start_view.clone()),
-        version: Some(SETTINGS_VERSION),
-        show_unstarted: settings.show_unstarted,
-        mines_dir: settings.mines_dir.clone(),
-        recent: settings.recent.clone(),
+fn save_in(file: &Path, next: &mut AppSettings) -> Result<(), String> {
+    // Keep the recent list and unset defaults on disk, so saving one setting never wipes recent
+    // mines or bakes an unchosen default into settings.json. An unreadable file has none to keep:
+    // saving from Settings is the person replacing it.
+    let existing = read_stored(file).unwrap_or_default();
+    if next.recent.is_empty() {
+        next.recent = existing.recent;
     }
+    let defaults = AppSettings::default();
+    let keep_or_set = |was: Option<String>, now: &str, default: &str| {
+        (was.is_some() || now != default).then(|| now.to_owned())
+    };
+    let stored = StoredSettings {
+        theme: keep_or_set(existing.theme, &next.theme, &defaults.theme),
+        start_view: keep_or_set(existing.start_view, &next.start_view, &defaults.start_view),
+        version: Some(SETTINGS_VERSION),
+        show_unstarted: next.show_unstarted,
+        mines_dir: next.mines_dir.clone(),
+        recent: next.recent.clone(),
+    };
+    write_stored(file, &stored)
 }
 
 /// The mine opened last, to open at start: the first of the recent mines, when the settings can
@@ -362,12 +367,27 @@ mod tests {
         fs::write(&file, r#"{"start_view":"day"}"#).unwrap();
         assert_eq!(read(&file).expect("keep day").start_view, "day");
 
+        // Changing another setting (theme) via save_in leaves start_view unset on disk.
+        let _ = fs::remove_file(&file);
+        record_recent_in(&file, "~/Notes/mine".into()).expect("record");
+        let mut dark = AppSettings {
+            theme: "dark".into(),
+            ..Default::default()
+        };
+        save_in(&file, &mut dark).expect("save theme only");
+        let raw = fs::read_to_string(&file).expect("read after theme save");
+        assert!(
+            !raw.contains("start_view"),
+            "saving theme must not bake start_view: {raw}"
+        );
+        assert_eq!(dark.recent, ["~/Notes/mine"]);
+
         // Explicit save of "agenda" writes version 2 and survives record_recent.
-        let chosen = AppSettings {
+        let mut chosen = AppSettings {
             start_view: "agenda".into(),
             ..Default::default()
         };
-        write_stored(&file, &stored_for_save(&chosen)).expect("save");
+        save_in(&file, &mut chosen).expect("save agenda");
         record_recent_in(&file, "~/Notes/other".into()).expect("recent after save");
         assert_eq!(read(&file).expect("kept agenda").start_view, "agenda");
         let _ = fs::remove_dir_all(&dir);
