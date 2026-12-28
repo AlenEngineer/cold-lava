@@ -214,9 +214,6 @@ export function tabbed(text, start, end, back) {
     return goes;
   };
   const insert = moved.join("\n");
-  // What stays the same at the end is no part of the edit: undoing it selects what it replaced.
   const replaced = lines.slice(0, moved.length).join("\n");
-  let kept = 0;
-  while (kept < Math.min(replaced.length, insert.length) && replaced.at(-1 - kept) === insert.at(-1 - kept)) kept++;
-  return { from, to: from + replaced.length - kept, insert: insert.slice(0, insert.length - kept), start: placed(start), end: placed(end) };
+  return { from, to: from + replaced.length, insert, start: placed(start), end: placed(end) };
 }

@@ -872,6 +872,7 @@ async function keepShown(path) {
 /** The note is read again, not edited, with the keys back in the list. */
 function closeEditor() {
   if (!app.editor) return;
+  pendingFocus = undefined;
   dropAsked();
   app.editor = null;
   app.inNote = narrow.matches;
@@ -890,10 +891,16 @@ export function leaveEditor() {
 
 /** The text on screen (NoteEditor.svelte), while a note is edited: `focus(at)` and `insert(text, over)`. */
 let noteText = null;
+let pendingFocus = undefined;
 
 /** Takes `text` for the one on screen; what it gives lets it go. */
 export function holdText(text) {
   noteText = text;
+  if (pendingFocus !== undefined) {
+    const at = pendingFocus;
+    pendingFocus = undefined;
+    text.focus(at);
+  }
   return () => {
     // The next note's text may be on screen before this one's is gone.
     if (noteText === text) noteText = null;
@@ -901,7 +908,10 @@ export function holdText(text) {
 }
 
 /** Puts the keys in the editor's text, with the caret `at` when given. */
-const focusText = (at = null) => noteText?.focus(at);
+const focusText = (at = null) => {
+  if (noteText) noteText.focus(at);
+  else if (app.editor) pendingFocus = at;
+};
 
 /** The bytes of `file` in base64. */
 const base64 = (file) =>

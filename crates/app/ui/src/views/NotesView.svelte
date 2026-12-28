@@ -11,9 +11,8 @@
   file. What would leave unsaved text asks first, in a bar under the note's name.
 -->
 <script>
-  import { tick, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
-  import NoteEditor from "../components/NoteEditor.svelte";
   import NoteProperties from "../components/NoteProperties.svelte";
   import UnsavedBar from "../components/UnsavedBar.svelte";
   import * as api from "../lib/api.js";
@@ -49,6 +48,21 @@
   } from "../lib/store.svelte.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
+
+  let Editor = $state(null);
+  let loadingEditor = null;
+  const loadEditor = () => (loadingEditor ??= import("../components/NoteEditor.svelte").then((m) => (Editor = m.default)));
+  onMount(() => {
+    const idle = globalThis.requestIdleCallback ?? ((fn) => setTimeout(fn, 0));
+    const cancel = globalThis.cancelIdleCallback ?? clearTimeout;
+    const id = idle(() => {
+      loadEditor();
+    });
+    return () => cancel(id);
+  });
+  $effect(() => {
+    if (app.editor && !Editor) loadEditor();
+  });
 
   const HINTS = [
     [["/"], "search"],
@@ -680,7 +694,7 @@
           {:else if editor.status === "conflict"}
             {@render conflict(editor.kept)}
           {/if}
-          {#key editor}<NoteEditor />{/key}
+          {#if Editor}{#key editor}<Editor />{/key}{/if}
         {:else}
           <div class="note-body">
             <div class="main-col">

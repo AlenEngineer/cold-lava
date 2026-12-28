@@ -17,6 +17,13 @@
 
   onMount(() => {
     const onChange = (text) => (editor.draft = held = text);
+    // With nothing selected, keep cut and copy from reaching CodeMirror's line-wise handler
+    // without preventDefault, which would clear the clipboard.
+    const noEmptyClip = (event) => {
+      if (view.state.selection.ranges.every((r) => r.empty)) event.stopPropagation();
+    };
+    host.addEventListener("cut", noEmptyClip, true);
+    host.addEventListener("copy", noEmptyClip, true);
     view = new EditorView({ doc: held, extensions: extensions({ onChange, onPasteImages: addImages }), parent: host });
     const letGo = holdText({
       focus(at) {
@@ -33,12 +40,14 @@
     });
     return () => {
       letGo();
+      host.removeEventListener("cut", noEmptyClip, true);
+      host.removeEventListener("copy", noEmptyClip, true);
       view.destroy();
     };
   });
 
   $effect(() => {
-    if (editor.draft !== held) view.dispatch(minimalChange(view.state.doc, editor.draft));
+    if (editor.draft !== held) view.dispatch(minimalChange(view.state, editor.draft));
   });
 </script>
 

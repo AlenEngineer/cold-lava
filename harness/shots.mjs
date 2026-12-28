@@ -392,7 +392,14 @@ const textOf = (page) =>
   });
 /** Waits for the text being edited to be `want`. */
 async function holds(page, want) {
-  for (let i = 0; i < 40 && (await textOf(page)) !== want; i++) await sleep(50);
+  await page.waitForFunction(
+    (want) => {
+      const text = document.querySelector("#note-text");
+      if (!text || text.querySelector(".cm-gap")) return false;
+      return [...text.querySelectorAll(".cm-line")].map((line) => line.textContent).join("\n") === want;
+    },
+    want,
+  );
   assert.equal(await textOf(page), want);
 }
 /** Whether the keys are in the text being edited. */
@@ -583,15 +590,62 @@ const SCENARIOS = {
       await holds(page, "Written in Obsidian.\n");
 
       // Nothing is unsaved, so what another program writes comes in, around the caret (#740).
+      const syncDisk = async (text) => {
+        writeFileSync(`${EX}/${LOOSE}`, text);
+        await page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), LOOSE);
+        await holds(page, text);
+      };
       await keys(page, "ArrowRight", "ArrowRight");
-      writeFileSync(`${EX}/${LOOSE}`, "Synced.\nWritten in Obsidian.\n");
-      await page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), LOOSE);
-      await holds(page, "Synced.\nWritten in Obsidian.\n");
+      await syncDisk("Synced.\nWritten in Obsidian.\n");
       await page.keyboard.type("[it's] ");
       await holds(page, "Synced.\nWr[it's] itten in Obsidian.\n");
-      await keys(page, "Control+z");
+      // Twice proves the synced line is not in undo history.
+      await keys(page, "Control+z", "Control+z");
       await holds(page, "Synced.\nWritten in Obsidian.\n");
       assert.equal(await page.textContent("#note .unsaved"), "", "undo takes back what was typed, not what was read");
+
+      const saveNote = async () => {
+        await keys(page, "Control+s");
+        await page.waitForFunction(() => document.querySelector("#note .unsaved")?.textContent === "");
+      };
+
+      // Sibling task inserted above a saved task: Ctrl+Z leaves the synced task intact.
+      await typeOver(page, "# Packing\n");
+      await saveNote();
+      await keys(page, "Control+End");
+      await page.keyboard.type("- [ ] Boots");
+      await saveNote();
+      await syncDisk("# Packing\n- [ ] Socks\n- [ ] Boots");
+      await keys(page, "Control+z");
+      await holds(page, "# Packing\n- [ ] Socks\n");
+
+      // Caret at start of a task line stays on that line when another task is inserted above it.
+      await saveNote();
+      await syncDisk("# Packing\n- [ ] Tent\n");
+      await keys(page, "Control+Home", "ArrowDown");
+      await syncDisk("# Packing\n- [ ] Torch\n- [ ] Tent\n");
+      await page.keyboard.type("!");
+      await holds(page, "# Packing\n- [ ] Torch\n!- [ ] Tent\n");
+      await keys(page, "Control+z");
+      await holds(page, "# Packing\n- [ ] Torch\n- [ ] Tent\n");
+
+      // Edits both above and below the caret keep the caret mid-note and preserve mid-note undo.
+      await typeOver(page, "---\nmodified: 2026-12-08\n---\nWe drove to Hilo.\nEnd.\n");
+      await saveNote();
+      await keys(page, "Control+Home", "ArrowDown", "ArrowDown", "ArrowDown", "End");
+      await syncDisk("---\nmodified: 2026-12-09\n---\nWe drove to Hilo.\nEnd.\nAdded.\n");
+      await page.keyboard.type(" Today.");
+      await holds(page, "---\nmodified: 2026-12-09\n---\nWe drove to Hilo. Today.\nEnd.\nAdded.\n");
+      await keys(page, "Control+z");
+      await holds(page, "---\nmodified: 2026-12-09\n---\nWe drove to Hilo.\nEnd.\nAdded.\n");
+
+      // Empty selection: Ctrl+X, Shift+Delete and Ctrl+C do nothing and leave clipboard intact.
+      await typeOver(page, "one\ntwo\nthree\n");
+      await keys(page, "Control+Home", "Shift+ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight", "Control+c");
+      await keys(page, "ArrowRight", "ArrowDown", "Home", "Control+x", "Shift+Delete", "Control+c");
+      await holds(page, "one\ntwo\nthree\n");
+      await keys(page, "Control+v");
+      await holds(page, "one\nonetwo\nthree\n");
     } finally {
       fixtures();
     }
@@ -1028,6 +1082,9 @@ const SCENARIOS = {
         assert.equal(await inText(page), true, `the keys stay in the text after ${text}`);
       }
 
+      await typeOver(page, "");
+      await page.keyboard.type("(['");
+      await holds(page, "(['])");
       await typeOver(page, "");
       await page.keyboard.type("- [x] Boots");
       await gives("- [x] Boots\n- [ ] ", "Enter");
