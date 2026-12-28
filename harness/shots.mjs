@@ -611,17 +611,6 @@ const SCENARIOS = {
         await page.waitForFunction(() => document.querySelector("#note .unsaved")?.textContent === "");
       };
 
-      // External disk reload resets undo history so Ctrl+Z never alters synced text (e.g. a ticked repeating task).
-      await typeOver(page, "# Home\n");
-      await saveNote();
-      await keys(page, "Control+End");
-      await page.keyboard.type("- [ ] Water the plants every:day due:2026-12-09");
-      await saveNote();
-      const repeated = "# Home\n- [ ] Water the plants every:day due:2026-12-10\n- [x] Water the plants every:day due:2026-12-09 done:2026-12-09";
-      await syncDisk(repeated);
-      await keys(page, "Control+z");
-      await holds(page, repeated);
-
       // External sync cases (#740): [initial, moveKeys, synced, typed, afterTyped].
       const SYNC_CASES = [
         [
@@ -630,6 +619,13 @@ const SCENARIOS = {
           "# Packing\n- [ ] Torch\n- [ ] Tent\n",
           "!",
           "# Packing\n- [ ] Torch\n!- [ ] Tent\n",
+        ],
+        [
+          "# Packing\n- [ ] Boots\n- [ ] Tent\n",
+          ["Control+Home", "ArrowDown", "ArrowDown"],
+          "# Packing\n- [ ] Boots\n\n## Camp\n- [ ] Tent\n",
+          "!",
+          "# Packing\n- [ ] Boots\n\n## Camp\n!- [ ] Tent\n",
         ],
         [
           "# Packing\n- [ ] Boots\n",
@@ -681,6 +677,34 @@ const SCENARIOS = {
           "- [ ] Socks\n- [x] Tent two\nEnd.\n",
         ],
         [
+          "- [ ] Tent\nEnd.\n",
+          ["Control+Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"],
+          "- [ ] Socks\n- [x] Tent\nEnd.\n",
+          "Big ",
+          "- [ ] Socks\n- [x] Big Tent\nEnd.\n",
+        ],
+        [
+          "- [ ] Tent\nEnd.\n",
+          ["Control+Home"],
+          "- [ ] Socks\n- [x] Tent\nEnd.\n",
+          "!",
+          "- [ ] Socks\n!- [x] Tent\nEnd.\n",
+        ],
+        [
+          "- [ ] Buy socks\nEnd.\n",
+          ["Control+Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"],
+          "- [ ] Buy boots\n- [x] Buy socks\nEnd.\n",
+          "red ",
+          "- [ ] Buy boots\n- [x] Buy red socks\nEnd.\n",
+        ],
+        [
+          "# Packing\n- [ ] Prix\u00a0: 5\u00a0€\n- [ ] Tent",
+          ["Control+End"],
+          "# Packing\n- [x] Tent",
+          " two",
+          "# Packing\n- [x] Tent two",
+        ],
+        [
           "- [ ] Boots\n- [ ] Tent\nEnd.\n",
           ["Control+Home", "ArrowDown", "End"],
           "- [x] Tent\nEnd.\n",
@@ -716,20 +740,40 @@ const SCENARIOS = {
         await syncDisk(synced);
         await page.keyboard.type(typed);
         await holds(page, afterTyped);
+        // External disk reload resets undo history so Ctrl+Z never alters synced text (e.g. a ticked repeating task).
         await keys(page, "Control+z", "Control+z");
         await holds(page, synced);
       }
 
-      // Long note (>500 lines): edits at both ends keep a mid-note caret on its line (checked via saved file).
+      // Long note (>500 lines): edits at both ends keep scroll position and caret on its line (checked via saved file).
       const body = Array.from({ length: 600 }, (_, i) => `Line ${i + 1}.`).join("\n");
       const longInit = `---\nmodified: 2026-12-08\n---\n${body}\n`;
-      const longSync = `---\nmodified: 2026-12-09\n---\n${body}\nTail.\n`;
       await typeOver(page, longInit);
       await saveNote();
       await keys(page, "Control+Home", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "End");
+      const { beforeScroll, shownLine } = await page.evaluate(async () => {
+        const scroller = document.querySelector("#note-text .cm-scroller");
+        scroller.scrollTop = 3000;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const shown = [...document.querySelectorAll("#note-text .cm-line")]
+          .map((el) => el.textContent)
+          .find((t) => /^Line \d+\.$/.test(t));
+        return { beforeScroll: scroller.scrollTop, shownLine: shown };
+      });
+      assert.ok(beforeScroll > 0 && shownLine, "scrolled to a visible line");
+      const syncedLine = `${shownLine} synced`;
+      const longSync = `---\nmodified: 2026-12-09\n---\n${body.replace(shownLine, syncedLine)}\nTail.\n`;
       writeFileSync(`${EX}/${LOOSE}`, longSync);
       await page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), LOOSE);
-      await page.waitForFunction(() => document.querySelector("#note-text .cm-line:nth-child(2)")?.textContent === "modified: 2026-12-09");
+      await page.waitForFunction(
+        (want) => [...document.querySelectorAll("#note-text .cm-line")].some((el) => el.textContent === want),
+        syncedLine,
+      );
+      const afterScroll = await page.evaluate(async () => {
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return document.querySelector("#note-text .cm-scroller").scrollTop;
+      });
+      assert.equal(afterScroll, beforeScroll, "external sync leaves scroll position alone");
       await page.keyboard.type(" OK");
       await saveNote();
       assert.equal(file(LOOSE).includes("Line 2. OK\n"), true, "600-line two-end sync keeps caret on Line 2");

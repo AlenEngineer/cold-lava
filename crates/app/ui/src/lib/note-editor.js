@@ -3,7 +3,7 @@
 
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { history, historyKeymap, insertNewline, standardKeymap } from "@codemirror/commands";
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { changed, entered, lineChanges, tabbed } from "./lines.js";
 
@@ -17,23 +17,29 @@ const theme = EditorView.theme({
   ".cm-line": { padding: "0" },
 });
 
-/** Fresh editor state holding `text` from disk, with the caret kept by its words and undo reset at the reload. */
-export function reloadedState(state, text, exts) {
+const historySlot = new Compartment();
+
+/** Updates `view` to `text` from disk, keeping caret by its words and scroll in place while resetting undo. */
+export function reload(view, text) {
+  const { state } = view;
   const raw = lineChanges(state.doc.toString(), text);
   const changes = state.changes(raw);
   const ranges = state.selection.ranges.map((range) => {
     const line = state.doc.lineAt(range.from);
-    // A trailing append starts with `\n` after the last line; keep a blank-line caret before it,
+    // A trailing append starts with `\n` at EOF; keep a blank-line caret before it,
     // and every other line-start caret after lines inserted above it.
-    const isAppend = raw.some((c) => c.from === range.from && c.to === range.from && c.insert.startsWith("\n"));
+    const isAppend =
+      range.from === state.doc.length &&
+      raw.some((c) => c.from === range.from && c.to === range.from && c.insert.startsWith("\n"));
     const assoc = range.empty && line.from === range.from && !isAppend ? 1 : -1;
     return range.map(changes, assoc);
   });
-  return EditorState.create({
-    doc: text,
+  view.dispatch({
+    changes,
     selection: EditorSelection.create(ranges, state.selection.mainIndex),
-    extensions: exts,
+    effects: historySlot.reconfigure([]),
   });
+  view.dispatch({ effects: historySlot.reconfigure(history()) });
 }
 
 let warmed = false;
@@ -92,7 +98,7 @@ export const extensions = ({ onChange, onPasteImages }) => [
   theme,
   EditorView.lineWrapping,
   EditorView.contentAttributes.of({ "aria-label": "The note's text" }),
-  history(),
+  historySlot.of(history()),
   closeBrackets(),
   // Not `'` or a backtick: an apostrophe and a code fence are typed as they are.
   EditorState.languageData.of(() => [{ closeBrackets: { brackets: ["(", "[", "{", '"'] } }]),

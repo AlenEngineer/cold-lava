@@ -285,7 +285,8 @@ function myersHunks(a, b) {
   return hunks;
 }
 
-const TOKENS = /\n|[ \t]+|\p{L}+|\p{N}+|[^\s\p{L}\p{N}]/gu;
+const TOKENS = /\n|[^\S\n]+|\p{L}+|\p{N}+|[^\s\p{L}\p{N}]/gu;
+const WORDS = /\p{L}+|\p{N}+/gu;
 
 /** Refines a changed slice `[from, to]` of `was` against `insert` by word, space and punctuation tokens. */
 function tokenChanges(was, from, to, insert) {
@@ -302,9 +303,84 @@ function tokenChanges(was, from, to, insert) {
   );
 }
 
+/** Word-bag summary of a line, used to pair edited lines before diffing tokens within each pair. */
+function lineBag(text) {
+  const counts = new Map();
+  let total = 0;
+  for (const w of text.match(WORDS) ?? []) {
+    counts.set(w, (counts.get(w) ?? 0) + 1);
+    total += w.length;
+  }
+  return { text, counts, total };
+}
+
+/** Similarity in `[0, 1]` between two lines by shared word characters (or characters when neither has words). */
+function lineScore(a, b) {
+  if (a.total > 0 && b.total > 0) {
+    let shared = 0;
+    for (const [w, n] of a.counts) {
+      const m = b.counts.get(w);
+      if (m) shared += Math.min(n, m) * w.length;
+    }
+    return shared ? (2 * shared) / (a.total + b.total) : 0;
+  }
+  if (a.total === 0 && b.total === 0) {
+    if (!a.text.length && !b.text.length) return 1;
+    if (!a.text.length || !b.text.length) return 0;
+    const chars = new Map();
+    for (const ch of a.text) chars.set(ch, (chars.get(ch) ?? 0) + 1);
+    let shared = 0;
+    for (const ch of b.text) {
+      const n = chars.get(ch) ?? 0;
+      if (n > 0) {
+        shared++;
+        chars.set(ch, n - 1);
+      }
+    }
+    return shared ? (2 * shared) / (a.text.length + b.text.length) : 0;
+  }
+  return 0;
+}
+
+/** Monotone maximum-weight line pairing for a changed region; returns `null` above 2,500 pairs. */
+function pairLines(aSlice, bSlice) {
+  const [m, n] = [aSlice.length, bSlice.length];
+  if (m * n > 2500) return null;
+  const aBags = aSlice.map(lineBag);
+  const bBags = bSlice.map(lineBag);
+  const stride = n + 1;
+  const dp = new Float64Array((m + 1) * stride);
+  const scores = new Float64Array(m * n);
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const s = lineScore(aBags[i - 1], bBags[j - 1]);
+      scores[(i - 1) * n + (j - 1)] = s;
+      let best = Math.max(dp[(i - 1) * stride + j], dp[i * stride + (j - 1)]);
+      if (s > 0) best = Math.max(best, dp[(i - 1) * stride + (j - 1)] + s);
+      dp[i * stride + j] = best;
+    }
+  }
+  const pairs = [];
+  let [i, j] = [m, n];
+  while (i > 0 && j > 0) {
+    const s = scores[(i - 1) * n + (j - 1)];
+    if (s > 0 && Math.abs(dp[i * stride + j] - (dp[(i - 1) * stride + (j - 1)] + s)) < 1e-9) {
+      pairs.push([i - 1, j - 1]);
+      i--;
+      j--;
+    } else if (dp[(i - 1) * stride + j] >= dp[i * stride + (j - 1)]) {
+      i--;
+    } else {
+      j--;
+    }
+  }
+  pairs.reverse();
+  return pairs;
+}
+
 /**
- * Diffs `was` to `now` (both `\n`-only) in two Myers passes: lines without terminators, then word,
- * space and punctuation tokens inside each changed region so shared words stay untouched.
+ * Diffs `was` to `now` (both `\n`-only) by matching unchanged lines with Myers, pairing edited
+ * lines in each changed region by shared words, and refining each paired line by tokens.
  */
 export function lineChanges(was, now) {
   if (was === now) return [];
@@ -331,9 +407,36 @@ export function lineChanges(was, now) {
       if (a1 < a.length) out.push({ from: starts[a0], to: starts[a1], insert: "" });
       else out.push({ from: starts[a0] - 1, to: was.length, insert: "" });
     } else {
-      const from = starts[a0];
-      const to = a1 < a.length ? starts[a1] - 1 : was.length;
-      out.push(...tokenChanges(was, from, to, b.slice(b0, b1).join("\n")));
+      const regionFrom = starts[a0];
+      const regionTo = a1 < a.length ? starts[a1] - 1 : was.length;
+      const aSlice = a.slice(a0, a1);
+      const bSlice = b.slice(b0, b1);
+      const pairs = pairLines(aSlice, bSlice);
+      if (!pairs?.length) {
+        out.push(changed(was.slice(regionFrom, regionTo), bSlice.join("\n"), regionFrom));
+        continue;
+      }
+      const [firstP, firstQ] = pairs[0];
+      if (firstP > 0 || firstQ > 0) {
+        const insert = firstQ > 0 ? `${bSlice.slice(0, firstQ).join("\n")}\n` : "";
+        out.push({ from: regionFrom, to: starts[a0 + firstP], insert });
+      }
+      for (let k = 0; k < pairs.length; k++) {
+        const [pi, pj] = pairs[k];
+        const lineStart = starts[a0 + pi];
+        out.push(...tokenChanges(was, lineStart, lineStart + aSlice[pi].length, bSlice[pj]));
+        if (k + 1 < pairs.length) {
+          const [npi, npj] = pairs[k + 1];
+          const from = starts[a0 + pi + 1];
+          const to = starts[a0 + npi];
+          const insert = npj > pj + 1 ? `${bSlice.slice(pj + 1, npj).join("\n")}\n` : "";
+          if (from < to || insert) out.push({ from, to, insert });
+        }
+      }
+      const [lastP, lastQ] = pairs.at(-1);
+      const tailFrom = starts[a0 + lastP] + aSlice[lastP].length;
+      const tailInsert = lastQ + 1 < bSlice.length ? `\n${bSlice.slice(lastQ + 1).join("\n")}` : "";
+      if (tailFrom < regionTo || tailInsert) out.push({ from: tailFrom, to: regionTo, insert: tailInsert });
     }
   }
   return out;
