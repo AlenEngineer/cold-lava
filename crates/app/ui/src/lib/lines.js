@@ -303,100 +303,86 @@ function tokenChanges(was, from, to, insert) {
   );
 }
 
-/** Word-bag summary of a line, used to pair edited lines before diffing tokens within each pair. */
+/** Word-bag summary of a line, used to match a caret line against new lines in its changed region. */
 function lineBag(text) {
   const counts = new Map();
   let total = 0;
+  let letters = "";
   for (const w of text.match(WORDS) ?? []) {
     counts.set(w, (counts.get(w) ?? 0) + 1);
     total += w.length;
+    letters += w;
   }
-  return { text, counts, total };
+  return { counts, total, letters };
 }
 
 /**
- * Two-tier score for pairing old line `a` with new line `b`: any pair that keeps every word of `a`
- * gets `fullWeight` (larger than every partial match in the region combined) so full matches
- * always beat partial ones; partial matches only decide what remains, with Dice breaking ties.
+ * Picks the line in `bBags[fromJ..]` that best matches `aBag`: most shared word characters, with
+ * Dice ratio and closest relative index `relPos` breaking ties. Falls back to >=50% shared word
+ * characters when no whole word matches (e.g. a respelled one-word task). Returns `-1` if none.
  */
-function lineScore(a, b, fullWeight) {
-  if (a.total > 0 && b.total > 0) {
+function bestMatch(aBag, bBags, fromJ, relPos) {
+  let best = -1;
+  let bestShared = 0;
+  let bestTie = -1;
+  let bestDist = Infinity;
+  for (let j = fromJ; j < bBags.length; j++) {
+    const bBag = bBags[j];
     let shared = 0;
-    for (const [w, n] of a.counts) {
-      const m = b.counts.get(w);
+    for (const [w, n] of aBag.counts) {
+      const m = bBag.counts.get(w);
       if (m) shared += Math.min(n, m) * w.length;
     }
-    if (!shared) return 0;
-    const keep = shared / a.total;
-    const tie = ((2 * shared) / (a.total + b.total)) * 0.01;
-    return shared === a.total ? fullWeight + shared + tie : shared * keep * keep + tie;
+    if (!shared) continue;
+    const tie = (2 * shared) / (aBag.total + bBag.total);
+    const dist = Math.abs(j - relPos);
+    if (shared > bestShared || (shared === bestShared && (tie > bestTie || (tie === bestTie && dist < bestDist)))) {
+      best = j;
+      bestShared = shared;
+      bestTie = tie;
+      bestDist = dist;
+    }
   }
-  if (a.total === 0 && b.total === 0) {
-    if (!a.text.length && !b.text.length) return fullWeight + 1;
-    if (!a.text.length || !b.text.length) return 0;
-    const chars = new Map();
-    for (const ch of a.text) chars.set(ch, (chars.get(ch) ?? 0) + 1);
+  if (best >= 0 || !aBag.total) return best;
+  const chars = new Map();
+  let aChars = 0;
+  for (const ch of aBag.letters) {
+    chars.set(ch, (chars.get(ch) ?? 0) + 1);
+    aChars++;
+  }
+  for (let j = fromJ; j < bBags.length; j++) {
+    const bBag = bBags[j];
+    if (!bBag.total) continue;
+    const left = new Map(chars);
     let shared = 0;
-    for (const ch of b.text) {
-      const n = chars.get(ch) ?? 0;
+    let bChars = 0;
+    for (const ch of bBag.letters) {
+      bChars++;
+      const n = left.get(ch) ?? 0;
       if (n > 0) {
         shared++;
-        chars.set(ch, n - 1);
+        left.set(ch, n - 1);
       }
     }
-    if (!shared) return 0;
-    const keep = shared / a.text.length;
-    const tie = ((2 * shared) / (a.text.length + b.text.length)) * 0.01;
-    return shared === a.text.length ? fullWeight + shared + tie : shared * keep * keep + tie;
+    if (shared * 2 < aChars) continue;
+    const tie = (2 * shared) / (aChars + bChars);
+    const dist = Math.abs(j - relPos);
+    if (shared > bestShared || (shared === bestShared && (tie > bestTie || (tie === bestTie && dist < bestDist)))) {
+      best = j;
+      bestShared = shared;
+      bestTie = tie;
+      bestDist = dist;
+    }
   }
-  return 0;
+  return best;
 }
 
 /**
- * Monotone maximum-weight line pairing for a changed region; caps `m * n` at 2,500 (~40 KB for
- * `dp` and `scores`, ~2 ms at 50×50), falling back to `tokenChanges` over the region above that.
+ * Diffs `was` to `now` (both `\n`-only) by matching unchanged lines with Myers, anchoring each
+ * 0-indexed `anchorLines` entry directly to its best-matching new line in O(n), and refining
+ * paired lines and non-empty unpaired blocks by tokens.
  */
-function pairLines(aSlice, bSlice) {
-  const [m, n] = [aSlice.length, bSlice.length];
-  if (m * n > 2500) return null;
-  const aBags = aSlice.map(lineBag);
-  const bBags = bSlice.map(lineBag);
-  const fullWeight = aBags.reduce((sum, bag) => sum + (bag.total || bag.text.length) + 1, 0) + 1;
-  const stride = n + 1;
-  const dp = new Float64Array((m + 1) * stride);
-  const scores = new Float64Array(m * n);
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      const s = lineScore(aBags[i - 1], bBags[j - 1], fullWeight);
-      scores[(i - 1) * n + (j - 1)] = s;
-      let best = Math.max(dp[(i - 1) * stride + j], dp[i * stride + (j - 1)]);
-      if (s > 0) best = Math.max(best, dp[(i - 1) * stride + (j - 1)] + s);
-      dp[i * stride + j] = best;
-    }
-  }
-  const pairs = [];
-  let [i, j] = [m, n];
-  while (i > 0 && j > 0) {
-    const s = scores[(i - 1) * n + (j - 1)];
-    if (s > 0 && Math.abs(dp[i * stride + j] - (dp[(i - 1) * stride + (j - 1)] + s)) < 1e-6) {
-      pairs.push([i - 1, j - 1]);
-      i--;
-      j--;
-    } else if (dp[(i - 1) * stride + j] >= dp[i * stride + (j - 1)]) {
-      i--;
-    } else {
-      j--;
-    }
-  }
-  pairs.reverse();
-  return pairs;
-}
-
-/**
- * Diffs `was` to `now` (both `\n`-only) by matching unchanged lines with Myers, pairing edited
- * lines in each changed region by shared words, and refining each paired line by tokens.
- */
-export function lineChanges(was, now) {
+export function lineChanges(was, now, anchorLines = []) {
   if (was === now) return [];
   const a = was.split("\n");
   const b = now.split("\n");
@@ -405,6 +391,7 @@ export function lineChanges(was, now) {
     starts[i] = pos;
     pos += a[i].length + 1;
   }
+  const anchors = [...new Set(anchorLines.filter((line) => line >= 0 && line < a.length))].sort((x, y) => x - y);
   let head = 0;
   while (head < a.length && head < b.length && a[head] === b[head]) head++;
   let tail = 0;
@@ -429,8 +416,21 @@ export function lineChanges(was, now) {
       const regionTo = a1 < a.length ? starts[a1] - 1 : was.length;
       const aSlice = a.slice(a0, a1);
       const bSlice = b.slice(b0, b1);
-      const pairs = pairLines(aSlice, bSlice);
-      if (!pairs?.length) {
+      const regionAnchors = anchors.filter((line) => line >= a0 && line < a1);
+      const pairs = [];
+      if (regionAnchors.length) {
+        const bBags = bSlice.map(lineBag);
+        let nextJ = 0;
+        for (const line of regionAnchors) {
+          const pi = line - a0;
+          const pj = bestMatch(lineBag(aSlice[pi]), bBags, nextJ, pi);
+          if (pj >= 0) {
+            pairs.push([pi, pj]);
+            nextJ = pj + 1;
+          }
+        }
+      }
+      if (!pairs.length) {
         emitUnpaired(regionFrom, regionTo, bSlice.join("\n"));
         continue;
       }

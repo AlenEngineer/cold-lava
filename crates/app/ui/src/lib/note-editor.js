@@ -22,7 +22,11 @@ const historySlot = new Compartment();
 /** Updates `view` to `text` from disk, keeping caret by its words and scroll in place while resetting undo. */
 export function reload(view, text) {
   const { state } = view;
-  const raw = lineChanges(state.doc.toString(), text);
+  const anchorLines = state.selection.ranges.flatMap((range) => [
+    state.doc.lineAt(range.anchor).number - 1,
+    state.doc.lineAt(range.head).number - 1,
+  ]);
+  const raw = lineChanges(state.doc.toString(), text, anchorLines);
   const changes = state.changes(raw);
   const ranges = state.selection.ranges.map((range) => {
     const line = state.doc.lineAt(range.from);
