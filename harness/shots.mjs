@@ -719,11 +719,18 @@ const SCENARIOS = {
           "- [ ] Call Bo\n- [x] Call Ana two done:2026-12-28\n",
         ],
         [
-          "- [ ] Water the plants Monday\n- [ ] Water the plants Tuesday\nEnd.\n",
+          "- [x] Read chapter 3\n- [ ] Read chapter 4\nEnd.\n",
           ["Control+Home", "ArrowDown", "End"],
-          "- [x] Water the plants Tuesday\n- [ ] Water the plants Wednesday\nEnd.\n",
-          " 2pm",
-          "- [x] Water the plants Tuesday 2pm\n- [ ] Water the plants Wednesday\nEnd.\n",
+          "- [x] Read chapter 4 done:2026-12-28\n- [ ] Read chapter 5\nEnd.\n",
+          " two",
+          "- [x] Read chapter 4 two done:2026-12-28\n- [ ] Read chapter 5\nEnd.\n",
+        ],
+        [
+          "- [x] Standup due:2026-12-28 done:2026-12-28\n- [ ] Standup due:2026-12-29\nEnd.\n",
+          ["Control+Home", "ArrowDown", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"],
+          "- [x] Standup due:2026-12-29 done:2026-12-29\nEnd.\n",
+          "Weekly ",
+          "- [x] Weekly Standup due:2026-12-29 done:2026-12-29\nEnd.\n",
         ],
         [
           "- [ ] Eggs\n- [ ] Colour\nEnd.\n",
@@ -789,26 +796,18 @@ const SCENARIOS = {
       await page.evaluate(() => {
         document.querySelector("#note-text .cm-scroller").scrollTop = 3000;
       });
-      await page.waitForFunction(() => {
-        const scroller = document.querySelector("#note-text .cm-scroller");
-        const box = scroller.getBoundingClientRect();
-        return [...document.querySelectorAll("#note-text .cm-line")].some((el) => {
-          const r = el.getBoundingClientRect();
-          return /^Line \d+\.$/.test(el.textContent) && el.textContent !== "Line 2." && r.top >= box.top && r.bottom <= box.bottom;
-        });
-      });
-      const { beforeScroll, shownLine } = await page.evaluate(() => {
-        const scroller = document.querySelector("#note-text .cm-scroller");
-        const box = scroller.getBoundingClientRect();
-        const shown = [...document.querySelectorAll("#note-text .cm-line")]
-          .find((el) => {
+      const { beforeScroll, shownLine } = await (
+        await page.waitForFunction(() => {
+          const scroller = document.querySelector("#note-text .cm-scroller");
+          const box = scroller.getBoundingClientRect();
+          const shown = [...document.querySelectorAll("#note-text .cm-line")].find((el) => {
             const r = el.getBoundingClientRect();
             return /^Line \d+\.$/.test(el.textContent) && el.textContent !== "Line 2." && r.top >= box.top && r.bottom <= box.bottom;
-          })
-          ?.textContent;
-        return { beforeScroll: scroller.scrollTop, shownLine: shown };
-      });
-      assert.ok(beforeScroll > 0 && shownLine, "scrolled to a visible line");
+          });
+          return shown ? { beforeScroll: scroller.scrollTop, shownLine: shown.textContent } : null;
+        })
+      ).jsonValue();
+      assert.ok(beforeScroll > 0, "scrolled down before sync");
       const syncedLine = `${shownLine} synced`;
       const longSync = `---\nmodified: 2026-12-09\n---\n${body.replace(shownLine, syncedLine)}\nTail.\n`;
       writeFileSync(`${EX}/${LOOSE}`, longSync);

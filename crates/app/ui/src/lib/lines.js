@@ -315,11 +315,11 @@ function lineBag(text) {
 }
 
 /**
- * Word-preservation score for pairing old line `a` with new line `b`: weights shared word
- * characters by the square of `a`'s preserved share (so gaining words like `done:` doesn't
- * penalize a line, and one near-exact match beats two half-matches), with Dice breaking ties.
+ * Two-tier score for pairing old line `a` with new line `b`: any pair that keeps every word of `a`
+ * gets `fullWeight` (larger than every partial match in the region combined) so full matches
+ * always beat partial ones; partial matches only decide what remains, with Dice breaking ties.
  */
-function lineScore(a, b) {
+function lineScore(a, b, fullWeight) {
   if (a.total > 0 && b.total > 0) {
     let shared = 0;
     for (const [w, n] of a.counts) {
@@ -328,10 +328,11 @@ function lineScore(a, b) {
     }
     if (!shared) return 0;
     const keep = shared / a.total;
-    return shared * keep * keep + ((2 * shared) / (a.total + b.total)) * 0.01;
+    const tie = ((2 * shared) / (a.total + b.total)) * 0.01;
+    return shared === a.total ? fullWeight + shared + tie : shared * keep * keep + tie;
   }
   if (a.total === 0 && b.total === 0) {
-    if (!a.text.length && !b.text.length) return 1;
+    if (!a.text.length && !b.text.length) return fullWeight + 1;
     if (!a.text.length || !b.text.length) return 0;
     const chars = new Map();
     for (const ch of a.text) chars.set(ch, (chars.get(ch) ?? 0) + 1);
@@ -345,26 +346,28 @@ function lineScore(a, b) {
     }
     if (!shared) return 0;
     const keep = shared / a.text.length;
-    return shared * keep * keep + ((2 * shared) / (a.text.length + b.text.length)) * 0.01;
+    const tie = ((2 * shared) / (a.text.length + b.text.length)) * 0.01;
+    return shared === a.text.length ? fullWeight + shared + tie : shared * keep * keep + tie;
   }
   return 0;
 }
 
 /**
- * Monotone maximum-weight line pairing for a changed region; caps `m * n` at 2,500 (~20 KB DP
- * table, ~2 ms at 50×50), falling back to `tokenChanges` over the region above that.
+ * Monotone maximum-weight line pairing for a changed region; caps `m * n` at 2,500 (~40 KB for
+ * `dp` and `scores`, ~2 ms at 50×50), falling back to `tokenChanges` over the region above that.
  */
 function pairLines(aSlice, bSlice) {
   const [m, n] = [aSlice.length, bSlice.length];
   if (m * n > 2500) return null;
   const aBags = aSlice.map(lineBag);
   const bBags = bSlice.map(lineBag);
+  const fullWeight = aBags.reduce((sum, bag) => sum + (bag.total || bag.text.length) + 1, 0) + 1;
   const stride = n + 1;
   const dp = new Float64Array((m + 1) * stride);
   const scores = new Float64Array(m * n);
   for (let i = 1; i <= m; i++) {
     for (let j = 1; j <= n; j++) {
-      const s = lineScore(aBags[i - 1], bBags[j - 1]);
+      const s = lineScore(aBags[i - 1], bBags[j - 1], fullWeight);
       scores[(i - 1) * n + (j - 1)] = s;
       let best = Math.max(dp[(i - 1) * stride + j], dp[i * stride + (j - 1)]);
       if (s > 0) best = Math.max(best, dp[(i - 1) * stride + (j - 1)] + s);
@@ -375,7 +378,7 @@ function pairLines(aSlice, bSlice) {
   let [i, j] = [m, n];
   while (i > 0 && j > 0) {
     const s = scores[(i - 1) * n + (j - 1)];
-    if (s > 0 && Math.abs(dp[i * stride + j] - (dp[(i - 1) * stride + (j - 1)] + s)) < 1e-9) {
+    if (s > 0 && Math.abs(dp[i * stride + j] - (dp[(i - 1) * stride + (j - 1)] + s)) < 1e-6) {
       pairs.push([i - 1, j - 1]);
       i--;
       j--;
