@@ -656,46 +656,25 @@ const SCENARIOS = {
           "- [ ] Boots\n- [ ] Socks\nMine.\nEnd.\n",
         ],
         [
+          "- [ ] Tent\n\n- [ ] Socks\n",
+          ["Control+Home", "ArrowDown"],
+          "- [ ] Tent\n- [ ] Boots\n\n- [x] Socks\n",
+          "Mine.",
+          "- [ ] Tent\n- [ ] Boots\nMine.\n- [x] Socks\n",
+        ],
+        [
           "# Trip\nWe drove to Hilo.",
-          ["Control+Home", "ArrowDown", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"],
+          ["Control+Home", "ArrowDown", ...Array(8).fill("ArrowRight")],
           "# Trip\nWe drove to Hilo.\nAdded.\n",
           " fast",
           "# Trip\nWe drove fast to Hilo.\nAdded.\n",
         ],
         [
           "- [ ] Tent\n",
-          ["Control+Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"],
+          ["Control+Home", ...Array(8).fill("ArrowRight")],
           "- [x] Tent done:2026-12-28\n",
           " two",
           "- [x] Te twont done:2026-12-28\n",
-        ],
-        [
-          "- [ ] Tent\nEnd.\n",
-          ["Control+Home", "End"],
-          "- [ ] Socks\n- [x] Tent\nEnd.\n",
-          " two",
-          "- [ ] Socks\n- [x] Tent two\nEnd.\n",
-        ],
-        [
-          "- [ ] Tent\nEnd.\n",
-          ["Control+Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"],
-          "- [ ] Socks\n- [x] Tent\nEnd.\n",
-          "Big ",
-          "- [ ] Socks\n- [x] Big Tent\nEnd.\n",
-        ],
-        [
-          "- [ ] Tent\nEnd.\n",
-          ["Control+Home"],
-          "- [ ] Socks\n- [x] Tent\nEnd.\n",
-          "!",
-          "- [ ] Socks\n!- [x] Tent\nEnd.\n",
-        ],
-        [
-          "- [ ] Buy socks\nEnd.\n",
-          ["Control+Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"],
-          "- [ ] Buy boots\n- [x] Buy socks\nEnd.\n",
-          "red ",
-          "- [ ] Buy boots\n- [x] Buy red socks\nEnd.\n",
         ],
         [
           "# Packing\n- [ ] Prix\u00a0: 5\u00a0€\n- [ ] Tent",
@@ -703,104 +682,6 @@ const SCENARIOS = {
           "# Packing\n- [x] Prix\u00a0: 6\u00a0€\n- [ ] Tent",
           " two",
           "# Packing\n- [x] Prix\u00a0: 6\u00a0€\n- [ ] Tent two",
-        ],
-        [
-          "- [ ] Buy milk due:2026-12-28\n",
-          ["Control+Home", "End"],
-          "- [x] Buy milk due:2026-12-28 done:2026-12-28\n- [ ] Buy eggs due:2026-12-28\n",
-          " two",
-          "- [x] Buy milk due:2026-12-28 two done:2026-12-28\n- [ ] Buy eggs due:2026-12-28\n",
-        ],
-        [
-          "- [ ] Call Ana\n",
-          ["Control+Home", "End"],
-          "- [ ] Call Bo\n- [x] Call Ana done:2026-12-28\n",
-          " two",
-          "- [ ] Call Bo\n- [x] Call Ana two done:2026-12-28\n",
-        ],
-        [
-          "- [x] Read chapter 3\n- [ ] Read chapter 4\nEnd.\n",
-          ["Control+Home", "ArrowDown", "End"],
-          "- [x] Read chapter 4 done:2026-12-28\n- [ ] Read chapter 5\nEnd.\n",
-          " two",
-          "- [x] Read chapter 4 two done:2026-12-28\n- [ ] Read chapter 5\nEnd.\n",
-        ],
-        [
-          "- [x] Standup due:2026-12-28\n- [ ] Standup due:2026-12-29\nEnd.\n",
-          ["Control+Home", "ArrowDown", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"],
-          "- [x] Standup due:2026-12-29 done:2026-12-28\n- [ ] Standup due:2026-12-30\nEnd.\n",
-          "Weekly ",
-          "- [x] Weekly Standup due:2026-12-29 done:2026-12-28\n- [ ] Standup due:2026-12-30\nEnd.\n",
-        ],
-        [
-          "- [ ] Read chapter 9\n- [ ] Read chapter 12\n",
-          ["Control+Home", "ArrowDown", "End"],
-          "- [x] Read chapter 9 done:2026-12-28\n- [x] Read chapter 12 done:2026-12-28\n",
-          " two",
-          "- [x] Read chapter 9 done:2026-12-28\n- [x] Read chapter 12 two done:2026-12-28\n",
-        ],
-        [
-          "- [ ] Pay rent due:2026-12-28\n- [ ] Call Ana due:2026-12-28\n",
-          ["Control+Home", "ArrowDown", "End"],
-          "- [x] Pay rent due:2026-12-28 done:2026-12-28\n- [ ] Call Ana due:2027-01-04\n",
-          " two",
-          "- [x] Pay rent due:2026-12-28 done:2026-12-28\n- [ ] Call Ana due:2027-01-04 two\n",
-        ],
-        [
-          "- [ ] Call Ana\n",
-          ["Control+Home", "End"],
-          "- [x] Call Ana done:2026-12-28\n- [ ] Call Ana again\n",
-          " two",
-          "- [x] Call Ana two done:2026-12-28\n- [ ] Call Ana again\n",
-        ],
-        [
-          "We drove to Hilo in teh rain.\n\nDinner was late.\n",
-          ["Control+Home", "End"],
-          "Packed the car.\n\nWe drove to Hilo in the rain.\n\nDinner was very late.\n",
-          " two",
-          "Packed the car.\n\nWe drove to Hilo in the rain. two\n\nDinner was very late.\n",
-        ],
-        [
-          "- [ ] Tent\n- [ ] Soocks\n- [ ] Soap\n- [ ] Colour\n",
-          ["Control+Home", "ArrowDown", "End"],
-          "- [ ] Socks\n- [x] Soap\n- [x] Colour\n",
-          " two",
-          "- [ ] Socks two\n- [x] Soap\n- [x] Colour\n",
-        ],
-        [
-          "- [ ] Buy tea\n- [ ] Buy rice\n- [ ] Buy soap\nEnd.\n",
-          ["Control+Home", "Shift+ArrowDown", "Shift+End"],
-          "- [x] Buy rice\n- [x] Buy soap\nEnd.\n",
-          "Done",
-          "Done\n- [x] Buy soap\nEnd.\n",
-        ],
-        [
-          `${Array.from({ length: 51 }, (_, i) => `- [ ] Item ${i + 1}`).join("\n")}\n`,
-          ["Control+Home", ...Array(24).fill("ArrowDown"), "End"],
-          `${Array.from({ length: 51 }, (_, i) => `- [x] Item ${i + 1}`).join("\n")}\n`,
-          " two",
-          `${Array.from({ length: 51 }, (_, i) => `- [x] Item ${i + 1}${i === 24 ? " two" : ""}`).join("\n")}\n`,
-        ],
-        [
-          "- [ ] Boots\n- [ ] Tent\nEnd.\n",
-          ["Control+Home", "ArrowDown", "End"],
-          "- [x] Tent\nEnd.\n",
-          " two",
-          "- [x] Tent two\nEnd.\n",
-        ],
-        [
-          "- [ ] Boots\n- [ ] Tent\nEnd.\n",
-          ["Control+Home", "ArrowDown", "End"],
-          "- [x] Boots\n- [x] Tent\nEnd.\n",
-          " two",
-          "- [x] Boots\n- [x] Tent two\nEnd.\n",
-        ],
-        [
-          "- [ ] Boots\nEnd.\n",
-          ["Control+Home", "End"],
-          "- [x] Boots\n- [ ] Socks\nEnd.\n",
-          " two",
-          "- [x] Boots two\n- [ ] Socks\nEnd.\n",
         ],
         [
           "---\nmodified: 2026-12-08\n---\nWe drove to Hilo.\nEnd.\n",
@@ -821,6 +702,14 @@ const SCENARIOS = {
         await keys(page, "Control+z", "Control+z");
         await holds(page, synced);
       }
+
+      // Selection inside text replaced by a sync collapses instead of producing an inverted range on paste.
+      await typeOver(page, "We drove to Hilo today.\n");
+      await saveNote();
+      await keys(page, "Control+Home", ...Array(13).fill("ArrowRight"), "Shift+ArrowRight", "Shift+ArrowRight", "Control+c");
+      await syncDisk("We drove to Kona today.\n");
+      await keys(page, "Control+v");
+      await holds(page, "We drove to ilKona today.\n");
 
       // Long note (>500 lines): edits at both ends keep scroll position and caret on its line (checked via saved file).
       const body = Array.from({ length: 600 }, (_, i) => `Line ${i + 1}.`).join("\n");

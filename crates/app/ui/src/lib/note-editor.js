@@ -22,11 +22,7 @@ const historySlot = new Compartment();
 /** Updates `view` to `text` from disk, keeping caret by its words and scroll in place while resetting undo. */
 export function reload(view, text) {
   const { state } = view;
-  const anchorLines = state.selection.ranges.flatMap((range) => [
-    state.doc.lineAt(range.anchor).number - 1,
-    state.doc.lineAt(range.head).number - 1,
-  ]);
-  const raw = lineChanges(state.doc.toString(), text, anchorLines);
+  const raw = lineChanges(state.doc.toString(), text);
   const changes = state.changes(raw);
   const ranges = state.selection.ranges.map((range) => {
     const line = state.doc.lineAt(range.from);
@@ -36,7 +32,10 @@ export function reload(view, text) {
       range.from === state.doc.length &&
       raw.some((c) => c.from === range.from && c.to === range.from && c.insert.startsWith("\n"));
     const assoc = range.empty && line.from === range.from && !isAppend ? 1 : -1;
-    return range.map(changes, assoc);
+    const mapped = range.map(changes, assoc);
+    // CodeMirror's SelectionRange.map can return from > to when a non-empty selection sat inside
+    // replaced text; collapse to a cursor at the replacement start so later edits never throw.
+    return mapped.from > mapped.to ? EditorSelection.cursor(mapped.to) : mapped;
   });
   view.dispatch({
     changes,

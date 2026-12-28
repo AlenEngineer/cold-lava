@@ -286,8 +286,6 @@ function myersHunks(a, b) {
 }
 
 const TOKENS = /\n|[^\S\n]+|\p{L}+|\p{N}+|[^\s\p{L}\p{N}]/gu;
-const WORDS = /[\p{L}\p{N}]+(?::[\p{L}\p{N}_-]+)*/gu;
-const HAS_WORD = /[\p{L}\p{N}]/u;
 
 /** Refines a changed slice `[from, to]` of `was` against `insert` by word, space and punctuation tokens. */
 function tokenChanges(was, from, to, insert) {
@@ -304,141 +302,12 @@ function tokenChanges(was, from, to, insert) {
   );
 }
 
-/** Word-bag summary of a line, used to match a selection line against new lines in its changed region. */
-function lineBag(text) {
-  const counts = new Map();
-  let total = 0;
-  let letters = "";
-  for (const w of text.match(WORDS) ?? []) {
-    counts.set(w, (counts.get(w) ?? 0) + 1);
-    total += w.length;
-    letters += w;
-  }
-  return { counts, total, letters };
-}
-
-/** Shared word characters between two `lineBag`s. */
-function wordOverlap(aBag, bBag) {
-  let shared = 0;
-  for (const [w, n] of aBag.counts) {
-    const m = bBag.counts.get(w);
-    if (m) shared += Math.min(n, m) * w.length;
-  }
-  return shared;
-}
-
-/** True when another old line in `aBags` shares strictly more word characters with `bBag` than `minShared`. */
-function claimedByOther(aBags, bBag, skipPi, minShared) {
-  for (let k = 0; k < aBags.length; k++) {
-    if (k !== skipPi && wordOverlap(aBags[k], bBag) > minShared) return true;
-  }
-  return false;
-}
-
 /**
- * Picks the line in `bBags[lo..hi)` that best matches `aBags[pi]`: most shared word characters,
- * skipping lines claimed strictly better by another old line, breaking ties by closest relative
- * index then Dice. Falls back to >=50% shared word characters (Dice first) when no whole word matches.
+ * Diffs `was` to `now` (both `\n`-only) with Myers over lines without terminators. Single-line
+ * edits (`1 → 1`) are refined by tokens so unchanged words on that line stay untouched; multi-line
+ * overlapping rewrites in the same hunk are emitted as one block.
  */
-function bestMatch(pi, lo, hi, aBags, bBags) {
-  const aBag = aBags[pi];
-  let best = -1;
-  let bestShared = 0;
-  let bestDist = Infinity;
-  let bestTie = -1;
-  for (let j = lo; j < hi; j++) {
-    const bBag = bBags[j];
-    const shared = wordOverlap(aBag, bBag);
-    if (!shared) continue;
-    const dist = Math.abs(j - pi);
-    const tie = (2 * shared) / (aBag.total + bBag.total);
-    const better =
-      shared > bestShared || (shared === bestShared && (dist < bestDist || (dist === bestDist && tie > bestTie)));
-    if (!better || claimedByOther(aBags, bBag, pi, shared)) continue;
-    best = j;
-    bestShared = shared;
-    bestDist = dist;
-    bestTie = tie;
-  }
-  if (best >= 0) return { j: best, shared: bestShared };
-  if (!aBag.total) return { j: -1, shared: 0 };
-  const chars = new Map();
-  let aChars = 0;
-  for (const ch of aBag.letters) {
-    chars.set(ch, (chars.get(ch) ?? 0) + 1);
-    aChars++;
-  }
-  for (let j = lo; j < hi; j++) {
-    const bBag = bBags[j];
-    if (!bBag.total || claimedByOther(aBags, bBag, pi, 0)) continue;
-    const left = new Map(chars);
-    let shared = 0;
-    let bChars = 0;
-    for (const ch of bBag.letters) {
-      bChars++;
-      const n = left.get(ch) ?? 0;
-      if (n > 0) {
-        shared++;
-        left.set(ch, n - 1);
-      }
-    }
-    if (shared * 2 < aChars) continue;
-    const tie = (2 * shared) / (aChars + bChars);
-    const dist = Math.abs(j - pi);
-    const better =
-      tie > bestTie || (tie === bestTie && (shared > bestShared || (shared === bestShared && dist < bestDist)));
-    if (!better) continue;
-    best = j;
-    bestShared = shared;
-    bestDist = dist;
-    bestTie = tie;
-  }
-  return { j: best, shared: bestShared };
-}
-
-/**
- * Pairs `relAnchors` (sorted old-line indices in `aSlice`) monotonically with lines in `bSlice`,
- * locking the anchor with the highest preserved word share first so a removed first selection line
- * cannot push the selection end onto an unselected task.
- */
-function anchorPairs(aSlice, bSlice, relAnchors) {
-  if (!relAnchors.length) return [];
-  const aBags = aSlice.map(lineBag);
-  const bBags = bSlice.map(lineBag);
-  const pairs = [];
-  const solve = (aLo, aHi, bLo, bHi) => {
-    if (aLo >= aHi || bLo >= bHi) return;
-    let pick = -1;
-    let pickJ = -1;
-    let pickShare = -1;
-    let pickShared = -1;
-    for (let idx = aLo; idx < aHi; idx++) {
-      const pi = relAnchors[idx];
-      const { j, shared } = bestMatch(pi, bLo, bHi, aBags, bBags);
-      if (j < 0) continue;
-      const share = shared / (aBags[pi].total || 1);
-      if (share > pickShare || (share === pickShare && shared > pickShared)) {
-        pick = idx;
-        pickJ = j;
-        pickShare = share;
-        pickShared = shared;
-      }
-    }
-    if (pick < 0) return;
-    solve(aLo, pick, bLo, pickJ);
-    pairs.push([relAnchors[pick], pickJ]);
-    solve(pick + 1, aHi, pickJ + 1, bHi);
-  };
-  solve(0, relAnchors.length, 0, bBags.length);
-  return pairs;
-}
-
-/**
- * Diffs `was` to `now` (both `\n`-only) by matching unchanged lines with Myers (merging hunks
- * separated only by wordless lines), anchoring each 0-indexed `anchorLines` entry directly to its
- * best-matching unclaimed new line, and refining paired lines and non-empty unpaired blocks by tokens.
- */
-export function lineChanges(was, now, anchorLines = []) {
+export function lineChanges(was, now) {
   if (was === now) return [];
   const a = was.split("\n");
   const b = now.split("\n");
@@ -447,22 +316,11 @@ export function lineChanges(was, now, anchorLines = []) {
     starts[i] = pos;
     pos += a[i].length + 1;
   }
-  const anchors = [...new Set(anchorLines.filter((line) => line >= 0 && line < a.length))].sort((x, y) => x - y);
   let head = 0;
   while (head < a.length && head < b.length && a[head] === b[head]) head++;
   let tail = 0;
   while (tail < a.length - head && tail < b.length - head && a.at(-1 - tail) === b.at(-1 - tail)) tail++;
-  const rawHunks = myersHunks(a.slice(head, a.length - tail), b.slice(head, b.length - tail));
-  const hunks = [];
-  for (const h of rawHunks) {
-    const prev = hunks.at(-1);
-    if (prev && a.slice(head + prev[1], head + h[0]).every((line) => !HAS_WORD.test(line))) {
-      prev[1] = h[1];
-      prev[3] = h[3];
-    } else {
-      hunks.push([...h]);
-    }
-  }
+  const hunks = myersHunks(a.slice(head, a.length - tail), b.slice(head, b.length - tail));
   const out = [];
   for (const [i0, i1, j0, j1] of hunks) {
     const [a0, a1, b0, b1] = [head + i0, head + i1, head + j0, head + j1];
@@ -474,39 +332,13 @@ export function lineChanges(was, now, anchorLines = []) {
       if (a1 < a.length) out.push({ from: starts[a0], to: starts[a1], insert: "" });
       else out.push({ from: starts[a0] - 1, to: was.length, insert: "" });
     } else {
-      const emitUnpaired = (from, to, insert) => {
-        if (from < to && insert) out.push(...tokenChanges(was, from, to, insert));
-        else if (from < to || insert) out.push({ from, to, insert });
-      };
-      const regionFrom = starts[a0];
-      const regionTo = a1 < a.length ? starts[a1] - 1 : was.length;
-      const aSlice = a.slice(a0, a1);
-      const bSlice = b.slice(b0, b1);
-      const relAnchors = anchors.filter((line) => line >= a0 && line < a1).map((line) => line - a0);
-      const pairs = anchorPairs(aSlice, bSlice, relAnchors);
-      if (!pairs.length) {
-        emitUnpaired(regionFrom, regionTo, bSlice.join("\n"));
-        continue;
+      const from = starts[a0];
+      const to = a1 < a.length ? starts[a1] - 1 : was.length;
+      if (a1 - a0 === 1 && b1 - b0 === 1) {
+        out.push(...tokenChanges(was, from, to, b[b0]));
+      } else {
+        out.push(changed(was.slice(from, to), b.slice(b0, b1).join("\n"), from));
       }
-      const [firstP, firstQ] = pairs[0];
-      if (firstP > 0 || firstQ > 0) {
-        emitUnpaired(regionFrom, starts[a0 + firstP], firstQ > 0 ? `${bSlice.slice(0, firstQ).join("\n")}\n` : "");
-      }
-      for (let k = 0; k < pairs.length; k++) {
-        const [pi, pj] = pairs[k];
-        const lineStart = starts[a0 + pi];
-        out.push(...tokenChanges(was, lineStart, lineStart + aSlice[pi].length, bSlice[pj]));
-        if (k + 1 < pairs.length) {
-          const [npi, npj] = pairs[k + 1];
-          emitUnpaired(starts[a0 + pi + 1], starts[a0 + npi], npj > pj + 1 ? `${bSlice.slice(pj + 1, npj).join("\n")}\n` : "");
-        }
-      }
-      const [lastP, lastQ] = pairs.at(-1);
-      emitUnpaired(
-        starts[a0 + lastP] + aSlice[lastP].length,
-        regionTo,
-        lastQ + 1 < bSlice.length ? `\n${bSlice.slice(lastQ + 1).join("\n")}` : "",
-      );
     }
   }
   return out;
