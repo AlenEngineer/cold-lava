@@ -35,6 +35,10 @@ In the app, Settings holds the mine's inbox and date format, saved to its `.lode
 app's own: its theme, the view a mine opens on, whether Agenda shows tasks not started yet, and
 where a new mine goes. A new mine can be made from the first screen.
 
+A mine opens on Notes, unless Settings says another view. `Ctrl+K` or `Ctrl+P` opens the quick
+switcher from any view: type part of a note's title, path or tags and press `Enter` to jump to it,
+or, when no note has that name, to make it.
+
 In Notes, `i` edits the open note as text, `Ctrl+S` saves it and `Esc` goes back to reading; `N`
 makes a new note from anywhere. Leaving a note with unsaved text asks first, as does closing the
 window or adding a task to that note, and a save is refused when another program changed the file
@@ -88,7 +92,8 @@ left out with why, and says in `inbox_label` what the inbox is called where a ta
 `lode search TEXT` finds the lines of notes that hold TEXT, case and accents aside: `dvorak` finds Dvořák, and `tromso` Tromsø. Each line comes with `found`, its words cut
 into `{"text": …}` and `{"found": …}` pieces, so a program can mark what matched. `lode notes`
 lists every note with its title, folder, tags and open tasks, and `lode notes --search WORDS`
-only the notes whose path or tags hold every word, their titles marked the same way.
+only the notes whose path or tags hold every word, their titles marked the same way and with
+`fit` (`exact`, `prefix`, `title` or `other`) saying how closely each note's name matches.
 `lode places '{"words": "field doing", "limit": 80}'` lists where a task can go, as the app's
 place picker does: every note and its sections, the notes folder by folder with the top level
 first, only those holding each word, case and accents aside. `lode settings` prints the mine's inbox and date format as its

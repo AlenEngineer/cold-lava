@@ -43,7 +43,8 @@ mine's root, wherever ROOT is.
   lode notes [ROOT]               the notes list: each note's path, title, folder, tags and
                                   open tasks
       --search WORDS               only the notes whose path and tags hold each word, case
-                                   and accents aside, `found` marking those in the title
+                                   and accents aside, `found` marking those in the title and
+                                   `fit` (`exact`, `prefix`, `title`, `other`) ranking the match
   lode links [ROOT]               each note's links, as the files they lead to, by note
       --ambiguous                  instead, each link that leads to no file because two or more
                                    have the name it gives, with the note it is in; the link's

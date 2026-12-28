@@ -109,10 +109,3 @@
     <span><Kbd keys="↵" /> put it there</span>
   </div>
 </Dialog>
-
-<style>
-  .find { position: relative; margin-bottom: 8px; }
-  .find :global(.icon) { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-3); }
-  .find .input { padding-left: 32px; }
-  .hints { display: flex; gap: 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--text-3); font-size: 12px; }
-</style>

@@ -12,6 +12,7 @@ use tauri::{AppHandle, Manager};
 
 const SETTINGS_FILE: &str = "settings.json";
 const MAX_RECENT: usize = 8;
+const SETTINGS_VERSION: u8 = 2;
 
 /// One of the values a setting can be: `id` as the settings file holds it, `name` as the UI
 /// shows it.
@@ -32,9 +33,9 @@ const THEMES: &[NamedChoice] = &[
 ];
 /// The app's views, in the sidebar's order.
 const VIEWS: &[NamedChoice] = &[
+    choice("notes", "Notes"),
     choice("agenda", "Agenda"),
     choice("day", "Day"),
-    choice("notes", "Notes"),
     choice("query", "Query"),
     choice("history", "History"),
     choice("map", "Map"),
@@ -64,7 +65,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: "system".into(),
-            start_view: "agenda".into(),
+            start_view: "notes".into(),
             show_unstarted: false,
             mines_dir: None,
             recent: Vec::new(),
@@ -102,16 +103,60 @@ pub fn load(app: &AppHandle) -> AppSettingsView {
     view(app, settings, config_path, unreadable)
 }
 
-/// The settings in `file`, the defaults when there is none yet; else why it can't be read.
-fn read(file: &Path) -> Result<AppSettings, String> {
-    let mut settings = match fs::read_to_string(file) {
-        Ok(text) => serde_json::from_str::<AppSettings>(&text)
+/// On-disk shape of `settings.json`: omits `start_view` until saved in Settings so default changes
+/// reach existing installs, and uses `version` to migrate v1 files where `record_recent` baked in
+/// the old `"agenda"` default.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct StoredSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    theme: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_view: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<u8>,
+    show_unstarted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mines_dir: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    recent: Vec<String>,
+}
+
+impl From<StoredSettings> for AppSettings {
+    fn from(stored: StoredSettings) -> Self {
+        let defaults = Self::default();
+        let mut settings = Self {
+            theme: stored.theme.unwrap_or(defaults.theme),
+            start_view: stored.start_view.unwrap_or(defaults.start_view),
+            show_unstarted: stored.show_unstarted,
+            mines_dir: stored.mines_dir,
+            recent: stored.recent,
+        };
+        normalize(&mut settings);
+        settings
+    }
+}
+
+/// Reads `file` as `StoredSettings`, migrating v1's unchosen `"agenda"` default once.
+fn read_stored(file: &Path) -> Result<StoredSettings, String> {
+    let mut stored = match fs::read_to_string(file) {
+        Ok(text) => serde_json::from_str::<StoredSettings>(&text)
             .map_err(|e| format!("{} isn't settings lode can read: {e}", file.display()))?,
-        Err(e) if e.kind() == ErrorKind::NotFound => AppSettings::default(),
+        Err(e) if e.kind() == ErrorKind::NotFound => StoredSettings::default(),
         Err(e) => return Err(format!("Can't read {}: {e}", file.display())),
     };
-    normalize(&mut settings);
-    Ok(settings)
+    if stored.version.unwrap_or(1) < SETTINGS_VERSION {
+        if stored.start_view.as_deref() == Some("agenda") {
+            stored.start_view = None;
+        }
+        stored.version = Some(SETTINGS_VERSION);
+    }
+    Ok(stored)
+}
+
+/// The settings in `file`, the defaults when there is none yet; else why it can't be read.
+fn read(file: &Path) -> Result<AppSettings, String> {
+    read_stored(file).map(AppSettings::from)
 }
 
 pub fn save(app: &AppHandle, mut next: AppSettings) -> Result<AppSettingsView, String> {
@@ -128,15 +173,31 @@ pub fn save(app: &AppHandle, mut next: AppSettings) -> Result<AppSettingsView, S
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
     let file = settings_file(app)?;
-    // Keep the recent list on disk, so a save from a window that read none never wipes it. A file
-    // that can't be read has none to keep: saving from Settings is the person replacing it.
-    if next.recent.is_empty()
-        && let Ok(existing) = read(&file)
-    {
+    save_in(&file, &mut next)?;
+    Ok(view(app, next, tilde(app, &file), None))
+}
+
+fn save_in(file: &Path, next: &mut AppSettings) -> Result<(), String> {
+    // Keep the recent list and unset defaults on disk, so saving one setting never wipes recent
+    // mines or bakes an unchosen default into settings.json. An unreadable file has none to keep:
+    // saving from Settings is the person replacing it.
+    let existing = read_stored(file).unwrap_or_default();
+    if next.recent.is_empty() {
         next.recent = existing.recent;
     }
-    write_file(&file, &next)?;
-    Ok(view(app, next, tilde(app, &file), None))
+    let defaults = AppSettings::default();
+    let keep_or_set = |was: Option<String>, now: &str, default: &str| {
+        (was.is_some() || now != default).then(|| now.to_owned())
+    };
+    let stored = StoredSettings {
+        theme: keep_or_set(existing.theme, &next.theme, &defaults.theme),
+        start_view: keep_or_set(existing.start_view, &next.start_view, &defaults.start_view),
+        version: Some(SETTINGS_VERSION),
+        show_unstarted: next.show_unstarted,
+        mines_dir: next.mines_dir.clone(),
+        recent: next.recent.clone(),
+    };
+    write_stored(file, &stored)
 }
 
 /// The mine opened last, to open at start: the first of the recent mines, when the settings can
@@ -151,12 +212,15 @@ pub fn last_opened(app: &AppHandle) -> Option<String> {
 /// behind the person's back; the app then says it won't reopen the mine.
 pub fn record_recent(app: &AppHandle, root: &Path) -> Result<(), String> {
     let file = settings_file(app)?;
-    let mut settings = read(&file)?;
-    let path = tilde(app, root);
-    settings.recent.retain(|p| p != &path);
-    settings.recent.insert(0, path);
-    settings.recent.truncate(MAX_RECENT);
-    write_file(&file, &settings)
+    record_recent_in(&file, tilde(app, root))
+}
+
+fn record_recent_in(file: &Path, path: String) -> Result<(), String> {
+    let mut stored = read_stored(file)?;
+    stored.recent.retain(|p| p != &path);
+    stored.recent.insert(0, path);
+    stored.recent.truncate(MAX_RECENT);
+    write_stored(file, &stored)
 }
 
 /// XDG Documents directory (reads `XDG_DOCUMENTS_DIR` via Tauri/dirs), falling back to
@@ -222,7 +286,7 @@ fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// Writes `settings` to `file` whole: staged beside it, then renamed over it, so a reader (the
 /// amane bar watches this file for the mine to show) never sees it half written.
-fn write_file(file: &Path, settings: &AppSettings) -> Result<(), String> {
+fn write_stored(file: &Path, settings: &StoredSettings) -> Result<(), String> {
     let json = serde_json::to_string_pretty(settings)
         .map_err(|e| format!("Can't encode settings: {e}"))?;
     let staged = file.with_extension("json.tmp");
@@ -274,5 +338,58 @@ mod tests {
             serde_json::to_value(first).expect("a view is JSON"),
             harness
         );
+    }
+
+    #[test]
+    fn start_view_is_not_baked_by_recent_and_v1_agenda_migrates_once() {
+        let dir = std::env::temp_dir().join(format!("lode-prefs-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let file = dir.join("settings.json");
+
+        // Fresh install recording a mine does not write start_view to disk.
+        record_recent_in(&file, "~/Notes/mine".into()).expect("record");
+        let raw = fs::read_to_string(&file).expect("read");
+        assert!(
+            !raw.contains("start_view"),
+            "recent must not bake default: {raw}"
+        );
+        assert_eq!(read(&file).expect("load").start_view, "notes");
+
+        // Existing v1 file with "agenda" migrates to "notes"; non-default v1 choice stays.
+        fs::write(
+            &file,
+            r#"{"theme":"dark","start_view":"agenda","recent":["~/a"]}"#,
+        )
+        .unwrap();
+        assert_eq!(read(&file).expect("migrate").start_view, "notes");
+        assert_eq!(read(&file).expect("keep theme").theme, "dark");
+
+        fs::write(&file, r#"{"start_view":"day"}"#).unwrap();
+        assert_eq!(read(&file).expect("keep day").start_view, "day");
+
+        // Changing another setting (theme) via save_in leaves start_view unset on disk.
+        let _ = fs::remove_file(&file);
+        record_recent_in(&file, "~/Notes/mine".into()).expect("record");
+        let mut dark = AppSettings {
+            theme: "dark".into(),
+            ..Default::default()
+        };
+        save_in(&file, &mut dark).expect("save theme only");
+        let raw = fs::read_to_string(&file).expect("read after theme save");
+        assert!(
+            !raw.contains("start_view"),
+            "saving theme must not bake start_view: {raw}"
+        );
+        assert_eq!(dark.recent, ["~/Notes/mine"]);
+
+        // Explicit save of "agenda" writes version 2 and survives record_recent.
+        let mut chosen = AppSettings {
+            start_view: "agenda".into(),
+            ..Default::default()
+        };
+        save_in(&file, &mut chosen).expect("save agenda");
+        record_recent_in(&file, "~/Notes/other".into()).expect("recent after save");
+        assert_eq!(read(&file).expect("kept agenda").start_view, "agenda");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

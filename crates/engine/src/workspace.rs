@@ -7,8 +7,8 @@ use crate::history::History;
 use crate::mine::{self, Unopened};
 use crate::model::{
     Day, EditError, Event, FileBefore, FrontmatterSaved, Hit, ImageSaved, Item, ItemId, ItemKind,
-    Link, LinkedFrom, Note, NoteRow, NoteSaved, NoteText, PropChange, RelPath, Resolution, Rev,
-    Summary, TagCount, Undo,
+    Link, LinkedFrom, Note, NoteFit, NoteRow, NoteSaved, NoteText, PropChange, RelPath, Resolution,
+    Rev, Summary, TagCount, Undo,
 };
 use crate::parse;
 use crate::places::INBOX_LABEL;
@@ -467,20 +467,28 @@ impl Workspace {
     }
 
     /// The notes list: every note, or those whose path and tags hold each word of `search`, both
-    /// folded by `search_key`, in the order of `by_path`. Each title has the words it holds found.
+    /// folded by `search_key`, in the order of `by_path`. Each title has the words it holds found,
+    /// and when searching each row says how closely its name fits.
     pub fn note_rows(&self, search: &str) -> Vec<NoteRow> {
         let words = search_key(search);
         let words: Vec<&str> = words.split_whitespace().collect();
+        let phrase = words.join(" ");
+        let exact_path = (!words.is_empty())
+            .then(|| RelPath::of_note(search).ok())
+            .flatten()
+            .map(|p| search_key(p.as_str()));
         let holds = |path: &str, note: &Note| {
             let tags = search_key(&note.tags.join("\n"));
             (words.iter()).all(|word| path.contains(word) || tags.contains(word))
         };
         (by_path(self.notes()).into_iter())
             .filter(|(path, note)| holds(path, note))
-            .map(|(_, note)| NoteRow {
+            .map(|(path, note)| NoteRow {
                 path: note.path.clone(),
                 title: note.title.clone(),
                 found: found_in(&note.title, &words),
+                fit: (!words.is_empty())
+                    .then(|| note_fit(&path, &note.title, &phrase, &words, exact_path.as_deref())),
                 folder: note.path.parent().map(str::to_owned),
                 tags: note.tags.clone(),
                 open: (note.items.iter())
@@ -909,6 +917,27 @@ fn walk(root: &Path, start: &Path) -> Walked {
         .filter_map(|entry| RelPath::from_fs(root, entry.path()))
         .collect();
     Walked { files, left_out }
+}
+
+/// How closely a note's folded title or path fits a non-empty search.
+fn note_fit(
+    path: &str,
+    title: &str,
+    phrase: &str,
+    words: &[&str],
+    exact_path: Option<&str>,
+) -> NoteFit {
+    let title = search_key(title);
+    let joined = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if joined == phrase || exact_path == Some(path) {
+        NoteFit::Exact
+    } else if joined.starts_with(phrase) {
+        NoteFit::Prefix
+    } else if words.iter().all(|word| title.contains(word)) {
+        NoteFit::Title
+    } else {
+        NoteFit::Other
+    }
 }
 
 #[cfg(test)]
@@ -1528,12 +1557,57 @@ mod tests {
                 path: rel("Trips/Tromsø.md"),
                 title: "Tromsø".into(),
                 found: marked("{Tromsø}"),
+                fit: Some(NoteFit::Other),
                 folder: Some("Trips".into()),
                 tags: Vec::new(),
                 open: 1,
             }],
             "each word in the path, the title's found"
         );
-        assert_eq!(ws.note_rows("").len(), 3);
+        let empty = ws.note_rows("");
+        assert_eq!(empty.len(), 3);
+        assert!(empty.iter().all(|row| row.fit.is_none()));
+        // Fit levels: folded exact title, path with/without .md, prefix, word order, tag-only.
+        let ws = workspace(
+            "workspace-note-fit",
+            &[
+                ("Volcanoes/Kīlauea.md", "# Kīlauea\n"),
+                ("Trips/Tromsø.md", "# Tromsø\n"),
+                ("Plan Trip.md", "# Plan Trip\n"),
+                ("Trip Plan.md", "# Trip Plan\n"),
+                ("Ash.md", "# Ash\n#lava\n"),
+                ("Concepts/Lava.md", "# Lava\n"),
+            ],
+        );
+        let fits = |q: &str| -> Vec<(String, Option<NoteFit>)> {
+            ws.note_rows(q)
+                .into_iter()
+                .map(|r| (r.title, r.fit))
+                .collect()
+        };
+        assert_eq!(fits("kilauea"), [("Kīlauea".into(), Some(NoteFit::Exact))]);
+        assert_eq!(
+            fits("Trips/Tromso"),
+            [("Tromsø".into(), Some(NoteFit::Exact))]
+        );
+        assert_eq!(
+            fits("Trips/Tromso.md"),
+            [("Tromsø".into(), Some(NoteFit::Exact))]
+        );
+        assert_eq!(fits("kil"), [("Kīlauea".into(), Some(NoteFit::Prefix))]);
+        assert_eq!(
+            fits("trip plan"),
+            [
+                ("Plan Trip".into(), Some(NoteFit::Title)),
+                ("Trip Plan".into(), Some(NoteFit::Exact)),
+            ]
+        );
+        assert_eq!(
+            fits("lava"),
+            [
+                ("Ash".into(), Some(NoteFit::Other)),
+                ("Lava".into(), Some(NoteFit::Exact)),
+            ]
+        );
     }
 }

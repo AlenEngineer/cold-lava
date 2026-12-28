@@ -1,7 +1,7 @@
 {
   "settings": {
     "theme": "system",
-    "start_view": "agenda",
+    "start_view": "notes",
     "show_unstarted": false,
     "mines_dir": null,
     "recent": []
@@ -12,9 +12,9 @@
     { "id": "dark", "name": "Dark" }
   ],
   "views": [
+    { "id": "notes", "name": "Notes" },
     { "id": "agenda", "name": "Agenda" },
     { "id": "day", "name": "Day" },
-    { "id": "notes", "name": "Notes" },
     { "id": "query", "name": "Query" },
     { "id": "history", "name": "History" },
     { "id": "map", "name": "Map" }

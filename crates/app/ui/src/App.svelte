@@ -6,9 +6,11 @@
     app,
     back,
     closeFirstRun,
+    closeSwitcher,
     dialogOpen,
     dropsIntoNote,
     dismissWarnings,
+    enterNote,
     external,
     go,
     init,
@@ -18,9 +20,9 @@
     openNewNote,
     openNote,
     openSettings,
+    openSwitcher,
     pickedRow,
     refresh,
-    rowKeys,
     saveEditor,
     startEditing,
     stopEditing,
@@ -33,6 +35,7 @@
   import ShortcutsDialog from "./components/ShortcutsDialog.svelte";
   import DeleteNoteDialog from "./components/DeleteNoteDialog.svelte";
   import NotePathDialog from "./components/NotePathDialog.svelte";
+  import QuickSwitcher from "./components/QuickSwitcher.svelte";
   import NewTaskDialog from "./components/NewTaskDialog.svelte";
   import WhenDialog from "./components/WhenDialog.svelte";
   import PlacePickerDialog from "./components/PlacePickerDialog.svelte";
@@ -44,8 +47,6 @@
   import QueryView from "./views/QueryView.svelte";
   import HistoryView from "./views/HistoryView.svelte";
   import MapView from "./views/MapView.svelte";
-
-  const narrow = typeof matchMedia === "function" ? matchMedia("(max-width: 720px)") : { matches: false };
 
   let gPending = $state(false);
   let gTimer = 0;
@@ -60,11 +61,8 @@
     if (app.view !== "notes") {
       const row = pickedRow();
       if (row?.dataset.path) openNote(row.dataset.path, row.dataset.item || null);
-    } else if (!app.inNote && app.page && (rowKeys("task").length || narrow.matches)) {
-      if (!rowKeys("task").includes(app.sel.task?.key)) app.sel.task = undefined;
-      app.inNote = true;
-      syncSelection();
-      pickedRow()?.scrollIntoView({ block: "nearest" });
+    } else {
+      enterNote();
     }
   }
 
@@ -136,6 +134,10 @@
 
   function onKeydown(e) {
     if (e.defaultPrevented) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && ["k", "p"].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      return app.switcher ? closeSwitcher() : openSwitcher();
+    }
     if (dialogOpen() || app.keysOpen) return;
     if (app.firstRun) {
       if (e.key === "Escape" && (app.askingClose || app.ws)) {
@@ -162,7 +164,7 @@
     if (field) return inField(e);
     if (gPending) {
       setGPending(false);
-      const view = { a: "agenda", d: "day", n: "notes", q: "query", h: "history", m: "map" }[e.key];
+      const view = { n: "notes", a: "agenda", d: "day", q: "query", h: "history", m: "map" }[e.key];
       if (view) {
         e.preventDefault();
         go(view);
@@ -233,6 +235,10 @@
   <NotePathDialog />
 {/if}
 
+{#if app.switcher}
+  <QuickSwitcher />
+{/if}
+
 {#if app.deleteNote}
   <DeleteNoteDialog />
 {/if}
@@ -258,9 +264,9 @@
 
 {#if gPending}
   <div class="gpending" id="gpending">
+    <span><kbd>n</kbd> Notes</span>
     <span><kbd>a</kbd> Agenda</span>
     <span><kbd>d</kbd> Day</span>
-    <span><kbd>n</kbd> Notes</span>
     <span><kbd>q</kbd> Query</span>
     <span><kbd>h</kbd> History</span>
     <span><kbd>m</kbd> Map</span>
