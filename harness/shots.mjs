@@ -388,6 +388,11 @@ const focusedRow = (page) => page.evaluate(() => document.activeElement.closest(
 /** Waits for the toast that names `task`, which shows once the app is done with the change. */
 const told = (page, task) => page.waitForFunction((task) => document.querySelector(".toast.ok .d")?.textContent.includes(task), task);
 const toastActs = (page) => page.evaluate(() => [...document.querySelectorAll(".toast .acts .btn")].map((b) => b.textContent));
+/** Waits for `opened` to be called for `path` and returns every `opened` path recorded so far. */
+async function openedCalls(path) {
+  for (let i = 0; i < 40 && !(await calls()).some(([cmd, a]) => cmd === "opened" && a.path === path); i++) await sleep(100);
+  return (await calls()).filter(([cmd]) => cmd === "opened").map(([, a]) => a.path);
+}
 const checkOf = (page, text) => page.locator("#note .page li.task > .own", { hasText: text }).locator(".check");
 
 const SCENARIOS = {
@@ -604,24 +609,23 @@ const SCENARIOS = {
       await sleep(1150);
       assert.deepEqual((await calls()).filter(([cmd]) => cmd === "opened"), [], "auto-picking row 0 at launch doesn't log opened");
       const firstPath = await page.textContent("#note .path");
-      await page.click("#nrows .nrow >> nth=0");
-      for (let i = 0; i < 30 && !(await calls()).some(([cmd]) => cmd === "opened"); i++) await sleep(100);
+      // Searching for a word that matches row 0 (already in the pane) logs it once.
+      await keys(page, "/");
+      await page.waitForSelector("#search:focus");
+      await page.keyboard.type("lava");
+      assert.deepEqual(await openedCalls(firstPath), [firstPath], "searching onto the already-shown row 0 logs it once");
       await page.click("#nrows .nrow >> nth=0");
       await sleep(1150);
       assert.deepEqual(
-        (await calls()).filter(([cmd]) => cmd === "opened"),
-        [["opened", { path: firstPath }]],
-        "clicking row 0 after launch logs it once",
+        (await calls()).filter(([cmd]) => cmd === "opened").map(([, a]) => a.path),
+        [firstPath],
+        "clicking row 0 again does not log a second opened",
       );
       await keys(page, "/");
       await page.waitForSelector("#search:focus");
-      await page.keyboard.type("krakatoa");
+      await page.fill("#search", "krakatoa");
       await titled(page, "Krakatoa");
-      for (let i = 0; i < 30 && !(await calls()).some(([cmd, a]) => cmd === "opened" && a.path === "Volcanoes/Krakatoa.md"); i++) await sleep(100);
-      assert.ok(
-        (await calls()).some(([cmd, a]) => cmd === "opened" && a.path === "Volcanoes/Krakatoa.md"),
-        "reading a searched note logs opened",
-      );
+      assert.deepEqual(await openedCalls("Volcanoes/Krakatoa.md"), [firstPath, "Volcanoes/Krakatoa.md"], "reading a searched note logs opened once");
       await keys(page, "Escape", "Escape");
       await page.waitForFunction(() => document.getElementById("search")?.value === "" && document.activeElement?.id !== "search");
       await mustSee(page, "sidebar", theme, {
@@ -2597,6 +2601,9 @@ const SCENARIOS = {
         });
       const notes = ["Hydrothermal Vent", "Porphyry Copper", "Lode links", "Comstock Lode", "Kalgoorlie", "Potosí", "Prospecting Trip"];
       assert.deepEqual(await toFix(), notes.map((note) => `${note}: ${could}`));
+      // Launch picked the first link row (Hydrothermal Vent); clicking its own note row still logs opened once.
+      await page.locator('#nrows .nrow[data-key="Concepts/Hydrothermal Vent.md"]').click();
+      assert.deepEqual(await openedCalls("Concepts/Hydrothermal Vent.md"), ["Concepts/Hydrothermal Vent.md"]);
 
       await page.locator("#nrows .nrow", { hasText: "Lode links" }).first().click();
       await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Lode links");
@@ -3361,9 +3368,7 @@ const SCENARIOS = {
     await keys(page, "Enter");
     await page.waitForFunction((path) => document.querySelector("#note .path")?.textContent === path, quiet[0][0]);
     assert.match(await page.textContent("#note .back"), /Back to History/);
-    for (let i = 0; i < 40 && !(await calls()).some(([cmd]) => cmd === "opened"); i++) await sleep(100);
-    const opened = (await calls()).filter(([cmd]) => cmd === "opened");
-    assert.deepEqual(opened, [["opened", { path: quiet[0][0] }]], "opening a note logs it once");
+    assert.deepEqual(await openedCalls(quiet[0][0]), [quiet[0][0]], "opening a note logs it once");
     await keys(page, "Escape");
     await page.waitForSelector("#main .qrow.selected");
   },

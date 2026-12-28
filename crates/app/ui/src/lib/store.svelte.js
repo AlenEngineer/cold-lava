@@ -348,8 +348,10 @@ const LOADERS = {
     ]);
     const now = notesRows({ search: app.search, list, matches, hits, ambiguous });
     const notesSel = kept(app.sel.notes, now, list);
-    const picked = Boolean(words || (app.sel.notes && notesSel.place?.path === app.sel.notes.place?.path));
-    const page = await readPage(notesSel.place?.path, { log: picked });
+    const prev = app.page?.note.path;
+    const page = await readPage(notesSel.place?.path);
+    const path = page?.page?.note.path;
+    if (path && (words || (app.sel.notes && path === app.sel.notes.place?.path && path !== prev))) noteOpened(path);
     return { list, matches, hits, ambiguous, sel: { notes: notesSel }, ...(page ?? {}) };
   },
   async query() {
@@ -405,15 +407,11 @@ export function notesRows({ search, list, matches, hits, ambiguous } = app) {
 let pageAsked = 0;
 
 /** Reads the note at `path` and its page as `{ page }`; null when a later read started meanwhile. */
-async function readPage(path, { log = true } = {}) {
+async function readPage(path) {
   const mine = ++pageAsked;
   const [page, rendered] = path ? await Promise.all([api.note(path), api.render(path)]) : [];
   if (mine !== pageAsked) return null;
-  if (page && path !== app.page?.note.path) {
-    stopOpening();
-    loggedPath = null;
-    if (log) noteOpened(path);
-  }
+  if (page && path !== app.page?.note.path) stopOpening();
   return { page: page ? { ...page, rendered } : null };
 }
 
@@ -434,6 +432,7 @@ let loggedPath = null;
 function stopOpening() {
   clearTimeout(dwell);
   pendingPath = null;
+  loggedPath = null;
 }
 
 /** Tells the history the note was opened, once it has stayed on screen a moment. */
@@ -569,7 +568,7 @@ function pick(name, key) {
     syncSelection();
     if (name === "notes") {
       if (moved) await showPage();
-      else noteOpened(app.page?.note.path);
+      if (app.page?.note.path === row.place?.path) noteOpened(row.place.path);
     }
   };
   return name === "notes" ? leaveNoteFor(row.place?.path, run) : run();
@@ -583,7 +582,10 @@ export function select(name, key) {
       app.inNote = true;
       pick(name, key);
     });
-  if (name === "task") app.inNote = true;
+  if (name === "task") {
+    app.inNote = true;
+    noteOpened(app.page?.note.path);
+  }
   return pick(name, key);
 }
 
@@ -995,6 +997,7 @@ export async function startEditing() {
   settleRewrite();
   app.editor = editorOf(read);
   app.inNote = true;
+  noteOpened(path);
   await tick();
   focusText(0);
 }
@@ -1335,7 +1338,6 @@ export function closeFirstRun() {
 
 function reset(ws) {
   stopOpening();
-  loggedPath = null;
   refusing = { said: "", warnings: [] };
   drawnView = null;
   Object.assign(app, start(app.prefs), { ws, summary: null, contextMenu: null });
