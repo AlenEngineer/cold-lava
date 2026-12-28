@@ -823,11 +823,28 @@ pub struct NoteRow {
     /// none.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub found: Vec<Stretch>,
+    /// How closely the note's name fits the search words; none when no search was given.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub fit: Option<NoteFit>,
     /// The folder it is in, none at the top.
     pub folder: Option<String>,
     pub tags: Vec<String>,
     /// Tasks not done yet.
     pub open: usize,
+}
+
+/// How closely a note's name fits the search words (`Workspace::note_rows`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoteFit {
+    /// The note's title or path (with or without `.md`) is the search phrase.
+    Exact,
+    /// The note's title starts with the search phrase.
+    Prefix,
+    /// The note's title holds every search word.
+    Title,
+    /// Only the path or tags hold the search words.
+    Other,
 }
 
 /// A stretch of words a search was asked about (`Hit::found`, `NoteRow::found`).

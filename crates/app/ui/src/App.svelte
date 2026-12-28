@@ -23,7 +23,6 @@
     openSwitcher,
     pickedRow,
     refresh,
-    rowKeys,
     saveEditor,
     startEditing,
     stopEditing,

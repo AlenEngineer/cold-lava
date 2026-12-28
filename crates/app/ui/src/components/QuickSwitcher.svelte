@@ -31,21 +31,12 @@
     if (why) untrack(() => failed(why));
   });
 
-  /** How well a note's title fits the words, by what the engine found in it: all of it, its start, some of it, or none (its path or tags do). */
-  function rank({ found = [] }) {
-    if (!found.length) return 3;
-    if (found.every((stretch) => stretch.found != null || !stretch.text.trim())) return 0;
-    return found[0].found != null ? 1 : 2;
-  }
-
-  /** The notes found, best first and else in the engine's order; the last answer's while the next is out. */
-  const notes = $derived((asked.last?.value ?? []).toSorted((a, b) => rank(a) - rank(b)));
+  const FIT = { exact: 0, prefix: 1, title: 2, other: 3 };
+  /** The notes found, best engine fit first and else in the engine's order; the last answer's while the next is out. */
+  const notes = $derived((asked.last?.value ?? []).toSorted((a, b) => (FIT[a.fit] ?? 3) - (FIT[b.fit] ?? 3)));
   const shown = $derived(notes.slice(0, SOME_ROWS));
-  /** Whether a note already goes by the words, by its title or its path. */
-  const taken = $derived.by(() => {
-    const name = words.toLowerCase();
-    return notes.some(({ title, path }) => [title, path, path.replace(/\.md$/, "")].some((is) => is.toLowerCase() === name));
-  });
+  /** Whether a note already goes by the words, as the engine's folded fit says. */
+  const taken = $derived(notes.some((note) => note.fit === "exact"));
   const makes = $derived(Boolean(words && asked.last?.value && !taken));
   const count = $derived(shown.length + (makes ? 1 : 0));
 

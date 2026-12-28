@@ -38,7 +38,7 @@
     <span class="name"><Icon name="folder" size="sm" /><span>{app.ws?.name ?? ""}</span></span>
     <span class="path mono">{app.ws?.root ?? ""}</span>
   </button>
-  <div class="quick">
+  <div class="side-quick">
     <button class="jump" id="quick-open" type="button" title="Jump to note (Ctrl+K)" onclick={() => openSwitcher()}>
       <Icon name="search" /><span class="label">Quick jump</span><Kbd keys={["Ctrl", "K"]} />
     </button>

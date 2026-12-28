@@ -423,7 +423,7 @@ const SCENARIOS = {
     await toAgenda(page);
     await pickRow(page, "Book the flight");
     await keys(page, "Enter");
-    await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "Field Season");
+    await titled(page, "Field Season");
     assert.match(await page.textContent("#note .back"), /Back to Agenda/);
     assert.match(await selectedTask(page), /Book the flight/, "Enter on a task in the agenda picks it in its note");
     await shot(page, "notes", theme);
@@ -601,22 +601,47 @@ const SCENARIOS = {
     try {
       await atNotes(page);
       assert.deepEqual(await page.locator(".nav .label").allTextContents(), ["Notes", "Agenda", "Day", "Query", "History", "Map"]);
+      await sleep(1150);
+      assert.deepEqual((await calls()).filter(([cmd]) => cmd === "opened"), [], "auto-picking row 0 at launch doesn't log opened");
       await mustSee(page, "sidebar", theme, {
         "how to jump to a note": "#quick-open",
         "how to make a note": "#new-note-side",
         "how to add a task": "#new-task",
       });
 
+      // Short windows (minimum 560x420 and half-1080p 1120x480): sidebar scrolls to footer and notes list stays inside viewport.
+      for (const [width, height] of [[560, 420], [1120, 480]]) {
+        await page.setViewportSize({ width, height });
+        const fits = await page.evaluate(() => {
+          const side = document.querySelector(".sidebar");
+          side.scrollTop = side.scrollHeight;
+          const list = document.querySelector("#nrows");
+          list.scrollTop = list.scrollHeight;
+          const foot = ["#settings-open", "#keys-open"].map((s) => document.querySelector(s).getBoundingClientRect().bottom);
+          const last = [...list.querySelectorAll(".nrow")].at(-1).getBoundingClientRect().bottom;
+          return { foot, last };
+        });
+        assert.ok(fits.foot.every((b) => b <= height + 1), `sidebar footer reachable at ${width}x${height}: ${fits.foot}`);
+        assert.ok(fits.last <= height + 1, `last note row inside ${width}x${height}: ${fits.last}`);
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
+
       await toAgenda(page);
       const task = await focusedRow(page);
-      await find("Control+k", "lode", "Lode");
+      await find("Control+k", "lava", "Lava");
       await keys(page, "Control+k");
       await closed();
       assert.equal(await focusedRow(page), task, "closed, it gives the keys back");
-      await find("Control+k", "Lode", "Lode");
+      await find("Control+k", "lava", "Lava");
+      assert.equal(await page.locator('#switcher .places li .t:text-is("Create “lava”")').count(), 0, "exact title hides Create");
       await keys(page, "Enter");
-      await shows(page, "#note .path", "Concepts/Lode.md", "the note with the whole title comes before those that only hold it");
+      await shows(page, "#note .path", "Concepts/Lava.md", "exact title beats tag-only ʻAʻā that by_path lists first");
       assert.match(await page.textContent("#note .back"), /Back to Agenda/);
+
+      await find("Control+k", "kilauea", "Kīlauea");
+      assert.equal(await page.locator('#switcher .places li .t:text-is("Create “kilauea”")').count(), 0, "folded exact title hides Create");
+      await keys(page, "Escape");
+      await closed();
 
       await find("Control+k", "krak", "Krakatoa");
       await mustSee(page, "quick-switcher", theme, {
@@ -626,6 +651,10 @@ const SCENARIOS = {
         "its tags": "#switcher .places .selected .tags",
         "that a note can be made by that name": '#switcher .places li:last-child .t:text-is("Create “krak”")',
       });
+      await keys(page, "ArrowDown");
+      await shows(page, "#switcher .places .selected .t", "Create “krak”");
+      await keys(page, "ArrowDown");
+      await shows(page, "#switcher .places .selected .t", "Krakatoa", "ArrowDown wraps to top");
       await keys(page, "Escape");
       await closed();
 
@@ -3246,6 +3275,15 @@ const SCENARIOS = {
     await page.waitForSelector("#notes.has-note #note .back");
     await keys(page, "Alt+ArrowLeft");
     await page.waitForFunction(() => !document.querySelector("#notes.has-note"));
+    await keys(page, "Control+k");
+    await page.waitForSelector("#switcher-input:focus");
+    await page.keyboard.type("krak");
+    await shows(page, "#switcher .places .selected .t", "Krakatoa");
+    await keys(page, "Enter");
+    await page.waitForSelector("#notes.has-note #note .back");
+    await titled(page, "Krakatoa");
+    await keys(page, "Alt+ArrowLeft");
+    await page.waitForFunction(() => !document.querySelector("#notes.has-note"));
     await keys(page, "g", "a");
     await page.waitForSelector(".agenda .row");
     await pickRow(page, "Pack the gas masks");
@@ -3359,7 +3397,7 @@ const SCENARIOS = {
     await shot(page, "map-zoomed", theme);
     const picked = await page.textContent("#main .mapstatus b");
     await keys(page, "0", "Enter");
-    await page.waitForFunction((t) => document.querySelector("#note h1")?.textContent === t, picked);
+    await titled(page, picked);
     const opened = await page.textContent("#note h1");
     assert.match(await page.textContent("#note .back"), /Back to Map/);
     await keys(page, "Escape");
