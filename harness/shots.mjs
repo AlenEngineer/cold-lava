@@ -1470,6 +1470,10 @@ const SCENARIOS = {
       ["[[Old#Ash|shown]]", ["ArrowRight", "ArrowRight"], "krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa.#Ash|shown]]"],
       ["| [[Old\\|shown]] |", ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"], "krak", "KrakatoaVolcanoes/", ["Enter"], "| [[Krakatoa.\\|shown]] |"],
       ["[[Old|a [b] c]]", ["ArrowRight", "ArrowRight"], "krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa.|a [b] c]]"],
+      // The `]]` further on closes other brackets: the prose before it stays.
+      ["Krakatoa erupted (see [Winchester [2003]]).", [], "[[krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa]].Krakatoa erupted (see [Winchester [2003]])."],
+      // The engine reads no link here, and the `]]` typed with the `[[` is there already.
+      ["", [], "[^1]: [[krak", "KrakatoaVolcanoes/", ["Enter"], "[^1]: [[Krakatoa]]."],
       // Picked before any letter, while the text holds only `[[]]`.
       ["", [], "[[", "ʻAʻāConcepts/", ["Enter"], "[[ʻAʻā]]."],
       // `Ashfall C#`, first by name, can't be written in a link.

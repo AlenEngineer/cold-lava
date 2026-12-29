@@ -656,8 +656,17 @@ impl<'t> Walk<'t> {
         if let Some(marks) = &mut self.marked {
             let opened = at.start + if embed { "![[" } else { "[[" }.len();
             let wiki = matches!(link_type, LinkType::WikiLink { .. });
+            // A `[[` left open reaches a `]]` further on: past a line break or a bracket it is
+            // prose, not a target to put a link's in place of.
+            let target_end = wiki
+                .then(|| opened + split_dest(link_type, dest).0.len())
+                .filter(|&end| end <= at.end)
+                .filter(|&end| {
+                    let target = self.src.get(opened..end);
+                    target.is_some_and(|t| !t.contains(['\n', '\r', '[', ']']))
+                });
             marks.push(Mark {
-                target_end: wiki.then(|| opened + split_dest(link_type, dest).0.len()),
+                target_end,
                 ..marked(at.clone(), MarkKind::Link)
             });
         }
@@ -1973,6 +1982,8 @@ mod tests {
                     ("<!--\n\n[[f]]\n-->", Ignored),
                 ],
             ),
+            // Frontmatter and math never closed hide nothing.
+            ("---\n[[a]]\n\n$$\n#b\n", &[("[[a]]", Link), ("#b", Tag)]),
         ];
         for (text, want) in cases {
             let units: Vec<u16> = text.encode_utf16().collect();
@@ -1994,6 +2005,11 @@ mod tests {
         let to_target = |m: Mark| String::from_utf16(&units[m.from..m.target_end?]).ok();
         let found: Vec<_> = marks(text).into_iter().filter_map(to_target).collect();
         assert_eq!(found, ["[[a", "![[b.png", "[[c", "[[f", "[[", "[[o"]);
+        // Read as a link, but its target runs over a line break or a bracket.
+        for text in ["[[a\nb]]", "[[a [b]]]"] {
+            let found: Vec<_> = marks(text).iter().map(|m| (m.kind, m.target_end)).collect();
+            assert_eq!(found, [(MarkKind::Link, None)], "{text:?}");
+        }
     }
 
     /// `blocks` blanks math byte for byte, so what pulldown-cmark reads has the note's length but

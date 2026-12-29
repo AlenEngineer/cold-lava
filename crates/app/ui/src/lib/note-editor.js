@@ -112,13 +112,13 @@ function sharing(ask) {
   };
 }
 
-/** Puts the link picked in place of the target the caret is in, and the caret after the `]]`, which is added when the engine has no `mark` of a link there, or before the heading or shown text it keeps. */
+/** Puts the link picked in place of the target the caret is in, and the caret after the `]]`, which is added when the engine has no `mark` of a link there and none follows, or before the heading or shown text it keeps. */
 const putLink = (mark) => (view, { label }, from, to) => {
-  const insert = mark ? label : `${label}]]`;
-  const bare = mark && mark.to === mark.target_end + 2;
+  const closed = mark ? mark.to === mark.target_end + 2 : view.state.sliceDoc(to, to + 2) === "]]";
+  const insert = mark || closed ? label : `${label}]]`;
   view.dispatch({
     changes: { from, to, insert },
-    selection: { anchor: from + insert.length + (bare ? 2 : 0) },
+    selection: { anchor: from + insert.length + (closed ? 2 : 0) },
     userEvent: "input.complete",
     scrollIntoView: true,
   });
