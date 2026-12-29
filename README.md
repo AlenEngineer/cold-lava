@@ -168,8 +168,9 @@ written as text, so `--add rating 5` writes `rating: '5'`. Only over a number is
 plain, and over `true` or `false` either of them: over `rating: 4`, `--set rating 5` writes
 `rating: 5`. It refuses what it can't change without losing
 something, like frontmatter that isn't valid YAML or `--set` over a list, and with `--rev REV` a note
-whose `rev` isn't REV any more. It prints `{path, undo, name}`, with `name` the tag or property as
-the note has it, and no files in the `undo` when the note said so already.
+whose `rev` isn't REV any more. Over a number lode can't rewrite in place, `--set` is refused
+even when VALUE is the number the note already holds. It prints `{path, undo, name}`, with `name` the
+tag or property as the note has it, and no files in the `undo` when the note said so already.
 `lode note PATH` lists the tags it can take out in `frontmatter_tags`, and in
 `number_texts` each number among its properties that lode can rewrite in place, as the note writes
 it, like `2.50` or `+34600123456`. A number it can't rewrite in place is left out, and a note with

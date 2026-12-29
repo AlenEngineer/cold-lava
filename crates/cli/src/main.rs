@@ -84,7 +84,9 @@ mine's root, wherever ROOT is.
                                    note has it
       --set KEY VALUE              give the property KEY the value VALUE, added when the note
                                    hasn't it: text, or a number, true or false over another;
-                                   refused over a list or anything else one line can't hold
+                                   refused over a list or anything else one line can't hold,
+                                   and over a number lode can't rewrite in place, even when
+                                   VALUE is the number it already holds
       --remove KEY                 take out the property KEY
       --rev REV                    refused as `changed` when the note's `rev` isn't REV any more
   lode add-image [ROOT] PATH --mime MIME

@@ -216,7 +216,9 @@ impl Workspace {
     /// The properties of the note at `path` that are numbers, as it writes them on disk now: `2.50`,
     /// where `Note::properties` has 2.5. One `edit_frontmatter` can't change may be missing.
     pub fn number_texts(&self, path: &RelPath) -> BTreeMap<String, String> {
-        let text = self.text(path);
+        // Any property will do, not only a number: `.inf` is one in the note and null in `properties`.
+        let held = self.note(path).filter(|note| !note.properties.is_empty());
+        let text = held.and_then(|_| self.text(path));
         text.map_or_else(BTreeMap::new, |text| frontmatter::number_texts(&text))
     }
 

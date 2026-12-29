@@ -145,6 +145,10 @@ pub(crate) fn number_texts(text: &str) -> BTreeMap<String, String> {
     let yaml = parse::frontmatter(text).0.unwrap_or_default();
     // Frontmatter that doesn't read as properties has none that is a number.
     let held = mapping(yaml).unwrap_or_default();
+    // Reading each entry alone is the slow part, and only a number needs it.
+    if !held.values().any(Value::is_number) {
+        return BTreeMap::new();
+    }
     let mut texts = BTreeMap::new();
     for (at, read) in entries(yaml) {
         let Some(key) = read.keys().next().and_then(Value::as_str) else {
