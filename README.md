@@ -44,8 +44,9 @@ makes a new note from anywhere. Leaving a note with unsaved text asks first, as 
 window or adding a task to that note, and a save is refused when another program changed the file
 since it was opened. Headings, links, tags, code, checkboxes and the fields a task holds are marked by
 colour or weight as you type, and a field lode can't read stays plain.
-Outside code, typing `[[` offers the notes to link to, and `#` and a tag's first letters offer the
-mine's tags that start so: the arrows pick one, `Enter` or `Tab` puts it in and `Esc` closes the list.
+Outside code, math, HTML and the frontmatter, typing `[[` offers the notes to link to, and `#` and a
+tag's first letters offer the mine's tags that start so: the arrows pick one, `Enter` or `Tab` puts
+it in and `Esc` closes the list.
 A tag already written in full offers nothing until a `/`, which offers the tags under it.
 While editing a list, `Enter` starts the next item, `Tab` puts an item inside
 the one above it and `Shift+Tab` takes it back out. Typing `(`, `[`, `{` or `"` adds its closing one. An image pasted into the text, or dropped on the

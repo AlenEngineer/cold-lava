@@ -74,7 +74,8 @@ const marking = (marksOf) =>
         if (at < 0) return;
         this.asks.splice(marks ? 0 : at, marks ? at + 1 : 1);
         if (!marks) return;
-        const ranges = marks.map(({ from, to, kind }) => Decoration.mark({ class: `cm-lode-${kind}` }).range(from, to));
+        const styled = marks.filter(({ kind }) => kind !== "ignored");
+        const ranges = styled.map(({ from, to, kind }) => Decoration.mark({ class: `cm-lode-${kind}` }).range(from, to));
         this.waiting = Decoration.set(ranges, true).map(ask.since);
         this.show();
       }
@@ -111,20 +112,17 @@ function sharing(ask) {
   };
 }
 
-/** Puts the link picked in place of the target the caret is in, and the caret after the `]]`, which is added when missing, or before the heading or shown text it keeps. */
-function putLink(view, { label }, from, to) {
-  const after = view.state.sliceDoc(to, view.state.doc.lineAt(to).to);
-  // The rest of a link already closed: of its target, then any heading or shown text, which stay.
-  const [, target, rest] = after.match(/^([^[\]|#\\]*)(\\?[|#][^[\]]*)?\]\]/) ?? [];
-  const closed = target !== undefined;
-  const insert = closed ? label : `${label}]]`;
+/** Puts the link picked in place of the target the caret is in, and the caret after the `]]`, which is added when the engine has no `mark` of a link there, or before the heading or shown text it keeps. */
+const putLink = (mark) => (view, { label }, from, to) => {
+  const insert = mark ? label : `${label}]]`;
+  const bare = mark && mark.to === mark.target_end + 2;
   view.dispatch({
-    changes: { from, to: to + (target?.length ?? 0), insert },
-    selection: { anchor: from + insert.length + (closed && !rest ? 2 : 0) },
+    changes: { from, to, insert },
+    selection: { anchor: from + insert.length + (bare ? 2 : 0) },
     userEvent: "input.complete",
     scrollIntoView: true,
   });
-}
+};
 
 /** Whether notes or tags are offered on screen, for the words typed or, until the engine answers, for those before. */
 const offersShown = (state) => state.facet(showTooltip).some(Boolean);
@@ -196,22 +194,29 @@ const holding = ViewPlugin.fromClass(
 
 /**
  * What typing `[[` and `#` offers: the notes `notesFor` finds for the words after `[[`, best first,
- * and the tags `tagsFor` finds for the start of the one the caret is in. What is code and what is a tag
- * is as `marksOf` says of the text now: the marks on screen may be of the text before the last keys.
+ * and the tags `tagsFor` finds for the start of the one the caret is in. What is a link or a tag, and
+ * where none is read, is as `marksOf` says of the text now: the marks on screen may be of the text before the last keys.
  */
 function offering(marksOf, { notesFor, tagsFor }) {
-  const links = async ({ state }, typed) => {
-    const [found, marks] = await Promise.all([notesFor(typed.text.slice(2), true), marksOf(state.doc.toString())]);
-    if (marks.some(({ kind, from, to }) => kind === "code" && from <= typed.from && typed.from < to)) return null;
-    const linked = bestFirst(found).filter((note) => note.link);
-    return { from: typed.from + 2, options: linked.map(({ link, title, path }) => ({ label: link, displayLabel: title, detail: folderOf(path), apply: putLink })) };
+  const links = async ({ state, pos }, typed) => {
+    const words = typed.text.slice(2);
+    // `[[]]` is no link: with no words yet, the engine is asked as though a letter were there.
+    const letter = words ? "" : "x";
+    const text = state.sliceDoc(0, pos) + letter + state.sliceDoc(pos);
+    const [found, marks] = await Promise.all([notesFor(words, true), marksOf(text)]);
+    if (marks.some(({ kind, from, to }) => (kind === "code" || kind === "ignored") && from <= typed.from && typed.from < to)) return null;
+    const mark = marks.find(({ from, target_end }) => from <= typed.from && pos <= target_end);
+    const apply = putLink(mark);
+    const options = bestFirst(found).filter((note) => note.link).map(({ link, title, path }) => ({ label: link, displayLabel: title, detail: folderOf(path), apply }));
+    return { from: typed.from + 2, to: mark ? mark.target_end - letter.length : pos, options };
   };
   const tags = async ({ state, pos }, typed) => {
     const [found, marks] = await Promise.all([tagsFor(typed.text.slice(1)), marksOf(state.doc.toString())]);
     const mark = marks.find(({ kind, from, to }) => kind === "tag" && from < pos && pos <= to);
     if (!mark) return null;
     // Written in full already: Enter is for a new line, and a `/` offers the tags under it.
-    if (pos === mark.to && found.some((t) => t.exact)) return null;
+    const whole = pos === mark.to ? found : await tagsFor(state.sliceDoc(mark.from + 1, mark.to));
+    if (whole.some((t) => t.exact)) return null;
     return { from: mark.from + 1, to: mark.to, options: found.map(({ tag, notes }) => ({ label: tag, detail: plural(notes, "note") })) };
   };
   /** The source that asks `find` once `typed` is before the caret. Unfiltered, so what it finds stays in its order. */

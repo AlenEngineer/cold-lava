@@ -178,8 +178,10 @@ mine's root, wherever ROOT is.
   lode marks                      where the note's text on stdin holds what lode reads as other
                                   than words, for an editor to mark, reading no mine: each
                                   `{from, to, kind}`, in UTF-16 units, `kind` one of heading,
-                                  code, link, tag, field (one a task holds) and marker (a
-                                  task's checkbox)
+                                  code, link, tag, field (one a task holds), marker (a
+                                  task's checkbox) and ignored (math, HTML or the
+                                  frontmatter); a wikilink's has `target_end` too, where its
+                                  target ends
   lode watch [ROOT]               one JSON line per change, until stopped
   lode history [ROOT]             what happened to the notes: each day's counts, and when each
                                   note was first seen, last changed and last opened in lode

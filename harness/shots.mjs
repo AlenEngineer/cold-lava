@@ -912,7 +912,7 @@ const SCENARIOS = {
       assert.equal(file(LOOSE).startsWith("---\nmodified: 2026-12-09\n---\n"), true);
 
       // The engine's marks: after typing, under edits made before a late answer, and once an input method is done with a word.
-      await typeOver(page, "# Hilo 🌋 #trip\n- [ ] Book [[Mauna Loa]] due:2026-12-30 priority:high\nRun `lode #no`, see https://x.org.\n\n```\n# [[no]]\n```\n");
+      await typeOver(page, "# Hilo 🌋 #trip\n- [ ] Book [[Mauna Loa]] due:2026-12-30 priority:high\nRun `lode #no`, see https://x.org. <!-- [[no]] -->\n\n```\n# [[no]]\n```\n");
       const all = ["heading # Hilo 🌋 #trip", "tag #trip", "marker [ ]", "link [[Mauna Loa]]", "field due:2026-12-30", "field priority:high", "code `lode #no`", "link https://x.org", "code ```", "code # [[no]]", "code ```"];
       await marked(page, all);
       await keys(page, "Control+End");
@@ -1469,6 +1469,9 @@ const SCENARIOS = {
       ["[[Old name]] ash", ["ArrowRight", "ArrowRight"], "krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa]]. ash"],
       ["[[Old#Ash|shown]]", ["ArrowRight", "ArrowRight"], "krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa.#Ash|shown]]"],
       ["| [[Old\\|shown]] |", ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"], "krak", "KrakatoaVolcanoes/", ["Enter"], "| [[Krakatoa.\\|shown]] |"],
+      ["[[Old|a [b] c]]", ["ArrowRight", "ArrowRight"], "krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa.|a [b] c]]"],
+      // Picked before any letter, while the text holds only `[[]]`.
+      ["", [], "[[", "ʻAʻāConcepts/", ["Enter"], "[[ʻAʻā]]."],
       // `Ashfall C#`, first by name, can't be written in a link.
       ["", [], "[[ashfall", `Ashfall map${FALL}/`, ["Enter"], "[[Ashfall map]]."],
       ["", [], "Go #tri", "trip2 notes", ["Enter"], "Go #trip."],
@@ -1476,14 +1479,16 @@ const SCENARIOS = {
       ["", [], "#musica", "música1 note", ["Enter"], "#música."],
       ["(#journey)", ["ArrowRight", "ArrowRight", "ArrowRight"], "o", "journal3 notes", ["Enter"], "(#journal.)"],
     ];
-    /** Each the words typed in an empty note, which offer nothing, and what the engine is asked for them. */
+    /** Each a text, the keys pressed from its start, the words typed there, which offer nothing, and what the engine is asked for them. */
     const NOTHING = [
-      ["a#tri", asking.tags("tri")],
+      ["", [], "a#tri", asking.tags("tri")],
       // Typed without a rest, so the marks on screen don't have the fence yet.
-      ["```\n[[krak", asking.notes("krak")],
-      ["```\n#tri", asking.tags("tri")],
+      ["", [], "```\n[[krak", asking.notes("krak")],
+      ["", [], "```\n#tri", asking.tags("tri")],
+      ["---\nup: \n---\n", ["ArrowDown", "End"], "[[krak", asking.notes("krak")],
       // In full already, though `ore/silver` starts so too.
-      ["Go #ore", asking.tags("ore")],
+      ["- a\n- #oe", ["ArrowDown", "End", "ArrowLeft"], "r", asking.tags("ore")],
+      ["", [], "Go #ore", asking.tags("ore")],
     ];
     /** Each the words typed until a list shows, the row picked, the last letter and its ask, the keys pressed before its answer, the text once it comes, and the text before it when a key didn't wait. */
     const HELD = [
@@ -1515,8 +1520,8 @@ const SCENARIOS = {
         await page.keyboard.type(".");
         await holds(page, want);
       }
-      for (const [typed, ask] of NOTHING) {
-        await offersNothing(typed, () => typeAt("", [], typed), ask, ["marks", ({ text }) => text.startsWith(typed)]);
+      for (const [text, moves, typed, ask] of NOTHING) {
+        await offersNothing(text + typed, () => typeAt(text, moves, typed), ask, ["marks", ({ text }) => text.includes(typed)]);
       }
       await keys(page, "Enter");
       await holds(page, "Go #ore\n");

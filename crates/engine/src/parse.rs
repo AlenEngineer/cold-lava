@@ -32,7 +32,10 @@ pub fn note(path: &RelPath, text: &str) -> Note {
 pub fn marks(text: &str) -> Vec<Mark> {
     let lines = Lines::new(text);
     let walk = Walk::over(text, &lines, Some(Vec::new()));
-    let mut spans = walk.spans.unwrap_or_default();
+    let mut marks = walk.marked.unwrap_or_default();
+    if let (Some(_), body) = frontmatter(text) {
+        marks.push(marked(0..body, MarkKind::Ignored));
+    }
     // Only where the words are is read of an item here, so its parts have no links to name.
     let mut maker = PartsMaker::new(&[]);
     for found in walk.found.iter().filter(|found| found.level.is_none()) {
@@ -40,15 +43,15 @@ pub fn marks(text: &str) -> Vec<Mark> {
         let item = Reading::of(text, &found.words, true, Vec::new(), &mut maker);
         let checkbox = item.written[..item.after_checkbox].trim_end().len();
         // An item with no words has no checkbox to mark.
-        spans.extend(in_note(lines, &(0..checkbox)).map(|at| (at, MarkKind::Marker)));
-        spans.extend(held(lines, &item.words).map(|(_, at)| (at, MarkKind::Field)));
+        marks.extend(in_note(lines, &(0..checkbox)).map(|at| marked(at, MarkKind::Marker)));
+        marks.extend(held(lines, &item.words).map(|(_, at)| marked(at, MarkKind::Field)));
     }
     // A block's stretch goes on over the line breaks after it.
-    for (at, _) in &mut spans {
-        at.end = at.start + text[at.clone()].trim_end().len();
+    for mark in &mut marks {
+        mark.to = mark.from + text[mark.from..mark.to].trim_end().len();
     }
-    spans.retain(|(at, _)| !at.is_empty());
-    spans.sort_by_key(|(at, _)| (at.start, Reverse(at.end)));
+    marks.retain(|mark| mark.from < mark.to);
+    marks.sort_by_key(|mark| (mark.from, Reverse(mark.to)));
 
     // How many UTF-16 units are before each byte a character starts at.
     let mut units = vec![0; text.len() + 1];
@@ -58,12 +61,22 @@ pub fn marks(text: &str) -> Vec<Mark> {
         before += c.len_utf16();
     }
     units[text.len()] = before;
-    let mark = |(at, kind): (Range<usize>, MarkKind)| Mark {
-        from: units[at.start],
-        to: units[at.end],
+    for mark in &mut marks {
+        mark.from = units[mark.from];
+        mark.to = units[mark.to];
+        mark.target_end = mark.target_end.map(|at| units[at]);
+    }
+    marks
+}
+
+/// The mark of what is at `at`, in bytes until `marks` counts it as an editor does.
+fn marked(at: Range<usize>, kind: MarkKind) -> Mark {
+    Mark {
+        from: at.start,
+        to: at.end,
         kind,
-    };
-    spans.into_iter().map(mark).collect()
+        target_end: None,
+    }
 }
 
 /// Where an item is written in its note, for an edit that rewrites its words or moves its lines,
@@ -298,7 +311,7 @@ struct Walk<'t> {
     /// pulldown-cmark cuts text at `_`, `[` and entities, so each stretch of it is searched whole.
     pending: Option<(Range<usize>, Option<usize>)>,
     /// What an editor marks, in items or not, when it is asked for (`marks`).
-    spans: Option<Vec<(Range<usize>, MarkKind)>>,
+    marked: Option<Vec<Mark>>,
 }
 
 /// An item as the walk found it, before its words are read.
@@ -363,11 +376,7 @@ enum Frame {
 }
 
 impl<'t> Walk<'t> {
-    fn over(
-        src: &'t str,
-        lines: &'t Lines<'t>,
-        spans: Option<Vec<(Range<usize>, MarkKind)>>,
-    ) -> Self {
+    fn over(src: &'t str, lines: &'t Lines<'t>, marked: Option<Vec<Mark>>) -> Self {
         let mut walk = Walk {
             src,
             lines,
@@ -378,7 +387,7 @@ impl<'t> Walk<'t> {
             headings: Vec::new(),
             section: None,
             pending: None,
-            spans,
+            marked,
         };
         for (event, at) in events(src) {
             if !matches!(event, Event::Text(_)) {
@@ -389,8 +398,10 @@ impl<'t> Walk<'t> {
                 Event::End(_) => walk.end(at),
                 Event::Text(text) => walk.text(text, at),
                 Event::Code(code) => walk.code(code, at),
-                Event::InlineMath(_) | Event::DisplayMath(_) => walk.hidden(at),
-                Event::InlineHtml(_) => walk.hidden(at),
+                Event::InlineMath(_) | Event::DisplayMath(_) | Event::InlineHtml(_) => {
+                    walk.mark(&at, MarkKind::Ignored);
+                    walk.hidden(at);
+                }
                 Event::TaskListMarker(_) | Event::FootnoteReference(_) => walk.word(at),
                 Event::SoftBreak | Event::HardBreak => walk.line_break(),
                 Event::Html(_) | Event::Rule => {}
@@ -411,7 +422,7 @@ impl<'t> Walk<'t> {
         };
         let frame = match tag {
             Tag::Heading { level, .. } => {
-                self.span(&at, MarkKind::Heading);
+                self.mark(&at, MarkKind::Heading);
                 self.open(Some(level as u8), at.start)
             }
             Tag::Item => self.open(None, at.start),
@@ -427,26 +438,28 @@ impl<'t> Walk<'t> {
                 self.block()
             }
             Tag::CodeBlock(_) => {
-                self.span(&at, MarkKind::Code);
+                self.mark(&at, MarkKind::Code);
                 self.block();
                 Frame::Code
+            }
+            Tag::HtmlBlock => {
+                // `blocks` gives math and a `%%` line as HTML too: math has its own event, and
+                // `%%` is text.
+                if self.src[at.clone()].trim_start().starts_with('<') {
+                    self.mark(&at, MarkKind::Ignored);
+                }
+                self.block()
             }
             Tag::Link {
                 link_type,
                 dest_url,
                 ..
-            } => {
-                self.linked(&at);
-                self.link(link_type, &dest_url, false, at)
-            }
+            } => self.link(link_type, &dest_url, false, at),
             Tag::Image {
                 link_type,
                 dest_url,
                 ..
-            } => {
-                self.linked(&at);
-                self.link(link_type, &dest_url, true, at)
-            }
+            } => self.link(link_type, &dest_url, true, at),
             Tag::Emphasis
             | Tag::Strong
             | Tag::Strikethrough
@@ -491,9 +504,9 @@ impl<'t> Walk<'t> {
         }
     }
 
-    fn span(&mut self, at: &Range<usize>, kind: MarkKind) {
-        if let Some(spans) = &mut self.spans {
-            spans.push((at.clone(), kind));
+    fn mark(&mut self, at: &Range<usize>, kind: MarkKind) {
+        if let Some(marks) = &mut self.marked {
+            marks.push(marked(at.clone(), kind));
         }
     }
 
@@ -620,7 +633,7 @@ impl<'t> Walk<'t> {
 
     /// Inline code: a word in which nothing is read, and a part of the item's words.
     fn code(&mut self, code: CowStr<'t>, at: Range<usize>) {
-        self.span(&at, MarkKind::Code);
+        self.mark(&at, MarkKind::Code);
         if let Some(i) = self.owner() {
             self.found[i].marks.push((at.clone(), PartMark::Code(code)));
         }
@@ -639,8 +652,15 @@ impl<'t> Walk<'t> {
     }
 
     /// A link or an image starts: it is among the item's words, and no field is read in it.
-    fn linked(&mut self, at: &Range<usize>) {
-        self.span(at, MarkKind::Link);
+    fn linked(&mut self, link_type: LinkType, dest: &str, embed: bool, at: &Range<usize>) {
+        if let Some(marks) = &mut self.marked {
+            let opened = at.start + if embed { "![[" } else { "[[" }.len();
+            let wiki = matches!(link_type, LinkType::WikiLink { .. });
+            marks.push(Mark {
+                target_end: wiki.then(|| opened + split_dest(link_type, dest).0.len()),
+                ..marked(at.clone(), MarkKind::Link)
+            });
+        }
         if let Some(i) = self.owner() {
             self.found[i].words.hidden.push(at.clone());
         }
@@ -658,6 +678,7 @@ impl<'t> Walk<'t> {
     /// A link or an image written at `at`: recorded unless it leads out of the workspace or
     /// nowhere, and a part of the words of the item it is in. Returns its frame.
     fn link(&mut self, link_type: LinkType, dest: &str, embed: bool, at: Range<usize>) -> Frame {
+        self.linked(link_type, dest, embed, &at);
         let owner = self.owner();
         if let Some((link, display)) = as_link(link_type, dest, embed) {
             self.links.push(Link {
@@ -688,16 +709,16 @@ impl<'t> Walk<'t> {
             return;
         };
         let src = self.src;
-        if owner.is_some() || self.spans.is_some() {
+        if owner.is_some() || self.marked.is_some() {
             for url in addresses(src, at.clone()) {
-                self.span(&url, MarkKind::Link);
+                self.mark(&url, MarkKind::Link);
                 let Some(owner) = owner else { continue };
                 let mark = PartMark::Url(src[url.clone()].to_string(), CowStr::Borrowed(""));
                 self.found[owner].marks.push((url, mark));
             }
         }
         for tag in tags(src, at) {
-            self.span(&tag, MarkKind::Tag);
+            self.mark(&tag, MarkKind::Tag);
             let name = &src[tag.start + 1..tag.end];
             if let Some(owner) = owner {
                 let found = &mut self.found[owner];
@@ -719,28 +740,32 @@ fn unsize(link: &mut Link) {
     }
 }
 
+/// What a link or an image to `dest` has before its first `#`, and after it when it has one.
+fn split_dest(link_type: LinkType, dest: &str) -> (&str, Option<&str>) {
+    let dest = match link_type {
+        // In a table `|` is written `\|`, and pulldown-cmark leaves the `\` on the target.
+        LinkType::WikiLink { .. } => dest.strip_suffix('\\').unwrap_or(dest),
+        _ => dest,
+    };
+    dest.split_once('#')
+        .map_or((dest, None), |(t, s)| (t, Some(s)))
+}
+
 /// A link or an image to `dest` as a `Link` (on line 0, unresolved, with no display yet), and
 /// whether the text inside it is its display. `None` when it leads out of the workspace or
 /// nowhere.
 pub(crate) fn as_link(link_type: LinkType, dest: &str, embed: bool) -> Option<(Link, bool)> {
-    let (form, dest, shown) = match link_type {
-        // In a table `|` is written `\|`, and pulldown-cmark leaves the `\` on the target.
-        LinkType::WikiLink { has_pothole } => (
-            LinkForm::Wiki,
-            dest.strip_suffix('\\').unwrap_or(dest),
-            has_pothole,
-        ),
+    let (form, shown) = match link_type {
+        LinkType::WikiLink { has_pothole } => (LinkForm::Wiki, has_pothole),
         LinkType::Autolink | LinkType::Email => return None,
         _ if has_scheme(dest) => return None,
-        _ => (LinkForm::Markdown, dest, true),
+        _ => (LinkForm::Markdown, true),
     };
     let read = |part: &str| match form {
         LinkForm::Wiki => part.to_string(),
         LinkForm::Markdown => percent_decoded(part),
     };
-    let (target, subpath) = dest
-        .split_once('#')
-        .map_or((dest, None), |(t, s)| (t, Some(s)));
+    let (target, subpath) = split_dest(link_type, dest);
     let subpath = subpath.filter(|s| !s.is_empty()).map(read);
     if target.is_empty() && subpath.is_none() {
         return None;
@@ -1886,11 +1911,15 @@ mod tests {
     /// Each mark as the editor finds it, by UTF-16 units, with its kind.
     #[test]
     fn marks_say_where_an_editor_finds_what_lode_reads() {
-        use MarkKind::{Code, Field, Heading, Link, Marker, Tag};
+        use MarkKind::{Code, Field, Heading, Ignored, Link, Marker, Tag};
         let cases: &[(&str, &[(&str, MarkKind)])] = &[
             (
                 "\u{feff}---\ntags: [a]\n---\n🌋 Hawaiʻi #ʻaʻā 🌋 [[Kīlauea|🌋]] end\n",
-                &[("#ʻaʻā", Tag), ("[[Kīlauea|🌋]]", Link)],
+                &[
+                    ("\u{feff}---\ntags: [a]\n---", Ignored),
+                    ("#ʻaʻā", Tag),
+                    ("[[Kīlauea|🌋]]", Link),
+                ],
             ),
             (
                 "# Day #trip\r\n\r\nLater `x`\r\n=====\r\nEnd\r\n",
@@ -1935,7 +1964,15 @@ mod tests {
                     ("#g", Code),
                 ],
             ),
-            ("$$\n#a [[b]]\n$$\n\n$#c$ <!-- #d --> \\#e #42\n", &[]),
+            (
+                "$$\n#a [[b]]\n$$\n\n$#c$ <!-- #d --> \\#e #42\n\n%%\n\n<!--\n\n[[f]]\n-->\n",
+                &[
+                    ("$$\n#a [[b]]\n$$", Ignored),
+                    ("$#c$", Ignored),
+                    ("<!-- #d -->", Ignored),
+                    ("<!--\n\n[[f]]\n-->", Ignored),
+                ],
+            ),
         ];
         for (text, want) in cases {
             let units: Vec<u16> = text.encode_utf16().collect();
@@ -1947,6 +1984,16 @@ mod tests {
             assert_eq!(read, want, "{text:?}");
             assert!(found.is_sorted_by_key(|m| m.from), "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_wikilinks_mark_says_where_its_target_ends() {
+        let text = "🌋 [[a]] ![[b.png|300]] [[c#d|e]] [[f|g [h] i]] [[#j]] [k](l#m) https://n.org\n\n\
+                    | [[o\\|p]] | q |\n| --- | --- |\n";
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let to_target = |m: Mark| String::from_utf16(&units[m.from..m.target_end?]).ok();
+        let found: Vec<_> = marks(text).into_iter().filter_map(to_target).collect();
+        assert_eq!(found, ["[[a", "![[b.png", "[[c", "[[f", "[[", "[[o"]);
     }
 
     /// `blocks` blanks math byte for byte, so what pulldown-cmark reads has the note's length but
