@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: >-
-        Filed by a five-whys pass (CONTRIBUTING.md, "Findings and root causes"). A cause already
-        filed gets the new findings on its checklist instead of a new issue.
+        Filed by a five-whys pass (CONTRIBUTING.md, "Findings and root causes"). Step 2 there says
+        what to do when an open or closed root already names the cause.
   - type: textarea
     id: chain
     attributes:
@@ -38,7 +38,7 @@ body:
     id: findings
     attributes:
       label: The findings it explains
-      description: One checkbox per finding issue. Before this issue is closed, its fixer checks each against main.
+      description: One checkbox per finding issue (CONTRIBUTING.md, "A root's fix").
       value: "- [ ] #"
     validations:
       required: true

@@ -66,6 +66,21 @@ as docs/mine.md says: where this list differs, that file is right.
   which escapes them instead.
 - Search folds both sides (lowercase, accents, ʻokina): `fold::search_key`.
 
+## The note editor
+
+Decided by the owner on 2026-12-28 with "yes to all", answering the retro of the editor PRs
+(#763, #768, #770; T3 thread d155167c).
+
+- The editor is CodeMirror 6, and it closes brackets as you type.
+- The engine says what to highlight and the editor draws it. `lode marks`, `lode notes --links`
+  and `lode tags` stay in the CLI's JSON.
+- Accepted for now: after a sync changes the open note, the caret can land in a neighbouring task
+  (#764) or right after a trailing field (#766), so the next words typed go there. #556 is
+  to fix both, with the engine saying where the caret's item went.
+- Approved, not built: highlighting bold, italic and YAML frontmatter (#787), and a short check in
+  WebKitGTK, the engine the Linux app runs in, required when `note-editor.js` changes: type,
+  paste, cut, compose, accept a completion, and time the first edit (#788).
+
 ## Rules from root causes
 
 One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fix"), with its
@@ -93,9 +108,10 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   `TODO.md`, issue templates, and skills point there instead of restating them. **(check)**
   `scripts/check-labels.sh` fails when a hyphenated findings pipeline status label from
   `scripts/labels.sh` is named, or a plain-word one is queried with `--label` or `label:`,
-  outside `CONTRIBUTING.md`, `scripts/labels.sh`, `scripts/check-labels.sh`, `.github/`, and
-  `.claude/skills/`. It can't see prose restatements of review, merge, or pipeline rules, or
-  global skills and agents in `~/.claude`, so the design review looks for those (#553).
+  outside `CONTRIBUTING.md`, `scripts/labels.sh`, `scripts/check-labels.sh`,
+  `scripts/file-finding.sh`, `.github/`, and `.claude/skills/`. It can't see prose
+  restatements of review, merge, or pipeline rules, or global skills and agents in `~/.claude`,
+  so the design review looks for those (#553).
 - A review, merge or findings rule in `CONTRIBUTING.md` covers every way its step can end, not
   only the usual one: a PR that adds an outcome, a status or a wait says who settles it, where
   that is recorded, and what the next round or pass does with it. No check: a script can't see
