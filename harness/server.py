@@ -206,6 +206,7 @@ COMMANDS = {
     "undo": undo,
     "preview_repeat": preview_repeat,
     "read_day": lambda text: lode("day", text),
+    "marks": lambda text: lode("marks", stdin=text.encode()),
     "open_in_obsidian": lambda path: None,
     "open_in_editor": lambda path: None,
     "open_url": open_url,

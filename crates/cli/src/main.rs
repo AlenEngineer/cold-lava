@@ -169,6 +169,11 @@ mine's root, wherever ROOT is.
       -n N                         how many, 5 when left out
   lode day TEXT                   TEXT as a day, read as lode reads every day it is given:
                                   YYYY-MM-DD, a day the calendar has (2026-02-30 isn't one)
+  lode marks                      where the note's text on stdin holds what lode reads as other
+                                  than words, for an editor to mark, reading no mine: each
+                                  `{from, to, kind}`, in UTF-16 units, `kind` one of heading,
+                                  code, link, tag, field (one a task holds) and marker (a
+                                  task's checkbox)
   lode watch [ROOT]               one JSON line per change, until stopped
   lode history [ROOT]             what happened to the notes: each day's counts, and when each
                                   note was first seen, last changed and last opened in lode
@@ -338,6 +343,14 @@ fn run(args: &[String]) -> Result<ExitCode> {
                 bail!("lode day takes TEXT; see `lode help`");
             };
             print(&Day::parse(text).map_err(|why| anyhow!(why))?)
+        }
+        "marks" => {
+            ensure!(
+                words.is_empty(),
+                "lode marks takes only the note's text on stdin; see `lode help`"
+            );
+            let text = io::read_to_string(io::stdin()).context("can't read the text on stdin")?;
+            print(&lode_engine::marks(&text))
         }
         other => bail!("no command {other:?}; see `lode help`"),
     }

@@ -260,7 +260,7 @@ async function shows(page, selector, want, message) {
 }
 /**
  * Holds the app's asks of `cmd` whose arguments `match`, until the function it gives lets them go;
- * with `fail`, answers them at once with that error instead.
+ * with `fail`, answers them at once with that error instead. One on the same `cmd` before it gets the rest.
  */
 async function hold(page, cmd, match, fail = null) {
   const url = `**/invoke/${cmd}`;
@@ -268,7 +268,7 @@ async function hold(page, cmd, match, fail = null) {
   const gate = new Promise((done) => (release = done));
   const held = [];
   await page.route(url, (route) => {
-    if (!match(route.request().postDataJSON())) return route.continue();
+    if (!match(route.request().postDataJSON())) return route.fallback();
     if (fail) return route.fulfill({ json: { err: fail } });
     held.push(gate.then(() => route.continue()));
   });
@@ -403,6 +403,15 @@ async function holds(page, want) {
     )
     .catch(() => {});
   assert.equal(await textOf(page), want);
+}
+/** Waits for the marks in the text being edited to be `want`: each a kind and the words marked, a line at a time. */
+async function marked(page, want) {
+  const read = (want) => {
+    const seen = [...document.querySelectorAll("#note-text [class^=cm-lode-]")].map((el) => `${el.className.slice(8)} ${el.textContent}`);
+    return want === undefined ? seen : JSON.stringify(seen) === want;
+  };
+  await page.waitForFunction(read, JSON.stringify(want), { timeout: 5000 }).catch(() => {});
+  assert.deepEqual(await page.evaluate(read), want);
 }
 /** Whether the keys are in the text being edited. */
 const inText = (page) => page.evaluate(() => Boolean(document.activeElement.closest("#note-text")));
@@ -864,6 +873,38 @@ const SCENARIOS = {
       await saveNote();
       assert.equal(file(LOOSE).includes("Line 2. OK\n"), true, "600-line two-end sync keeps caret on Line 2");
       assert.equal(file(LOOSE).startsWith("---\nmodified: 2026-12-09\n---\n"), true);
+
+      // The engine's marks: after typing, under edits made before a late answer, and once an input method is done with a word.
+      await typeOver(page, "# Hilo 🌋 #trip\n- [ ] Book [[Mauna Loa]] due:2026-12-30 priority:high\nRun `lode #no`, see https://x.org.\n\n```\n# [[no]]\n```\n");
+      const all = ["heading # Hilo 🌋 #trip", "tag #trip", "marker [ ]", "link [[Mauna Loa]]", "field due:2026-12-30", "field priority:high", "code `lode #no`", "link https://x.org", "code ```", "code # [[no]]", "code ```"];
+      await marked(page, all);
+      await keys(page, "Control+End");
+      await page.keyboard.type("- [x] Pack #gear");
+      await marked(page, [...all, "marker [x]", "tag #gear"]);
+      await shot(page, "notes-editor-marks", theme);
+
+      const asked = (text) => page.waitForRequest((r) => r.url().endsWith("/invoke/marks") && r.postDataJSON().text === text);
+      const failed = await hold(page, "marks", ({ text }) => text.startsWith("Now "), "no answer");
+      const late = await hold(page, "marks", ({ text }) => text === "Go #trip on");
+      await Promise.all([asked("Go #trip on"), typeOver(page, "Go #trip on")]);
+      await keys(page, "Control+Home");
+      await Promise.all([asked("Now Go #trip on"), page.keyboard.type("Now ")]);
+      await late();
+      await marked(page, ["tag #trip"]);
+      await failed();
+
+      await typeOver(page, "Go #trip ");
+      await marked(page, ["tag #trip"]);
+      const ime = await page.context().newCDPSession(page);
+      const composed = page.waitForResponse("**/invoke/marks");
+      await ime.send("Input.imeSetComposition", { text: "#ひ", selectionStart: 2, selectionEnd: 2 });
+      await (await composed).finished();
+      await sleep(100);
+      await marked(page, ["tag #trip"]);
+      // Ended as it stands, the word changes no text: only its end shows the marks that waited.
+      await ime.send("Input.insertText", { text: "#ひ" });
+      await marked(page, ["tag #trip", "tag #ひ"]);
+      await holds(page, "Go #trip #ひ");
 
       // Empty selection: Ctrl+X, Shift+Delete and Ctrl+C do nothing and leave clipboard intact.
       await typeOver(page, "one\ntwo\nthree\n");
