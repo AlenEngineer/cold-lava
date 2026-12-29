@@ -1,9 +1,10 @@
-// A note's text as the editor's <textarea> holds it, every line ending in `\n`, and back to the
-// line endings the file has; and what Enter and Tab do to its lists. No DOM.
+// A note's text as the editor holds it, every line ending in `\n`, and back to the
+// line endings the file has; what Enter and Tab do to its lists; and what differs between two
+// texts, line by line. No DOM.
 
 const linesOf = (text) => text.match(/[^\r\n]*(?:\r\n?|\n)|[^\r\n]+$/g) ?? [];
 
-/** `text` as a <textarea> holds it. */
+/** `text` as the editor holds it. */
 export const shown = (text) => text.replace(/\r\n?/g, "\n");
 
 /**
@@ -214,9 +215,136 @@ export function tabbed(text, start, end, back) {
     return goes;
   };
   const insert = moved.join("\n");
-  // What stays the same at the end is no part of the edit: undoing it selects what it replaced.
   const replaced = lines.slice(0, moved.length).join("\n");
-  let kept = 0;
-  while (kept < Math.min(replaced.length, insert.length) && replaced.at(-1 - kept) === insert.at(-1 - kept)) kept++;
-  return { from, to: from + replaced.length - kept, insert: insert.slice(0, insert.length - kept), start: placed(start), end: placed(end) };
+  return { from, to: from + replaced.length, insert, start: placed(start), end: placed(end) };
+}
+
+/** The one change that makes `was`, which starts `at`, into `now`: how both start and end is no part of it. */
+export function changed(was, now, at = 0) {
+  const most = Math.min(was.length, now.length);
+  let head = 0;
+  while (head < most && was[head] === now[head]) head++;
+  let tail = 0;
+  while (tail < most - head && was.at(-1 - tail) === now.at(-1 - tail)) tail++;
+  return { from: at + head, to: at + was.length - tail, insert: now.slice(head, now.length - tail) };
+}
+
+/**
+ * Myers O((N+M)D) diff returning differing `[i0, i1, j0, j1]` hunks between `a` and `b` (lines or
+ * tokens). Edit distance `d` counts insertions plus deletions (an edited item is two), capped at
+ * 2,000 (~16 MB worst-case trace); above that, one hunk covers the remaining slice.
+ */
+function myersHunks(a, b) {
+  const [m, n] = [a.length, b.length];
+  if (!m && !n) return [];
+  if (!m || !n) return [[0, m, 0, n]];
+  const limit = Math.min(m + n, 2000);
+  const off = limit;
+  const v = new Int32Array(2 * limit + 1);
+  const trace = [];
+  let found = -1;
+  for (let d = 0; d <= limit; d++) {
+    trace.push(v.slice(off - d, off + d + 1));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
+      let y = x - k;
+      while (x < m && y < n && a[x] === b[y]) {
+        x++;
+        y++;
+      }
+      v[off + k] = x;
+      if (x >= m && y >= n) {
+        found = d;
+        break;
+      }
+    }
+    if (found >= 0) break;
+  }
+  if (found < 0) return [[0, m, 0, n]];
+  const eq = [];
+  let [x, y] = [m, n];
+  for (let d = found; d > 0; d--) {
+    const prev = trace[d];
+    const k = x - y;
+    const prevK = k === -d || (k !== d && prev[d + k - 1] < prev[d + k + 1]) ? k + 1 : k - 1;
+    const prevX = prev[d + prevK];
+    const prevY = prevX - prevK;
+    while (x > prevX && y > prevY) eq.push([--x, --y]);
+    x = prevX;
+    y = prevY;
+  }
+  while (x > 0 && y > 0) eq.push([--x, --y]);
+  eq.reverse();
+  const hunks = [];
+  let [i, j] = [0, 0];
+  for (const [ex, ey] of eq) {
+    if (i < ex || j < ey) hunks.push([i, ex, j, ey]);
+    i = ex + 1;
+    j = ey + 1;
+  }
+  if (i < m || j < n) hunks.push([i, m, j, n]);
+  return hunks;
+}
+
+const TOKENS = /\n|[^\S\n]+|\p{L}+|\p{N}+|[^\s\p{L}\p{N}]/gu;
+
+/** Refines a changed slice `[from, to]` of `was` against `insert` by word, space and punctuation tokens. */
+function tokenChanges(was, from, to, insert) {
+  const oldTokens = was.slice(from, to).match(TOKENS) ?? [];
+  const newTokens = insert.match(TOKENS) ?? [];
+  const starts = new Int32Array(oldTokens.length + 1);
+  for (let i = 0, pos = from; i < oldTokens.length; i++) {
+    starts[i] = pos;
+    pos += oldTokens[i].length;
+  }
+  starts[oldTokens.length] = to;
+  return myersHunks(oldTokens, newTokens).map(([i0, i1, j0, j1]) =>
+    changed(was.slice(starts[i0], starts[i1]), newTokens.slice(j0, j1).join(""), starts[i0]),
+  );
+}
+
+/**
+ * Diffs `was` to `now` (both `\n`-only) with Myers over lines without terminators. A hunk with as
+ * many new lines as old ones is refined by tokens, each line against the one at its place, so
+ * unchanged words stay untouched. Any other rewrite replaces its lines whole, from the first one's
+ * start to the last one's end. Each of those, and each deletion, is also in `blocks`: the span of its
+ * lines in `was`, `a0`, the first of them, and `b0` to `b1`, the lines of `now` put there (counted
+ * from 0, `b1` not in it). A deletion puts none there: its `b0` and `b1` are the line after it.
+ */
+export function lineChanges(was, now) {
+  if (was === now) return { changes: [], blocks: [] };
+  const a = was.split("\n");
+  const b = now.split("\n");
+  const starts = new Int32Array(a.length);
+  for (let i = 0, pos = 0; i < a.length; i++) {
+    starts[i] = pos;
+    pos += a[i].length + 1;
+  }
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a.at(-1 - tail) === b.at(-1 - tail)) tail++;
+  const hunks = myersHunks(a.slice(head, a.length - tail), b.slice(head, b.length - tail));
+  const changes = [];
+  const blocks = [];
+  for (const [i0, i1, j0, j1] of hunks) {
+    const [a0, a1, b0, b1] = [head + i0, head + i1, head + j0, head + j1];
+    if (a0 === a1) {
+      const extra = b.slice(b0, b1).join("\n");
+      if (a0 < a.length) changes.push({ from: starts[a0], to: starts[a0], insert: `${extra}\n` });
+      else changes.push({ from: was.length, to: was.length, insert: `\n${extra}` });
+    } else if (a1 - a0 === b1 - b0) {
+      for (let k = 0; k < a1 - a0; k++) {
+        const [line, at] = [a[a0 + k], starts[a0 + k]];
+        if (line !== b[b0 + k]) changes.push(...tokenChanges(was, at, at + line.length, b[b0 + k]));
+      }
+    } else {
+      const [from, to] = [starts[a0], starts[a1 - 1] + a[a1 - 1].length];
+      if (b0 < b1) changes.push({ from, to, insert: b.slice(b0, b1).join("\n") });
+      else if (a1 < a.length) changes.push({ from, to: starts[a1], insert: "" });
+      else changes.push({ from: from - 1, to, insert: "" });
+      blocks.push({ from, to, a0, b0, b1 });
+    }
+  }
+  return { changes, blocks };
 }

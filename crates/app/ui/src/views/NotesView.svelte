@@ -11,19 +11,16 @@
   file. What would leave unsaved text asks first, in a bar under the note's name.
 -->
 <script>
-  import { tick, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
   import NoteProperties from "../components/NoteProperties.svelte";
   import UnsavedBar from "../components/UnsavedBar.svelte";
   import * as api from "../lib/api.js";
   import { NO_FILE, boxOf, could, pageChipsOf, plural, priorityOf, titleOf } from "../lib/format.js";
-  import { entered, tabbed } from "../lib/lines.js";
   import {
     FLASH_MS,
-    addImages,
     addLinkedNote,
     app,
-    applyEdit,
     couldBe,
     external,
     failed,
@@ -51,6 +48,26 @@
   } from "../lib/store.svelte.js";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
+
+  let Editor = $state(null);
+  let loadingEditor = null;
+  // The editor chunk ships inside the app's own dist bundle, so this local import never fails in production.
+  const loadEditor = (warm = false) =>
+    (loadingEditor ??= Promise.all([import("../components/NoteEditor.svelte"), import("../lib/note-editor.js")]).then(([comp, mod]) => {
+      Editor = comp.default;
+      if (warm) mod.warmEditor();
+    }));
+  onMount(() => {
+    const idle = globalThis.requestIdleCallback ?? ((fn) => setTimeout(fn, 0));
+    const cancel = globalThis.cancelIdleCallback ?? clearTimeout;
+    const id = idle(() => {
+      loadEditor(true);
+    });
+    return () => cancel(id);
+  });
+  $effect(() => {
+    if (app.editor && !Editor) loadEditor();
+  });
 
   const HINTS = [
     [["/"], "search"],
@@ -434,39 +451,6 @@
     e.stopPropagation();
     clicked(e);
   }
-
-  // ---------- the text being edited ----------
-
-  /** Enter goes on with a list or ends it, and Tab and Shift+Tab move its lines in and out. */
-  function textKeys(e) {
-    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-    const field = e.currentTarget;
-    const { value, selectionStart: start, selectionEnd: end } = field;
-    let edit = null;
-    if (e.key === "Enter" && !e.shiftKey && start === end) edit = entered(value, start);
-    else if (e.key === "Tab") edit = tabbed(value, start, end, e.shiftKey);
-    if (!edit) return;
-    e.preventDefault();
-    applyEdit(field, edit);
-  }
-
-  /** The image files a paste holds. */
-  function imagesIn({ files, items }) {
-    const held = files.length ? [...files] : [...items].filter((item) => item.kind === "file").map((item) => item.getAsFile());
-    return held.filter((file) => file?.type.startsWith("image/"));
-  }
-
-  /**
-   * An image pasted goes beside the note, with what shows it at the caret. Any other paste is the
-   * field's own, and so is one that has text too: a spreadsheet's cells come with a picture of them.
-   */
-  function pasted(e) {
-    if (!e.clipboardData || e.clipboardData.getData("text/plain")) return;
-    const images = imagesIn(e.clipboardData);
-    if (!images.length) return;
-    e.preventDefault();
-    addImages(images);
-  }
 </script>
 
 {#snippet empty(glyph, title, text, action)}
@@ -715,16 +699,7 @@
           {:else if editor.status === "conflict"}
             {@render conflict(editor.kept)}
           {/if}
-          <textarea
-            class="note-text"
-            id="note-text"
-            aria-label="The note's text"
-            spellcheck="false"
-            value={editor.draft}
-            oninput={(e) => (app.editor.draft = e.currentTarget.value)}
-            onkeydown={textKeys}
-            onpaste={pasted}
-          ></textarea>
+          {#if Editor}{#key editor}<Editor />{/key}{/if}
         {:else}
           <div class="note-body">
             <div class="main-col">

@@ -381,7 +381,48 @@ async function openNote(page, path) {
 async function editNote(page, path) {
   await openNote(page, path);
   await keys(page, "i");
-  await page.waitForSelector("#note-text:focus");
+  await page.waitForSelector("#note-text .cm-content:focus");
+}
+/** The text being edited, as the editor shows it: all of it, or an error when some is too far off to be drawn. */
+const textOf = (page) =>
+  page.evaluate(() => {
+    const text = document.querySelector("#note-text");
+    if (text.querySelector(".cm-gap")) throw new Error("the editor hasn't drawn all of its text");
+    return [...text.querySelectorAll(".cm-line")].map((line) => line.textContent).join("\n");
+  });
+/** Waits for the text being edited to be `want`. */
+async function holds(page, want) {
+  await page
+    .waitForFunction(
+      (want) => {
+        const text = document.querySelector("#note-text");
+        if (!text || text.querySelector(".cm-gap")) return false;
+        return [...text.querySelectorAll(".cm-line")].map((line) => line.textContent).join("\n") === want;
+      },
+      want,
+    )
+    .catch(() => {});
+  assert.equal(await textOf(page), want);
+}
+/** Whether the keys are in the text being edited. */
+const inText = (page) => page.evaluate(() => Boolean(document.activeElement.closest("#note-text")));
+/** Pastes `text`, and a 1x1 PNG called `png` when given, into the text being edited. */
+const pasteIn = (page, { text = "", png = null }) =>
+  page.evaluate(
+    ({ text, png }) => {
+      const bytes = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+      const held = new DataTransfer();
+      if (png) held.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], png, { type: "image/png" }));
+      if (text) held.items.add(text, "text/plain");
+      document.querySelector("#note-text .cm-content").dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: held }));
+    },
+    { text, png },
+  );
+/** Puts `text` in place of all the text being edited, with the keys in it. */
+async function typeOver(page, text) {
+  await page.focus("#note-text .cm-content");
+  await keys(page, "Control+a", "Delete");
+  if (text) await pasteIn(page, { text });
 }
 const agendaPicked = (page) => page.textContent(".agenda .row.selected .text");
 const focusedRow = (page) => page.evaluate(() => document.activeElement.closest(".row")?.querySelector(".text").textContent ?? document.activeElement.tagName);
@@ -492,8 +533,8 @@ const SCENARIOS = {
         "a way to stay": '.edit-notice .btn:has-text("Keep editing")',
       });
       await keys(page, "Escape");
-      await page.waitForSelector("#note-text:focus");
-      assert.equal(await page.inputValue("#note-text"), `Tomorrow. ${saved.replaceAll("\r", "")}`, "Esc keeps the note and its unsaved text");
+      await page.waitForSelector("#note-text .cm-content:focus");
+      assert.equal(await textOf(page), `Tomorrow. ${saved.replaceAll("\r", "")}`, "Esc keeps the note and its unsaved text");
       await row(SEASON).click();
       await page.click('.edit-notice .btn:has-text("Discard")');
       await titled(page, "Field Season");
@@ -548,7 +589,289 @@ const SCENARIOS = {
       });
       assert.equal(file(LOOSE), "Written in Obsidian.\n", "what the other program wrote stays");
       await page.click('.edit-notice .btn:has-text("Reload from disk")');
-      await page.waitForFunction(() => document.querySelector("#note-text")?.value === "Written in Obsidian.\n");
+      await holds(page, "Written in Obsidian.\n");
+
+      // Nothing is unsaved, so what another program writes comes in, around the caret (#740).
+      const syncDisk = async (text) => {
+        writeFileSync(`${EX}/${LOOSE}`, text);
+        await page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), LOOSE);
+        await holds(page, text);
+      };
+      await keys(page, "ArrowRight", "ArrowRight");
+      await syncDisk("Synced.\nWritten in Obsidian.\n");
+      await page.keyboard.type("[it's] ");
+      await holds(page, "Synced.\nWr[it's] itten in Obsidian.\n");
+      // Twice proves the synced line is not in undo history.
+      await keys(page, "Control+z", "Control+z");
+      await holds(page, "Synced.\nWritten in Obsidian.\n");
+      assert.equal(await page.textContent("#note .unsaved"), "", "undo takes back what was typed, not what was read");
+
+      const saveNote = async () => {
+        await keys(page, "Control+s");
+        await page.waitForFunction(() => document.querySelector("#note .unsaved")?.textContent === "");
+      };
+
+      // External sync cases (#740): [initial, moveKeys, synced, typed, afterTyped].
+      const SYNC_CASES = [
+        [
+          "# Packing\n- [ ] Tent\n",
+          ["Control+Home", "ArrowDown"],
+          "# Packing\n- [ ] Torch\n- [ ] Tent\n",
+          "!",
+          "# Packing\n- [ ] Torch\n!- [ ] Tent\n",
+        ],
+        [
+          "# Packing\n- [ ] Boots\n- [ ] Tent\n",
+          ["Control+Home", "ArrowDown", "ArrowDown"],
+          "# Packing\n- [ ] Boots\n\n## Camp\n- [ ] Tent\n",
+          "!",
+          "# Packing\n- [ ] Boots\n\n## Camp\n!- [ ] Tent\n",
+        ],
+        [
+          "# Packing\n- [ ] Boots\n",
+          ["Control+End"],
+          "# Packing\n- [ ] Boots\n- [ ] Socks\n",
+          "- [ ] Tent",
+          "# Packing\n- [ ] Boots\n- [ ] Socks\n- [ ] Tent",
+        ],
+        [
+          "# Packing\n",
+          ["Control+End"],
+          "# Packing\n\n- [ ] Socks",
+          "- [ ] Tent",
+          "# Packing\n- [ ] Tent\n- [ ] Socks",
+        ],
+        [
+          "# Packing\n- [ ] Boots",
+          ["Control+End"],
+          "# Packing\n- [ ] Boots\n- [ ] Socks",
+          "!",
+          "# Packing\n- [ ] Boots!\n- [ ] Socks",
+        ],
+        [
+          "- [ ] Tent\n\n- [ ] Socks\n",
+          ["Control+Home", "ArrowDown"],
+          "- [ ] Tent\n- [ ] Boots\n\n- [x] Socks\n",
+          "Mine.",
+          "- [ ] Tent\n- [ ] Boots\nMine.\n- [x] Socks\n",
+        ],
+        [
+          "# Trip\nWe drove to Hilo.",
+          ["Control+Home", "ArrowDown", ...Array(8).fill("ArrowRight")],
+          "# Trip\nWe drove to Hilo.\nAdded.\n",
+          " fast",
+          "# Trip\nWe drove fast to Hilo.\nAdded.\n",
+        ],
+        [
+          "- [ ] Tent\n",
+          ["Control+Home", ...Array(8).fill("ArrowRight")],
+          "- [x] Tent done:2026-12-28\n",
+          " two",
+          "- [x] Te twont done:2026-12-28\n",
+        ],
+        [
+          "# Packing\n- [ ] Prix\u00a0: 5\u00a0€\n- [ ] Tent",
+          ["Control+End"],
+          "# Packing\n- [x] Prix\u00a0: 6\u00a0€\n- [ ] Tent",
+          " two",
+          "# Packing\n- [x] Prix\u00a0: 6\u00a0€\n- [ ] Tent two",
+        ],
+        [
+          "---\nmodified: 2026-12-08\n---\nWe drove to Hilo.\nEnd.\n",
+          ["Control+Home", "ArrowDown", "ArrowDown", "ArrowDown", "End"],
+          "---\nmodified: 2026-12-09\n---\nWe drove to Hilo.\nEnd.\nAdded.\n",
+          " Today.",
+          "---\nmodified: 2026-12-09\n---\nWe drove to Hilo. Today.\nEnd.\nAdded.\n",
+        ],
+        // Neighbouring lines edited, as many as before: each keeps its own caret.
+        [
+          "- [ ] Boots\n- [ ] Tent\n",
+          ["Control+Home", "End"],
+          "- [x] Boots done:2026-12-28\n- [x] Tent done:2026-12-28\n",
+          " two",
+          "- [x] Boots two done:2026-12-28\n- [x] Tent done:2026-12-28\n",
+        ],
+        [
+          "- [ ] Call Ana due:2026-12-28\n- [ ] Pay rent due:2026-12-28\n",
+          ["Control+Home", "End"],
+          "- [ ] Call Ana due:2026-12-29\n- [ ] Pay rent due:2026-12-29\n",
+          " two",
+          "- [ ] Call Ana due:2026-12-29 two\n- [ ] Pay rent due:2026-12-29\n",
+        ],
+        // More lines than before: the caret goes to a line's end, never into a checkbox, and a
+        // selection becomes a caret, so typing over it never deletes the line that was added.
+        [
+          "- [ ] Boots\n",
+          ["Control+Home", "End"],
+          "- [x] Boots\n- [ ] Socks\n",
+          " two",
+          "- [x] Boots two\n- [ ] Socks\n",
+        ],
+        [
+          "- [ ] Tent\nEnd.\n",
+          ["Control+Home", "Shift+End"],
+          "- [x] Tent\n- [ ] Socks\nEnd.\n",
+          " two",
+          "- [x] Tent two\n- [ ] Socks\nEnd.\n",
+        ],
+        // As many lines as before, but moved up one: the selection becomes a caret, so typing never deletes Cleo.
+        [
+          "- [ ] Ana\n- [ ] Bob\n- [ ] Cleo\n",
+          ["Control+Home", "Shift+ArrowDown", "Shift+End"],
+          "- [x] Bob\n- [x] Cleo\n- [ ] Dan\n",
+          " two",
+          "- [x] Bob\n- [x] Cleo two\n- [ ] Dan\n",
+        ],
+        // A task added between the two selected, or one of them gone: a caret too.
+        [
+          "- [ ] Boots\n- [ ] Tent\nEnd.",
+          ["Control+Home", "Shift+ArrowDown", "Shift+End"],
+          "- [ ] Boots\n- [ ] Socks\n- [ ] Tent\nEnd.",
+          " two",
+          "- [ ] Boots\n- [ ] Socks\n- [ ] Tent two\nEnd.",
+        ],
+        [
+          "- [ ] Boots\n- [ ] Tent\nEnd.",
+          ["Control+Home", "Shift+ArrowDown", "Shift+End"],
+          "- [x] Tent\nEnd.",
+          " two",
+          "- [x] Tent two\nEnd.",
+        ],
+        // Lines deleted: one above the caret, and the caret's own, with a task below it or last in a
+        // note with no final newline.
+        ["- [ ] Boots\n- [ ] Tent\n", ["Control+Home", "ArrowDown", "End"], "- [ ] Tent\n", " two", "- [ ] Tent two\n"],
+        ["- [ ] Boots\n- [ ] Tent\nEnd.", ["Control+Home", "End"], "- [ ] Tent\nEnd.", " two", "- [ ] Tent two\nEnd."],
+        ["- [ ] Boots\n- [ ] Tent", ["Control+End"], "- [ ] Boots", " two", "- [ ] Boots two"],
+        // A line deleted above a caret at a line's start: the caret stays at that start.
+        ["Old plan.\nWe drove to Hilo.\n", ["Control+Home", "ArrowDown"], "We drove to Hilo.\n", "Now. ", "Now. We drove to Hilo.\n"],
+        // Lines put in both above and below a blank last line: the caret goes after them.
+        [
+          "# Packing\n",
+          ["Control+End"],
+          "# Packing\n- [ ] Tent\n\n- [ ] Socks",
+          " two",
+          "# Packing\n- [ ] Tent\n\n- [ ] Socks two",
+        ],
+        // A plain line or a bullet made a task: a caret at a replaced word goes to the line's end, and one
+        // at a word that stays keeps before it, never in the new checkbox.
+        [
+          "ring ana about rent\n- [ ] Tent\n",
+          ["Control+Home", ...Array(5).fill("ArrowRight")],
+          "- [ ] Call Ana about the rent due:2026-12-30\n- [ ] Tent\n",
+          " two",
+          "- [ ] Call Ana about the rent due:2026-12-30 two\n- [ ] Tent\n",
+        ],
+        [
+          "- Buy milk\n- [ ] Tent\n",
+          ["Control+Home", "ArrowRight", "ArrowRight"],
+          "- [ ] Buy milk\n- [ ] Tent\n",
+          " two",
+          "- [ ]  twoBuy milk\n- [ ] Tent\n",
+        ],
+        // Words or a field put in after a line's trailing space, where the caret is: it goes after them.
+        [
+          "- [ ] Boots \n- [ ] Tent\n",
+          ["Control+Home", "End"],
+          "- [ ] Boots due:2026-12-30 \n- [ ] Tent\n",
+          "two",
+          "- [ ] Boots due:2026-12-30 two\n- [ ] Tent\n",
+        ],
+        ["- \n- [ ] Tent\n", ["Control+Home", "End"], "- [ ] Buy milk\n- [ ] Tent\n", " two", "- [ ] Buy milk two\n- [ ] Tent\n"],
+        ["- [ ] Trip\n  \n", ["Control+Home", "ArrowDown", "End"], "- [ ] Trip\n    - [ ] Boots\n", " two", "- [ ] Trip\n    - [ ] Boots two\n"],
+        ["> - [ ] Trip\n>   \n", ["Control+Home", "ArrowDown", "End"], "> - [ ] Trip\n>     - [ ] Boots\n", " two", "> - [ ] Trip\n>     - [ ] Boots two\n"],
+        // A value made longer right at the caret: it goes after the whole value, never inside it.
+        ["- [ ] Boots priority:high\n", ["Control+Home", "End"], "- [ ] Boots priority:highest\n", " two", "- [ ] Boots priority:highest two\n"],
+        ["- [ ] Pills time:09:00\n", ["Control+Home", "End"], "- [ ] Pills time:09:00,21:00\n", " two", "- [ ] Pills time:09:00,21:00 two\n"],
+        // A changed selection's caret goes to the line it ended on: the ticked one, not the one after it,
+        // and an unchanged one below a deleted task. A selection no change touches is still typed over.
+        [
+          "- [ ] Boots\n- [ ] Tent\n",
+          ["Control+Home", "Shift+ArrowDown"],
+          "- [x] Boots\n- [ ] Tent\n",
+          " two",
+          "- [x] Boots two\n- [ ] Tent\n",
+        ],
+        [
+          "- [ ] Boots\n- [ ] Tent\n- [ ] Map\nEnd.",
+          ["Control+Home", "Shift+ArrowDown", "Shift+ArrowDown", "Shift+End"],
+          "- [ ] Tent\n- [ ] Map\nEnd.",
+          " two",
+          "- [ ] Tent\n- [ ] Map two\nEnd.",
+        ],
+        [
+          "- [ ] Boots\n- [ ] Tent\n",
+          ["Control+Home", "ArrowDown", "Shift+End"],
+          "- [ ] Boots\n- [ ] Socks\n- [ ] Tent\n",
+          " two",
+          "- [ ] Boots\n- [ ] Socks\n two\n",
+        ],
+      ];
+      for (const [initial, moveKeys, synced, typed, afterTyped] of SYNC_CASES) {
+        await typeOver(page, initial);
+        await saveNote();
+        await keys(page, ...moveKeys);
+        await syncDisk(synced);
+        await page.keyboard.type(typed);
+        await holds(page, afterTyped);
+        // External disk reload resets undo history so Ctrl+Z never alters synced text (e.g. a ticked repeating task).
+        await keys(page, "Control+z", "Control+z");
+        await holds(page, synced);
+      }
+
+      // A selection inside text replaced by a sync becomes a caret at its line's end, so the paste throws nothing and splits no word.
+      await typeOver(page, "We drove to Hilo today.\n");
+      await saveNote();
+      await keys(page, "Control+Home", ...Array(13).fill("ArrowRight"), "Shift+ArrowRight", "Shift+ArrowRight", "Control+c");
+      await syncDisk("We drove to Kona today.\n");
+      await keys(page, "Control+v");
+      await holds(page, "We drove to Kona today.il\n");
+
+      // Long note (>500 lines): edits at both ends keep scroll position and caret on its line (checked via saved file).
+      const body = Array.from({ length: 600 }, (_, i) => `Line ${i + 1}.`).join("\n");
+      const longInit = `---\nmodified: 2026-12-08\n---\n${body}\n`;
+      await typeOver(page, longInit);
+      await saveNote();
+      await keys(page, "Control+Home", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "End");
+      await page.evaluate(() => {
+        document.querySelector("#note-text .cm-scroller").scrollTop = 3000;
+      });
+      const { beforeScroll, shownLine } = await (
+        await page.waitForFunction(() => {
+          const scroller = document.querySelector("#note-text .cm-scroller");
+          const box = scroller.getBoundingClientRect();
+          const shown = [...document.querySelectorAll("#note-text .cm-line")].find((el) => {
+            const r = el.getBoundingClientRect();
+            return /^Line \d+\.$/.test(el.textContent) && el.textContent !== "Line 2." && r.top >= box.top && r.bottom <= box.bottom;
+          });
+          return shown ? { beforeScroll: scroller.scrollTop, shownLine: shown.textContent } : null;
+        })
+      ).jsonValue();
+      assert.ok(beforeScroll > 0, "scrolled down before sync");
+      const syncedLine = `${shownLine} synced`;
+      const longSync = `---\nmodified: 2026-12-09\n---\n${body.replace(shownLine, syncedLine)}\nTail.\n`;
+      writeFileSync(`${EX}/${LOOSE}`, longSync);
+      await page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), LOOSE);
+      await page.waitForFunction(
+        (want) => [...document.querySelectorAll("#note-text .cm-line")].some((el) => el.textContent === want),
+        syncedLine,
+      );
+      const afterScroll = await page.evaluate(async () => {
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return document.querySelector("#note-text .cm-scroller").scrollTop;
+      });
+      assert.equal(afterScroll, beforeScroll, "external sync leaves scroll position alone");
+      await page.keyboard.type(" OK");
+      await saveNote();
+      assert.equal(file(LOOSE).includes("Line 2. OK\n"), true, "600-line two-end sync keeps caret on Line 2");
+      assert.equal(file(LOOSE).startsWith("---\nmodified: 2026-12-09\n---\n"), true);
+
+      // Empty selection: Ctrl+X, Shift+Delete and Ctrl+C do nothing and leave clipboard intact.
+      await typeOver(page, "one\ntwo\nthree\n");
+      await keys(page, "Control+Home", "Shift+ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight", "Control+c");
+      await keys(page, "ArrowRight", "ArrowDown", "Home", "Control+x", "Shift+Delete", "Control+c");
+      await holds(page, "one\ntwo\nthree\n");
+      await keys(page, "Control+v");
+      await holds(page, "one\nonetwo\nthree\n");
     } finally {
       fixtures();
     }
@@ -575,7 +898,7 @@ const SCENARIOS = {
       await page.keyboard.type("un");
       assert.equal(await page.locator("#new-note-path").count(), 1, "the dialog keeps the keys until the note is open");
       await summary();
-      await page.waitForSelector("#note-text:focus");
+      await page.waitForSelector("#note-text .cm-content:focus");
       await titled(page, "Packing");
       assert.equal(await page.locator("#new-note-path").count(), 0);
       await page.keyboard.type("# Packing\n- [ ] Boots");
@@ -685,7 +1008,7 @@ const SCENARIOS = {
 
       await find("Control+p", "Inbox/Quick Note", "Create “Inbox/Quick Note”");
       await keys(page, "Enter");
-      await page.waitForSelector("#note-text:focus");
+      await page.waitForSelector("#note-text .cm-content:focus");
       await titled(page, "Quick Note");
       await closed();
       assert.equal(file("Inbox/Quick Note.md"), "");
@@ -696,8 +1019,8 @@ const SCENARIOS = {
       await page.waitForSelector(leaving);
       await shot(page, "quick-switcher-unsaved", theme);
       await keys(page, "Escape");
-      await page.waitForSelector("#note-text:focus");
-      assert.equal(await page.inputValue("#note-text"), TYPED, "Esc keeps the note and its unsaved text");
+      await page.waitForSelector("#note-text .cm-content:focus");
+      assert.equal(await textOf(page), TYPED, "Esc keeps the note and its unsaved text");
 
       await find("Control+k", "../outside", "Create “../outside”");
       await keys(page, "Enter");
@@ -940,7 +1263,7 @@ const SCENARIOS = {
     /** Presses `list`, then checks the text. */
     const gives = async (want, ...list) => {
       await keys(page, ...list);
-      assert.equal(await page.inputValue("#note-text"), want, `after ${list.join(", ")}`);
+      assert.equal(await textOf(page), want, `after ${list.join(", ")}`);
     };
     /** Each a text, the keys pressed at its end, and the text they leave. */
     const CASES = [
@@ -977,15 +1300,18 @@ const SCENARIOS = {
       await atNotes(page);
       await editNote(page, LOOSE);
       await gives(before, "Tab");
-      assert.notEqual(await page.evaluate(() => document.activeElement.id), "note-text", "Tab leaves the text from a line that is no list's");
+      assert.equal(await inText(page), false, "Tab leaves the text from a line that is no list's");
       for (const [text, pressed, want] of CASES) {
-        await page.fill("#note-text", text);
+        await typeOver(page, text);
         await keys(page, "Control+End");
         await gives(want, ...pressed);
-        assert.equal(await page.evaluate(() => document.activeElement.id), "note-text", `the keys stay in the text after ${text}`);
+        assert.equal(await inText(page), true, `the keys stay in the text after ${text}`);
       }
 
-      await page.fill("#note-text", "");
+      await typeOver(page, "");
+      await page.keyboard.type("(['");
+      await holds(page, "(['])");
+      await typeOver(page, "");
       await page.keyboard.type("- [x] Boots");
       await gives("- [x] Boots\n- [ ] ", "Enter");
       await page.keyboard.type("Socks");
@@ -1027,48 +1353,38 @@ const SCENARIOS = {
     // Images pasted, and dropped on the window as the app hears it.
     fixtures();
     const page = await open(theme);
-    /** Pastes a 1x1 PNG called `name`, with `text` beside it when given: whether the paste is left to the field. */
-    const paste = (name, text = "") =>
-      page.evaluate(
-        ([name, text]) => {
-          const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-          const held = new DataTransfer();
-          held.items.add(new File([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], name, { type: "image/png" }));
-          if (text) held.items.add(text, "text/plain");
-          return document.querySelector("#note-text").dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: held }));
-        },
-        [name, text],
-      );
     const drag = (name, payload) => page.evaluate(([name, payload]) => window.__harnessEmit(`tauri://drag-${name}`, payload), [name, payload]);
-    const holds = (want) => page.waitForFunction((want) => document.querySelector("#note-text").value === want, want);
     // Another note embeds it by its name, so each copy gets a name of its own.
     const scale = `${EX}/Volcanoes/vei-scale.png`;
     try {
       await atNotes(page);
       await editNote(page, LOOSE);
-      await page.fill("#note-text", "");
-      assert.equal(await paste("cells.png", "Basalt\t12"), true, "a paste with text in it is the field's own");
-      assert.equal(await paste("image.png"), false);
-      await holds("![[image.png]]");
+      await typeOver(page, "");
+      await pasteIn(page, { text: "Basalt\t12", png: "cells.png" });
+      await holds(page, "Basalt\t12");
+      assert.deepEqual((await calls()).filter(([cmd]) => cmd === "add_image"), [], "a paste with text in it is only its text");
+      await keys(page, "Control+a");
+      await pasteIn(page, { png: "image.png" });
+      await holds(page, "![[image.png]]");
       await keys(page, "Enter");
       await drag("enter", {});
       await mustSee(page, "editor-images-window", theme, { "what a drop does": '#drop p:has-text("image")' });
       await drag("drop", { paths: [scale] });
       const both = "![[image.png]]\n![[vei-scale-2.png]]";
-      await holds(both);
+      await holds(page, both);
       await keys(page, "Control+z");
-      await holds("![[image.png]]\n");
-      await keys(page, "Control+Shift+z");
-      await holds(both);
+      await holds(page, "![[image.png]]\n");
+      await keys(page, "Control+Shift+Z"); // as a keyboard sends it: with `z`, Playwright holds Shift and still sends a small one
+      await holds(page, both);
 
       // Several at once go after the text selected, and one that isn't an image stops none of them.
       await keys(page, "Enter", "Control+a");
       await drag("drop", { paths: [scale, `${EX}/Volcanoes/Eruptions.csv`, scale] });
       const text = `${both}\n![[vei-scale-3.png]]\n![[vei-scale-4.png]]`;
-      await holds(text);
+      await holds(page, text);
       await page.waitForFunction(() => document.querySelector(".toast.warn .d")?.textContent.includes("Eruptions.csv isn't an image"));
       await page.click(".toast.warn .x");
-      await page.focus("#note-text");
+      await page.focus("#note-text .cm-content");
       await keys(page, "Control+s");
       await toast(page, "Saved");
       assert.equal(file(LOOSE), text);
@@ -1089,7 +1405,7 @@ const SCENARIOS = {
       await editNote(page, ASH);
       await release();
       await page.waitForFunction(() => document.querySelector(".toast.warn .d")?.textContent === "Kept, but not in the note: Inbox/vei-scale-5.png. Not added: 1 more.");
-      await holds(file(ASH));
+      await holds(page, file(ASH));
       assert.equal(existsSync(`${EX}/Volcanoes/vei-scale-6.png`), false);
 
       await drag("drop", { paths: [FRESH] });
@@ -1107,7 +1423,7 @@ const SCENARIOS = {
     const page = await open(theme);
     /** Waits for the note made at `path` to be open to edit, and empty. */
     const made = async (path) => {
-      await page.waitForSelector("#note-text:focus");
+      await page.waitForSelector("#note-text .cm-content:focus");
       await titled(page, path.split("/").at(-1).replace(".md", ""));
       assert.equal(file(path), "");
       await toast(page, "Made a note");
@@ -2338,7 +2654,7 @@ const SCENARIOS = {
     await page.fill("#fr-path", EX);
     await page.click('#firstrun button:text-is("Open")');
     await page.waitForSelector("#note-text");
-    assert.equal(await page.inputValue("#note-text"), `Unsaved. ${file(LOOSE)}`, "the first mine's unsaved text is back");
+    assert.equal(await textOf(page), `Unsaved. ${file(LOOSE)}`, "the first mine's unsaved text is back");
     await page.click('#note .note-head .btn:has-text("Done")');
     await page.click('.edit-notice .btn:has-text("Discard")');
     await page.waitForSelector("#note-text", { state: "detached" });
@@ -2348,7 +2664,7 @@ const SCENARIOS = {
 
     await page.click('#firstrun button:text-is("Open")');
     await page.waitForSelector("#note-text");
-    assert.ok((await page.inputValue("#note-text")).startsWith("Second. "), "the second mine's unsaved text is back");
+    assert.ok((await textOf(page)).startsWith("Second. "), "the second mine's unsaved text is back");
     await page.click('#note .note-head .btn:has-text("Done")');
     await page.click('.edit-notice .btn:has-text("Discard")');
     await page.waitForSelector("#note-text", { state: "detached" });
