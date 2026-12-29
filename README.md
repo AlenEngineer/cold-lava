@@ -176,7 +176,8 @@ at PATH and prints `{path, embed}`, with `embed` the text that shows it there; t
 `lode marks < note.md` prints where a text holds headings, code, links, tags, a task's fields and its
 checkbox, each `{from, to, kind}` in UTF-16 units, for an editor to mark. An `ignored` one is math,
 HTML or the frontmatter, where it reads nothing: not to be styled. A wikilink's has `target_end` too,
-where its target ends, unless the target has a line break or a bracket in it. It needs no mine.
+where its target ends, unless the link has a line break in it, its target a bracket, or what is after
+the target brackets that don't pair up before the `]]`. It needs no mine.
 
 `lode add "Call Ana due:2026-12-24"` writes a new task at the end of today's inbox note. The
 inbox is `inbox = "Inbox.md"` in the mine's `.lode.toml`, beside `format = 1`, or a note a day

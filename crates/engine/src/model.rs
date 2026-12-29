@@ -1097,7 +1097,8 @@ pub struct Mark {
     pub to: usize,
     pub kind: MarkKind,
     /// A wikilink's alone: where its target ends, before any `#heading`, `|` or `\|`, or the `]]`.
-    /// None when the target has a line break or a bracket in it.
+    /// None when the link has a line break in it, its target a bracket, or what is after the target
+    /// brackets that don't pair up before the `]]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_end: Option<usize>,
 }

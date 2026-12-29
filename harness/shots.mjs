@@ -1471,9 +1471,13 @@ const SCENARIOS = {
       ["| [[Old\\|shown]] |", ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"], "krak", "KrakatoaVolcanoes/", ["Enter"], "| [[Krakatoa.\\|shown]] |"],
       ["[[Old|a [b] c]]", ["ArrowRight", "ArrowRight"], "krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa.|a [b] c]]"],
       // The `]]` further on closes other brackets: the prose before it stays.
-      ["Krakatoa erupted (see [Winchester [2003]]).", [], "[[krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa]].Krakatoa erupted (see [Winchester [2003]])."],
-      // The engine reads no link here, and the `]]` typed with the `[[` is there already.
-      ["", [], "[^1]: [[krak", "KrakatoaVolcanoes/", ["Enter"], "[^1]: [[Krakatoa]]."],
+      ["Trip #12 was long (see [Winchester [2003]]).", [], "[[krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa]].Trip #12 was long (see [Winchester [2003]])."],
+      ["The | sign is odd, a[b[0]] end", [], "[[krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa]].The | sign is odd, a[b[0]] end"],
+      // The engine reads no link in these, but the line has its `]]`.
+      ["", [], "[^1]: [[", "ʻAʻāConcepts/", ["Enter"], "[^1]: [[ʻAʻā]]."],
+      ["[^1]: [[Old]]", Array(8).fill("ArrowRight"), "krak", "KrakatoaVolcanoes/", ["Enter"], "[^1]: [[Krakatoa]]."],
+      ["[^1]: [[Old|shown]]", Array(8).fill("ArrowRight"), "krak", "KrakatoaVolcanoes/", ["Enter"], "[^1]: [[Krakatoa.|shown]]"],
+      ["| a | b |\n| - | - |\n| [[Old|shown]] | c |", ["ArrowDown", "ArrowDown", ...Array(4).fill("ArrowRight")], "krak", "KrakatoaVolcanoes/", ["Enter"], "| a | b |\n| - | - |\n| [[Krakatoa.|shown]] | c |"],
       // Picked before any letter, while the text holds only `[[]]`.
       ["", [], "[[", "ʻAʻāConcepts/", ["Enter"], "[[ʻAʻā]]."],
       // `Ashfall C#`, first by name, can't be written in a link.

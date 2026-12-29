@@ -112,17 +112,31 @@ function sharing(ask) {
   };
 }
 
-/** Puts the link picked in place of the target the caret is in, and the caret after the `]]`, which is added when the engine has no `mark` of a link there and none follows, or before the heading or shown text it keeps. */
+/** Puts the link picked in place of the target the caret is in, and the caret after the `]]`, which is added when the engine has no `mark` of a link there, or before the heading or shown text it keeps. */
 const putLink = (mark) => (view, { label }, from, to) => {
-  const closed = mark ? mark.to === mark.target_end + 2 : view.state.sliceDoc(to, to + 2) === "]]";
-  const insert = mark || closed ? label : `${label}]]`;
+  const bare = mark && mark.to === mark.target_end + 2;
+  const insert = mark ? label : `${label}]]`;
   view.dispatch({
     changes: { from, to, insert },
-    selection: { anchor: from + insert.length + (closed ? 2 : 0) },
+    selection: { anchor: from + insert.length + (bare ? 2 : 0) },
     userEvent: "input.complete",
     scrollIntoView: true,
   });
 };
+
+/**
+ * The mark of the wikilink `typed` opens, with the caret at `pos` in its target, or undefined when none is
+ * closed there. `marks` are the whole text's, with `letter` at the caret. Where they have none, as in a
+ * footnote or a table cell cut at a `|`, the engine is asked about the line from the `[[` alone.
+ */
+async function linkMark(marksOf, state, typed, pos, letter, marks) {
+  const whole = marks.find(({ from, target_end }) => from <= typed.from && pos <= target_end);
+  if (whole) return whole;
+  const start = typed.from;
+  const rest = state.sliceDoc(start, pos) + letter + state.sliceDoc(pos, state.doc.lineAt(pos).to);
+  const mark = (await marksOf(rest)).find(({ from, target_end }) => from === 0 && pos - start <= target_end);
+  return mark && { ...mark, from: start, to: mark.to + start, target_end: mark.target_end + start };
+}
 
 /** Whether notes or tags are offered on screen, for the words typed or, until the engine answers, for those before. */
 const offersShown = (state) => state.facet(showTooltip).some(Boolean);
@@ -205,7 +219,7 @@ function offering(marksOf, { notesFor, tagsFor }) {
     const text = state.sliceDoc(0, pos) + letter + state.sliceDoc(pos);
     const [found, marks] = await Promise.all([notesFor(words, true), marksOf(text)]);
     if (marks.some(({ kind, from, to }) => (kind === "code" || kind === "ignored") && from <= typed.from && typed.from < to)) return null;
-    const mark = marks.find(({ from, target_end }) => from <= typed.from && pos <= target_end);
+    const mark = await linkMark(marksOf, state, typed, pos, letter, marks);
     const apply = putLink(mark);
     const options = bestFirst(found).filter((note) => note.link).map(({ link, title, path }) => ({ label: link, displayLabel: title, detail: folderOf(path), apply }));
     return { from: typed.from + 2, to: mark ? mark.target_end - letter.length : pos, options };

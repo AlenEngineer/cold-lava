@@ -655,18 +655,8 @@ impl<'t> Walk<'t> {
     fn linked(&mut self, link_type: LinkType, dest: &str, embed: bool, at: &Range<usize>) {
         if let Some(marks) = &mut self.marked {
             let opened = at.start + if embed { "![[" } else { "[[" }.len();
-            let wiki = matches!(link_type, LinkType::WikiLink { .. });
-            // A `[[` left open reaches a `]]` further on: past a line break or a bracket it is
-            // prose, not a target to put a link's in place of.
-            let target_end = wiki
-                .then(|| opened + split_dest(link_type, dest).0.len())
-                .filter(|&end| end <= at.end)
-                .filter(|&end| {
-                    let target = self.src.get(opened..end);
-                    target.is_some_and(|t| !t.contains(['\n', '\r', '[', ']']))
-                });
             marks.push(Mark {
-                target_end,
+                target_end: wikilink_target_end(self.src, at, opened, link_type, dest),
                 ..marked(at.clone(), MarkKind::Link)
             });
         }
@@ -758,6 +748,40 @@ fn split_dest(link_type: LinkType, dest: &str) -> (&str, Option<&str>) {
     };
     dest.split_once('#')
         .map_or((dest, None), |(t, s)| (t, Some(s)))
+}
+
+/// Where the target of the wikilink at `at` ends, its words starting at `opened`. A `[[` left open
+/// reaches a `]]` further on, so `None` when what is between them is prose rather than a link's
+/// words: it has a line break, a bracket in the target, or brackets after it that don't pair up,
+/// whose `]]` closes one of those.
+fn wikilink_target_end(
+    src: &str,
+    at: &Range<usize>,
+    opened: usize,
+    link_type: LinkType,
+    dest: &str,
+) -> Option<usize> {
+    if !matches!(link_type, LinkType::WikiLink { .. }) {
+        return None;
+    }
+    let closing = at.end.checked_sub("]]".len())?;
+    let end = opened + split_dest(link_type, dest).0.len();
+    let (target, tail) = (src.get(opened..end)?, src.get(end..closing)?);
+    if src.get(opened..closing)?.contains(['\n', '\r']) || target.contains(['[', ']']) {
+        return None;
+    }
+    let mut depth: isize = 0;
+    for c in tail.chars() {
+        match c {
+            '[' => depth += 1,
+            ']' => depth -= 1,
+            _ => {}
+        }
+        if depth < 0 {
+            return None;
+        }
+    }
+    (depth == 0).then_some(end)
 }
 
 /// A link or an image to `dest` as a `Link` (on line 0, unresolved, with no display yet), and
@@ -1999,14 +2023,22 @@ mod tests {
 
     #[test]
     fn a_wikilinks_mark_says_where_its_target_ends() {
-        let text = "🌋 [[a]] ![[b.png|300]] [[c#d|e]] [[f|g [h] i]] [[#j]] [k](l#m) https://n.org\n\n\
-                    | [[o\\|p]] | q |\n| --- | --- |\n";
+        let text = "🌋 [[a]] ![[b.png|300]] [[c#d|e]] [[f|g [h] i]] [[#j]] [klmn] https://n.org\n\n\
+                    [klmn]: r\n\n| [[o\\|p]] | q |\n| --- | --- |\n";
         let units: Vec<u16> = text.encode_utf16().collect();
         let to_target = |m: Mark| String::from_utf16(&units[m.from..m.target_end?]).ok();
         let found: Vec<_> = marks(text).into_iter().filter_map(to_target).collect();
         assert_eq!(found, ["[[a", "![[b.png", "[[c", "[[f", "[[", "[[o"]);
-        // Read as a link, but its target runs over a line break or a bracket.
-        for text in ["[[a\nb]]", "[[a [b]]]"] {
+        // Read as a link, but one that runs over a line break or to another bracket's `]]`.
+        let prose = [
+            "[[a\nb]]",
+            "[[a | b\nc]]",
+            "[[a [b]]]",
+            "[[a #b [c]]]",
+            "[[a | b [c [0]]]",
+            "[[a | b] [c]]",
+        ];
+        for text in prose {
             let found: Vec<_> = marks(text).iter().map(|m| (m.kind, m.target_end)).collect();
             assert_eq!(found, [(MarkKind::Link, None)], "{text:?}");
         }

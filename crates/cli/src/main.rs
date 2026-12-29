@@ -181,7 +181,9 @@ mine's root, wherever ROOT is.
                                   code, link, tag, field (one a task holds), marker (a
                                   task's checkbox) and ignored (math, HTML or the
                                   frontmatter); a wikilink's has `target_end` too, where its
-                                  target ends, unless it has a line break or a bracket in it
+                                  target ends, unless the link has a line break in it, its
+                                  target a bracket, or what is after the target brackets
+                                  that don't pair up before the `]]`
   lode watch [ROOT]               one JSON line per change, until stopped
   lode history [ROOT]             what happened to the notes: each day's counts, and when each
                                   note was first seen, last changed and last opened in lode
