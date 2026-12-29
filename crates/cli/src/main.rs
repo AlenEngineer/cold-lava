@@ -41,7 +41,8 @@ mine's root, wherever ROOT is.
                                   many notes and attachments it copied, and `reported`: each
                                   thing it couldn't translate or didn't copy, by file and line
   lode notes [ROOT]               the notes list: each note's path, title, folder, tags and
-                                  open tasks
+                                  open tasks, and in `link` the shortest `[[link]]` that leads
+                                  to it, when one can
       --search WORDS               only the notes whose path and tags hold each word, case
                                    and accents aside, `found` marking those in the title and
                                    `fit` (`exact`, `prefix`, `title`, `other`) ranking the match

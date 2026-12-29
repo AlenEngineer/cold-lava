@@ -826,6 +826,10 @@ pub struct NoteRow {
     /// How closely the note's name fits the search words; none when no search was given.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub fit: Option<NoteFit>,
+    /// The shortest target a wikilink in any note leads here by, as `[[link]]`: its name, or its
+    /// path when another file answers to the name. None when no wikilink can.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub link: Option<String>,
     /// The folder it is in, none at the top.
     pub folder: Option<String>,
     pub tags: Vec<String>,

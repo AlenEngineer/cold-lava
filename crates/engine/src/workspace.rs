@@ -489,6 +489,7 @@ impl Workspace {
                 found: found_in(&note.title, &words),
                 fit: (!words.is_empty())
                     .then(|| note_fit(&path, &note.title, &phrase, &words, exact_path.as_deref())),
+                link: self.resolver.link_to(&note.path),
                 folder: note.path.parent().map(str::to_owned),
                 tags: note.tags.clone(),
                 open: (note.items.iter())
@@ -1558,6 +1559,7 @@ mod tests {
                 title: "Tromsø".into(),
                 found: marked("{Tromsø}"),
                 fit: Some(NoteFit::Other),
+                link: Some("Tromsø".into()),
                 folder: Some("Trips".into()),
                 tags: Vec::new(),
                 open: 1,

@@ -44,6 +44,8 @@ makes a new note from anywhere. Leaving a note with unsaved text asks first, as 
 window or adding a task to that note, and a save is refused when another program changed the file
 since it was opened. Headings, links, tags, code, checkboxes and the fields a task holds are marked by
 colour or weight as you type, and a field lode can't read stays plain.
+Typing `[[` offers the notes to link to and `#` the mine's tags, outside code: the arrows pick one,
+`Enter` or `Tab` puts it in and `Esc` closes the list.
 While editing a list, `Enter` starts the next item, `Tab` puts an item inside
 the one above it and `Shift+Tab` takes it back out. Typing `(`, `[`, `{` or `"` adds its closing one. An image pasted into the text, or dropped on the
 window while a note is edited, is saved in the note's folder, and its `![[image.png]]` goes at the

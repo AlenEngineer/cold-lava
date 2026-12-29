@@ -7,7 +7,7 @@
 //! empty target (`[[#Heading]]`) is the linking note itself.
 
 use crate::model::{Link, LinkForm, RelPath, Resolution, names_a_note};
-use crate::render;
+use crate::{parse, render};
 use std::collections::HashMap;
 
 /// Files by what a link may call them, lowercased (a path or a file name, and a note's also
@@ -65,6 +65,25 @@ impl Resolver {
             [file] => Resolution::Resolved(file.clone()),
             files => Resolution::Ambiguous(files.to_vec()),
         })
+    }
+
+    /// The shortest target that leads to `note` from a wikilink in any note: its name, else its
+    /// path, each without `.md` where that is enough. `None` when it can't be written in one, as a
+    /// name with a `#` or a `]` can't, or when another file answers to every one.
+    pub fn link_to(&self, note: &RelPath) -> Option<String> {
+        let leads = |target: &str| {
+            let read = parse::note(note, &format!("[[{target}]]"));
+            let [link] = &read.links[..] else {
+                return false;
+            };
+            link.target == target
+                && self.resolve(note, link) == Some(Resolution::Resolved(note.clone()))
+        };
+        [note.file_name(), note.as_str()]
+            .into_iter()
+            .flat_map(|name| [name.strip_suffix(".md").unwrap_or(name), name])
+            .find(|target| leads(target))
+            .map(str::to_owned)
     }
 
     /// Whether a file in any folder is called `name`, case aside, as a wikilink could say it. When
@@ -224,5 +243,35 @@ mod tests {
         for ((written, want, rule), link) in rows.iter().zip(links) {
             assert_eq!(&link.resolution, want, "{written}: {rule}");
         }
+    }
+
+    #[test]
+    fn a_row_gives_the_shortest_wikilink_that_leads_to_its_note() {
+        let rows = [
+            ("Projects/Assay Log.md", Some("Assay Log")),
+            ("Lode.md", Some("Lode")),
+            ("Concepts/Lode.md", Some("Concepts/Lode")),
+            ("Mines/Assay.md", Some("Mines/Assay")),
+            ("Notes/Assay.md", Some("Notes/Assay")),
+            ("LICENSE.md", Some("LICENSE.md")),
+            ("Notes/C#.md", None),
+            ("Notes/a|b.md", None),
+            ("Notes/x]] y.md", None),
+        ];
+        let mut files: Vec<(&str, &str)> = rows.iter().map(|(path, _)| (*path, "")).collect();
+        files.push(("LICENSE", ""));
+        let written = rows.map(|(_, link)| link.map(|to| format!("[[{to}]]\n")));
+        let written: String = written.into_iter().flatten().collect();
+        files.push(("Trips/From.md", &written));
+        let ws = workspace("resolve-link-to", &files);
+        let listed = ws.note_rows("");
+        for (path, want) in rows {
+            let row = listed.iter().find(|row| row.path == rel(path)).unwrap();
+            assert_eq!(row.link.as_deref(), want, "{path}");
+        }
+        let links = ws.note(&rel("Trips/From.md")).unwrap().links.iter();
+        let led: Vec<&str> = links.map(|l| l.resolved().unwrap().as_str()).collect();
+        let linked = rows.iter().filter(|(_, link)| link.is_some());
+        assert_eq!(led, linked.map(|(path, _)| *path).collect::<Vec<_>>());
     }
 }

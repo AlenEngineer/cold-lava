@@ -9,7 +9,7 @@
   import { tick, untrack } from "svelte";
   import * as api from "../lib/api.js";
   import { answerTo } from "../lib/answer.svelte.js";
-  import { folderOf } from "../lib/format.js";
+  import { bestFirst, folderOf } from "../lib/format.js";
   import { SOME_ROWS, addNamed, app, closeSwitcher, failed, jumpTo } from "../lib/store.svelte.js";
   import Dialog from "../lib/ui/Dialog.svelte";
   import Icon from "../lib/ui/Icon.svelte";
@@ -31,9 +31,8 @@
     if (why) untrack(() => failed(why));
   });
 
-  const FIT = { exact: 0, prefix: 1, title: 2, other: 3 };
-  /** The notes found, best engine fit first and else in the engine's order; the last answer's while the next is out. */
-  const notes = $derived((asked.last?.value ?? []).toSorted((a, b) => (FIT[a.fit] ?? 3) - (FIT[b.fit] ?? 3)));
+  /** The notes found, best first; the last answer's while the next is out. */
+  const notes = $derived(bestFirst(asked.last?.value ?? []));
   const shown = $derived(notes.slice(0, SOME_ROWS));
   /** Whether a note already goes by the words, as the engine's folded fit says. */
   const taken = $derived(notes.some((note) => note.fit === "exact"));

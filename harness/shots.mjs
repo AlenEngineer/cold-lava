@@ -1409,6 +1409,100 @@ const SCENARIOS = {
     }
   },
 
+  async editorOffers(theme) {
+    // The notes and tags offered while typing in a note.
+    fixtures();
+    const page = await open(theme);
+    const LIST = "#note-text .cm-tooltip-autocomplete";
+    /** Waits for the row picked in the list to read `want`, and for the list to take keys: it takes none for its first 75 ms. */
+    const offers = async (want) => {
+      await shows(page, `${LIST}:not(.cm-tooltip-autocomplete-disabled) [aria-selected]`, want);
+      await sleep(100);
+    };
+    const offersNothing = async (when) => {
+      await sleep(400);
+      assert.equal(await page.locator(LIST).count(), 0, when);
+    };
+    /** Each a text, the keys pressed from its start, the words typed there, the row then picked, the keys that take one, and the text left once a `.` shows the caret. */
+    const TAKEN = [
+      ["", [], "See [[volc", "Volcanic Explosivity IndexConcepts/", ["Enter"], "See [[Volcanic Explosivity Index]]."],
+      ["", [], "[[samples", "SamplesProjects/", ["ArrowDown", "Enter"], "[[Projects/Archive/Samples]]."],
+      ["", [], "[[samples", "SamplesProjects/", ["ArrowDown", "ArrowUp", "Enter"], "[[Projects/Samples]]."],
+      ["- a\n- b", ["ArrowDown", "End"], " [[krak", "KrakatoaVolcanoes/", ["Tab"], "- a\n- b [[Krakatoa]]."],
+      ["ash", [], "[[krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa]].ash"],
+      ["[[Old name]] ash", ["ArrowRight", "ArrowRight"], "krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa]]. ash"],
+      ["[[Old#Ash|shown]]", ["ArrowRight", "ArrowRight"], "krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa.#Ash|shown]]"],
+      ["", [], "Go #tri", "trip2 notes", ["Enter"], "Go #trip."],
+      ["", [], "#CONCEPT/", "concept/ore3 notes", ["ArrowDown", "Enter"], "#concept/volcanic."],
+      ["(#journey)", ["ArrowRight", "ArrowRight", "ArrowRight"], "o", "journal3 notes", ["Enter"], "(#journal.)"],
+    ];
+    /** Each a text, the keys pressed from its start, and the words typed there, which offer nothing. */
+    const NOTHING = [
+      ["", [], "a#tri"],
+      ["", [], "[[no note is called this"],
+      ["`x `", ["ArrowRight", "ArrowRight", "ArrowRight"], "[[krak"],
+      ["`x `", ["ArrowRight", "ArrowRight", "ArrowRight"], "#tri"],
+      // Typed without a rest, so the marks on screen don't have the fence yet.
+      ["", [], "```\n[[krak"],
+      ["", [], "```\n#tri"],
+    ];
+    const typeAt = async (text, moves, typed) => {
+      await typeOver(page, text);
+      await keys(page, "Control+Home", ...moves);
+      await page.keyboard.type(typed);
+    };
+    try {
+      await atNotes(page);
+      await editNote(page, LOOSE);
+      for (const [text, moves, typed, picked, taking, want] of TAKEN) {
+        await typeAt(text, moves, typed);
+        await offers(picked);
+        await keys(page, ...taking);
+        await page.keyboard.type(".");
+        await holds(page, want);
+      }
+      for (const [text, moves, typed] of NOTHING) {
+        await typeAt(text, moves, typed);
+        await offersNothing(`${typed} in ${text}`);
+      }
+      await typeAt("", [], "Go #trip");
+      await offersNothing("a tag written in full");
+      await keys(page, "Enter");
+      await holds(page, "Go #trip\n");
+
+      await typeAt("", [], "Tags #vol");
+      await offers("volcano-type4 notes");
+      await shot(page, "editor-offers-tags", theme);
+      await typeAt("", [], "The scale is in [[volc");
+      await offers("Volcanic Explosivity IndexConcepts/");
+      await mustSee(page, "editor-offers", theme, {
+        "the note Enter links to": `${LIST} [aria-selected] .cm-completionLabel`,
+        "the folder it is in": `${LIST} [aria-selected] .cm-completionDetail`,
+      });
+
+      // Esc closes the list alone, one still waiting for the engine too, then leaves the text.
+      await keys(page, "Escape");
+      await offersNothing("Esc closes the list");
+      assert.equal(await inText(page), true, "Esc over the list stays in the text");
+      const answer = await hold(page, "notes", ({ search }) => search === "volcan");
+      await page.keyboard.type("a");
+      await offers("Volcanic Explosivity IndexConcepts/");
+      await page.keyboard.type("n");
+      await page.waitForSelector(`${LIST}-disabled`);
+      await keys(page, "Escape");
+      await answer();
+      await offersNothing("Esc closes a list waiting for an answer");
+      assert.equal(await inText(page), true, "Esc over a waiting list stays in the text");
+      await keys(page, "Control+s");
+      await toast(page, "Saved");
+      await keys(page, "Escape");
+      await page.waitForSelector("#note .page");
+      assert.equal(file(LOOSE), "The scale is in [[volcan]]");
+    } finally {
+      fixtures();
+    }
+  },
+
   async editorImages(theme) {
     // Images pasted, and dropped on the window as the app hears it.
     fixtures();
