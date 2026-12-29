@@ -280,11 +280,8 @@ export function refresh() {
         if (again || !next) continue;
         await sleep(Math.max(0, heldUntil - Date.now()));
         if (again || !app.ws) continue;
-        // Words typed since wait a moment before they ask for a read: these rows answer the old ones.
-        if (next.search !== app.search) {
-          again = true;
-          continue;
-        }
+        // These rows answer the words before; the ones typed since ask for their own read (`searched`, NotesView).
+        if (next.search !== app.search) continue;
         await put(next);
         await settle();
         await followDisk();
@@ -325,6 +322,8 @@ async function putPage(read) {
   const path = app.sel.notes.place?.path;
   if (read && read.path === path) {
     const opened = app.search.trim() || (path === was && path !== app.page?.note.path);
+    // Nor may a read still out for the pick `kept` just moved from (its note is gone) empty the pane.
+    pageAsked++;
     app.page = read.page;
     if (read.page && opened) noteOpened(path);
   } else if (path !== was) {
