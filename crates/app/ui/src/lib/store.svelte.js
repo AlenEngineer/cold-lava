@@ -280,8 +280,12 @@ export function refresh() {
         if (again || !next) continue;
         await sleep(Math.max(0, heldUntil - Date.now()));
         if (again || !app.ws) continue;
-        // These rows answer the words before; the ones typed since ask for their own read (`searched`, NotesView).
-        if (next.search !== app.search) continue;
+        // The words changed since: what was found for the ones before is drawn, but the pick and the page
+        // wait for the read the new ones ask for (`searched`, NotesView).
+        if (next.search !== app.search) {
+          putRows(next.own);
+          continue;
+        }
         await put(next);
         await settle();
         await followDisk();
@@ -310,9 +314,13 @@ async function put({ view, summary, agenda, own }) {
   app.summary = summary;
   app.agenda = agenda;
   app.open = tasksOf(agenda);
-  const { read, ...rest } = own;
-  Object.assign(app, rest);
-  if (view === "notes") await putPage(read);
+  putRows(own);
+  if (view === "notes") await putPage(own.read);
+}
+
+/** Puts in what the view itself read (`LOADERS`), without the page read ahead for the Notes pick. */
+function putRows({ read, ...rows }) {
+  Object.assign(app, rows);
 }
 
 /** Keeps the Notes pick among the rows just put in, and shows the page `read` (`readPage`) if it is that pick's. */
