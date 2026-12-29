@@ -271,7 +271,8 @@ struct NotePage {
     note: Note,
     /// Those of the note's tags its frontmatter lists, which `edit_frontmatter` can take out.
     frontmatter_tags: Vec<String>,
-    /// Its properties that are numbers, as the note writes them (`Workspace::number_texts`).
+    /// Each number among its properties that lode can rewrite in place, as the note writes it
+    /// (`Workspace::number_texts`); left out when there is none.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     number_texts: BTreeMap<String, String>,
     /// The note each link to this one is in, and the link.

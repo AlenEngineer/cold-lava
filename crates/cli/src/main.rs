@@ -56,8 +56,9 @@ mine's root, wherever ROOT is.
                                    have the name it gives, with the note it is in; the link's
                                    `ambiguous` lists those files, and writing a path picks one
   lode note [ROOT] PATH           one note, the links to it, `frontmatter_tags`, those of its tags
-                                  its frontmatter lists, and `number_texts`, each property that
-                                  is a number as the note writes it (`2.50`), when it has one
+                                  its frontmatter lists, and `number_texts`, each number among its
+                                  properties that lode can rewrite in place, as the note writes it
+                                  (`2.50`), left out when there is none
   lode read-note [ROOT] PATH      the note's whole text as it is on disk, as `text`, with its
                                   `path`, its `title` and `eol`, the ending its new lines get
   lode save-note [ROOT] PATH --text TEXT --was SHOWN

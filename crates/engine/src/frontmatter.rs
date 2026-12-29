@@ -95,8 +95,11 @@ fn edited(
             }
             let want = typed_over(held, value)?;
             // `2.5` and `2.50` are one number written two ways, so its digits are compared too.
-            let digits = held.and_then(|held| number_text(yaml.unwrap_or_default(), key, held));
-            if held == Some(&want.0) && digits.is_none_or(|digits| digits == want.1) {
+            let same = |held: &Value| {
+                *held == want.0
+                    && (!held.is_number() || number_texts(text).get(key) == Some(&want.1))
+            };
+            if held.is_some_and(same) {
                 return Ok((key.to_string(), None));
             }
             (key, key, Some(want))
@@ -135,29 +138,39 @@ fn edited(
     Ok((name.to_string(), Some(new)))
 }
 
-/// Each property in the frontmatter of `text` that is a number, as `number_text` finds it.
+/// Each number among the properties in the frontmatter of `text`, as it is written there: `2.50`,
+/// `+34` or `0o17`. One lode can't rewrite in place is left out: the app opens no field on it, and
+/// `edited` never takes what is typed for what the note says already, so `replaced` says why not.
 pub(crate) fn number_texts(text: &str) -> BTreeMap<String, String> {
     let yaml = parse::frontmatter(text).0.unwrap_or_default();
     // Frontmatter that doesn't read as properties has none that is a number.
     let held = mapping(yaml).unwrap_or_default();
-    let numbers = held.iter().filter_map(|(key, value)| {
-        let key = key.as_str()?;
-        Some((key.to_string(), number_text(yaml, key, value)?.to_string()))
-    });
+    let mut texts = BTreeMap::new();
+    for (at, read) in entries(yaml) {
+        let Some(key) = read.keys().next().and_then(Value::as_str) else {
+            continue;
+        };
+        let number = held.get(key).filter(|held| held.is_number());
+        let digits = number.and_then(|held| number_text(&yaml[at], key, &read, held));
+        // Two entries that read as one key are none `located` can tell apart.
+        texts
+            .entry(key.to_string())
+            .and_modify(|digits| *digits = None)
+            .or_insert(digits.map(str::to_string));
+    }
+    let numbers = texts
+        .into_iter()
+        .filter_map(|(key, digits)| Some((key, digits?)));
     numbers.collect()
 }
 
-/// The number `held`, which `key` is in `yaml`, as it is written there: `2.50`, `+34` or `0o17`.
-/// `None` when it is no number, or its entry is one lode can't rewrite.
-fn number_text<'t>(yaml: &'t str, key: &str, held: &Value) -> Option<&'t str> {
-    if !held.is_number() {
-        return None;
-    }
+/// The number `held` as `entry`, which reads as `read`, writes it for `key`.
+fn number_text<'t>(entry: &'t str, key: &str, read: &Mapping, held: &Value) -> Option<&'t str> {
+    let entry = entry.trim_end();
     // Why lode can't rewrite the entry is told when a change to it is refused.
-    let entry = yaml[located(yaml, key).ok()?].trim_end();
-    let said = entry.strip_suffix(comment(entry, key).ok()?);
+    let said = entry.strip_suffix(comment(entry, key, read).ok()?);
     let word = said.unwrap_or(entry).split_whitespace().last()?;
-    // An alias, or a number a YAML tag makes of text, isn't written as the number it is.
+    // A number a YAML tag makes of text isn't written as the number it is.
     (serde_yaml::from_str::<Value>(word).ok()? == *held).then_some(word)
 }
 
@@ -309,23 +322,23 @@ fn replaced(
             "the note's frontmatter is one `{…}`; edit the note's text",
         ));
     }
-    let at = if has {
+    let (at, read) = if has {
         located(yaml, key)?
     } else {
-        yaml.len()..yaml.len()
+        (yaml.len()..yaml.len(), Mapping::new())
     };
     let old = &yaml[at.clone()];
     let line = match entry {
-        Some(entry) if has => format!("{entry}{}{}", comment(old, key)?, eol_of(old)),
+        Some(entry) if has => format!("{entry}{}{}", comment(old, key, &read)?, eol_of(old)),
         Some(entry) => format!("{entry}{eol}"),
         None => String::new(),
     };
     Ok([&yaml[..at.start], &line, &yaml[at.end..]].concat())
 }
 
-/// The one stretch of whole lines in `yaml` that is `key` and its value.
-fn located(yaml: &str, key: &str) -> Result<Range<usize>, EditError> {
-    let mut entries: Vec<Range<usize>> = Vec::new();
+/// Each stretch of whole lines in `yaml` that is one property and its value, and what it reads as.
+fn entries(yaml: &str) -> Vec<(Range<usize>, Mapping)> {
+    let mut stretches: Vec<Range<usize>> = Vec::new();
     let mut end = 0;
     for line in yaml.split_inclusive('\n') {
         let start = end;
@@ -337,27 +350,34 @@ fn located(yaml: &str, key: &str) -> Result<Range<usize>, EditError> {
         let dash = line.strip_prefix('-');
         let goes_on = line.starts_with([' ', '\t', ']', '}'])
             || dash.is_some_and(|rest| rest.starts_with(char::is_whitespace));
-        match entries.last_mut() {
+        match stretches.last_mut() {
             Some(entry) if goes_on => entry.end = end,
-            _ => entries.push(start..end),
+            _ => stretches.push(start..end),
         }
     }
-    entries.retain(|at| {
+    let read = |at: Range<usize>| {
         // Lines that don't read alone as one property aren't an entry lode can rewrite.
-        mapping(&yaml[at.clone()]).is_ok_and(|map| map.len() == 1 && map.contains_key(key))
-    });
-    match entries.as_slice() {
-        [at] => Ok(at.clone()),
+        let read = mapping(&yaml[at.clone()]).ok()?;
+        (read.len() == 1).then_some((at, read))
+    };
+    stretches.into_iter().filter_map(read).collect()
+}
+
+/// The one entry of `yaml` that is `key`, and what it reads as.
+fn located(yaml: &str, key: &str) -> Result<(Range<usize>, Mapping), EditError> {
+    let mut found = entries(yaml);
+    found.retain(|(_, read)| read.contains_key(key));
+    match (found.pop(), found.is_empty()) {
+        (Some(entry), true) => Ok(entry),
         _ => Err(EditError::refused(format!(
             "lode can't tell which lines of the frontmatter are {key:?}; edit the note's text"
         ))),
     }
 }
 
-/// The comment on the first line of `entry`, with the space before it. One on a later line has no
-/// place in an entry written on one line, so it is refused rather than lost.
-fn comment<'t>(entry: &'t str, key: &str) -> Result<&'t str, EditError> {
-    let value = mapping(entry)?;
+/// The comment on the first line of `entry`, which reads as `read`, with the space before it. One on
+/// a later line has no place in an entry written on one line, so it is refused rather than lost.
+fn comment<'t>(entry: &'t str, key: &str, read: &Mapping) -> Result<&'t str, EditError> {
     let mut first = "";
     let mut at = 0;
     for line in entry.split_inclusive('\n') {
@@ -369,7 +389,7 @@ fn comment<'t>(entry: &'t str, key: &str) -> Result<&'t str, EditError> {
             let without = || mapping(&[before, &entry[end..]].concat());
             (before.is_empty() || before.ends_with(char::is_whitespace))
                 // What doesn't parse without it was no comment.
-                && without().is_ok_and(|same| same == value)
+                && without().is_ok_and(|same| same == *read)
         });
         if let Some(hash) = found.min() {
             if at > 0 {
@@ -529,6 +549,8 @@ mod tests {
                 "set-property k=2.50",
                 Some("---\nk: 2.50 # usd\n---\n"),
             ),
+            // Nor is one lode can't rewrite in place taken for the same number.
+            ("---\nk: 2.50\n  # why\n---\n", "set-property k=2.5", None),
             (
                 "---\nk: 4\n---\n",
                 "set-property k=five",
@@ -640,6 +662,7 @@ mod tests {
             ("k: !!int '4'", None),
             ("k: 2.50\n  # a later line", None),
             ("k: 2.50\nk: 2.5", None),
+            ("j: &x 1\nk: *x", None),
         ] {
             let texts = number_texts(&format!("---\na: x # 1\n{entry}\nz: 3\n---\nk: 9\n"));
             assert_eq!(texts.get("k").map(String::as_str), want, "{entry:?}");

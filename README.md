@@ -55,8 +55,10 @@ caret. Clicking a link to a note that doesn't exist yet, in a note being read or
 makes it. Rename, over the open note, gives it another name or takes it to another folder, and
 Delete removes it. Each says first how many other notes link to it, as neither changes those links,
 and `u` undoes it. Under the note's name, Properties holds its tags and frontmatter: `+ Tag` and
-`+ Property` add one, clicking a value edits it, `×` takes one out, and `u` undoes each. A list, or text of several lines, is changed with
-Edit. A tag with no `×` is written in the note's text, not in its frontmatter.
+`+ Property` add one, clicking a value edits it, `×` takes one out, and `u` undoes each. A list,
+text of several lines, or a number lode can't rewrite in place is changed with Edit, as is any
+frontmatter with a whole number past 64 bits. A tag with no `×` is written in the note's text, not
+in its frontmatter.
 
 ## Writing an extension
 
@@ -169,8 +171,9 @@ something, like frontmatter that isn't valid YAML or `--set` over a list, and wi
 whose `rev` isn't REV any more. It prints `{path, undo, name}`, with `name` the tag or property as
 the note has it, and no files in the `undo` when the note said so already.
 `lode note PATH` lists the tags it can take out in `frontmatter_tags`, and in
-`number_texts` each property that is a number as the note writes it, like `2.50` or `+34600123456`,
-where `properties` has the number alone. A note without one has no `number_texts`.
+`number_texts` each number among its properties that lode can rewrite in place, as the note writes
+it, like `2.50` or `+34600123456`. A number it can't rewrite in place is left out, and a note with
+none to list has no `number_texts`.
 
 `lode add-image PATH --mime image/png < shot.png` puts an image beside the note
 at PATH and prints `{path, embed}`, with `embed` the text that shows it there; the note stays as it is.
