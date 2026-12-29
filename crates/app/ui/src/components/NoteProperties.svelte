@@ -12,6 +12,8 @@
 
   const tags = $derived(page.note.tags ?? []);
   const properties = $derived(page.note.properties ?? {});
+  /** The numbers among them, as the note writes them: `2.50`, where `properties` has 2.5. */
+  const numbers = $derived(page.number_texts ?? {});
   const props = $derived(Object.entries(properties).filter(([key]) => key !== "tags"));
 
   /**
@@ -22,22 +24,23 @@
   let sending = false;
 
   /**
-   * The exact one-line text this field can open on, or `null` when the value can't be held in a
-   * one-line input without losing structure or precision (lists, mappings, multi-line text, or
-   * integers outside JS's exact safe range).
+   * The exact one-line text a field for the property `key` can open on, or `null` when its value
+   * can't be held in a one-line input without losing something (lists, mappings, multi-line text,
+   * or a number the engine doesn't give the text of).
    */
-  function editableText(v) {
+  function editableText(key) {
+    const v = properties[key];
     if (v === null) return "";
     if (typeof v === "string") return /[\n\r]/.test(v) ? null : v;
-    if (typeof v === "number") return !Number.isInteger(v) || Number.isSafeInteger(v) ? String(v) : null;
+    if (typeof v === "number") return numbers[key] ?? null;
     if (typeof v === "boolean") return String(v);
     return null;
   }
 
   const addTag = () => (typed = { op: "add-tag", tag: "" });
   const addProperty = () => (typed = { op: "add-property", key: "", value: "" });
-  function editProperty(key, v) {
-    const text = editableText(v);
+  function editProperty(key) {
+    const text = editableText(key);
     if (text === null) return;
     typed = { op: "set-property", key, value: text, was: text };
   }
@@ -48,7 +51,7 @@
   $effect(() => {
     if (typed?.op !== "set-property") return;
     if (!Object.hasOwn(properties, typed.key)) return void endTyping();
-    const now = editableText(properties[typed.key]);
+    const now = editableText(typed.key);
     if (now === typed.was) return;
     if (typed.value === typed.was) {
       if (now === null) return void endTyping();
@@ -91,7 +94,7 @@
   }
 </script>
 
-{#snippet value(v)}
+{#snippet value(key, v)}
   {#if v == null || v === ""}
     <span class="muted">empty</span>
   {:else if Array.isArray(v)}
@@ -99,7 +102,7 @@
   {:else if typeof v === "object"}
     <span class="mono">{JSON.stringify(v)}</span>
   {:else if typeof v === "number"}
-    <span class="mono">{v}</span>
+    <span class="mono">{numbers[key] ?? v}</span>
   {:else}
     {String(v)}
   {/if}
@@ -157,10 +160,10 @@
           <td>
             {#if typed?.op === "set-property" && typed.key === key}
               {@render field("value", `Value of ${key}`, true)}
-            {:else if editableText(v) !== null}
-              <button class="prop-value" type="button" title="Edit {key}" onclick={() => editProperty(key, v)}>{@render value(v)}</button>
+            {:else if editableText(key) !== null}
+              <button class="prop-value" type="button" title="Edit {key}" onclick={() => editProperty(key)}>{@render value(key, v)}</button>
             {:else}
-              {@render value(v)}
+              {@render value(key, v)}
             {/if}
           </td>
           <td class="prop-end">{@render removes(`Remove property ${key}`, { op: "remove-property", key })}</td>

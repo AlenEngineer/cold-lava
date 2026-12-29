@@ -213,6 +213,15 @@ impl Workspace {
         note.map_or_else(Vec::new, |note| parse::frontmatter_tags(&note.properties))
     }
 
+    /// The properties of the note at `path` that are numbers, as it writes them on disk now: `2.50`,
+    /// where `Note::properties` has 2.5. One `edit_frontmatter` can't change may be missing.
+    pub fn number_texts(&self, path: &RelPath) -> BTreeMap<String, String> {
+        // Any property will do, not only a number: `.inf` is one in the note and null in `properties`.
+        let held = self.note(path).filter(|note| !note.properties.is_empty());
+        let text = held.and_then(|_| self.text(path));
+        text.map_or_else(BTreeMap::new, |text| frontmatter::number_texts(&text))
+    }
+
     /// Makes the note `typed` names (`RelPath::of_note`), with the folders it is in, holding
     /// `text`. `Exists` when something is there already, and it stays as it is.
     pub fn create_note(&mut self, typed: &str, text: &str) -> Result<NoteSaved, EditError> {

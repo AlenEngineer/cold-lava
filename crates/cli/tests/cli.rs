@@ -588,12 +588,15 @@ fn a_note_is_read_saved_made_renamed_and_deleted_and_each_refusal_says_its_kind(
 #[test]
 fn edit_frontmatter_changes_one_entry_is_undone_and_says_why_not() {
     let before = "---\ntags: [trip]\nkeep: 1\n---\n#camp\n";
-    let dir = mine("cli-frontmatter", &[("n.md", before)]);
+    let dir = mine("cli-frontmatter", &[("n.md", before), ("bare.md", "")]);
     let root = dir.to_str().unwrap();
     let on_disk = || std::fs::read_to_string(dir.join("n.md")).unwrap();
     let change = |flags: &[&str]| lode(&[&["edit-frontmatter", root, "n.md"], flags].concat());
     let note = json(&lode(&["note", root, "n.md"]));
     assert_eq!(note["frontmatter_tags"], serde_json::json!(["trip"]));
+    assert_eq!(note["number_texts"], serde_json::json!({"keep": "1"}));
+    let bare = json(&lode(&["note", root, "bare.md"]));
+    assert!(bare.get("number_texts").is_none(), "{bare}");
     let rev = note["note"]["rev"].as_str().unwrap();
 
     let mut undos = Vec::new();

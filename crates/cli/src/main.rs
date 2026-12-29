@@ -55,8 +55,10 @@ mine's root, wherever ROOT is.
       --ambiguous                  instead, each link that leads to no file because two or more
                                    have the name it gives, with the note it is in; the link's
                                    `ambiguous` lists those files, and writing a path picks one
-  lode note [ROOT] PATH           one note, the links to it, and `frontmatter_tags`, those of its
-                                  tags its frontmatter lists
+  lode note [ROOT] PATH           one note, the links to it, `frontmatter_tags`, those of its tags
+                                  its frontmatter lists, and `number_texts`, each number among its
+                                  properties that lode can rewrite in place, as the note writes it
+                                  (`2.50`), left out when there is none
   lode read-note [ROOT] PATH      the note's whole text as it is on disk, as `text`, with its
                                   `path`, its `title` and `eol`, the ending its new lines get
   lode save-note [ROOT] PATH --text TEXT --was SHOWN
@@ -82,7 +84,9 @@ mine's root, wherever ROOT is.
                                    note has it
       --set KEY VALUE              give the property KEY the value VALUE, added when the note
                                    hasn't it: text, or a number, true or false over another;
-                                   refused over a list or anything else one line can't hold
+                                   refused over a list or anything else one line can't hold,
+                                   and over a number lode can't rewrite in place, even when
+                                   VALUE is the number it already holds
       --remove KEY                 take out the property KEY
       --rev REV                    refused as `changed` when the note's `rev` isn't REV any more
   lode add-image [ROOT] PATH --mime MIME
@@ -474,12 +478,17 @@ fn note(root: &Path, path: &RelPath) -> Result<ExitCode> {
     let note = ws
         .note(path)
         .with_context(|| format!("no note {path} in the workspace"))?;
-    print(&json!({
+    let mut page = json!({
         "note": note,
         "frontmatter_tags": ws.frontmatter_tags(path),
         "backlinks": in_notes(ws.backlinks(path)),
         "linked": ws.linked_from(path),
-    }))
+    });
+    let numbers = ws.number_texts(path);
+    if !numbers.is_empty() {
+        page["number_texts"] = json!(numbers);
+    }
+    print(&page)
 }
 
 /// Each link as `{"from": PATH, "link": LINK}`, with the note it is in.

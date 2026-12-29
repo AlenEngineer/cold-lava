@@ -1256,7 +1256,7 @@ const SCENARIOS = {
     // undone; #admin is only in the note's text, so nothing there removes it.
     fixtures();
     const LINES = "Inbox/Lines.md";
-    writeFileSync(`${EX}/${LINES}`, "---\nbig: 1234567890123456789\nn: 4\nsummary: |\n  one\n  two\n---\n");
+    writeFileSync(`${EX}/${LINES}`, "---\nbig: 1234567890123456789\nn: 2.5\nsummary: |\n  one\n  two\n---\n");
     const page = await open(theme);
     const before = file(SEASON);
     const button = (name) => page.click(`#note .prop-line .btn:text-is("${name}")`);
@@ -1341,7 +1341,15 @@ const SCENARIOS = {
       assert.equal(file(LOOSE), loose, "the frontmatter made for the tag goes with it");
 
       await openNote(page, LINES);
-      await reads(["property big", "property n", "property summary"], ["4"]); // Safe numbers are editable; multi-line text and unsafe JS integers are read-only.
+      await reads(["property big", "property n", "property summary"], ["1234567890123456789", "2.5"]); // Text of several lines is changed with Edit.
+      // A number is shown and typed over in the note's own digits, whatever JavaScript makes of it.
+      for (const [name, held, typed] of [["n", "2.5", "2.50"], ["n", "2.50", "+34600123456"], ["big", "1234567890123456789", "1234567890123456780"]]) {
+        await page.click(`#note .prop-value[title="Edit ${name}"]`);
+        assert.equal(await page.inputValue("#note .sect input"), held);
+        await type(typed);
+        await page.waitForFunction(([name, typed]) => document.querySelector(`#note .prop-value[title="Edit ${name}"]`)?.textContent.trim() === typed, [name, typed]);
+      }
+      assert.ok(file(LINES).startsWith("---\nbig: 1234567890123456780\nn: +34600123456\nsummary"), file(LINES));
     } finally {
       fixtures();
     }
