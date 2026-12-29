@@ -594,6 +594,7 @@ fn edit_frontmatter_changes_one_entry_is_undone_and_says_why_not() {
     let change = |flags: &[&str]| lode(&[&["edit-frontmatter", root, "n.md"], flags].concat());
     let note = json(&lode(&["note", root, "n.md"]));
     assert_eq!(note["frontmatter_tags"], serde_json::json!(["trip"]));
+    assert_eq!(note["number_texts"], serde_json::json!({"keep": "1"}));
     let rev = note["note"]["rev"].as_str().unwrap();
 
     let mut undos = Vec::new();

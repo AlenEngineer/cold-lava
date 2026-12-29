@@ -271,6 +271,9 @@ struct NotePage {
     note: Note,
     /// Those of the note's tags its frontmatter lists, which `edit_frontmatter` can take out.
     frontmatter_tags: Vec<String>,
+    /// Its properties that are numbers, as the note writes them (`Workspace::number_texts`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    number_texts: BTreeMap<String, String>,
     /// The note each link to this one is in, and the link.
     backlinks: Vec<(RelPath, Link)>,
     /// Those in other notes, counted: what a rename or a delete leaves as written.
@@ -607,6 +610,7 @@ fn note_page(ws: &Workspace, path: &RelPath) -> Option<NotePage> {
     Some(NotePage {
         note,
         frontmatter_tags: ws.frontmatter_tags(path),
+        number_texts: ws.number_texts(path),
         backlinks: ws.backlinks(path),
         linked: ws.linked_from(path),
     })

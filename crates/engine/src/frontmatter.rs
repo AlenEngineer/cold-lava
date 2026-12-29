@@ -9,6 +9,7 @@ use crate::model::{EditError, FrontmatterSaved, PropChange, RelPath, Undo};
 use crate::parse;
 use crate::workspace::Workspace;
 use serde_yaml::{Mapping, Value};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 const TAGS: &str = "tags";
@@ -93,7 +94,9 @@ fn edited(
                 return Err(EditError::refused("a property's value is one line"));
             }
             let want = typed_over(held, value)?;
-            if held == Some(&want.0) {
+            // `2.5` and `2.50` are one number written two ways, so its digits are compared too.
+            let digits = held.and_then(|held| number_text(yaml.unwrap_or_default(), key, held));
+            if held == Some(&want.0) && digits.is_none_or(|digits| digits == want.1) {
                 return Ok((key.to_string(), None));
             }
             (key, key, Some(want))
@@ -130,6 +133,32 @@ fn edited(
         )));
     }
     Ok((name.to_string(), Some(new)))
+}
+
+/// Each property in the frontmatter of `text` that is a number, as `number_text` finds it.
+pub(crate) fn number_texts(text: &str) -> BTreeMap<String, String> {
+    let yaml = parse::frontmatter(text).0.unwrap_or_default();
+    // Frontmatter that doesn't read as properties has none that is a number.
+    let held = mapping(yaml).unwrap_or_default();
+    let numbers = held.iter().filter_map(|(key, value)| {
+        let key = key.as_str()?;
+        Some((key.to_string(), number_text(yaml, key, value)?.to_string()))
+    });
+    numbers.collect()
+}
+
+/// The number `held`, which `key` is in `yaml`, as it is written there: `2.50`, `+34` or `0o17`.
+/// `None` when it is no number, or its entry is one lode can't rewrite.
+fn number_text<'t>(yaml: &'t str, key: &str, held: &Value) -> Option<&'t str> {
+    if !held.is_number() {
+        return None;
+    }
+    // Why lode can't rewrite the entry is told when a change to it is refused.
+    let entry = yaml[located(yaml, key).ok()?].trim_end();
+    let said = entry.strip_suffix(comment(entry, key).ok()?);
+    let word = said.unwrap_or(entry).split_whitespace().last()?;
+    // An alias, or a number a YAML tag makes of text, isn't written as the number it is.
+    (serde_yaml::from_str::<Value>(word).ok()? == *held).then_some(word)
 }
 
 /// Whether `new` holds `body`, `want` as `key`, and every other entry as in `was`.
@@ -489,6 +518,17 @@ mod tests {
                 "set-property k=2.50",
                 Some("---\nk: 2.50\n---\n"),
             ),
+            // The same number in other digits is a change; in the same digits it is none.
+            (
+                "---\nk: 2.5 # usd\n---\n",
+                "set-property k=2.50",
+                Some("---\nk: 2.50 # usd\n---\n"),
+            ),
+            (
+                "---\nk: 2.50 # usd\n---\n",
+                "set-property k=2.50",
+                Some("---\nk: 2.50 # usd\n---\n"),
+            ),
             (
                 "---\nk: 4\n---\n",
                 "set-property k=five",
@@ -584,5 +624,25 @@ mod tests {
         }
         let stale = ws.edit_frontmatter(&n, Some(&Rev::of(b"older")), &change("add-tag a"));
         assert!(matches!(stale, Err(EditError::Changed { .. })), "{stale:?}");
+    }
+
+    /// Each row is one entry of a frontmatter, and the digits given for its `k`.
+    #[test]
+    fn a_number_is_given_as_the_note_writes_it() {
+        for (entry, want) in [
+            ("k: 2.50", Some("2.50")),
+            ("k: +34600123456  ", Some("+34600123456")),
+            ("\"k\":   0o17 # not 15", Some("0o17")),
+            ("k: 1234567890123456789\r", Some("1234567890123456789")),
+            ("k: # why\n  1.10", Some("1.10")),
+            ("k: '2.50'", None),
+            ("k: [2.50]", None),
+            ("k: !!int '4'", None),
+            ("k: 2.50\n  # a later line", None),
+            ("k: 2.50\nk: 2.5", None),
+        ] {
+            let texts = number_texts(&format!("---\na: x # 1\n{entry}\nz: 3\n---\nk: 9\n"));
+            assert_eq!(texts.get("k").map(String::as_str), want, "{entry:?}");
+        }
     }
 }
