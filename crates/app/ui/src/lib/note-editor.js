@@ -1,10 +1,10 @@
 // The CodeMirror setup a note's text is edited in: its look, its keys, the notes and tags it
 // offers, and what a paste or a drop does. What Enter and Tab do to lists is lines.js's.
 
-import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, closeCompletion, moveCompletionSelection } from "@codemirror/autocomplete";
+import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, closeCompletion, completionStatus, moveCompletionSelection } from "@codemirror/autocomplete";
 import { history, historyKeymap, insertNewline, standardKeymap } from "@codemirror/commands";
-import { ChangeSet, Compartment, EditorSelection, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state";
-import { Decoration, EditorView, keymap, showTooltip, ViewPlugin } from "@codemirror/view";
+import { ChangeSet, Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
+import { Decoration, EditorView, keymap, runScopeHandlers, showTooltip, ViewPlugin } from "@codemirror/view";
 import { bestFirst, folderOf, plural } from "./format.js";
 import { changed, entered, lineChanges, tabbed } from "./lines.js";
 
@@ -24,7 +24,8 @@ const theme = EditorView.theme({
   [`${LIST} > ul > li`]: { display: "flex", gap: "16px", padding: "4px 8px", borderRadius: "var(--radius)", lineHeight: "1.45" },
   [`${LIST} > ul > li[aria-selected]`]: { background: "var(--sel)", color: "var(--text)" },
   ".cm-completionLabel": { minWidth: "0", overflow: "hidden", textOverflow: "ellipsis" },
-  ".cm-completionDetail": { marginLeft: "auto", flex: "none", color: "var(--text-3)", fontSize: "11.5px", fontStyle: "normal" },
+  // A long folder is cut before the note's title is.
+  ".cm-completionDetail": { marginLeft: "auto", maxWidth: "45%", flexShrink: "1", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-3)", fontSize: "11.5px", fontStyle: "normal" },
 });
 
 const setMarks = StateEffect.define();
@@ -110,7 +111,7 @@ function sharing(ask) {
   };
 }
 
-/** Puts the link picked in place of the target the caret is in, and the caret after the `]]`, which is added when missing. */
+/** Puts the link picked in place of the target the caret is in, and the caret after the `]]`, which is added when missing, or before the heading or shown text it keeps. */
 function putLink(view, { label }, from, to) {
   const after = view.state.sliceDoc(to, view.state.doc.lineAt(to).to);
   // The rest of a link already closed: of its target, then any heading or shown text, which stay.
@@ -125,41 +126,95 @@ function putLink(view, { label }, from, to) {
   });
 }
 
+/** Whether notes or tags are offered on screen, for the words typed or, until the engine answers, for those before. */
+const offersShown = (state) => state.facet(showTooltip).some(Boolean);
+
+/** The keys that act on what is offered, but for Esc. */
+const HELD_KEYS = ["ArrowDown", "ArrowUp", "Enter", "Tab"];
+
+/**
+ * Holds the keys for a list on screen that waits for a newer answer, and presses them once it comes:
+ * they act on the list, or on the text when nothing is offered. Any other key, an edit, a move of the
+ * caret or leaving the text drops them.
+ */
+const holding = ViewPlugin.fromClass(
+  class {
+    held = [];
+
+    constructor(view) {
+      this.view = view;
+    }
+
+    update({ state, docChanged, selectionSet }) {
+      if (docChanged || selectionSet) this.held = [];
+      // Not here: an update can't make another.
+      else if (this.held.length && completionStatus(state) !== "pending") queueMicrotask(() => this.press());
+    }
+
+    press() {
+      const { held } = this;
+      this.held = [];
+      for (const event of held) runScopeHandlers(this.view, event, "editor");
+    }
+
+    destroy() {
+      this.held = [];
+    }
+  },
+  {
+    eventHandlers: {
+      keydown(event, { state }) {
+        const plain = !(event.shiftKey || event.ctrlKey || event.altKey || event.metaKey);
+        const holds = plain && HELD_KEYS.includes(event.key) && offersShown(state) && completionStatus(state) === "pending";
+        this.held = holds ? [...this.held, event] : [];
+        return holds;
+      },
+      blur() {
+        this.held = [];
+      },
+    },
+  },
+);
+
 /**
  * What typing `[[` and `#` offers: the notes `notesFor` finds for the words after `[[`, best first,
- * and the tags in `tagsNow()` that start as the one the caret is in. What is code and what is a tag
+ * and the tags `tagsFor` finds for the start of the one the caret is in. What is code and what is a tag
  * is as `marksOf` says of the text now: the marks on screen may be of the text before the last keys.
  */
-function offering(marksOf, { notesFor, tagsNow }) {
+function offering(marksOf, { notesFor, tagsFor }) {
   const links = async ({ state }, typed) => {
     const [found, marks] = await Promise.all([notesFor(typed.text.slice(2)), marksOf(state.doc.toString())]);
     if (marks.some(({ kind, from, to }) => kind === "code" && from <= typed.from && typed.from < to)) return null;
     const linked = bestFirst(found).filter((note) => note.link);
     return { from: typed.from + 2, options: linked.map(({ link, title, path }) => ({ label: link, displayLabel: title, detail: folderOf(path), apply: putLink })) };
   };
-  const tags = async ({ state, pos }) => {
-    const mark = (await marksOf(state.doc.toString())).find(({ kind, from, to }) => kind === "tag" && from < pos && pos <= to);
+  const tags = async ({ state, pos }, typed) => {
+    const [found, marks] = await Promise.all([tagsFor(typed.text.slice(1)), marksOf(state.doc.toString())]);
+    const mark = marks.find(({ kind, from, to }) => kind === "tag" && from < pos && pos <= to);
     if (!mark) return null;
     const from = mark.from + 1;
-    const start = state.sliceDoc(from, pos).toLowerCase();
-    const found = tagsNow().filter(({ tag }) => tag.toLowerCase().startsWith(start));
-    // Written in full already: Enter is for a new line.
-    if (found.length === 1 && found[0].tag === state.sliceDoc(from, mark.to)) return null;
+    // Written in full already: Enter is for a new line, and a `/` offers the tags under it.
+    const written = state.sliceDoc(from, mark.to).toLowerCase();
+    if (found.some(({ tag }) => tag.toLowerCase() === written)) return null;
     return { from, to: mark.to, options: found.map(({ tag, notes }) => ({ label: tag, detail: plural(notes, "note") })) };
   };
   /** The source that asks `find` once `typed` is before the caret. Unfiltered, so what it finds stays in its order. */
   const after = (typed, find) => async (context) => {
     const match = context.matchBefore(typed);
+    if (!match) return null;
     // A failed ask costs only the offer: what is typed stays as it is, and the next key asks again.
-    const offer = match && (await find(context, match).catch(() => null));
-    return offer && { ...offer, filter: false };
+    const offer = await find(context, match).catch(() => null);
+    // No options rather than null: after a null, CodeMirror doesn't ask about what was typed meanwhile.
+    return { from: match.from, options: [], ...offer, filter: false };
   };
-  return autocompletion({
+  const offers = autocompletion({
     override: [after(/\[\[[^[\]|#]*/, links), after(/#[^\s#]+/, tags)],
     defaultKeymap: false,
     icons: false,
     activateOnTypingDelay: 0,
+    interactionDelay: 0,
   });
+  return [Prec.highest(holding), offers];
 }
 
 /** What reads the text as the engine does: its marks and what it offers, both by `marksOf`. */
@@ -224,7 +279,7 @@ export function warmEditor() {
   warmed = true;
   const view = new EditorView({
     doc: "",
-    extensions: extensions({ onChange: () => {}, onPasteImages: () => {}, marksOf: async () => [], notesFor: async () => [], tagsNow: () => [] }),
+    extensions: extensions({ onChange: () => {}, onPasteImages: () => {}, marksOf: async () => [], notesFor: async () => [], tagsFor: async () => [] }),
     parent: document.createElement("div"),
   });
   view.destroy();
@@ -249,7 +304,7 @@ const edits = (editOf) => (view) => {
 };
 
 /** Closes the offers on screen, those waiting for a newer answer too; with none, Esc is left to the app. */
-const closeOffers = (view) => view.state.facet(showTooltip).some(Boolean) && closeCompletion(view);
+const closeOffers = (view) => offersShown(view.state) && closeCompletion(view);
 
 /** With notes or tags offered, the arrows move through them, Enter and Tab take one and Esc closes them. */
 const OFFER_KEYS = [
@@ -278,14 +333,14 @@ function imagesIn({ files, items }) {
 
 /**
  * The editor's extensions. `onChange` hears the text after each change, `marksOf` gives a text's
- * marks (api.js `marks`), `notesFor` the notes some words find (api.js `notes`), `tagsNow` the
- * mine's tags (`Summary::tags`), and `onPasteImages` hears the image files pasted. Any other paste is
+ * marks (api.js `marks`), `notesFor` the notes some words find (api.js `notes`), `tagsFor` the
+ * tags that start with some text (api.js `tags`), and `onPasteImages` hears the image files pasted. Any other paste is
  * the editor's own, and so is one that has text too: a spreadsheet's cells come with a picture of them.
  */
-export const extensions = ({ onChange, onPasteImages, marksOf, notesFor, tagsNow }) => [
+export const extensions = ({ onChange, onPasteImages, marksOf, notesFor, tagsFor }) => [
   theme,
   marksField,
-  marksAndOffers(sharing(marksOf), { notesFor, tagsNow }),
+  marksAndOffers(sharing(marksOf), { notesFor, tagsFor }),
   EditorView.lineWrapping,
   EditorView.contentAttributes.of({ "aria-label": "The note's text" }),
   historySlot.of(history()),

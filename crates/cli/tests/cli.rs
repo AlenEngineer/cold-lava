@@ -345,7 +345,7 @@ fn set_status_takes_the_word_an_items_state_holds_and_cancel_sets_cancelled() {
 }
 
 #[test]
-fn the_summary_and_a_search_come_back_as_json() {
+fn the_summary_a_search_and_the_tags_come_back_as_json() {
     let summary = json(&lode(&["summary", EXAMPLE]));
     assert!(
         summary["notes"].as_u64().is_some_and(|n| n > 20),
@@ -361,6 +361,14 @@ fn the_summary_and_a_search_come_back_as_json() {
 
     let hits = json(&lode(&["search", EXAMPLE, "OLYMPUS"]));
     assert_eq!(hits[0]["path"], "Inbox/Loose thought.md", "{hits}");
+
+    let all = json(&lode(&["tags", EXAMPLE]));
+    assert_eq!(all, summary["tags"]);
+    let some = json(&lode(&["tags", EXAMPLE, "--prefix", "TRIP"]));
+    let trip = |tag: &&Value| tag["tag"].as_str().is_some_and(|t| t.starts_with("trip"));
+    let want: Vec<&Value> = all.as_array().unwrap().iter().filter(trip).collect();
+    assert!(!want.is_empty(), "{all}");
+    assert_eq!(some, serde_json::json!(want));
 }
 
 /// The CLI's only check that `lode add` without `--to` succeeds.

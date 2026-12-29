@@ -6,7 +6,7 @@
 <script>
   import { EditorView } from "@codemirror/view";
   import { onMount } from "svelte";
-  import { marks, notes } from "../lib/api.js";
+  import { marks, notes, tags } from "../lib/api.js";
   import { apply, extensions, reload } from "../lib/note-editor.js";
   import { addImages, app, holdText } from "../lib/store.svelte.js";
 
@@ -27,7 +27,7 @@
     host.addEventListener("copy", noEmptyClip, true);
     view = new EditorView({
       doc: held,
-      extensions: extensions({ onChange, onPasteImages: addImages, marksOf: marks, notesFor: notes, tagsNow: () => app.summary?.tags ?? [] }),
+      extensions: extensions({ onChange, onPasteImages: addImages, marksOf: marks, notesFor: notes, tagsFor: tags }),
       parent: host,
     });
     const letGo = holdText({

@@ -41,11 +41,13 @@ mine's root, wherever ROOT is.
                                   many notes and attachments it copied, and `reported`: each
                                   thing it couldn't translate or didn't copy, by file and line
   lode notes [ROOT]               the notes list: each note's path, title, folder, tags and
-                                  open tasks, and in `link` the shortest `[[link]]` that leads
-                                  to it, when one can
+                                  open tasks, and `link`, the shortest target that leads to it,
+                                  to write as `[[target]]` (omitted when none can)
       --search WORDS               only the notes whose path and tags hold each word, case
                                    and accents aside, `found` marking those in the title and
                                    `fit` (`exact`, `prefix`, `title`, `other`) ranking the match
+  lode tags [ROOT]                every tag with how many notes have it, most first
+      --prefix TEXT                only the tags that start with TEXT, case and accents aside
   lode links [ROOT]               each note's links, as the files they lead to, by note
       --ambiguous                  instead, each link that leads to no file because two or more
                                    have the name it gives, with the note it is in; the link's
@@ -239,7 +241,14 @@ fn run(args: &[String]) -> Result<ExitCode> {
                 import::import(Path::new(vault), Path::new(mine)).map_err(|why| anyhow!(why))?;
             print(&imported)
         }
-        "notes" => notes(words),
+        "notes" => {
+            let (words, search) = asking(words, "--search", "WORDS")?;
+            print(&open(&split(&words, 0)?.0)?.note_rows(&search))
+        }
+        "tags" => {
+            let (words, prefix) = asking(words, "--prefix", "TEXT")?;
+            print(&open(&split(&words, 0)?.0)?.tags_matching(&prefix))
+        }
         "links" => links(words),
         "note" => {
             let (root, rest) = split(words, 1)?;
@@ -415,18 +424,22 @@ fn kept(ws: &Workspace, said: &mut Option<String>) {
     }
 }
 
-/// `[ROOT] [--search WORDS]`: the notes list, or the notes whose path and tags hold each word.
-fn notes(args: &[String]) -> Result<ExitCode> {
+/// `args` without `flag`, and the `what` given after it: empty when it isn't there.
+fn asking(args: &[String], flag: &str, what: &str) -> Result<(Vec<String>, String)> {
     let mut words = Vec::new();
-    let mut search = String::new();
+    let mut asked = String::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--search" => search = args.next().context("--search needs the WORDS")?.clone(),
-            _ => words.push(arg.clone()),
+        if arg == flag {
+            let given = args.next();
+            asked = given
+                .with_context(|| format!("{flag} needs the {what}"))?
+                .clone();
+        } else {
+            words.push(arg.clone());
         }
     }
-    print(&open(&split(&words, 0)?.0)?.note_rows(&search))
+    Ok((words, asked))
 }
 
 /// `[ROOT] [--ambiguous]`: each note's links as the files they lead to, or instead the links that

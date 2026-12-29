@@ -20,6 +20,8 @@ export const saveMineSettings = (was, settings) => invoke("save_mine_settings", 
 export const openMineConfig = () => invoke("open_mine_config");
 export const summary = () => invoke("summary");
 export const notes = (search) => invoke("notes", { search: search || null });
+/** The mine's tags that start with `prefix`, or all of them, each `{ tag, notes }` (model.rs `TagCount`). */
+export const tags = (prefix) => invoke("tags", { prefix: prefix || null });
 export const links = () => invoke("links");
 export const ambiguous = () => invoke("ambiguous");
 export const search = (text) => invoke("search", { text });

@@ -427,17 +427,6 @@ impl Workspace {
     pub fn summary(&self, today: Day) -> Summary {
         let items = self.notes.values().flat_map(|note| &note.items);
         let tasks: Vec<_> = items.filter(|i| i.kind == ItemKind::Task).collect();
-        let mut tagged: BTreeMap<&str, usize> = BTreeMap::new();
-        for tag in self.notes.values().flat_map(|note| &note.tags) {
-            *tagged.entry(tag).or_default() += 1;
-        }
-        let tags = tagged.into_iter().map(|(tag, notes)| TagCount {
-            tag: tag.to_string(),
-            notes,
-        });
-        let mut tags: Vec<TagCount> = tags.collect();
-        // Stable: tags on as many notes keep the map's order, by name.
-        tags.sort_by_key(|t| Reverse(t.notes));
         let folders: BTreeSet<&str> = (self.notes.keys())
             .flat_map(|path| {
                 let path = path.as_str();
@@ -456,7 +445,7 @@ impl Workspace {
             tasks: tasks.len(),
             open_tasks: tasks.iter().filter(|t| t.done == Some(false)).count(),
             problem_tasks: tasks.iter().filter(|t| !t.problems.is_empty()).count(),
-            tags,
+            tags: self.tags_matching(""),
             folders: folders.into_iter().map(String::from).collect(),
             left_out,
             left_out_why,
@@ -464,6 +453,26 @@ impl Workspace {
             inbox,
             refusing,
         }
+    }
+
+    /// The tags that start with `prefix`, both folded by `search_key`, each with how many notes have
+    /// it: most first, then by name.
+    pub fn tags_matching(&self, prefix: &str) -> Vec<TagCount> {
+        let mut tagged: BTreeMap<&str, usize> = BTreeMap::new();
+        for tag in self.notes.values().flat_map(|note| &note.tags) {
+            *tagged.entry(tag).or_default() += 1;
+        }
+        let prefix = search_key(prefix);
+        let tags = (tagged.into_iter())
+            .filter(|(tag, _)| search_key(tag).starts_with(&prefix))
+            .map(|(tag, notes)| TagCount {
+                tag: tag.to_string(),
+                notes,
+            });
+        let mut tags: Vec<TagCount> = tags.collect();
+        // Stable: tags on as many notes keep the map's order, by name.
+        tags.sort_by_key(|t| Reverse(t.notes));
+        tags
     }
 
     /// The notes list: every note, or those whose path and tags hold each word of `search`, both
@@ -1496,6 +1505,26 @@ mod tests {
             serde_json::json!({ "tag": "home", "notes": 3 })
         );
         assert_eq!(summary.folders, ["Home", "Home/Deep"]);
+    }
+
+    #[test]
+    fn tags_are_found_by_how_they_start_with_case_and_accents_folded() {
+        let text = "#música #Musical #ore/silver #ʻaʻā #amúsica\n";
+        let ws = workspace(
+            "workspace-tags",
+            &[("a.md", text), ("b.md", "#ore/silver #ore")],
+        );
+        for (typed, want) in [
+            ("musica", &["Musical", "música"][..]),
+            ("MÚSICAL", &["Musical"]),
+            ("aa", &["ʻaʻā"]),
+            ("ore", &["ore/silver", "ore"]),
+            ("ore/", &["ore/silver"]),
+            ("silver", &[]),
+        ] {
+            let found = ws.tags_matching(typed).into_iter();
+            assert_eq!(found.map(|t| t.tag).collect::<Vec<_>>(), want, "{typed}");
+        }
     }
 
     #[test]

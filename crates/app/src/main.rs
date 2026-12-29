@@ -14,8 +14,8 @@ use lode_engine::when::{When, Writes};
 use lode_engine::{
     Activity, CreateRequest, Day, EditError, EditRequest, EditResult, FrontmatterSaved, Hit,
     ImageSaved, Item, ItemId, Link, LinkedFrom, Mark, Note, NoteRow, NoteSaved, NoteText, Places,
-    PlacesRequest, PropChange, Query, RefusedDay, RelPath, Rendered, Rev, Slot, Summary, Undo,
-    Workspace, backfill, history, mine, places,
+    PlacesRequest, PropChange, Query, RefusedDay, RelPath, Rendered, Rev, Slot, Summary, TagCount,
+    Undo, Workspace, backfill, history, mine, places,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use prefs::{AppSettings, AppSettingsView};
@@ -46,6 +46,7 @@ fn main() {
             open_mine_config,
             summary,
             notes,
+            tags,
             links,
             ambiguous,
             search,
@@ -221,6 +222,12 @@ async fn summary(live: State<'_, Live>) -> Result<Summary, String> {
 #[tauri::command]
 async fn notes(live: State<'_, Live>, search: Option<String>) -> Result<Vec<NoteRow>, String> {
     live.with(|ws| ws.note_rows(search.as_deref().unwrap_or_default()))
+}
+
+/// The mine's tags, or those that start with `prefix`, each with how many notes have it.
+#[tauri::command]
+async fn tags(live: State<'_, Live>, prefix: Option<String>) -> Result<Vec<TagCount>, String> {
+    live.with(|ws| ws.tags_matching(prefix.as_deref().unwrap_or_default()))
 }
 
 /// Each note's links, as the files they lead to, by note: the Map's lines.

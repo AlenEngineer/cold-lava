@@ -9,6 +9,7 @@
 use crate::model::{Link, LinkForm, RelPath, Resolution, names_a_note};
 use crate::{parse, render};
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// Files by what a link may call them, lowercased (a path or a file name, and a note's also
 /// without `.md`): one file or more each, sorted by path.
@@ -17,6 +18,8 @@ type Called = HashMap<String, Vec<RelPath>>;
 pub struct Resolver {
     paths: Called,
     names: Called,
+    /// What `link_to` gives for each note, worked out when the first is asked for.
+    links: OnceLock<HashMap<RelPath, Option<String>>>,
 }
 
 impl Resolver {
@@ -43,7 +46,11 @@ impl Resolver {
         for files in paths.values_mut().chain(names.values_mut()) {
             files.sort();
         }
-        Resolver { paths, names }
+        Resolver {
+            paths,
+            names,
+            links: OnceLock::new(),
+        }
     }
 
     /// Where `link`, written in the note at `from`, leads; `None` when no file answers it.
@@ -52,37 +59,49 @@ impl Resolver {
         if target.is_empty() {
             return Some(Resolution::Resolved(from.clone()));
         }
+        Some(match self.called(from, target, link.form)? {
+            [file] => Resolution::Resolved(file.clone()),
+            files => Resolution::Ambiguous(files.to_vec()),
+        })
+    }
+
+    /// The files `target`, not empty and with no space around it, names in a link of `form` in the
+    /// note at `from`.
+    fn called(&self, from: &RelPath, target: &str, form: LinkForm) -> Option<&[RelPath]> {
         let key = target.to_lowercase();
         let from_folder = || {
             let path = is_relative(&key).then(|| normalize(from.parent().unwrap_or(""), target));
             self.paths.get(&path.flatten()?.to_lowercase())
         };
-        let by_name = || self.names.get(&key).filter(|_| link.form == LinkForm::Wiki);
-        let found = (self.paths.get(&key))
-            .or_else(from_folder)
-            .or_else(by_name)?;
-        Some(match &found[..] {
-            [file] => Resolution::Resolved(file.clone()),
-            files => Resolution::Ambiguous(files.to_vec()),
-        })
+        let by_name = || self.names.get(&key).filter(|_| form == LinkForm::Wiki);
+        let found = self.paths.get(&key).or_else(from_folder).or_else(by_name)?;
+        Some(found)
     }
 
     /// The shortest target that leads to `note` from a wikilink in any note: its name, else its
     /// path, each without `.md` where that is enough. `None` when it can't be written in one, as a
     /// name with a `#` or a `]` can't, or when another file answers to every one.
     pub fn link_to(&self, note: &RelPath) -> Option<String> {
-        let leads = |target: &str| {
-            let read = parse::note(note, &format!("[[{target}]]"));
-            let [link] = &read.links[..] else {
-                return false;
-            };
-            link.target == target
-                && self.resolve(note, link) == Some(Resolution::Resolved(note.clone()))
+        let links = self.links.get_or_init(|| {
+            // Only by its whole path: a note is in `paths` without its `.md` too.
+            let whole = self.paths.iter().filter(|(path, _)| path.ends_with(".md"));
+            let notes = whole.flat_map(|(_, notes)| notes);
+            let link = |note: &RelPath| (note.clone(), self.shortest(note));
+            notes.map(link).collect()
+        });
+        links.get(note).cloned().flatten()
+    }
+
+    /// `link_to`, worked out.
+    fn shortest(&self, note: &RelPath) -> Option<String> {
+        let leads = |target: &&str| {
+            let named = self.called(note, target.trim(), LinkForm::Wiki);
+            named == Some(std::slice::from_ref(note)) && reads_back(note, target)
         };
         [note.file_name(), note.as_str()]
             .into_iter()
             .flat_map(|name| [name.strip_suffix(".md").unwrap_or(name), name])
-            .find(|target| leads(target))
+            .find(leads)
             .map(str::to_owned)
     }
 
@@ -101,6 +120,18 @@ impl Resolver {
         link.resolution = to;
         moved
     }
+}
+
+/// Whether `[[target]]` in the note at `from` is read as one link to `target` as it stands. Reading
+/// it costs far more than looking a name up, so a target of only letters, digits and characters
+/// Markdown takes as they are isn't read.
+fn reads_back(from: &RelPath, target: &str) -> bool {
+    let as_is = |c: char| !c.is_ascii() || c.is_ascii_alphanumeric() || " -_.,'()&/".contains(c);
+    if !target.is_empty() && target.trim() == target && target.chars().all(as_is) {
+        return true;
+    }
+    let links = parse::note(from, &format!("[[{target}]]")).links;
+    matches!(&links[..], [link] if link.target == target)
 }
 
 /// What a link's target is called when it is another kind of file than a note: any name with an
