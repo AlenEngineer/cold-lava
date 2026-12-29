@@ -169,7 +169,10 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
 - A range from one text reaches another only through a function that can say no. **(check)** A
   seeded test in `parse.rs` reads notes of math, wide characters and Unicode spaces, and fails on
   a panic. It can't see a range that fits but means another place, so the design review looks for
-  that (#783).
+  that. Intermediate: two can't say no. `Masked::events` (`blocks.rs`) passes the mask's ranges on
+  as the note's, safe while the space after every masked block is blanked with it, which the
+  seeded test guards; `Words::in_written` (`parse.rs`) maps the other way, from the note to
+  `written` (#783).
 
 ## How the old project went wrong
 

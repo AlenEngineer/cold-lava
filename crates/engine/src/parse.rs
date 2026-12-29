@@ -1575,8 +1575,12 @@ mod tests {
                 &[],
             ),
             ("$$ x\n- [ ] a\n", &["a 1-2"], &[]),
-            // Only spaces and tabs can follow the `$$` that ends a block.
-            ("$$\n- [ ] x\n$$\u{a0}\n", &["x $$ 1-3"], &[]),
+            // Any space can follow the `$$` that ends a block, and a block after it is still one.
+            (
+                "$$\na\n- [ ] x\n$$\u{a0}\n\n- [ ] a\n\n$$\nb\n- [ ] y\n$$\n",
+                &["a 5-6"],
+                &[],
+            ),
             // A `$$` line that ends math among words, or a stray one, hides no task below it.
             (
                 "- [ ] solve $$\n  x\n  $$\n- [ ] call the bank\n- [ ] solve again $$\n  y\n  $$\n",
@@ -1953,9 +1957,9 @@ mod tests {
             let reads = std::panic::catch_unwind(|| (read(text), marks(text)));
             assert!(reads.is_ok(), "{text:?}");
         };
-        for space in ["\u{a0}", "\u{2028}", "\u{3000}"] {
-            check(&format!("$$\n∑∫$${space}"));
-        }
+        // Text read from inside a blanked character, and a Unicode space after a block (#769).
+        check("$$\nx$$\n\t$$\n\t🌋$$\n\tx");
+        check("$$\n∑∫$$\u{a0}");
         let pieces = [
             "$$", "$$", "\n", "\n", "∑∫", "é", "🌋", "\u{a0}", "\u{2028}", "\u{3000}", " ", "    ",
             "\t", "> ", "- [ ] ", "<!--", "-->", "%%", "`", "#x",
