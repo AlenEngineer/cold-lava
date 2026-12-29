@@ -915,14 +915,16 @@ fn restatus(src: &Source, i: usize, mark: &Mark, today: Day) -> Result<Step, Edi
     let item = &src.note.items[i];
     let layout = &src.layout[i];
     let plan = plan(item, mark, today)?;
-    let fields = field_splices(layout, &plan.fields).into_iter();
-    let mut splices: Vec<_> = fields
-        .map(|(at, with)| (layout.in_note(&at), with))
-        .collect();
+    let mut changes = field_splices(layout, &plan.fields);
     if let (Some(to), Some(was)) = (plan.status, item.status) {
         // A task's words start with its checkbox: `[`, then the status symbol.
-        let at = layout.words.start + 1;
-        splices.push((at..at + was.len_utf8(), to.symbol().to_string()));
+        changes.push((1..1 + was.len_utf8(), to.symbol().to_string()));
+    }
+    let mut splices = Vec::with_capacity(changes.len());
+    for (at, with) in changes {
+        // The checkbox and the fields are among the task's words, so this refuses none.
+        let at = (layout.in_note(&at)).ok_or_else(|| refused("lode lost its place in the task"))?;
+        splices.push((at, with));
     }
     let mut want = src.seen.clone();
     want[i] = marked(&src.seen[i], plan.status, &plan.fields);

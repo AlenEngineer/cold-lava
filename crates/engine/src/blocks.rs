@@ -4,7 +4,8 @@
 //!
 //! pulldown-cmark is given the note with the first line of each as an empty heading, `##`, which
 //! ends a paragraph wherever it stands, and the rest of the math blank. Nothing changes length,
-//! so its events are where the note has them.
+//! so its events are where the note has them, but blanked words lose their characters'
+//! boundaries: a range of the one text can start or end inside a character of the other.
 
 use crate::parse::OPTIONS;
 use pulldown_cmark::{CowStr, Event, Parser, Tag, TagEnd};
@@ -59,8 +60,9 @@ impl<'t> Masked<'t> {
                 // The closing `$$` can have been read as the start of math that runs on past it.
                 let past = |at: &Range<usize>| (start..end).contains(&at.start) && at.end > end;
                 let stale = seen.math.iter().any(past);
-                mask.replace_range(start..end, &blank);
-                math.push((start..end, inside.into()));
+                let block = start..start + blank.len();
+                mask.replace_range(block.clone(), &blank);
+                math.push((block, inside.into()));
                 if stale {
                     read = None;
                 }
@@ -102,16 +104,16 @@ impl<'t> Masked<'t> {
 
     /// Whether the heading at `at` stands for one of these blocks.
     fn masks(&self, at: usize) -> bool {
-        self.mask[at..].starts_with('#') && !self.body[at..].starts_with('#')
+        let hash = |text: &str| text.as_bytes().get(at) == Some(&b'#');
+        hash(&self.mask) && !hash(self.body)
     }
 
     /// `event` with its text as the note has it: code and HTML can hold a `%%` line.
     fn written(&self, event: Event<'_>, at: &Range<usize>) -> Event<'t> {
         let text = |text: CowStr<'_>| -> CowStr<'t> {
-            if self.mask[at.clone()] == *text {
-                CowStr::Borrowed(&self.body[at.clone()])
-            } else {
-                text.into_static()
+            match self.body.get(at.clone()) {
+                Some(written) if self.mask[at.clone()] == *text => CowStr::Borrowed(written),
+                _ => text.into_static(),
             }
         };
         match event {
@@ -151,7 +153,8 @@ impl Read {
 /// block as pulldown-cmark is given it. `None` when the pair is no block: the first doesn't start
 /// its line, the second doesn't end a later one as many quotes deep and exactly as far in, a line
 /// between them is out of the quotes or less far in, only blank lines are between them, or code
-/// between them holds a `$$`.
+/// between them holds a `$$`. The space after the second is in the block: Markdown reads a Unicode
+/// one as a word.
 fn block(body: &str, open: usize, close: usize) -> Option<(String, String)> {
     let line = body[..open].rfind('\n').map_or(0, |end| end + 1);
     let before = &body[line..open];
@@ -184,7 +187,7 @@ fn block(body: &str, open: usize, close: usize) -> Option<(String, String)> {
         blank.push_str(&line[..line.len() - words.len()]);
         blank.extend(std::iter::repeat_n(' ', words.len()));
     }
-    blank.push_str("  ");
+    blank.extend(std::iter::repeat_n(' ', "$$".len() + after.len()));
     (!inside.trim().is_empty()).then_some((inside, blank))
 }
 

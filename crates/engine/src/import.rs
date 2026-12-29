@@ -891,10 +891,11 @@ impl Translation<'_> {
             }
             let report = |what: String| Reported::at(self.path.as_str(), item.line, what);
             let symbol = item.status.unwrap_or(' ');
-            let box_at = layout.in_note(&(1..1 + symbol.len_utf8()));
+            // The box and the fields are among the task's words, so each has its place in the note.
+            let edit = |at, new: String| Some((layout.in_note(&at)?, new));
             match self.obsidian.statuses.get(&symbol) {
                 Some(StatusType::NonTask) => {
-                    edits.push((layout.in_note(&(0..layout.after_checkbox)), String::new()));
+                    edits.extend(edit(0..layout.after_checkbox, String::new()));
                     reported.push(report(format!(
                         "[{symbol}] is the Tasks plugin's non-task status, so the line is a list \
                          item without its box"
@@ -903,7 +904,8 @@ impl Translation<'_> {
                 }
                 Some(kind) => {
                     if let Some(to) = kind.status().filter(|to| Status::of(symbol) != Some(*to)) {
-                        edits.push((box_at, to.symbol().to_string()));
+                        let to = to.symbol().to_string();
+                        edits.extend(edit(1..1 + symbol.len_utf8(), to));
                     }
                 }
                 None if Status::of(symbol).is_none() => {
@@ -917,8 +919,9 @@ impl Translation<'_> {
                 None => {}
             }
             for (at, word, why) in task_fields(layout) {
-                let at = layout.in_note(&at);
-                if let Some(word) = word {
+                if let Some(word) = word
+                    && let Some(at) = layout.in_note(&at)
+                {
                     edits.push((at.clone(), spaced(text, &at, word)));
                 }
                 if let Some(why) = why {
@@ -1602,6 +1605,28 @@ mod tests {
             assert_eq!((*path, *line), (want_path, want_line), "{what}");
             assert!(what.contains(word), "{path:?}: {what}");
         }
+    }
+
+    #[test]
+    fn a_box_alone_on_its_line_goes_with_the_line_break_after_it() {
+        let top = folder("import-box-alone");
+        let vault = top.join("vault");
+        let data = ".obsidian/plugins/obsidian-tasks-plugin/data.json";
+        let info = r#"{"statusSettings":{"customStatuses":[{"symbol":"i","name":"Info","type":"NON_TASK"}]}}"#;
+        let rows = [
+            ("Quoted.md", "> - [i]\n>   words\n", "> - words\n"),
+            ("Indented.md", "- [i]\n      words\n", "- words\n"),
+            (
+                "Beside.md",
+                "> - [i] words\n>   more\n",
+                "> - words\n>   more\n",
+            ),
+        ];
+        put(&vault, &[(data, info)]);
+        put(&vault, &rows.map(|(path, text, _)| (path, text)));
+        import(&vault, &top.join("Mine")).unwrap();
+        let made = rows.map(|(path, ..)| fs::read_to_string(top.join("Mine").join(path)).unwrap());
+        assert_eq!(made, rows.map(|(_, _, want)| want));
     }
 
     #[test]
