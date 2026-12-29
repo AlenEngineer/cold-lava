@@ -777,6 +777,7 @@ const SCENARIOS = {
           "- [ ] Boots due:2026-12-30 two\n- [ ] Tent\n",
         ],
         ["- \n- [ ] Tent\n", ["Control+Home", "End"], "- [ ] Buy milk\n- [ ] Tent\n", " two", "- [ ] Buy milk two\n- [ ] Tent\n"],
+        ["- [ ] Trip\n  \n", ["Control+Home", "ArrowDown", "End"], "- [ ] Trip\n    - [ ] Boots\n", " two", "- [ ] Trip\n    - [ ] Boots two\n"],
         // A value made longer right at the caret: it goes after the whole value, never inside it.
         ["- [ ] Boots priority:high\n", ["Control+Home", "End"], "- [ ] Boots priority:highest\n", " two", "- [ ] Boots priority:highest two\n"],
         ["- [ ] Pills time:09:00\n", ["Control+Home", "End"], "- [ ] Pills time:09:00,21:00\n", " two", "- [ ] Pills time:09:00,21:00 two\n"],

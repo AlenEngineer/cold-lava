@@ -23,7 +23,7 @@ const historySlot = new Compartment();
  * Updates `view` to `text` from disk, by the lines that differ (`lineChanges`). The scroll stays in
  * place and undo starts over. A caret or selection that no change touches stays with its text. Text
  * put in right at such a caret goes ahead of it, unless it starts with whitespace after the line's
- * start, or lines are only added after it at the note's end. A selection with any of a change in it,
+ * indent, or lines are only added after it at the note's end. A selection with any of a change in it,
  * and a caret touching text replaced on its own line, or lines deleted or rewritten as more or fewer
  * (`blocks`), becomes a caret at the end of the line it ended on, never inside a checkbox or a date.
  * A selection of whole lines ended on the last of them. In `blocks` that line is the new one at the
@@ -43,8 +43,10 @@ export function reload(view, text) {
     const line = state.doc.lineAt(head);
     const atEnd = head === state.doc.length ? raw.filter((c) => c.from === head && c.to === head) : [];
     const isAppend = atEnd.length > 0 && atEnd.every((c) => c.insert.startsWith("\n"));
-    // Text put in at the caret goes ahead of it, unless it starts with a space or is an EOF append.
-    const spaced = head > line.from && raw.every((c) => c.from !== head || c.to !== head || /^\s/.test(c.insert));
+    // Text put in at the caret goes ahead of it, unless it starts with a space after the line's indent or is an EOF append.
+    const spaced =
+      /\S/.test(state.doc.sliceString(line.from, head)) &&
+      raw.every((c) => c.from !== head || c.to !== head || /^\s/.test(c.insert));
     const assoc = spaced || isAppend ? -1 : 1;
     if (range.empty || cut) {
       const hit = blocks.find(({ from, to }) => from <= head && head <= to);
