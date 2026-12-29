@@ -345,7 +345,7 @@ fn set_status_takes_the_word_an_items_state_holds_and_cancel_sets_cancelled() {
 }
 
 #[test]
-fn the_summary_a_search_and_the_tags_come_back_as_json() {
+fn the_summary_a_search_the_tags_and_the_notes_come_back_as_json() {
     let summary = json(&lode(&["summary", EXAMPLE]));
     assert!(
         summary["notes"].as_u64().is_some_and(|n| n > 20),
@@ -366,9 +366,25 @@ fn the_summary_a_search_and_the_tags_come_back_as_json() {
     assert_eq!(all, summary["tags"]);
     let some = json(&lode(&["tags", EXAMPLE, "--prefix", "TRIP"]));
     let trip = |tag: &&Value| tag["tag"].as_str().is_some_and(|t| t.starts_with("trip"));
-    let want: Vec<&Value> = all.as_array().unwrap().iter().filter(trip).collect();
-    assert!(!want.is_empty(), "{all}");
+    let mut want: Vec<Value> = (all.as_array().unwrap().iter())
+        .filter(trip)
+        .cloned()
+        .collect();
+    let whole = want.iter_mut().find(|tag| tag["tag"] == "trip").unwrap();
+    whole["exact"] = true.into();
     assert_eq!(some, serde_json::json!(want));
+
+    let find = |flags: &[&str]| {
+        json(&lode(
+            &[&["notes", EXAMPLE, "--search", "krakatoa"], flags].concat(),
+        ))
+    };
+    let (plain, mut linked) = (find(&[]), find(&["--links"]));
+    assert_eq!(linked[0]["link"], "Krakatoa", "{linked}");
+    for row in linked.as_array_mut().unwrap() {
+        row.as_object_mut().unwrap().remove("link");
+    }
+    assert_eq!(linked, plain, "only --links gives each note's link");
 }
 
 /// The CLI's only check that `lode add` without `--to` succeeds.

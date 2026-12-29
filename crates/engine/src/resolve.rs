@@ -9,7 +9,6 @@
 use crate::model::{Link, LinkForm, RelPath, Resolution, names_a_note};
 use crate::{parse, render};
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 /// Files by what a link may call them, lowercased (a path or a file name, and a note's also
 /// without `.md`): one file or more each, sorted by path.
@@ -18,8 +17,6 @@ type Called = HashMap<String, Vec<RelPath>>;
 pub struct Resolver {
     paths: Called,
     names: Called,
-    /// What `link_to` gives for each note, worked out when the first is asked for.
-    links: OnceLock<HashMap<RelPath, Option<String>>>,
 }
 
 impl Resolver {
@@ -46,11 +43,7 @@ impl Resolver {
         for files in paths.values_mut().chain(names.values_mut()) {
             files.sort();
         }
-        Resolver {
-            paths,
-            names,
-            links: OnceLock::new(),
-        }
+        Resolver { paths, names }
     }
 
     /// Where `link`, written in the note at `from`, leads; `None` when no file answers it.
@@ -82,18 +75,6 @@ impl Resolver {
     /// path, each without `.md` where that is enough. `None` when it can't be written in one, as a
     /// name with a `#` or a `]` can't, or when another file answers to every one.
     pub fn link_to(&self, note: &RelPath) -> Option<String> {
-        let links = self.links.get_or_init(|| {
-            // Only by its whole path: a note is in `paths` without its `.md` too.
-            let whole = self.paths.iter().filter(|(path, _)| path.ends_with(".md"));
-            let notes = whole.flat_map(|(_, notes)| notes);
-            let link = |note: &RelPath| (note.clone(), self.shortest(note));
-            notes.map(link).collect()
-        });
-        links.get(note).cloned().flatten()
-    }
-
-    /// `link_to`, worked out.
-    fn shortest(&self, note: &RelPath) -> Option<String> {
         let leads = |target: &&str| {
             let named = self.called(note, target.trim(), LinkForm::Wiki);
             named == Some(std::slice::from_ref(note)) && reads_back(note, target)
@@ -295,7 +276,7 @@ mod tests {
         let written: String = written.into_iter().flatten().collect();
         files.push(("Trips/From.md", &written));
         let ws = workspace("resolve-link-to", &files);
-        let listed = ws.note_rows("");
+        let listed = ws.note_rows("", true);
         for (path, want) in rows {
             let row = listed.iter().find(|row| row.path == rel(path)).unwrap();
             assert_eq!(row.link.as_deref(), want, "{path}");

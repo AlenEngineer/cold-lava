@@ -183,7 +183,7 @@ mod tests {
             limit: None,
         };
         let picker = places(&ws, &req).places.into_iter().map(|row| row.path);
-        let list = ws.note_rows("").into_iter().map(|row| row.path);
+        let list = ws.note_rows("", false).into_iter().map(|row| row.path);
         let search = ws.search("n").into_iter().map(|hit| hit.path);
         assert_eq!(picker.collect::<Vec<_>>(), order.map(rel), "the picker");
         assert_eq!(list.collect::<Vec<_>>(), order.map(rel), "the notes list");

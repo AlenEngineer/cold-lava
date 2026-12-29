@@ -131,11 +131,13 @@ const offersShown = (state) => state.facet(showTooltip).some(Boolean);
 
 /** The keys that act on what is offered, but for Esc. */
 const HELD_KEYS = ["ArrowDown", "ArrowUp", "Enter", "Tab"];
+/** The keys that do nothing by themselves: another key, or a word composed, comes after them. */
+const BARE_KEYS = ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Dead", "Process"];
 
 /**
- * Holds the keys for a list on screen that waits for a newer answer, and presses them once it comes:
- * they act on the list, or on the text when nothing is offered. Any other key, an edit, a move of the
- * caret or leaving the text drops them.
+ * Holds the keys for a list on screen that waits for a newer answer. A key held always acts, by
+ * `press`, unless Esc drops it: on the list once the answer comes, or on the text when nothing is
+ * offered or the person does something else first.
  */
 const holding = ViewPlugin.fromClass(
   class {
@@ -145,16 +147,22 @@ const holding = ViewPlugin.fromClass(
       this.view = view;
     }
 
-    update({ state, docChanged, selectionSet }) {
-      if (docChanged || selectionSet) this.held = [];
+    update({ state }) {
       // Not here: an update can't make another.
-      else if (this.held.length && completionStatus(state) !== "pending") queueMicrotask(() => this.press());
+      if (this.held.length && completionStatus(state) !== "pending") queueMicrotask(() => this.press());
     }
 
+    /** The one way out of the wait: presses the keys held, on the text when the list still waits, which closes it. */
     press() {
-      const { held } = this;
+      const { held, view } = this;
+      if (!held.length) return;
       this.held = [];
-      for (const event of held) runScopeHandlers(this.view, event, "editor");
+      if (completionStatus(view.state) === "pending") closeCompletion(view);
+      for (const event of held) {
+        const ran = runScopeHandlers(view, event, "editor");
+        // The browser's own Tab leaves the text, and was stopped when the key was held.
+        if (!ran && event.key === "Tab") return view.contentDOM.blur();
+      }
     }
 
     destroy() {
@@ -164,13 +172,23 @@ const holding = ViewPlugin.fromClass(
   {
     eventHandlers: {
       keydown(event, { state }) {
+        if (BARE_KEYS.includes(event.key)) return false;
         const plain = !(event.shiftKey || event.ctrlKey || event.altKey || event.metaKey);
         const holds = plain && HELD_KEYS.includes(event.key) && offersShown(state) && completionStatus(state) === "pending";
-        this.held = holds ? [...this.held, event] : [];
+        if (holds) this.held.push(event);
+        else if (event.key === "Escape") this.held = [];
+        else this.press();
         return holds;
       },
+      // What else a person does before the answer comes after the keys held, as it was done.
+      mousedown() {
+        this.press();
+      },
+      compositionstart() {
+        this.press();
+      },
       blur() {
-        this.held = [];
+        this.press();
       },
     },
   },
@@ -183,7 +201,7 @@ const holding = ViewPlugin.fromClass(
  */
 function offering(marksOf, { notesFor, tagsFor }) {
   const links = async ({ state }, typed) => {
-    const [found, marks] = await Promise.all([notesFor(typed.text.slice(2)), marksOf(state.doc.toString())]);
+    const [found, marks] = await Promise.all([notesFor(typed.text.slice(2), true), marksOf(state.doc.toString())]);
     if (marks.some(({ kind, from, to }) => kind === "code" && from <= typed.from && typed.from < to)) return null;
     const linked = bestFirst(found).filter((note) => note.link);
     return { from: typed.from + 2, options: linked.map(({ link, title, path }) => ({ label: link, displayLabel: title, detail: folderOf(path), apply: putLink })) };
@@ -192,11 +210,9 @@ function offering(marksOf, { notesFor, tagsFor }) {
     const [found, marks] = await Promise.all([tagsFor(typed.text.slice(1)), marksOf(state.doc.toString())]);
     const mark = marks.find(({ kind, from, to }) => kind === "tag" && from < pos && pos <= to);
     if (!mark) return null;
-    const from = mark.from + 1;
     // Written in full already: Enter is for a new line, and a `/` offers the tags under it.
-    const written = state.sliceDoc(from, mark.to).toLowerCase();
-    if (found.some(({ tag }) => tag.toLowerCase() === written)) return null;
-    return { from, to: mark.to, options: found.map(({ tag, notes }) => ({ label: tag, detail: plural(notes, "note") })) };
+    if (pos === mark.to && found.some((t) => t.exact)) return null;
+    return { from: mark.from + 1, to: mark.to, options: found.map(({ tag, notes }) => ({ label: tag, detail: plural(notes, "note") })) };
   };
   /** The source that asks `find` once `typed` is before the caret. Unfiltered, so what it finds stays in its order. */
   const after = (typed, find) => async (context) => {
@@ -333,7 +349,7 @@ function imagesIn({ files, items }) {
 
 /**
  * The editor's extensions. `onChange` hears the text after each change, `marksOf` gives a text's
- * marks (api.js `marks`), `notesFor` the notes some words find (api.js `notes`), `tagsFor` the
+ * marks (api.js `marks`), `notesFor` the notes some words find, with their links when asked (api.js `notes`), `tagsFor` the
  * tags that start with some text (api.js `tags`), and `onPasteImages` hears the image files pasted. Any other paste is
  * the editor's own, and so is one that has text too: a spreadsheet's cells come with a picture of them.
  */

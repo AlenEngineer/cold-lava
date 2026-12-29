@@ -19,8 +19,9 @@ export const previewMineSettings = (inbox, date, today) => invoke("preview_mine_
 export const saveMineSettings = (was, settings) => invoke("save_mine_settings", { was, settings });
 export const openMineConfig = () => invoke("open_mine_config");
 export const summary = () => invoke("summary");
-export const notes = (search) => invoke("notes", { search: search || null });
-/** The mine's tags that start with `prefix`, or all of them, each `{ tag, notes }` (model.rs `TagCount`). */
+/** The notes list, or the notes `search` finds (model.rs `NoteRow`); each has its `link` only when `links` asks for it. */
+export const notes = (search, links = false) => invoke("notes", { search: search || null, links });
+/** The mine's tags that start with `prefix`, or all of them, each `{ tag, notes }`, and `exact` on the one `prefix` is in full (model.rs `TagCount`). */
 export const tags = (prefix) => invoke("tags", { prefix: prefix || null });
 export const links = () => invoke("links");
 export const ambiguous = () => invoke("ambiguous");

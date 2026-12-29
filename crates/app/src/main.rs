@@ -218,13 +218,20 @@ async fn summary(live: State<'_, Live>) -> Result<Summary, String> {
     live.with(|ws| Ok(ws.summary(Day::today()?)))?
 }
 
-/// The notes list: every note, or those whose path and tags hold each word of `search`.
+/// The notes list: every note, or those whose path and tags hold each word of `search`; with
+/// `links`, each with the target that links to it.
 #[tauri::command]
-async fn notes(live: State<'_, Live>, search: Option<String>) -> Result<Vec<NoteRow>, String> {
-    live.with(|ws| ws.note_rows(search.as_deref().unwrap_or_default()))
+async fn notes(
+    live: State<'_, Live>,
+    search: Option<String>,
+    links: Option<bool>,
+) -> Result<Vec<NoteRow>, String> {
+    let search = search.as_deref().unwrap_or_default();
+    live.with(|ws| ws.note_rows(search, links.unwrap_or_default()))
 }
 
-/// The mine's tags, or those that start with `prefix`, each with how many notes have it.
+/// The mine's tags, or those that start with `prefix`, each with how many notes have it and whether
+/// it is `prefix` in full.
 #[tauri::command]
 async fn tags(live: State<'_, Live>, prefix: Option<String>) -> Result<Vec<TagCount>, String> {
     live.with(|ws| ws.tags_matching(prefix.as_deref().unwrap_or_default()))

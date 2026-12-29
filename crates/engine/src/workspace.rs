@@ -12,6 +12,7 @@ use crate::model::{
 };
 use crate::parse;
 use crate::places::INBOX_LABEL;
+use crate::query::tag_key;
 use crate::render::{self, IMAGE_LIMIT};
 use crate::resolve::Resolver;
 use crate::settings::{self, Settings};
@@ -456,18 +457,19 @@ impl Workspace {
     }
 
     /// The tags that start with `prefix`, both folded by `search_key`, each with how many notes have
-    /// it: most first, then by name.
+    /// it and whether `prefix` is that tag in full, as a query reads one: most first, then by name.
     pub fn tags_matching(&self, prefix: &str) -> Vec<TagCount> {
         let mut tagged: BTreeMap<&str, usize> = BTreeMap::new();
         for tag in self.notes.values().flat_map(|note| &note.tags) {
             *tagged.entry(tag).or_default() += 1;
         }
-        let prefix = search_key(prefix);
+        let (start, whole) = (search_key(prefix), tag_key(prefix));
         let tags = (tagged.into_iter())
-            .filter(|(tag, _)| search_key(tag).starts_with(&prefix))
+            .filter(|(tag, _)| search_key(tag).starts_with(&start))
             .map(|(tag, notes)| TagCount {
                 tag: tag.to_string(),
                 notes,
+                exact: tag_key(tag) == whole,
             });
         let mut tags: Vec<TagCount> = tags.collect();
         // Stable: tags on as many notes keep the map's order, by name.
@@ -477,8 +479,9 @@ impl Workspace {
 
     /// The notes list: every note, or those whose path and tags hold each word of `search`, both
     /// folded by `search_key`, in the order of `by_path`. Each title has the words it holds found,
-    /// and when searching each row says how closely its name fits.
-    pub fn note_rows(&self, search: &str) -> Vec<NoteRow> {
+    /// and when searching each row says how closely its name fits. Only with `links` is each
+    /// row's `link` worked out.
+    pub fn note_rows(&self, search: &str, links: bool) -> Vec<NoteRow> {
         let words = search_key(search);
         let words: Vec<&str> = words.split_whitespace().collect();
         let phrase = words.join(" ");
@@ -498,7 +501,7 @@ impl Workspace {
                 found: found_in(&note.title, &words),
                 fit: (!words.is_empty())
                     .then(|| note_fit(&path, &note.title, &phrase, &words, exact_path.as_deref())),
-                link: self.resolver.link_to(&note.path),
+                link: links.then(|| self.resolver.link_to(&note.path)).flatten(),
                 folder: note.path.parent().map(str::to_owned),
                 tags: note.tags.clone(),
                 open: (note.items.iter())
@@ -1508,22 +1511,28 @@ mod tests {
     }
 
     #[test]
-    fn tags_are_found_by_how_they_start_with_case_and_accents_folded() {
+    fn tags_are_found_by_how_they_start_and_exact_only_as_a_query_finds_them() {
         let text = "#música #Musical #ore/silver #ʻaʻā #amúsica\n";
         let ws = workspace(
             "workspace-tags",
             &[("a.md", text), ("b.md", "#ore/silver #ore")],
         );
-        for (typed, want) in [
-            ("musica", &["Musical", "música"][..]),
-            ("MÚSICAL", &["Musical"]),
-            ("aa", &["ʻaʻā"]),
-            ("ore", &["ore/silver", "ore"]),
-            ("ore/", &["ore/silver"]),
-            ("silver", &[]),
+        for (typed, want, exactly) in [
+            ("musica", &["Musical", "música"][..], None),
+            ("MÚSICA", &["Musical", "música"], Some("música")),
+            ("musical", &["Musical"], Some("Musical")),
+            ("aa", &["ʻaʻā"], None),
+            ("ore", &["ore/silver", "ore"], Some("ore")),
+            ("ore/", &["ore/silver"], None),
+            ("silver", &[], None),
         ] {
-            let found = ws.tags_matching(typed).into_iter();
-            assert_eq!(found.map(|t| t.tag).collect::<Vec<_>>(), want, "{typed}");
+            let found = ws.tags_matching(typed);
+            let tags: Vec<&str> = found.iter().map(|t| t.tag.as_str()).collect();
+            assert_eq!(tags, want, "{typed}");
+            let exact: Vec<&str> = (found.iter().filter(|t| t.exact))
+                .map(|t| t.tag.as_str())
+                .collect();
+            assert_eq!(exact, Vec::from_iter(exactly), "{typed}, in full");
         }
     }
 
@@ -1582,20 +1591,20 @@ mod tests {
         }
         assert!(ws.search(" ").is_empty());
         assert_eq!(
-            ws.note_rows("TROMSO trips"),
+            ws.note_rows("TROMSO trips", false),
             [NoteRow {
                 path: rel("Trips/Tromsø.md"),
                 title: "Tromsø".into(),
                 found: marked("{Tromsø}"),
                 fit: Some(NoteFit::Other),
-                link: Some("Tromsø".into()),
+                link: None,
                 folder: Some("Trips".into()),
                 tags: Vec::new(),
                 open: 1,
             }],
             "each word in the path, the title's found"
         );
-        let empty = ws.note_rows("");
+        let empty = ws.note_rows("", false);
         assert_eq!(empty.len(), 3);
         assert!(empty.iter().all(|row| row.fit.is_none()));
         // Fit levels: folded exact title, path with/without .md, prefix, word order, tag-only.
@@ -1611,7 +1620,7 @@ mod tests {
             ],
         );
         let fits = |q: &str| -> Vec<(String, Option<NoteFit>)> {
-            ws.note_rows(q)
+            ws.note_rows(q, false)
                 .into_iter()
                 .map(|r| (r.title, r.fit))
                 .collect()

@@ -1445,7 +1445,6 @@ const SCENARIOS = {
       ["", [], "[[ashfall", `Ashfall map${FALL}/`, ["Enter"], "[[Ashfall map]]."],
       ["", [], "Go #tri", "trip2 notes", ["Enter"], "Go #trip."],
       ["", [], "#CONCEPT/", "concept/ore3 notes", ["ArrowDown", "Enter"], "#concept/volcanic."],
-      ["", [], "#ore/", "ore/silver1 note", ["Enter"], "#ore/silver."],
       ["", [], "#musica", "música1 note", ["Enter"], "#música."],
       ["(#journey)", ["ArrowRight", "ArrowRight", "ArrowRight"], "o", "journal3 notes", ["Enter"], "(#journal.)"],
     ];
@@ -1458,11 +1457,13 @@ const SCENARIOS = {
       // In full already, though `ore/silver` starts so too.
       ["Go #ore", asking.tags("ore")],
     ];
-    /** Each the words typed until a list shows, the row picked, the last letter and its ask, the keys pressed before its answer, and the text once it comes. */
+    /** Each the words typed until a list shows, the row picked, the last letter and its ask, the keys pressed before its answer, the text once it comes, and the text before it when a key didn't wait. */
     const HELD = [
       ["See [[volca", "Volcanic Explosivity IndexConcepts/", "n", asking.notes("volcan"), ["Enter"], "See [[Volcanic Explosivity Index]]"],
       ["[[sample", "SamplesProjects/", "s", asking.notes("samples"), ["ArrowDown", "Tab"], "[[Projects/Archive/Samples]]"],
       ["Go #or", "ore1 note", "e", asking.tags("ore"), ["Enter"], "Go #ore\n"],
+      ["Go #or", "ore1 note", "e", asking.tags("ore"), ["Enter", "Shift", "x"], "Go #ore\nx", "Go #ore\nx"],
+      ["See [[kra", "KrakatoaVolcanoes/", "k", asking.notes("krak"), ["Enter", "Shift"], "See [[Krakatoa]]"],
     ];
     const typeAt = async (text, moves, typed) => {
       await typeOver(page, text);
@@ -1493,13 +1494,15 @@ const SCENARIOS = {
       await holds(page, "Go #ore\n");
 
       // Keys pressed while the list on screen waits for the engine are kept for its answer.
-      for (const [typed, picked, letter, ask, pressed, want] of HELD) {
+      for (const [typed, picked, letter, ask, pressed, want, meanwhile] of HELD) {
         await typeAt("", [], typed);
         await offers(picked);
         const before = await textOf(page);
         const answer = await typeHeld(letter, ask);
         await keys(page, ...pressed);
-        assert.equal((await textOf(page)).length, before.length + 1, `${pressed} waits for the answer to ${typed}${letter}`);
+        const now = await textOf(page);
+        if (meanwhile) assert.equal(now, meanwhile, `${pressed} doesn't wait for the answer to ${typed}${letter}`);
+        else assert.equal(now.length, before.length + 1, `${pressed} waits for the answer to ${typed}${letter}`);
         await answer();
         await holds(page, want);
       }
@@ -1539,6 +1542,19 @@ const SCENARIOS = {
       await keys(page, "Escape");
       await page.waitForSelector("#note .page");
       assert.equal(file(LOOSE), "The scale is in [[volcan]]");
+
+      // With no list on screen yet, Esc leaves the text though the first ask is still out.
+      await editNote(page, LOOSE);
+      await typeOver(page, "");
+      const first = await hold(page, ...asking.notes("v"));
+      await Promise.all([asked(page, ...asking.notes("v")), page.keyboard.type("[[v")]);
+      assert.equal(await page.locator(LIST).count(), 0, "no list before the first answer");
+      await keys(page, "Control+s");
+      await page.waitForFunction(() => document.querySelector("#note .unsaved")?.textContent === "");
+      await keys(page, "Escape");
+      await page.waitForSelector("#note .page");
+      assert.equal(await inText(page), false, "Esc during the first ask leaves the text");
+      await first();
     } finally {
       fixtures();
     }
