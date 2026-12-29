@@ -182,7 +182,7 @@ else
         rc=0
         LC_ALL=C git grep -InE -e "(^|[^[:alnum:]_-])(${hyphen_re})([^[:alnum:]_-]|$)" -- "${exempt[@]}" >&2 || rc=$?
         if ((rc == 0)); then
-            echo "findings pipeline status label named outside CONTRIBUTING.md, scripts/labels.sh, .github/, and .claude/skills/" >&2
+            echo "findings pipeline status label named outside the paths LESSONS.md (#553) allows, listed in exempt in scripts/check-labels.sh" >&2
             fails=1
         elif ((rc > 1)); then
             echo "git grep failed while checking hyphenated status labels (exit $rc)" >&2
@@ -193,7 +193,7 @@ else
         rc=0
         LC_ALL=C git grep -InE -e "(--label(=|[[:space:]]+)|label:)([^[:space:]]*,)?['\"]?(${plain_re})([^[:alnum:]_-]|$)" -- "${exempt[@]}" >&2 || rc=$?
         if ((rc == 0)); then
-            echo "findings pipeline status label queried outside CONTRIBUTING.md, scripts/labels.sh, .github/, and .claude/skills/" >&2
+            echo "findings pipeline status label queried outside the paths LESSONS.md (#553) allows, listed in exempt in scripts/check-labels.sh" >&2
             fails=1
         elif ((rc > 1)); then
             echo "git grep failed while checking plain-word status label queries (exit $rc)" >&2

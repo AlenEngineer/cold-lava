@@ -133,10 +133,11 @@ below with the `ship` skill.
    - **The owner's call.** A must-fix, or any choice the PR makes, needs it when it would
      change what lode does or promises its users (the CLI's JSON and the mine's format
      included) beyond what the owner asked for, or reverse a decision of theirs. So does a
-     must-fix whose handling would leave a regression or another known cost in place. The PR
-     waits for the answer, which is posted on it in the owner's words, recorded in Decided,
-     and settles the finding: "accept it as is" needs no commit, and "later" files it as a
-     finding. No later round raises it again unless a later commit makes it worse.
+     must-fix whose handling would leave a regression or another known cost in place, except
+     the late regression above, which the author may file. The PR waits for the answer, which
+     is posted on it in the owner's words, recorded in Decided, and settles the finding:
+     "accept it as is" needs no commit, and "later" files it as a finding. No later round
+     raises it again unless a later commit makes it worse.
    - **Calls the owner can overturn.** Every other choice is the author's: it goes in Decided
      as (agent) and stands until overturned. One that knowingly leaves something wrong, or
      asks the owner a question still unanswered at the merge, also gets an issue, linked from
@@ -162,7 +163,8 @@ below with the `ship` skill.
      dealt with, push any fixes, wait for CI, and run all reviews again. From round 2 each
      review checks that findings from its own earlier rounds were dealt with (each lens
      re-checks its own), reviews the lines changed since the last non-voided round (or the
-     whole PR when there is none), and raises any must-fix it sees in the PR; nothing else.
+     whole PR when there is none), and raises any must-fix it sees in the PR and any late
+     `reach:unusual` regression the exception above lets the author file; nothing else.
 
    A pushed branch is never rebased or force-pushed; bring `main` in with a merge commit.
 5. **Merge** with a squash once CI is green, a round has no must-fix, and every finding of

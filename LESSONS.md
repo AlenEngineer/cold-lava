@@ -77,9 +77,9 @@ Decided by the owner on 2026-12-28 with "yes to all", answering the retro of the
 - Accepted for now: after a sync changes the open note, the caret can land in a neighbouring task
   (#764) or right after a trailing field (#766), so the next words typed go there. #556 is
   to fix both, with the engine saying where the caret's item went.
-- Approved, not built: highlighting bold, italic and frontmatter, and a short check in WebKitGTK,
-  the engine the Linux app runs in, required when `note-editor.js` changes: type, paste, cut,
-  compose, accept a completion, and time the first edit.
+- Approved, not built: highlighting bold, italic and YAML frontmatter (#787), and a short check in
+  WebKitGTK, the engine the Linux app runs in, required when `note-editor.js` changes: type,
+  paste, cut, compose, accept a completion, and time the first edit (#788).
 
 ## Rules from root causes
 
