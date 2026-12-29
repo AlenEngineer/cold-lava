@@ -41,11 +41,8 @@ pub fn marks(text: &str) -> Vec<Mark> {
         };
         let item = Reading::of(text, &found.words, true, Vec::new(), &mut maker);
         let checkbox = item.written[..item.after_checkbox].trim_end().len();
-        let fields = item.words.iter().filter(|word| word.held());
-        let fields = fields.map(|word| (word.at.clone(), MarkKind::Field));
-        for (at, kind) in fields.chain([(0..checkbox, MarkKind::Marker)]) {
-            spans.push((first.start + at.start..first.start + at.end, kind));
-        }
+        spans.push((in_note(first.start, &(0..checkbox)), MarkKind::Marker));
+        spans.extend(held(first.start, &item.words).map(|(_, at)| (at, MarkKind::Field)));
     }
     // A block's stretch goes on over the line breaks after it.
     for (at, _) in &mut spans {
@@ -96,8 +93,27 @@ pub(crate) struct Layout {
 impl Layout {
     /// Where the note's text holds `at`, a stretch of the first line in `written`.
     pub fn in_note(&self, at: &Range<usize>) -> Range<usize> {
-        self.words.start + at.start..self.words.start + at.end
+        in_note(self.words.start, at)
     }
+
+    /// The fields the task holds, each by name with where the note's text holds it.
+    pub fn held(&self) -> impl Iterator<Item = (&'static str, Range<usize>)> {
+        held(self.words.start, &self.fields)
+    }
+}
+
+/// `Layout::in_note`, for an item whose words start at the note's byte `start`.
+fn in_note(start: usize, at: &Range<usize>) -> Range<usize> {
+    start + at.start..start + at.end
+}
+
+/// `Layout::held`, for a task whose words start at the note's byte `start`.
+fn held(
+    start: usize,
+    words: &[fields::Word],
+) -> impl Iterator<Item = (&'static str, Range<usize>)> {
+    let held = words.iter().filter(|word| word.held());
+    held.map(move |word| (word.name, in_note(start, &word.at)))
 }
 
 /// `note`, with the layout of each of its items, in the order of `Note::items`.

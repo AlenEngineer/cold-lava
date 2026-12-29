@@ -555,7 +555,7 @@ button.chip:hover { background: var(--sel); color: var(--text); }
 .cm-lode-code { color: var(--ok); }
 .cm-lode-link { color: var(--link); }
 .cm-lode-tag { color: var(--accent); font-weight: 600; }
-.cm-lode-field { color: var(--warn); }
+.cm-lode-field { color: var(--text-2); }
 .cm-lode-marker { color: var(--text-2); font-weight: 600; }
 
 /* ---------- query ---------- */

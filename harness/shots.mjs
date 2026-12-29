@@ -267,15 +267,17 @@ async function hold(page, cmd, match, fail = null) {
   let release;
   const gate = new Promise((done) => (release = done));
   const held = [];
-  await page.route(url, (route) => {
+  const handler = (route) => {
     if (!match(route.request().postDataJSON())) return route.fallback();
     if (fail) return route.fulfill({ json: { err: fail } });
     held.push(gate.then(() => route.continue()));
-  });
+  };
+  await page.route(url, handler);
   return async () => {
     release();
     await Promise.all(held);
-    await page.unroute(url);
+    // Only this hold's: another on the same command stays.
+    await page.unroute(url, handler);
   };
 }
 /** Types a day into the open date popover, replacing what was there. */
@@ -580,6 +582,7 @@ const SCENARIOS = {
       await page.waitForSelector("#note .page li.task");
 
       await editNote(page, LOOSE);
+      await marked(page, ["marker [ ]"]);
       await page.keyboard.type("Late. ");
       assert.equal(await page.evaluate(() => window.__harnessClose()), false, "the window stays open over unsaved text");
       await page.waitForSelector(leaving);
@@ -607,12 +610,13 @@ const SCENARIOS = {
         await holds(page, text);
       };
       await keys(page, "ArrowRight", "ArrowRight");
-      await syncDisk("Synced.\nWritten in Obsidian.\n");
+      await syncDisk("Synced #trip.\nWritten in Obsidian.\n");
+      await marked(page, ["tag #trip"]);
       await page.keyboard.type("[it's] ");
-      await holds(page, "Synced.\nWr[it's] itten in Obsidian.\n");
+      await holds(page, "Synced #trip.\nWr[it's] itten in Obsidian.\n");
       // Twice proves the synced line is not in undo history.
       await keys(page, "Control+z", "Control+z");
-      await holds(page, "Synced.\nWritten in Obsidian.\n");
+      await holds(page, "Synced #trip.\nWritten in Obsidian.\n");
       assert.equal(await page.textContent("#note .unsaved"), "", "undo takes back what was typed, not what was read");
 
       const saveNote = async () => {
@@ -884,14 +888,29 @@ const SCENARIOS = {
       await shot(page, "notes-editor-marks", theme);
 
       const asked = (text) => page.waitForRequest((r) => r.url().endsWith("/invoke/marks") && r.postDataJSON().text === text);
-      const failed = await hold(page, "marks", ({ text }) => text.startsWith("Now "), "no answer");
+      const answered = (text) => page.waitForEvent("requestfinished", (r) => r.url().endsWith("/invoke/marks") && r.postDataJSON().text === text);
+      const failed = await hold(page, "marks", ({ text }) => text.includes("Now "), "no answer");
       const late = await hold(page, "marks", ({ text }) => text === "Go #trip on");
       await Promise.all([asked("Go #trip on"), typeOver(page, "Go #trip on")]);
       await keys(page, "Control+Home");
       await Promise.all([asked("Now Go #trip on"), page.keyboard.type("Now ")]);
       await late();
       await marked(page, ["tag #trip"]);
+      // With no answer from the engine, the marks there still move with the text.
+      await keys(page, "Control+Home");
+      await Promise.all([answered("Hey Now Go #trip on"), page.keyboard.type("Hey ")]);
+      await sleep(100);
+      await marked(page, ["tag #trip"]);
       await failed();
+
+      // An older answer that comes after a later one is dropped.
+      const older = await hold(page, "marks", ({ text }) => text === "Go #a");
+      await Promise.all([asked("Go #a"), typeOver(page, "Go #a")]);
+      await page.keyboard.type(" #b");
+      await marked(page, ["tag #a", "tag #b"]);
+      await Promise.all([answered("Go #a"), older()]);
+      await sleep(100);
+      await marked(page, ["tag #a", "tag #b"]);
 
       await typeOver(page, "Go #trip ");
       await marked(page, ["tag #trip"]);
