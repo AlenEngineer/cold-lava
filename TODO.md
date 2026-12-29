@@ -9,9 +9,6 @@ live in the engine so every client agrees.
 Ranked for fixing, the first is next, as CONTRIBUTING.md's "Findings and root causes" orders
 them. Each is a `type:root` issue; see CONTRIBUTING.md's Ranking step.
 
-One goes ahead of #556, approved by the owner on 2026-12-28 ("go aheadwith the 4 of em"): #782,
-whose #767 puts what a person types into the wrong note (#737 is the same defect in search).
-
 1. #556 — `contract-omits-engine-fact` (`cause:rule-duplicated`, score 26: 2 data, 5 ux, 5 dev)
 2. #699 — `harness-plumbing-unowned` (`cause:no-owner`, score 12: 6 dev)
 3. #559 — `history-change-not-settled` (`cause:no-owner`, score 11: 1 data, 4 ux)
@@ -26,21 +23,20 @@ whose #767 puts what a person types into the wrong note (#737 is the same defect
 12. #698 — `failure-outcome-undecided` (`cause:unstated-assumption`, score 6: 2 ux)
 13. #781 — `pick-change-left-to-callers` (`cause:no-owner`, score 6: 1 ux, 1 dev)
 14. #562 — `line-width-unchecked` (`cause:harness-blind`, score 6: 3 dev)
-15. #782 — `refresh-overwrites-newer-pick` (`cause:unstated-assumption`, score 5: 1 data, 1 ux). Unblocks #779, #781
-16. #784 — `path-form-unstated` (`cause:unstated-assumption`, score 5: 1 data, 1 dev)
-17. #700 — `cli-output-contract-unowned` (`cause:no-owner`, score 5: 4 dev)
-18. #648 — `code-rules-not-linted` (`cause:harness-blind`, score 4: 1 data, 1 dev)
-19. #551 — `engine-rule-restated-locally` (`cause:rule-duplicated`, score 4: 1 ux, 1 dev)
-20. #565 — `mine-format-defers-to-parser` (`cause:unstated-assumption`, score 4: 2 ux)
-21. #785 — `lost-pick-one-rule-for-all-rows` (`cause:unstated-assumption`, score 4: 2 ux)
-22. #649 — `template-follow-up-by-hand` (`cause:process`, score 4: 1 ux)
-23. #567 — `mine-reach-no-owner` (`cause:no-owner`, score 3: 1 ux, 1 dev)
-24. #625 — `app-settings-file-has-no-write-owner` (`cause:no-owner`, score 3: 1 ux, 1 dev)
-25. #650 — `cost-outside-regression-gate` (`cause:process`, score 3: 1 ux, 1 dev)
-26. #626 — `round-fix-patches-the-case` (`cause:process`, score 2: 1 ux)
-27. #568 — `engine-reshape-stops-at-client` (`cause:process`, score 2: 1 dev; 5 PRs)
-28. #701 — `pipeline-state-change-not-migrated` (`cause:process`, unscored: 3 PRs)
-29. #702 — `verification-pins-format` (`cause:process`, unscored: #670)
+15. #784 — `path-form-unstated` (`cause:unstated-assumption`, score 5: 1 data, 1 dev)
+16. #700 — `cli-output-contract-unowned` (`cause:no-owner`, score 5: 4 dev)
+17. #648 — `code-rules-not-linted` (`cause:harness-blind`, score 4: 1 data, 1 dev)
+18. #551 — `engine-rule-restated-locally` (`cause:rule-duplicated`, score 4: 1 ux, 1 dev)
+19. #565 — `mine-format-defers-to-parser` (`cause:unstated-assumption`, score 4: 2 ux)
+20. #785 — `lost-pick-one-rule-for-all-rows` (`cause:unstated-assumption`, score 4: 2 ux)
+21. #649 — `template-follow-up-by-hand` (`cause:process`, score 4: 1 ux)
+22. #567 — `mine-reach-no-owner` (`cause:no-owner`, score 3: 1 ux, 1 dev)
+23. #625 — `app-settings-file-has-no-write-owner` (`cause:no-owner`, score 3: 1 ux, 1 dev)
+24. #650 — `cost-outside-regression-gate` (`cause:process`, score 3: 1 ux, 1 dev)
+25. #626 — `round-fix-patches-the-case` (`cause:process`, score 2: 1 ux)
+26. #568 — `engine-reshape-stops-at-client` (`cause:process`, score 2: 1 dev; 5 PRs)
+27. #701 — `pipeline-state-change-not-migrated` (`cause:process`, unscored: 3 PRs)
+28. #702 — `verification-pins-format` (`cause:process`, unscored: #670)
 
 ## First: use what's built
 

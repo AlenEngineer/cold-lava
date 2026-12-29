@@ -285,6 +285,18 @@ const isAsk = (cmd, match) => (r) => r.url().endsWith(`/invoke/${cmd}`) && match
 const asked = (page, cmd, match) => page.waitForRequest(isAsk(cmd, match));
 /** Waits for the engine's answer to it. */
 const answered = (page, cmd, match) => page.waitForEvent("requestfinished", isAsk(cmd, match));
+/** The app's ask for the note at `path`, for `hold`, `asked` and `answered`. */
+const noteAt = (path) => ["note", (a) => a.path === path];
+/** Does `during` while the read `start` sets off waits for its ask `held`, then lets that read go on. */
+async function whileReading(page, held, start, during) {
+  const release = await hold(page, ...held);
+  await Promise.all([asked(page, ...held), start()]);
+  await during();
+  await release();
+}
+/** The same, with that read waiting for the summary alone: it has the page of the note at `path` already. */
+const withPageRead = (page, path, start, during) =>
+  whileReading(page, ["summary", () => true], () => Promise.all([answered(page, ...noteAt(path)), answered(page, "render", (a) => a.path === path), start()]), during);
 /** Types a day into the open date popover, replacing what was there. */
 const typeDay = (page, typed) => page.fill(`${POP} .typed input`, typed);
 const typeTime = (page, typed) => page.fill(`${POP} input[aria-label="Time"]`, typed);
@@ -389,6 +401,11 @@ async function editNote(page, path) {
   await openNote(page, path);
   await keys(page, "i");
   await page.waitForSelector("#note-text .cm-content:focus");
+}
+/** Saves the note being edited, and waits until nothing in it is unsaved. */
+async function saveNote(page) {
+  await keys(page, "Control+s");
+  await page.waitForFunction(() => document.querySelector("#note .unsaved")?.textContent === "");
 }
 /** The text being edited, as the editor shows it: all of it, or an error when some is too far off to be drawn. */
 const textOf = (page) =>
@@ -564,6 +581,22 @@ const SCENARIOS = {
       await titled(page, "Field Season");
       assert.equal(file(LOOSE), `Kept. ${saved}`, "Save writes the text, then goes where the person was going");
 
+      // Another note picked while the read a save starts is out, its page of the note left already
+      // read, stays picked and is the one edited (#767). The new note's row says that read is drawn.
+      const [kept, season] = [file(LOOSE), file(SEASON)];
+      await editNote(page, LOOSE);
+      await page.keyboard.type("Then. ");
+      writeFileSync(`${EX}/Inbox/Arrived.md`, "Hello.\n");
+      await withPageRead(page, LOOSE, () => keys(page, "Control+s"), () => openNote(page, SEASON));
+      await row("Inbox/Arrived.md").waitFor();
+      await titled(page, "Field Season");
+      await keys(page, "i");
+      await page.waitForSelector("#note-text .cm-content:focus");
+      await page.keyboard.type("Here. ");
+      await saveNote(page);
+      assert.deepEqual([file(LOOSE), file(SEASON)], [`Then. ${kept}`, `Here. ${season}`], "the words go in the note picked last");
+      writeFileSync(`${EX}/${LOOSE}`, kept);
+
       await editNote(page, LOOSE);
       await page.keyboard.type("Now. ");
       await page.click("#new-task");
@@ -623,11 +656,6 @@ const SCENARIOS = {
       await keys(page, "Control+z", "Control+z");
       await holds(page, "Synced #trip.\nWritten in Obsidian.\n");
       assert.equal(await page.textContent("#note .unsaved"), "", "undo takes back what was typed, not what was read");
-
-      const saveNote = async () => {
-        await keys(page, "Control+s");
-        await page.waitForFunction(() => document.querySelector("#note .unsaved")?.textContent === "");
-      };
 
       // External sync cases (#740): [initial, moveKeys, synced, typed, afterTyped].
       const SYNC_CASES = [
@@ -826,7 +854,7 @@ const SCENARIOS = {
       ];
       for (const [initial, moveKeys, synced, typed, afterTyped] of SYNC_CASES) {
         await typeOver(page, initial);
-        await saveNote();
+        await saveNote(page);
         await keys(page, ...moveKeys);
         await syncDisk(synced);
         await page.keyboard.type(typed);
@@ -838,7 +866,7 @@ const SCENARIOS = {
 
       // A selection inside text replaced by a sync becomes a caret at its line's end, so the paste throws nothing and splits no word.
       await typeOver(page, "We drove to Hilo today.\n");
-      await saveNote();
+      await saveNote(page);
       await keys(page, "Control+Home", ...Array(13).fill("ArrowRight"), "Shift+ArrowRight", "Shift+ArrowRight", "Control+c");
       await syncDisk("We drove to Kona today.\n");
       await keys(page, "Control+v");
@@ -848,7 +876,7 @@ const SCENARIOS = {
       const body = Array.from({ length: 600 }, (_, i) => `Line ${i + 1}.`).join("\n");
       const longInit = `---\nmodified: 2026-12-08\n---\n${body}\n`;
       await typeOver(page, longInit);
-      await saveNote();
+      await saveNote(page);
       await keys(page, "Control+Home", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "End");
       await page.evaluate(() => {
         document.querySelector("#note-text .cm-scroller").scrollTop = 3000;
@@ -879,7 +907,7 @@ const SCENARIOS = {
       });
       assert.equal(afterScroll, beforeScroll, "external sync leaves scroll position alone");
       await page.keyboard.type(" OK");
-      await saveNote();
+      await saveNote(page);
       assert.equal(file(LOOSE).includes("Line 2. OK\n"), true, "600-line two-end sync keeps caret on Line 2");
       assert.equal(file(LOOSE).startsWith("---\nmodified: 2026-12-09\n---\n"), true);
 
@@ -1549,8 +1577,7 @@ const SCENARIOS = {
       const first = await hold(page, ...asking.notes("v"));
       await Promise.all([asked(page, ...asking.notes("v")), page.keyboard.type("[[v")]);
       assert.equal(await page.locator(LIST).count(), 0, "no list before the first answer");
-      await keys(page, "Control+s");
-      await page.waitForFunction(() => document.querySelector("#note .unsaved")?.textContent === "");
+      await saveNote(page);
       await keys(page, "Escape");
       await page.waitForSelector("#note .page");
       assert.equal(await inText(page), false, "Esc during the first ask leaves the text");
@@ -1673,9 +1700,20 @@ const SCENARIOS = {
     await atNotes(page);
     await keys(page, "/");
     await page.waitForSelector("#search:focus");
-    await page.keyboard.type("krakatoa");
+    await page.keyboard.type("loose");
+    await titled(page, "Loose thought");
+    // Typed over while a read is out, which ends before the new search's own starts (its wait is the
+    // page's clock): the note that read had picked doesn't stay in the pane (#737).
+    const changed = () => page.evaluate(() => window.__harnessEmit("workspace-changed", []));
+    await whileReading(page, noteAt(LOOSE), changed, async () => {
+      await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+      await page.fill("#search", "krakatoa");
+    });
+    await sleep(300);
+    await page.clock.runFor(50);
+    await page.clock.resume();
     await page.waitForFunction(() => document.querySelector(".list-meta")?.textContent.includes("line"));
-    await page.waitForSelector("#note h1");
+    await titled(page, "Krakatoa");
     const labels = await page.evaluate(() => [...document.querySelectorAll(".folder-label")].map((l) => l.textContent));
     assert.deepEqual(labels, ["In the text"]);
     assert.equal(await page.textContent(".list-meta > span"), "1 by name · 7 lines in 4 notes");
@@ -1708,8 +1746,25 @@ const SCENARIOS = {
       await put("za", "# za\n");
       await page.locator('#nrows .nrow[data-path="Inbox/za.md"]').waitFor({ state: "detached" });
       await page.locator('#nrows .nrow[data-path="Inbox/zb.md"]').waitFor({ state: "detached" });
-      await keys(page, "j");
-      await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "zc");
+      // Its opening is logged a second later: waited for, so that it isn't written while `fixtures` makes the mine afresh.
+      await Promise.all([answered(page, "opened", (a) => a.path === "Inbox/zc.md"), keys(page, "j")]);
+      await titled(page, "zc");
+      // Picked while the read that finds its note deleted is out: the pane goes where the pick does.
+      const zd = page.locator('#nrows .nrow[data-path="Inbox/zd.md"]');
+      rmSync(`${EX}/Inbox/zd.md`);
+      await whileReading(page, noteAt("Inbox/zc.md"), changed, () => zd.click());
+      await page.waitForSelector('#nrows .nrow.selected[data-path="Inbox/zc.md"]');
+      await titled(page, "zc");
+      // Nor does the deleted note's own read empty the pane, coming back once the pick has moved on.
+      await put("zd", "# zd\nquokka\n");
+      await zd.waitFor();
+      rmSync(`${EX}/Inbox/zd.md`);
+      const late = await hold(page, ...noteAt("Inbox/zd.md"));
+      await withPageRead(page, "Inbox/zc.md", changed, () => Promise.all([asked(page, ...noteAt("Inbox/zd.md")), zd.click()]));
+      await page.waitForSelector('#nrows .nrow.selected[data-path="Inbox/zc.md"]');
+      await Promise.all([answered(page, ...noteAt("Inbox/zd.md")), late()]);
+      await sleep(300);
+      await titled(page, "zc");
     } finally {
       fixtures();
     }
