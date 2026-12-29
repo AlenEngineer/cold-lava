@@ -791,6 +791,10 @@ pub struct TagCount {
     /// Without `#`, as written.
     pub tag: String,
     pub notes: usize,
+    /// Whether it is the tag asked about in full (`Workspace::tags_matching`), as a query for that
+    /// tag reads it: case aside, accents not.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub exact: bool,
 }
 
 /// What other notes link to a note with: how many notes, and how many links in them.
@@ -826,6 +830,11 @@ pub struct NoteRow {
     /// How closely the note's name fits the search words; none when no search was given.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub fit: Option<NoteFit>,
+    /// The shortest target a wikilink in any note leads here by, as `[[link]]`: its name, or its
+    /// path when another file answers to the name. None when no wikilink can, or when the list was
+    /// asked for without links.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub link: Option<String>,
     /// The folder it is in, none at the top.
     pub folder: Option<String>,
     pub tags: Vec<String>,

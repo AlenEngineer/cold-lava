@@ -392,6 +392,10 @@ export const SHOWN_PLACES = 80;
 
 export const folderOf = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "");
 
+const FIT = { exact: 0, prefix: 1, title: 2, other: 3 };
+/** The notes a search found, best engine fit first (`NoteFit`, model.rs) and else in the engine's order. */
+export const bestFirst = (rows) => rows.toSorted((a, b) => (FIT[a.fit] ?? 3) - (FIT[b.fit] ?? 3));
+
 // ---------- queries ----------
 
 const isMap = (v) => v?.constructor === Object;

@@ -63,15 +63,21 @@ fn ranges(q: &Query) -> Result<Vec<Range<'_>>, Vec<RefusedDay>> {
     }
 }
 
+/// A tag as it compares with another: without case and without a leading `#`. Accents count, which a
+/// search by `search_key` leaves out.
+pub(crate) fn tag_key(tag: &str) -> String {
+    tag.trim_start_matches('#').to_lowercase()
+}
+
 /// Whether `item`, in `note`, holds every condition `q` sets, its date ranges as `ranges` read
-/// them. Tags compare without case and without a leading `#`; a path may end in `/`; a value
+/// them. Tags compare by `tag_key`; a path may end in `/`; a value
 /// that isn't a day, `YYYY-MM-DD` and nothing more, is no date.
 fn matches(q: &Query, ranges: &[Range], note: &Note, item: &Item) -> bool {
     let tagged = |tag: &str| {
-        let tag = tag.trim_start_matches('#').to_lowercase();
+        let tag = tag_key(tag);
         let under = |t: &String| {
-            let t = t.to_lowercase();
-            t.strip_prefix(&tag)
+            tag_key(t)
+                .strip_prefix(&tag)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         };
         item.tags.iter().chain(&note.tags).any(under)

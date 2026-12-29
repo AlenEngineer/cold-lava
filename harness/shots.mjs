@@ -280,6 +280,11 @@ async function hold(page, cmd, match, fail = null) {
     await page.unroute(url, handler);
   };
 }
+const isAsk = (cmd, match) => (r) => r.url().endsWith(`/invoke/${cmd}`) && match(r.postDataJSON());
+/** Waits for the app's next ask of `cmd` whose arguments `match`. */
+const asked = (page, cmd, match) => page.waitForRequest(isAsk(cmd, match));
+/** Waits for the engine's answer to it. */
+const answered = (page, cmd, match) => page.waitForEvent("requestfinished", isAsk(cmd, match));
 /** Types a day into the open date popover, replacing what was there. */
 const typeDay = (page, typed) => page.fill(`${POP} .typed input`, typed);
 const typeTime = (page, typed) => page.fill(`${POP} input[aria-label="Time"]`, typed);
@@ -887,28 +892,27 @@ const SCENARIOS = {
       await marked(page, [...all, "marker [x]", "tag #gear"]);
       await shot(page, "notes-editor-marks", theme);
 
-      const asked = (text) => page.waitForRequest((r) => r.url().endsWith("/invoke/marks") && r.postDataJSON().text === text);
-      const answered = (text) => page.waitForEvent("requestfinished", (r) => r.url().endsWith("/invoke/marks") && r.postDataJSON().text === text);
+      const ofText = (want) => [page, "marks", ({ text }) => text === want];
       const failed = await hold(page, "marks", ({ text }) => text.includes("Now "), "no answer");
       const late = await hold(page, "marks", ({ text }) => text === "Go #trip on");
-      await Promise.all([asked("Go #trip on"), typeOver(page, "Go #trip on")]);
+      await Promise.all([asked(...ofText("Go #trip on")), typeOver(page, "Go #trip on")]);
       await keys(page, "Control+Home");
-      await Promise.all([asked("Now Go #trip on"), page.keyboard.type("Now ")]);
+      await Promise.all([asked(...ofText("Now Go #trip on")), page.keyboard.type("Now ")]);
       await late();
       await marked(page, ["tag #trip"]);
       // With no answer from the engine, the marks there still move with the text.
       await keys(page, "Control+Home");
-      await Promise.all([answered("Hey Now Go #trip on"), page.keyboard.type("Hey ")]);
+      await Promise.all([answered(...ofText("Hey Now Go #trip on")), page.keyboard.type("Hey ")]);
       await sleep(100);
       await marked(page, ["tag #trip"]);
       await failed();
 
       // An older answer that comes after a later one is dropped.
       const older = await hold(page, "marks", ({ text }) => text === "Go #a");
-      await Promise.all([asked("Go #a"), typeOver(page, "Go #a")]);
+      await Promise.all([asked(...ofText("Go #a")), typeOver(page, "Go #a")]);
       await page.keyboard.type(" #b");
       await marked(page, ["tag #a", "tag #b"]);
-      await Promise.all([answered("Go #a"), older()]);
+      await Promise.all([answered(...ofText("Go #a")), older()]);
       await sleep(100);
       await marked(page, ["tag #a", "tag #b"]);
 
@@ -1404,6 +1408,153 @@ const SCENARIOS = {
       });
       assert.deepEqual(parents, [["Boots", null], ["Socks", "Boots"], ["Tent", null], ["Poles", "Tent"], ["Pegs", "Tent"]], "the page nests what the editor did");
       await shot(page, "editor-lists-read", theme);
+    } finally {
+      fixtures();
+    }
+  },
+
+  async editorOffers(theme) {
+    // The notes and tags offered while typing in a note.
+    fixtures();
+    const FALL = `Concepts/${"Ash fall surveys by depth and distance ".repeat(4).trim()}`;
+    mkdirSync(`${EX}/${FALL}`);
+    writeFileSync(`${EX}/${FALL}/Ashfall C#.md`, "");
+    writeFileSync(`${EX}/${FALL}/Ashfall map.md`, "#ore #ore/silver #música\n");
+    const page = await open(theme);
+    const LIST = "#note-text .cm-tooltip-autocomplete";
+    /** Waits for the row picked in the list, once it has the engine's answer, to read `want`. */
+    const offers = (want) => shows(page, `${LIST}:not(.cm-tooltip-autocomplete-disabled) [aria-selected]`, want);
+    /** Does `act` and checks that nothing is offered once the engine has answered `asks`, each a command and what its arguments match. */
+    const offersNothing = async (when, act, ...asks) => {
+      await Promise.all([...asks.map(([cmd, match]) => answered(page, cmd, match)), act()]);
+      await sleep(100);
+      assert.equal(await page.locator(LIST).count(), 0, when);
+    };
+    const asking = { notes: (words) => ["notes", ({ search }) => search === words], tags: (words) => ["tags", ({ prefix }) => prefix === words] };
+    /** Each a text, the keys pressed from its start, the words typed there, the row then picked, the keys that take one, and the text left once a `.` shows the caret. */
+    const TAKEN = [
+      ["", [], "See [[volc", "Volcanic Explosivity IndexConcepts/", ["Enter"], "See [[Volcanic Explosivity Index]]."],
+      ["", [], "[[samples", "SamplesProjects/", ["ArrowDown", "Enter"], "[[Projects/Archive/Samples]]."],
+      ["", [], "[[samples", "SamplesProjects/", ["ArrowDown", "ArrowUp", "Enter"], "[[Projects/Samples]]."],
+      ["- a\n- b", ["ArrowDown", "End"], " [[krak", "KrakatoaVolcanoes/", ["Tab"], "- a\n- b [[Krakatoa]]."],
+      ["ash", [], "[[krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa]].ash"],
+      ["[[Old name]] ash", ["ArrowRight", "ArrowRight"], "krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa]]. ash"],
+      ["[[Old#Ash|shown]]", ["ArrowRight", "ArrowRight"], "krak", "KrakatoaVolcanoes/", ["Enter"], "[[Krakatoa.#Ash|shown]]"],
+      ["| [[Old\\|shown]] |", ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"], "krak", "KrakatoaVolcanoes/", ["Enter"], "| [[Krakatoa.\\|shown]] |"],
+      // `Ashfall C#`, first by name, can't be written in a link.
+      ["", [], "[[ashfall", `Ashfall map${FALL}/`, ["Enter"], "[[Ashfall map]]."],
+      ["", [], "Go #tri", "trip2 notes", ["Enter"], "Go #trip."],
+      ["", [], "#CONCEPT/", "concept/ore3 notes", ["ArrowDown", "Enter"], "#concept/volcanic."],
+      ["", [], "#musica", "música1 note", ["Enter"], "#música."],
+      ["(#journey)", ["ArrowRight", "ArrowRight", "ArrowRight"], "o", "journal3 notes", ["Enter"], "(#journal.)"],
+    ];
+    /** Each the words typed in an empty note, which offer nothing, and what the engine is asked for them. */
+    const NOTHING = [
+      ["a#tri", asking.tags("tri")],
+      // Typed without a rest, so the marks on screen don't have the fence yet.
+      ["```\n[[krak", asking.notes("krak")],
+      ["```\n#tri", asking.tags("tri")],
+      // In full already, though `ore/silver` starts so too.
+      ["Go #ore", asking.tags("ore")],
+    ];
+    /** Each the words typed until a list shows, the row picked, the last letter and its ask, the keys pressed before its answer, the text once it comes, and the text before it when a key didn't wait. */
+    const HELD = [
+      ["See [[volca", "Volcanic Explosivity IndexConcepts/", "n", asking.notes("volcan"), ["Enter"], "See [[Volcanic Explosivity Index]]"],
+      ["[[sample", "SamplesProjects/", "s", asking.notes("samples"), ["ArrowDown", "Tab"], "[[Projects/Archive/Samples]]"],
+      ["Go #or", "ore1 note", "e", asking.tags("ore"), ["Enter"], "Go #ore\n"],
+      ["Go #or", "ore1 note", "e", asking.tags("ore"), ["Enter", "Shift", "x"], "Go #ore\nx", "Go #ore\nx"],
+      ["See [[kra", "KrakatoaVolcanoes/", "k", asking.notes("krak"), ["Enter", "Shift"], "See [[Krakatoa]]"],
+    ];
+    const typeAt = async (text, moves, typed) => {
+      await typeOver(page, text);
+      await keys(page, "Control+Home", ...moves);
+      await page.keyboard.type(typed);
+    };
+    /** Types `letter` over the list on screen, with the answer to its ask held until the function given is called. */
+    const typeHeld = async (letter, ask) => {
+      const answer = await hold(page, ...ask);
+      await Promise.all([asked(page, ...ask), page.keyboard.type(letter)]);
+      await page.waitForSelector(`${LIST}-disabled`);
+      return answer;
+    };
+    try {
+      await atNotes(page);
+      await editNote(page, LOOSE);
+      for (const [text, moves, typed, picked, taking, want] of TAKEN) {
+        await typeAt(text, moves, typed);
+        await offers(picked);
+        await keys(page, ...taking);
+        await page.keyboard.type(".");
+        await holds(page, want);
+      }
+      for (const [typed, ask] of NOTHING) {
+        await offersNothing(typed, () => typeAt("", [], typed), ask, ["marks", ({ text }) => text.startsWith(typed)]);
+      }
+      await keys(page, "Enter");
+      await holds(page, "Go #ore\n");
+
+      // Keys pressed while the list on screen waits for the engine are kept for its answer.
+      for (const [typed, picked, letter, ask, pressed, want, meanwhile] of HELD) {
+        await typeAt("", [], typed);
+        await offers(picked);
+        const before = await textOf(page);
+        const answer = await typeHeld(letter, ask);
+        await keys(page, ...pressed);
+        const now = await textOf(page);
+        if (meanwhile) assert.equal(now, meanwhile, `${pressed} doesn't wait for the answer to ${typed}${letter}`);
+        else assert.equal(now.length, before.length + 1, `${pressed} waits for the answer to ${typed}${letter}`);
+        await answer();
+        await holds(page, want);
+      }
+
+      // A failed ask offers nothing, and the next key asks again.
+      const failed = await hold(page, ...asking.notes("volc"), "no answer");
+      await offersNothing("a failed ask", () => typeAt("", [], "[[volc"), asking.notes("volc"));
+      await failed();
+      await page.keyboard.type("a");
+      await offers("Volcanic Explosivity IndexConcepts/");
+
+      await typeAt("", [], "In [[ashfall");
+      await offers(`Ashfall map${FALL}/`);
+      await shot(page, "editor-offers-long-folder", theme);
+      assert.equal(await page.locator(`${LIST} [aria-selected] .cm-completionLabel`).evaluate(cutOff), null, "a long folder leaves the title whole");
+      await typeAt("", [], "Tags #vol");
+      await offers("volcano-type4 notes");
+      await shot(page, "editor-offers-tags", theme);
+      await typeAt("", [], "The scale is in [[volc");
+      await offers("Volcanic Explosivity IndexConcepts/");
+      await mustSee(page, "editor-offers", theme, {
+        "the note Enter links to": `${LIST} [aria-selected] .cm-completionLabel`,
+        "the folder it is in": `${LIST} [aria-selected] .cm-completionDetail`,
+      });
+
+      // Esc closes the list alone, one still waiting for the engine too, then leaves the text.
+      await offersNothing("Esc closes the list", () => keys(page, "Escape"));
+      assert.equal(await inText(page), true, "Esc over the list stays in the text");
+      await page.keyboard.type("a");
+      await offers("Volcanic Explosivity IndexConcepts/");
+      const answer = await typeHeld("n", asking.notes("volcan"));
+      await keys(page, "Enter", "Escape");
+      await offersNothing("Esc closes a list waiting for an answer", answer, asking.notes("volcan"));
+      assert.equal(await inText(page), true, "Esc over a waiting list stays in the text");
+      await keys(page, "Control+s");
+      await toast(page, "Saved");
+      await keys(page, "Escape");
+      await page.waitForSelector("#note .page");
+      assert.equal(file(LOOSE), "The scale is in [[volcan]]");
+
+      // With no list on screen yet, Esc leaves the text though the first ask is still out.
+      await editNote(page, LOOSE);
+      await typeOver(page, "");
+      const first = await hold(page, ...asking.notes("v"));
+      await Promise.all([asked(page, ...asking.notes("v")), page.keyboard.type("[[v")]);
+      assert.equal(await page.locator(LIST).count(), 0, "no list before the first answer");
+      await keys(page, "Control+s");
+      await page.waitForFunction(() => document.querySelector("#note .unsaved")?.textContent === "");
+      await keys(page, "Escape");
+      await page.waitForSelector("#note .page");
+      assert.equal(await inText(page), false, "Esc during the first ask leaves the text");
+      await first();
     } finally {
       fixtures();
     }

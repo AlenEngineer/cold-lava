@@ -73,8 +73,12 @@ def history_backfill():
     return lode("history", root(), "--backfill")
 
 
-def notes(search=None):
-    return lode("notes", root(), *(["--search", search] if search else []))
+def notes(search=None, links=None):
+    return lode("notes", root(), *(["--search", search] if search else []), *(["--links"] if links else []))
+
+
+def tags(prefix=None):
+    return lode("tags", root(), *(["--prefix", prefix] if prefix else []))
 
 
 def note(path):
@@ -182,6 +186,7 @@ COMMANDS = {
     "open_mine_config": lambda: None,
     "summary": lambda: lode("summary", root()),
     "notes": notes,
+    "tags": tags,
     "links": lambda: lode("links", root()),
     "ambiguous": lambda: [[f["from"], f["link"]] for f in lode("links", root(), "--ambiguous")],
     "search": lambda text: lode("search", root(), text),

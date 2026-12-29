@@ -45,6 +45,12 @@ mine's root, wherever ROOT is.
       --search WORDS               only the notes whose path and tags hold each word, case
                                    and accents aside, `found` marking those in the title and
                                    `fit` (`exact`, `prefix`, `title`, `other`) ranking the match
+      --links                      each with `link` too, the shortest target that leads to it, to
+                                   write as `[[target]]` (omitted when none can)
+  lode tags [ROOT]                every tag with how many notes have it, most first
+      --prefix TEXT                only the tags that start with TEXT, case and accents aside,
+                                   `exact` (true, else omitted) on the one TEXT is in full,
+                                   accents counting, as a query for TEXT finds it
   lode links [ROOT]               each note's links, as the files they lead to, by note
       --ambiguous                  instead, each link that leads to no file because two or more
                                    have the name it gives, with the note it is in; the link's
@@ -238,7 +244,15 @@ fn run(args: &[String]) -> Result<ExitCode> {
                 import::import(Path::new(vault), Path::new(mine)).map_err(|why| anyhow!(why))?;
             print(&imported)
         }
-        "notes" => notes(words),
+        "notes" => {
+            let (words, search) = asking(words, "--search", "WORDS")?;
+            let (words, links) = having(&words, "--links");
+            print(&open(&split(&words, 0)?.0)?.note_rows(&search, links))
+        }
+        "tags" => {
+            let (words, prefix) = asking(words, "--prefix", "TEXT")?;
+            print(&open(&split(&words, 0)?.0)?.tags_matching(&prefix))
+        }
         "links" => links(words),
         "note" => {
             let (root, rest) = split(words, 1)?;
@@ -414,28 +428,35 @@ fn kept(ws: &Workspace, said: &mut Option<String>) {
     }
 }
 
-/// `[ROOT] [--search WORDS]`: the notes list, or the notes whose path and tags hold each word.
-fn notes(args: &[String]) -> Result<ExitCode> {
+/// `args` without `flag`, and the `what` given after it: empty when it isn't there.
+fn asking(args: &[String], flag: &str, what: &str) -> Result<(Vec<String>, String)> {
     let mut words = Vec::new();
-    let mut search = String::new();
+    let mut asked = String::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--search" => search = args.next().context("--search needs the WORDS")?.clone(),
-            _ => words.push(arg.clone()),
+        if arg == flag {
+            let given = args.next();
+            asked = given
+                .with_context(|| format!("{flag} needs the {what}"))?
+                .clone();
+        } else {
+            words.push(arg.clone());
         }
     }
-    print(&open(&split(&words, 0)?.0)?.note_rows(&search))
+    Ok((words, asked))
+}
+
+/// `args` without `flag`, and whether it is there.
+fn having(args: &[String], flag: &str) -> (Vec<String>, bool) {
+    let words: Vec<String> = args.iter().filter(|a| *a != flag).cloned().collect();
+    let there = words.len() < args.len();
+    (words, there)
 }
 
 /// `[ROOT] [--ambiguous]`: each note's links as the files they lead to, or instead the links that
 /// lead to none because two or more files have the name they give.
 fn links(args: &[String]) -> Result<ExitCode> {
-    let ambiguous = args.iter().any(|a| a == "--ambiguous");
-    let words: Vec<String> = (args.iter())
-        .filter(|a| *a != "--ambiguous")
-        .cloned()
-        .collect();
+    let (words, ambiguous) = having(args, "--ambiguous");
     let ws = open(&split(&words, 0)?.0)?;
     if ambiguous {
         print(&in_notes(ws.ambiguous()))

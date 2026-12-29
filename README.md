@@ -44,6 +44,9 @@ makes a new note from anywhere. Leaving a note with unsaved text asks first, as 
 window or adding a task to that note, and a save is refused when another program changed the file
 since it was opened. Headings, links, tags, code, checkboxes and the fields a task holds are marked by
 colour or weight as you type, and a field lode can't read stays plain.
+Outside code, typing `[[` offers the notes to link to, and `#` and a tag's first letters offer the
+mine's tags that start so: the arrows pick one, `Enter` or `Tab` puts it in and `Esc` closes the list.
+A tag already written in full offers nothing until a `/`, which offers the tags under it.
 While editing a list, `Enter` starts the next item, `Tab` puts an item inside
 the one above it and `Shift+Tab` takes it back out. Typing `(`, `[`, `{` or `"` adds its closing one. An image pasted into the text, or dropped on the
 window while a note is edited, is saved in the note's folder, and its `![[image.png]]` goes at the
@@ -93,9 +96,14 @@ run from a folder in it, counts the notes, tasks and tags, and lists the folders
 left out with why, and says in `inbox_label` what the inbox is called where a task can go;
 `lode search TEXT` finds the lines of notes that hold TEXT, case and accents aside: `dvorak` finds Dvořák, and `tromso` Tromsø. Each line comes with `found`, its words cut
 into `{"text": …}` and `{"found": …}` pieces, so a program can mark what matched. `lode notes`
-lists every note with its title, folder, tags and open tasks, and `lode notes --search WORDS`
+lists every note with its title, folder, tags and open tasks. `lode notes --search WORDS` lists
 only the notes whose path or tags hold every word, their titles marked the same way and with
-`fit` (`exact`, `prefix`, `title` or `other`) saying how closely each note's name matches.
+`fit` (`exact`, `prefix`, `title` or `other`) saying how closely each note's name matches. With
+`--links`, each has `link` too, the shortest target to write as `[[target]]`, omitted when none can
+lead to it.
+`lode tags` lists every tag with how many notes have it, and `lode tags --prefix TEXT` only those that
+start with TEXT, case and accents aside, with `"exact": true` on the tag TEXT is in full, accents
+counting, as a query's `tag` reads it.
 `lode places '{"words": "field doing", "limit": 80}'` lists where a task can go, as the app's
 place picker does: every note and its sections, the notes folder by folder with the top level
 first, only those holding each word, case and accents aside. `lode settings` prints the mine's inbox and date format as its
