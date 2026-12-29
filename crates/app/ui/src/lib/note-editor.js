@@ -22,13 +22,13 @@ const historySlot = new Compartment();
 /**
  * Updates `view` to `text` from disk, by the lines that differ (`lineChanges`). The scroll stays in
  * place and undo starts over. A caret or selection that no change touches stays with its text. Text
- * put in right at such a caret goes ahead of it, unless the caret is right after a character that is
- * no space, or lines are only added after it at the note's end. A selection with any of a change in
- * it, and a caret touching text replaced on its own line, or lines deleted or rewritten as more or
- * fewer (`blocks`), becomes a caret at the end of the line it ended on, never inside a checkbox or a
- * date. A selection of whole lines ended on the last of them. In `blocks` that line is the new one at
- * the same place, or the block's or the note's last. Where neighbouring lines change together, or
- * over 2,000 edits come at once, it may now be another task's (#764).
+ * put in right at such a caret goes ahead of it, unless it starts with whitespace after the line's
+ * start, or lines are only added after it at the note's end. A selection with any of a change in it,
+ * and a caret touching text replaced on its own line, or lines deleted or rewritten as more or fewer
+ * (`blocks`), becomes a caret at the end of the line it ended on, never inside a checkbox or a date.
+ * A selection of whole lines ended on the last of them. In `blocks` that line is the new one at the
+ * same place, or the block's or the note's last. Where neighbouring lines change together, or over
+ * 2,000 edits come at once, it may now be another task's (#764).
  */
 export function reload(view, text) {
   const { state } = view;
@@ -43,9 +43,9 @@ export function reload(view, text) {
     const line = state.doc.lineAt(head);
     const atEnd = head === state.doc.length ? raw.filter((c) => c.from === head && c.to === head) : [];
     const isAppend = atEnd.length > 0 && atEnd.every((c) => c.insert.startsWith("\n"));
-    // Text put in at the caret goes ahead of it, unless the caret is right after a word or at an EOF append.
-    const afterWord = /\S/.test(state.doc.sliceString(Math.max(line.from, head - 1), head));
-    const assoc = afterWord || isAppend ? -1 : 1;
+    // Text put in at the caret goes ahead of it, unless it starts with a space or is an EOF append.
+    const spaced = head > line.from && raw.every((c) => c.from !== head || c.to !== head || /^\s/.test(c.insert));
+    const assoc = spaced || isAppend ? -1 : 1;
     if (range.empty || cut) {
       const hit = blocks.find(({ from, to }) => from <= head && head <= to);
       if (hit) {

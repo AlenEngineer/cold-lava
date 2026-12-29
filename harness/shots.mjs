@@ -777,6 +777,9 @@ const SCENARIOS = {
           "- [ ] Boots due:2026-12-30 two\n- [ ] Tent\n",
         ],
         ["- \n- [ ] Tent\n", ["Control+Home", "End"], "- [ ] Buy milk\n- [ ] Tent\n", " two", "- [ ] Buy milk two\n- [ ] Tent\n"],
+        // A value made longer right at the caret: it goes after the whole value, never inside it.
+        ["- [ ] Boots priority:high\n", ["Control+Home", "End"], "- [ ] Boots priority:highest\n", " two", "- [ ] Boots priority:highest two\n"],
+        ["- [ ] Pills time:09:00\n", ["Control+Home", "End"], "- [ ] Pills time:09:00,21:00\n", " two", "- [ ] Pills time:09:00,21:00 two\n"],
         // A changed selection's caret goes to the line it ended on: the ticked one, not the one after it,
         // and an unchanged one below a deleted task. A selection no change touches is still typed over.
         [
