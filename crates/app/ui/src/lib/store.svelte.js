@@ -280,7 +280,12 @@ export function refresh() {
         if (again || !next) continue;
         await sleep(Math.max(0, heldUntil - Date.now()));
         if (again || !app.ws) continue;
-        put(next);
+        // Words typed since wait a moment before they ask for a read: these rows answer the old ones.
+        if (next.search !== app.search) {
+          again = true;
+          continue;
+        }
+        await put(next);
         await settle();
         await followDisk();
       }
@@ -295,22 +300,37 @@ export function refresh() {
 }
 
 async function load() {
-  const view = app.view;
+  const { view, search } = app;
   const [summary, agenda, own] = await Promise.all([api.summary(), api.agenda(FIRST_QUERY, today()), LOADERS[view]()]);
-  return app.ws ? { view, summary, agenda, own } : null;
+  return app.ws ? { view, search, summary, agenda, own } : null;
 }
 
-function put({ view, summary, agenda, own }) {
+/** Puts what was read in `app`. A pick is the person's, who may have moved it since: only `kept` moves it, from where it is now. */
+async function put({ view, summary, agenda, own }) {
   warn(summary.refusing ?? []);
   if (drawnView && drawnView !== view) dismissNotices();
   drawnView = view;
   app.summary = summary;
   app.agenda = agenda;
   app.open = tasksOf(agenda);
-  // A view's picks are put in one by one: the other zones' may have moved while it read.
-  const { sel, ...rest } = own;
+  const { read, ...rest } = own;
   Object.assign(app, rest);
-  if (sel) Object.assign(app.sel, sel);
+  if (view === "notes") await putPage(read);
+}
+
+/** Keeps the Notes pick among the rows just put in, and shows the page `read` (`readPage`) if it is that pick's. */
+async function putPage(read) {
+  const was = app.sel.notes?.place?.path;
+  app.sel.notes = kept(app.sel.notes, notesRows(), app.list);
+  const path = app.sel.notes.place?.path;
+  if (read && read.path === path) {
+    const opened = app.search.trim() || (path === was && path !== app.page?.note.path);
+    app.page = read.page;
+    if (read.page && opened) noteOpened(path);
+  } else if (path !== was) {
+    // The note picked meanwhile is gone from the list. One still there is being read by `pick`.
+    await showPage();
+  }
 }
 
 /** Once the view shows what was read: the picks kept on their rows, and an edit whose row went ended. */
@@ -323,7 +343,7 @@ async function settle() {
 
 const readSections = async () => ({ sections: new Map((await api.query({ kind: "heading" })).map((h) => [h.id, h.text])) });
 
-/** What each view reads, as the part of `app` it replaces. */
+/** What each view reads, as the part of `app` it replaces: only what the engine said, never a pick (`put`). */
 const LOADERS = {
   agenda: readSections,
   async day() {
@@ -339,20 +359,18 @@ const LOADERS = {
     return { ...sections, day: { date, items: [...open, ...done], late } };
   },
   async notes() {
-    const words = app.search.trim();
+    const { search } = app;
+    const words = search.trim();
     const [list, matches, hits, ambiguous] = await Promise.all([
       api.notes(),
       words ? api.notes(words) : [],
       words ? api.search(words) : [],
       words ? [] : api.ambiguous(),
     ]);
-    const now = notesRows({ search: app.search, list, matches, hits, ambiguous });
-    const notesSel = kept(app.sel.notes, now, list);
-    const prev = app.page?.note.path;
-    const page = await readPage(notesSel.place?.path);
-    const path = page?.page?.note.path;
-    if (path && (words || (app.sel.notes && path === app.sel.notes.place?.path && path !== prev))) noteOpened(path);
-    return { list, matches, hits, ambiguous, sel: { notes: notesSel }, ...(page ?? {}) };
+    const rows = notesRows({ search, list, matches, hits, ambiguous });
+    // The page of the pick as it stands, read ahead so that it is drawn with the rows.
+    const read = await readPage(kept(app.sel.notes, rows, list).place?.path);
+    return { list, matches, hits, ambiguous, read };
   },
   async query() {
     const q = wireQuery(snap(app.q));
@@ -406,13 +424,13 @@ export function notesRows({ search, list, matches, hits, ambiguous } = app) {
 
 let pageAsked = 0;
 
-/** Reads the note at `path` and its page as `{ page }`; null when a later read started meanwhile. */
+/** Reads the note at `path` and its page as `{ path, page }`; null when a later read started meanwhile. */
 async function readPage(path) {
   const mine = ++pageAsked;
   const [page, rendered] = path ? await Promise.all([api.note(path), api.render(path)]) : [];
   if (mine !== pageAsked) return null;
   if (page && path !== app.page?.note.path) stopOpening();
-  return { page: page ? { ...page, rendered } : null };
+  return { path, page: page ? { ...page, rendered } : null };
 }
 
 /** The picked note follows the Notes list's pick. False when a later read started meanwhile. */

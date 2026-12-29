@@ -285,6 +285,13 @@ const isAsk = (cmd, match) => (r) => r.url().endsWith(`/invoke/${cmd}`) && match
 const asked = (page, cmd, match) => page.waitForRequest(isAsk(cmd, match));
 /** Waits for the engine's answer to it. */
 const answered = (page, cmd, match) => page.waitForEvent("requestfinished", isAsk(cmd, match));
+/** Does `during` while the read `start` sets off waits for the page of the note at `path`, then lets that read go on. */
+async function whileReading(page, path, start, during) {
+  const release = await hold(page, "note", (a) => a.path === path);
+  await Promise.all([asked(page, "note", (a) => a.path === path), start()]);
+  await during();
+  await release();
+}
 /** Types a day into the open date popover, replacing what was there. */
 const typeDay = (page, typed) => page.fill(`${POP} .typed input`, typed);
 const typeTime = (page, typed) => page.fill(`${POP} input[aria-label="Time"]`, typed);
@@ -563,6 +570,22 @@ const SCENARIOS = {
       await page.click(`${leaving}:has-text("Save")`);
       await titled(page, "Field Season");
       assert.equal(file(LOOSE), `Kept. ${saved}`, "Save writes the text, then goes where the person was going");
+
+      // Another note picked while the read a save starts is out stays picked, and is the one edited
+      // (#767). The new note's row says that read is drawn.
+      const [kept, season] = [file(LOOSE), file(SEASON)];
+      await editNote(page, LOOSE);
+      await page.keyboard.type("Then. ");
+      writeFileSync(`${EX}/Inbox/Arrived.md`, "Hello.\n");
+      await whileReading(page, LOOSE, () => keys(page, "Control+s"), () => openNote(page, SEASON));
+      await row("Inbox/Arrived.md").waitFor();
+      await keys(page, "i");
+      await page.waitForSelector("#note-text .cm-content:focus");
+      await page.keyboard.type("Here. ");
+      await keys(page, "Control+s");
+      await page.waitForFunction(() => document.querySelector("#note .unsaved")?.textContent === "");
+      assert.deepEqual([file(LOOSE), file(SEASON)], [`Then. ${kept}`, `Here. ${season}`], "the words go in the note picked last");
+      writeFileSync(`${EX}/${LOOSE}`, kept);
 
       await editNote(page, LOOSE);
       await page.keyboard.type("Now. ");
@@ -1673,9 +1696,20 @@ const SCENARIOS = {
     await atNotes(page);
     await keys(page, "/");
     await page.waitForSelector("#search:focus");
-    await page.keyboard.type("krakatoa");
+    await page.keyboard.type("loose");
+    await titled(page, "Loose thought");
+    // Typed over while a read is out, which ends before the new search's own starts (its wait is the
+    // page's clock): the note that read had picked doesn't stay in the pane (#737).
+    const changed = () => page.evaluate(() => window.__harnessEmit("workspace-changed", []));
+    await whileReading(page, LOOSE, changed, async () => {
+      await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+      await page.fill("#search", "krakatoa");
+    });
+    await sleep(300);
+    await page.clock.runFor(50);
+    await page.clock.resume();
     await page.waitForFunction(() => document.querySelector(".list-meta")?.textContent.includes("line"));
-    await page.waitForSelector("#note h1");
+    await titled(page, "Krakatoa");
     const labels = await page.evaluate(() => [...document.querySelectorAll(".folder-label")].map((l) => l.textContent));
     assert.deepEqual(labels, ["In the text"]);
     assert.equal(await page.textContent(".list-meta > span"), "1 by name · 7 lines in 4 notes");
@@ -1710,6 +1744,11 @@ const SCENARIOS = {
       await page.locator('#nrows .nrow[data-path="Inbox/zb.md"]').waitFor({ state: "detached" });
       await keys(page, "j");
       await page.waitForFunction(() => document.querySelector("#note h1")?.textContent === "zc");
+      // Picked while the read that finds its note deleted is out: the pane goes where the pick does.
+      rmSync(`${EX}/Inbox/zd.md`);
+      await whileReading(page, "Inbox/zc.md", changed, () => page.locator('#nrows .nrow[data-path="Inbox/zd.md"]').click());
+      await page.waitForSelector('#nrows .nrow.selected[data-path="Inbox/zc.md"]');
+      await titled(page, "zc");
     } finally {
       fixtures();
     }

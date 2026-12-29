@@ -173,6 +173,9 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   as the note's, safe while the space after every masked block is blanked with it, which the
   seeded test guards; `Words::in_written` (`parse.rs`) maps the other way, from the note to
   `written` (#783).
+- A read never writes what a person chose. No CI check: the harness's `notesEditor` and `search`
+  scenarios hold a read open while another note is picked or words are typed, and the behaviour
+  review runs them (#782).
 
 ## How the old project went wrong
 
