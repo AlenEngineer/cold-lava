@@ -44,8 +44,9 @@ makes a new note from anywhere. Leaving a note with unsaved text asks first, as 
 window or adding a task to that note, and a save is refused when another program changed the file
 since it was opened. Headings, links, tags, code, checkboxes and the fields a task holds are marked by
 colour or weight as you type, and a field lode can't read stays plain.
-Outside code, typing `[[` offers the notes to link to, and `#` and a tag's first letters offer the
-mine's tags that start so: the arrows pick one, `Enter` or `Tab` puts it in and `Esc` closes the list.
+Outside code, math, HTML and the frontmatter, typing `[[` offers the notes to link to, and `#` and a
+tag's first letters offer the mine's tags that start so: the arrows pick one, `Enter` or `Tab` puts
+it in and `Esc` closes the list.
 A tag already written in full offers nothing until a `/`, which offers the tags under it.
 While editing a list, `Enter` starts the next item, `Tab` puts an item inside
 the one above it and `Shift+Tab` takes it back out. Typing `(`, `[`, `{` or `"` adds its closing one. An image pasted into the text, or dropped on the
@@ -173,7 +174,10 @@ the note has it, and no files in the `undo` when the note said so already.
 at PATH and prints `{path, embed}`, with `embed` the text that shows it there; the note stays as it is.
 
 `lode marks < note.md` prints where a text holds headings, code, links, tags, a task's fields and its
-checkbox, each `{from, to, kind}` in UTF-16 units, for an editor to mark. It needs no mine.
+checkbox, each `{from, to, kind}` in UTF-16 units, for an editor to mark. An `ignored` one is math,
+HTML or the frontmatter, where it reads nothing: not to be styled. A wikilink's has `target_end` too,
+where its target ends, unless the link has a line break in it, its target a bracket, or what is after
+the target brackets that don't pair up before the `]]`. It needs no mine.
 
 `lode add "Call Ana due:2026-12-24"` writes a new task at the end of today's inbox note. The
 inbox is `inbox = "Inbox.md"` in the mine's `.lode.toml`, beside `format = 1`, or a note a day

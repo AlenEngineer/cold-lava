@@ -1096,6 +1096,11 @@ pub struct Mark {
     pub from: usize,
     pub to: usize,
     pub kind: MarkKind,
+    /// A wikilink's alone: where its target ends, before any `#heading`, `|` or `\|`, or the `]]`.
+    /// None when the link has a line break in it, its target a bracket, or what is after the target
+    /// brackets that don't pair up before the `]]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_end: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -1112,6 +1117,8 @@ pub enum MarkKind {
     Field,
     /// A task's checkbox: `[ ]`.
     Marker,
+    /// Math, HTML or the frontmatter, where no link, `#tag` or task is read. Not for an editor to style.
+    Ignored,
 }
 
 /// A whole note written, made, renamed or deleted, by `Workspace::save_note`, `create_note`,
