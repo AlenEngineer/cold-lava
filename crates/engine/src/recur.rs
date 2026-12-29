@@ -426,8 +426,19 @@ impl Occurrence {
 pub struct Preview {
     /// Each `YYYY-MM-DD`, or `YYYY-MM-DD HH:MM` when the task has times.
     pub next: Vec<String>,
+    /// `next` again, each as its day and time apart, for a client to write its own way.
+    pub parts: Vec<NextPart>,
     /// No occurrence follows the last one in `next` (or, with `next` empty, the task itself).
     pub ends: bool,
+}
+
+/// One of `Preview::next`, in parts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct NextPart {
+    pub day: Day,
+    /// `HH:MM`, when the task has times.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
 }
 
 /// The next `count` occurrences of a task repeating by `rule` with `times`, after `from`
@@ -450,19 +461,29 @@ pub fn preview(
         dates: vec![(fields::DUE, from)],
         slot: 0,
     };
-    let mut next = Vec::new();
+    let (mut next, mut parts) = (Vec::new(), Vec::new());
     loop {
         let Some(then) = at.next(&rule, times.len(), until, at.dates[0].1)? else {
-            return Ok(Preview { next, ends: true });
+            return Ok(Preview {
+                next,
+                parts,
+                ends: true,
+            });
         };
         if next.len() == count {
-            return Ok(Preview { next, ends: false });
+            return Ok(Preview {
+                next,
+                parts,
+                ends: false,
+            });
         }
-        let day = then.dates[0].1;
-        next.push(match times.get(then.slot) {
-            Some(time) => format!("{day} {}", time.start),
+        let day = Day::from(then.dates[0].1);
+        let time = times.get(then.slot).map(|time| time.start.clone());
+        next.push(match &time {
+            Some(time) => format!("{day} {time}"),
             None => day.to_string(),
         });
+        parts.push(NextPart { day, time });
         at = then;
     }
 }
@@ -600,10 +621,17 @@ mod tests {
             ),
         ];
         for (rule, times, from, until, count, next, ends) in cases {
+            let parts = (next.iter())
+                .map(|d| match d.split_once(' ') {
+                    Some((day, time)) => (on(day), Some(time.to_string())),
+                    None => (on(d), None),
+                })
+                .map(|(day, time)| NextPart { day, time })
+                .collect();
             let next = next.iter().map(|d| d.to_string()).collect();
             assert_eq!(
                 preview(rule, times, on(from), until.map(on), count),
-                Ok(Preview { next, ends }),
+                Ok(Preview { next, parts, ends }),
                 "{rule} from {from} until {until:?}, {count} shown"
             );
         }

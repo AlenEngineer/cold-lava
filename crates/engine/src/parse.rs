@@ -9,8 +9,8 @@
 use crate::blocks::Masked;
 use crate::fields;
 use crate::model::{
-    FieldProblem, Item, ItemId, ItemKind, Kept, Link, LinkForm, Mark, MarkKind, Note, Part, Parts,
-    RelPath, Rev, Slot, Status,
+    Day, FieldProblem, Item, ItemId, ItemKind, Kept, Link, LinkForm, Mark, MarkKind, Note, Part,
+    Parts, RelPath, Rev, Slot, Status,
 };
 use crate::render::image_mime;
 use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag};
@@ -1047,7 +1047,8 @@ fn items(
             day: parts.task.and(
                 (parts.fields.get(fields::SCHEDULED))
                     .or(parts.fields.get(fields::DUE))
-                    .cloned(),
+                    // Always a day: `Kind::read` holds nothing else in a day field.
+                    .and_then(|day| Day::parse(day).ok()),
             ),
             times,
             slot,

@@ -7,8 +7,9 @@
   a filter; the table lists it, sorted, its rows in the "query" zone the keys move through.
 -->
 <script>
-  import { CANCELLED, FIRST_QUERY, app, chooseMine, cutShort, flashOf, openContextMenu, openNote, refresh, selectRow, settleRewrite, showAllRows, someOf, stop, tickTask, toast } from "../lib/store.svelte.js";
+  import { CANCELLED, FIRST_QUERY, app, cutShort, flashOf, openContextMenu, openNote, refresh, selectRow, settleRewrite, showAllRows, someOf, stop, tickTask, toast } from "../lib/store.svelte.js";
   import { GROUPS, STATUS, addDays, boxOf, dateCellOf, dateOf, folderOf, plural, priorityOf, priorityRank, titleOf, today, weekStart, wireQuery } from "../lib/format.js";
+  import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
   import Select from "../lib/ui/Select.svelte";
@@ -221,8 +222,6 @@
       if (document.hasFocus() && document.activeElement?.id !== "rewrite") settleRewrite();
     });
   }
-
-  const left = $derived(app.summary?.left_out_why);
 </script>
 
 <header class="view-head">
@@ -241,18 +240,7 @@
 
 <div class="scroll">
   {#if !app.summary?.notes}
-    <div class="empty">
-      <Icon name="inbox" size="glyph" />
-      <h2>No notes in this folder yet</h2>
-      <p>
-        lode reads every .md file in {app.ws?.root} and its subfolders, but not hidden folders or a folder with its own .lode.toml or .obsidian/.{left
-          ? ` Here, ${left}.`
-          : ""} Write a note in your editor and it shows up here at once.
-      </p>
-      <div>
-        <button class="btn" type="button" onclick={chooseMine}><Icon name="folder" size="sm" />Choose another folder</button>
-      </div>
-    </div>
+    <EmptyWorkspace />
   {:else}
     <div class="query">
       <div class="presets">

@@ -6,6 +6,7 @@ POST /invoke/<command> with the command's arguments as JSON answers {"ok": value
 
 import base64
 import json
+import mimetypes
 import os
 import subprocess
 import sys
@@ -18,8 +19,6 @@ UI = REPO / "crates/app/dist"
 LODE = Path(os.environ.get("LODE", REPO / "target/debug/lode"))
 TODAY = "2026-12-09"
 CSP = json.loads((REPO / "crates/app/tauri.conf.json").read_text())["app"]["security"]["csp"]
-IMAGES = {"avif": "image/avif", "bmp": "image/bmp", "gif": "image/gif", "jpeg": "image/jpeg", "jpg": "image/jpeg",
-          "png": "image/png", "svg": "image/svg+xml", "webp": "image/webp"}
 
 # The app's settings as a first start reads them; prefs.rs's test keeps the file to the app's.
 FIRST_START = json.loads((HERE / "app-settings.json").read_text())
@@ -97,17 +96,9 @@ def render(path):
 
 
 def image(path):
-    """As main.rs's image: an image the workspace holds, a plain file of at most 16 MB."""
-    mime = IMAGES.get(path.rsplit(".", 1)[-1].lower())
-    if not mime:
-        raise Refused(f"{path} isn't an image.")
-    file = Path(root(), path)
-    if any(part.startswith(".") for part in path.split("/")) or file.is_symlink() or not file.is_file():
-        raise Refused(f"There's no {path} in the workspace.")
-    data = file.read_bytes()
-    if len(data) > 16 << 20:
-        raise Refused(f"Can't show {path}: the image is over 16 MB.")
-    return f"data:{mime};base64,{base64.b64encode(data).decode()}"
+    """The file as a data: URL. It refuses nothing: which images show is main.rs's rule."""
+    data = base64.b64encode(Path(root(), path).read_bytes()).decode()
+    return f"data:{mimetypes.guess_type(path)[0]};base64,{data}"
 
 
 def edit_frontmatter(path, change, rev=None):
@@ -167,12 +158,6 @@ def save_mine_settings(was, settings):
     return lode("settings", root(), "--save", json.dumps(settings), "--was", json.dumps(was))
 
 
-def open_url(url):
-    scheme = url.split(":", 1)[0].lower() if ":" in url else ""
-    if scheme not in ("http", "https", "mailto"):
-        raise Refused(f"lode opens web and mail links only, not {url}")
-
-
 COMMANDS = {
     "startup": lambda: None,
     "open_workspace": open_workspace,
@@ -214,7 +199,7 @@ COMMANDS = {
     "marks": lambda text: lode("marks", stdin=text.encode()),
     "open_in_obsidian": lambda path: None,
     "open_in_editor": lambda path: None,
-    "open_url": open_url,
+    "open_url": lambda url: None,
     "history": history,
     "opened": opened,
     "history_backfill": history_backfill,

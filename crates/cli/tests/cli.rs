@@ -166,6 +166,8 @@ fn an_obsidian_vault_is_refused_and_nothing_is_written_into_it() {
     let summary = json(&lode_on(today, &["summary", root]));
     assert_eq!(summary["left_out"], serde_json::json!(["Vault"]));
     assert_eq!(summary["left_out_why"], why);
+    let reads = summary["reads"].as_str().unwrap();
+    assert!(reads.contains(summary["root"].as_str().unwrap()), "{reads}");
     let tasks = json(&lode(&["query", root, "--tasks"]));
     assert_eq!(tasks, serde_json::json!([]), "its tasks aren't the mine's");
     let render = lode(&["render", root, "Vault/Trip.md"]);

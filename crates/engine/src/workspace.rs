@@ -451,6 +451,7 @@ impl Workspace {
         let left_out_why = (!left_out.is_empty()).then(|| mine::left_out_why(&left_out));
         Summary {
             root: self.root.to_string_lossy().into_owned(),
+            reads: mine::reads(&self.root),
             notes: self.notes.len(),
             tasks: tasks.len(),
             open_tasks: tasks.iter().filter(|t| t.done == Some(false)).count(),

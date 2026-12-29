@@ -438,6 +438,16 @@ pub(crate) fn left_out_why(folders: &[impl fmt::Display]) -> String {
     )
 }
 
+/// What lode reads of the mine at `root`, as a sentence for showing: what the scan skips
+/// (`workspace::skipped`, symlinks) and `leaves_out`, in words.
+pub(crate) fn reads(root: &Path) -> String {
+    format!(
+        "lode reads every .md file in {} and its subfolders, but not hidden files and folders, \
+         node_modules, symlinks, or a folder with its own {LODE_TOML} or {OBSIDIAN}/.",
+        root.display()
+    )
+}
+
 /// `folder` as the folders it is really in, symlinks resolved, as git takes a folder.
 fn real(folder: &Path) -> Result<PathBuf, Unopened> {
     if folder.as_os_str().is_empty() {

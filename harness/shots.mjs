@@ -32,6 +32,8 @@ const VAULT = `${HERE}ws/vault`;
 const NESTED = `${HERE}ws/nested`;
 const SHELL = `${process.env.HOME}/.cache/ms-playwright/chromium_headless_shell-1187/chrome-linux/headless_shell`;
 const STUB = readFileSync(`${HERE}stub.js`, "utf8");
+/** The app's views as `app_settings` gives them, each with its key after `g`. */
+const VIEWS = JSON.parse(readFileSync(`${HERE}app-settings.json`, "utf8")).views;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 mkdirSync(OUT, { recursive: true });
@@ -1867,7 +1869,10 @@ const SCENARIOS = {
   async keyboard(theme) {
     const page = await open(theme);
     await atNotes(page);
-    await keys(page, "?");
+    await keys(page, "g");
+    assert.deepEqual(await page.$$eval("#gpending span", (all) => all.map((s) => s.textContent)), VIEWS.map((v) => `${v.key} ${v.name}`));
+    await shot(page, "g-keys", theme);
+    await keys(page, "Escape", "?");
     await page.waitForSelector("#keys:not([hidden])");
     assert.equal(await page.evaluate(() => document.querySelectorAll("#task-keys dt").length), 11, "every action on a task, Add subtask among them");
     await shot(page, "keyboard", theme);
@@ -1910,6 +1915,13 @@ const SCENARIOS = {
     await page.waitForSelector(".empty h2");
     assert.equal(await page.textContent(".empty h2"), "No notes in this folder yet");
     await shot(page, "empty-workspace", theme);
+    const { reads } = JSON.parse(spawnSync(LODE, ["summary", EMPTY], { encoding: "utf8" }).stdout);
+    for (const { id, key } of VIEWS) {
+      await keys(page, "g", key);
+      await page.waitForSelector(`#main[data-view="${id}"] .empty`);
+      assert.ok((await page.textContent("#main .empty p")).trim().startsWith(reads), `${id} says what lode reads in the engine's words`);
+    }
+    await shot(page, "empty-map", theme);
   },
 
   async tick(theme) {

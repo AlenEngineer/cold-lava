@@ -31,19 +31,35 @@ const THEMES: &[NamedChoice] = &[
     choice("light", "Light"),
     choice("dark", "Dark"),
 ];
-/// The app's views, in the sidebar's order.
-const VIEWS: &[NamedChoice] = &[
-    choice("notes", "Notes"),
-    choice("agenda", "Agenda"),
-    choice("day", "Day"),
-    choice("query", "Query"),
-    choice("history", "History"),
-    choice("map", "Map"),
+
+/// One of the app's views: `key`, pressed after `g`, goes to it.
+#[derive(Serialize)]
+pub struct View {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub key: char,
+}
+
+const fn view_of(id: &'static str, name: &'static str, key: char) -> View {
+    View { id, name, key }
+}
+
+/// The app's views, in the order the sidebar and the lists of keys show them.
+const VIEWS: &[View] = &[
+    view_of("notes", "Notes", 'n'),
+    view_of("agenda", "Agenda", 'a'),
+    view_of("day", "Day", 'd'),
+    view_of("query", "Query", 'q'),
+    view_of("history", "History", 'h'),
+    view_of("map", "Map", 'm'),
 ];
 
-/// Whether `id` is one of `choices`.
-fn offered(choices: &[NamedChoice], id: &str) -> bool {
-    choices.iter().any(|choice| choice.id == id)
+fn is_theme(id: &str) -> bool {
+    THEMES.iter().any(|theme| theme.id == id)
+}
+
+fn is_view(id: &str) -> bool {
+    VIEWS.iter().any(|view| view.id == id)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -79,8 +95,9 @@ pub struct AppSettingsView {
     pub settings: AppSettings,
     /// The themes `settings.theme` can be, for Settings to offer.
     pub themes: &'static [NamedChoice],
-    /// The app's views, for the sidebar to list and Settings to offer as `settings.start_view`.
-    pub views: &'static [NamedChoice],
+    /// The app's views, for the sidebar and the lists of keys to show and Settings to offer as
+    /// `settings.start_view`.
+    pub views: &'static [View],
     /// XDG Documents directory (e.g. `~/Documents`), used when `settings.mines_dir` is unset.
     pub xdg_mines_dir: String,
     /// Where app settings are saved on disk, shortened with `~` when under `$HOME`.
@@ -160,10 +177,10 @@ fn read(file: &Path) -> Result<AppSettings, String> {
 }
 
 pub fn save(app: &AppHandle, mut next: AppSettings) -> Result<AppSettingsView, String> {
-    if !offered(THEMES, &next.theme) {
+    if !is_theme(&next.theme) {
         return Err(format!("Unknown theme {:?}.", next.theme));
     }
-    if !offered(VIEWS, &next.start_view) {
+    if !is_view(&next.start_view) {
         return Err(format!("Unknown start view {:?}.", next.start_view));
     }
     next.mines_dir = next
@@ -268,10 +285,10 @@ pub fn expand_tilde(app: &AppHandle, typed: &str) -> Result<PathBuf, String> {
 /// name.
 fn normalize(settings: &mut AppSettings) {
     let defaults = AppSettings::default();
-    if !offered(THEMES, &settings.theme) {
+    if !is_theme(&settings.theme) {
         settings.theme = defaults.theme;
     }
-    if !offered(VIEWS, &settings.start_view) {
+    if !is_view(&settings.start_view) {
         settings.start_view = defaults.start_view;
     }
 }

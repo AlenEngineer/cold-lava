@@ -9,8 +9,9 @@
 <script>
   import { BANDS, QUIET_DAYS, ago, bandOf, daysOf, lastTouch, levels, localDay, streaks, weight } from "../lib/activity.js";
   import * as api from "../lib/api.js";
-  import { app, chooseMine, dialogOpen, failed, go, openNote, refresh, selectRow, toast } from "../lib/store.svelte.js";
+  import { app, dialogOpen, failed, go, openNote, refresh, selectRow, toast } from "../lib/store.svelte.js";
   import { MO, addDays, dayOf, longDate, plural, shortDate, titleOf, today, weekStart } from "../lib/format.js";
+  import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
 
@@ -163,8 +164,6 @@
       .slice(0, 8)
       .map((note) => ({ key: `most:${note.path}`, path: note.path, band: bandOf(lastTouch(note).days), right: plural(note.days_changed, "day") })),
   );
-
-  const left = $derived(app.summary?.left_out_why);
 </script>
 
 <svelte:window {onkeydown} />
@@ -183,18 +182,7 @@
 
 <div class="scroll">
   {#if !app.summary?.notes || !history}
-    <div class="empty">
-      <Icon name="inbox" size="glyph" />
-      <h2>No notes in this folder yet</h2>
-      <p>
-        lode reads every .md file in {app.ws?.root} and its subfolders, but not hidden folders or a folder with its own .lode.toml or .obsidian/.{left
-          ? ` Here, ${left}.`
-          : ""} Write a note in your editor and it shows up here at once.
-      </p>
-      <div>
-        <button class="btn" type="button" onclick={chooseMine}><Icon name="folder" size="sm" />Choose another folder</button>
-      </div>
-    </div>
+    <EmptyWorkspace />
   {:else}
     <div class="history">
       {#if history.problems?.length}

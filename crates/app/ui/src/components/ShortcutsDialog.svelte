@@ -5,16 +5,11 @@
   import Kbd from "../lib/ui/Kbd.svelte";
 
   /** Each part of the left column, and NOTE under the tasks' keys: its heading and its `[keys, what they do]`, the words a string or a list of words and `{ kbd }`. */
-  const PARTS = [
+  const PARTS = $derived([
     [
       "Anywhere",
       [
-        [["g", "n"], "Notes"],
-        [["g", "a"], "Agenda"],
-        [["g", "d"], "Day"],
-        [["g", "q"], "Query"],
-        [["g", "h"], "History"],
-        [["g", "m"], "Map"],
+        ...(app.prefs?.views ?? []).map(({ name, key }) => [["g", key], name]),
         [["Ctrl", "K"], ["Jump to or create a note, as ", { kbd: "Ctrl" }, { kbd: "P" }, " does"]],
         ["N", "New note"],
         ["/", "Search notes, or the query's text"],
@@ -50,7 +45,7 @@
         [["+", "-", "0"], "Zoom the map in, out, to every note"],
       ],
     ],
-  ];
+  ]);
 
   const NOTE = [
     "A note in Notes",
