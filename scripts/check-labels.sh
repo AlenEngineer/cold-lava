@@ -9,9 +9,9 @@
 # area or on labels.sh's unmapped list, each area has paths, and each path and
 # unmapped pattern matches a file, so a new or moved directory can't quietly
 # go unlabelled. Hyphenated findings pipeline status labels stay in
-# CONTRIBUTING.md, scripts/labels.sh, .github/, and .claude/skills/, and
-# plain-word ones stay out of --label/label: queries elsewhere. CI runs it;
-# it prints each difference and fails.
+# CONTRIBUTING.md, scripts/labels.sh, scripts/file-finding.sh, .github/, and
+# .claude/skills/, and plain-word ones stay out of --label/label: queries
+# elsewhere. CI runs it; it prints each difference and fails.
 #
 #   scripts/check-labels.sh
 set -euo pipefail
@@ -146,9 +146,9 @@ done
 
 # Findings pipeline status labels from scripts/labels.sh: hyphenated labels
 # (needs-5whys, candidate-root) must not appear outside CONTRIBUTING.md,
-# scripts/labels.sh, scripts/check-labels.sh, .github/, and .claude/skills/;
-# plain-word labels (rooted, scheduled) must not appear in --label / label:
-# queries outside those paths.
+# scripts/labels.sh, scripts/check-labels.sh, scripts/file-finding.sh,
+# .github/, and .claude/skills/; plain-word labels (rooted, scheduled) must
+# not appear in --label / label: queries outside those paths.
 mapfile -t status_labels < <(
     awk '
         /^# Where a finding or a root cause stands\./ { in_sec = 1; next }
@@ -174,6 +174,7 @@ else
         ':!CONTRIBUTING.md'
         ':!scripts/labels.sh'
         ':!scripts/check-labels.sh'
+        ':!scripts/file-finding.sh'
         ':!.github/*'
         ':!.claude/skills/*'
     )
