@@ -4,7 +4,8 @@
 //!
 //! pulldown-cmark is given the note with the first line of each as an empty heading, `##`, which
 //! ends a paragraph wherever it stands, and the rest of the math blank. Nothing changes length,
-//! so its events are where the note has them.
+//! so its events are where the note has them, but blanked words lose their characters'
+//! boundaries: a range of the one text can start or end inside a character of the other.
 
 use crate::parse::OPTIONS;
 use pulldown_cmark::{CowStr, Event, Parser, Tag, TagEnd};
@@ -102,16 +103,16 @@ impl<'t> Masked<'t> {
 
     /// Whether the heading at `at` stands for one of these blocks.
     fn masks(&self, at: usize) -> bool {
-        self.mask[at..].starts_with('#') && !self.body[at..].starts_with('#')
+        let hash = |text: &str| text.as_bytes().get(at) == Some(&b'#');
+        hash(&self.mask) && !hash(self.body)
     }
 
     /// `event` with its text as the note has it: code and HTML can hold a `%%` line.
     fn written(&self, event: Event<'_>, at: &Range<usize>) -> Event<'t> {
         let text = |text: CowStr<'_>| -> CowStr<'t> {
-            if self.mask[at.clone()] == *text {
-                CowStr::Borrowed(&self.body[at.clone()])
-            } else {
-                text.into_static()
+            match self.body.get(at.clone()) {
+                Some(written) if self.mask[at.clone()] == *text => CowStr::Borrowed(written),
+                _ => text.into_static(),
             }
         };
         match event {
@@ -151,7 +152,8 @@ impl Read {
 /// block as pulldown-cmark is given it. `None` when the pair is no block: the first doesn't start
 /// its line, the second doesn't end a later one as many quotes deep and exactly as far in, a line
 /// between them is out of the quotes or less far in, only blank lines are between them, or code
-/// between them holds a `$$`.
+/// between them holds a `$$`. Only spaces and tabs can follow the second: Markdown reads any other
+/// space as a word.
 fn block(body: &str, open: usize, close: usize) -> Option<(String, String)> {
     let line = body[..open].rfind('\n').map_or(0, |end| end + 1);
     let before = &body[line..open];
@@ -160,7 +162,7 @@ fn block(body: &str, open: usize, close: usize) -> Option<(String, String)> {
     let after = body[close + 2..].lines().next().unwrap_or_default();
     let (quotes, indent) = lead(before);
     if !before.trim_start_matches([' ', '\t', '>']).is_empty()
-        || !after.trim().is_empty()
+        || !after.trim_start_matches([' ', '\t']).is_empty()
         || lead(last) != (quotes, indent)
         || between.contains("$$")
     {

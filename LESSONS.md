@@ -166,6 +166,10 @@ One line per fixed root cause, written by its fix (CONTRIBUTING.md, "A root's fi
   thing. No check: a script can't tell a remedy in prose from a reason, so the design review looks
   for it. Intermediate: `typed` (`edit.rs`) still says its way past, writing the word inside inline
   code, only in prose: no `Change` in `fixes` does it (#557).
+- A range from one text reaches another only through a function that can say no. **(check)** A
+  seeded test in `parse.rs` reads notes of math, wide characters and Unicode spaces, and fails on
+  a panic. It can't see a range that fits but means another place, so the design review looks for
+  that (#783).
 
 ## How the old project went wrong
 

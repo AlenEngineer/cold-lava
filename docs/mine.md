@@ -74,10 +74,11 @@ file and a Markdown library differ, this file is right.
 - `$$` pair up in the order they are written: the first opens, the next closes it, whatever is
   between them (a list item, a quote, blank lines), and one that closes never opens another pair.
   One in code or HTML, or written `\$$`, isn't counted. A `$$` that none closes is text.
-- A math block is a pair whose first `$$` starts a line and whose second ends a later one, with
-  something between them. Both are in the same `>` quote and indented the same. Every line between
-  them is in that quote too and, unless blank, indented at least as far. No code or HTML between
-  them holds a `$$`. All of both lines and of those between them is in the block.
+- A math block is a pair whose first `$$` starts a line and whose second ends a later one (only
+  spaces and tabs can follow it), with something between them. Both are in the same `>` quote and
+  indented the same. Every line between them is in that quote too and, unless blank, indented at
+  least as far. No code or HTML between them holds a `$$`. All of both lines and of those between
+  them is in the block.
 - Any pair but a math block, or inline math on one line with something in it, can have a stray `$$`:
   `dinner $$` above a math block, or a `$$` indented under a task that nothing closes before the
   next task, which is indented less. That pair and every `$$` after it in the note make no math

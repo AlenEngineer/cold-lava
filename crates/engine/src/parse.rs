@@ -36,13 +36,12 @@ pub fn marks(text: &str) -> Vec<Mark> {
     // Only where the words are is read of an item here, so its parts have no links to name.
     let mut maker = PartsMaker::new(&[]);
     for found in walk.found.iter().filter(|found| found.level.is_none()) {
-        let Some(first) = found.words.lines.first() else {
-            continue;
-        };
+        let lines = &found.words.lines;
         let item = Reading::of(text, &found.words, true, Vec::new(), &mut maker);
         let checkbox = item.written[..item.after_checkbox].trim_end().len();
-        spans.push((in_note(first.start, &(0..checkbox)), MarkKind::Marker));
-        spans.extend(held(first.start, &item.words).map(|(_, at)| (at, MarkKind::Field)));
+        // An item with no words has no checkbox to mark.
+        spans.extend(in_note(lines, &(0..checkbox)).map(|at| (at, MarkKind::Marker)));
+        spans.extend(held(lines, &item.words).map(|(_, at)| (at, MarkKind::Field)));
     }
     // A block's stretch goes on over the line breaks after it.
     for (at, _) in &mut spans {
@@ -72,6 +71,8 @@ pub fn marks(text: &str) -> Vec<Mark> {
 pub(crate) struct Layout {
     /// The note's bytes from the item's first word (a task's checkbox) to the end of its last.
     pub words: Range<usize>,
+    /// Where the note holds each line of `written`.
+    lines: Vec<Range<usize>>,
     /// The words as written, a space for each line break between them: the first line as the
     /// note holds it from `words.start`.
     pub written: String,
@@ -91,29 +92,41 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
-    /// Where the note's text holds `at`, a stretch of the first line in `written`.
-    pub fn in_note(&self, at: &Range<usize>) -> Range<usize> {
-        in_note(self.words.start, at)
+    /// Where the note's text holds `at`, a stretch of `written`: over a line break, with all that
+    /// is between the two lines' words. `None` when `written` has no such stretch.
+    pub fn in_note(&self, at: &Range<usize>) -> Option<Range<usize>> {
+        in_note(&self.lines, at)
     }
 
     /// The fields the task holds, each by name with where the note's text holds it.
     pub fn held(&self) -> impl Iterator<Item = (&'static str, Range<usize>)> {
-        held(self.words.start, &self.fields)
+        held(&self.lines, &self.fields)
     }
 }
 
-/// `Layout::in_note`, for an item whose words start at the note's byte `start`.
-fn in_note(start: usize, at: &Range<usize>) -> Range<usize> {
-    start + at.start..start + at.end
+/// `Layout::in_note`, for an item whose words are at `lines` in the note.
+fn in_note(lines: &[Range<usize>], at: &Range<usize>) -> Option<Range<usize>> {
+    let place = |mut at: usize| {
+        for line in lines {
+            if at <= line.len() {
+                return Some(line.start + at);
+            }
+            at -= line.len() + 1;
+        }
+        None
+    };
+    let (start, end) = (place(at.start)?, place(at.end)?);
+    (start <= end).then_some(start..end)
 }
 
-/// `Layout::held`, for a task whose words start at the note's byte `start`.
+/// `Layout::held`, for a task whose words are at `lines` in the note.
 fn held(
-    start: usize,
+    lines: &[Range<usize>],
     words: &[fields::Word],
 ) -> impl Iterator<Item = (&'static str, Range<usize>)> {
     let held = words.iter().filter(|word| word.held());
-    held.map(move |word| (word.name, in_note(start, &word.at)))
+    // A field is one of the task's words, so each has its place in the note.
+    held.filter_map(|word| Some((word.name, in_note(lines, &word.at)?)))
 }
 
 /// `note`, with the layout of each of its items, in the order of `Note::items`.
@@ -943,6 +956,7 @@ fn items(
         };
         layout.push(Layout {
             words,
+            lines: f.words.lines,
             written: parts.written,
             mask: parts.mask,
             after_checkbox: parts.after_checkbox,
@@ -1522,7 +1536,7 @@ mod tests {
     /// Each row: a note, its items as `text start-end` lines, and its links, tags and addresses.
     #[test]
     fn each_construct_reads_as_docs_mine_says() {
-        let cases: [(&str, &[&str], &[&str]); 32] = [
+        let cases: [(&str, &[&str], &[&str]); 33] = [
             (
                 "```\n- [ ] x [[x]] #x\n```\n`[[x]] #x` $[[x]] #x$ <!-- [[x]] #x -->\n",
                 &[],
@@ -1561,6 +1575,8 @@ mod tests {
                 &[],
             ),
             ("$$ x\n- [ ] a\n", &["a 1-2"], &[]),
+            // Only spaces and tabs can follow the `$$` that ends a block.
+            ("$$\n- [ ] x\n$$\u{a0}\n", &["x $$ 1-3"], &[]),
             // A `$$` line that ends math among words, or a stray one, hides no task below it.
             (
                 "- [ ] solve $$\n  x\n  $$\n- [ ] call the bank\n- [ ] solve again $$\n  y\n  $$\n",
@@ -1926,6 +1942,34 @@ mod tests {
             let want: Vec<_> = want.iter().map(|(s, k)| (s.to_string(), *k)).collect();
             assert_eq!(read, want, "{text:?}");
             assert!(found.is_sorted_by_key(|m| m.from), "{text:?}");
+        }
+    }
+
+    /// `blocks` blanks math byte for byte, so what pulldown-cmark reads has the note's length but
+    /// not its characters' boundaries.
+    #[test]
+    fn a_note_of_math_and_wide_characters_reads_without_a_panic() {
+        let check = |text: &str| {
+            let reads = std::panic::catch_unwind(|| (read(text), marks(text)));
+            assert!(reads.is_ok(), "{text:?}");
+        };
+        for space in ["\u{a0}", "\u{2028}", "\u{3000}"] {
+            check(&format!("$$\n∑∫$${space}"));
+        }
+        let pieces = [
+            "$$", "$$", "\n", "\n", "∑∫", "é", "🌋", "\u{a0}", "\u{2028}", "\u{3000}", " ", "    ",
+            "\t", "> ", "- [ ] ", "<!--", "-->", "%%", "`", "#x",
+        ];
+        // The same notes each run.
+        let mut seed = 783_u32;
+        let mut below = |n: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as usize % n
+        };
+        for _ in 0..20_000 {
+            let len = 4 + below(12);
+            let text: String = (0..len).map(|_| pieces[below(pieces.len())]).collect();
+            check(&text);
         }
     }
 
