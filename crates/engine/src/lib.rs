@@ -28,4 +28,5 @@ mod workspace;
 mod write;
 
 pub use model::*;
+pub use parse::marks;
 pub use workspace::Workspace;

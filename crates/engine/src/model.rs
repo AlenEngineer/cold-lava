@@ -1080,6 +1080,31 @@ pub struct NoteText {
     pub eol: String,
 }
 
+/// A stretch of a note's text that lode reads as other than words, for an editor to mark (`marks`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Mark {
+    /// In UTF-16 units from the text's start, as JavaScript counts; always less than `to`.
+    pub from: usize,
+    pub to: usize,
+    pub kind: MarkKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkKind {
+    /// The whole heading, its `#` or its underline too.
+    Heading,
+    /// Inline code or a code block, with its backticks.
+    Code,
+    /// A link, an embed or a bare address, wherever it leads.
+    Link,
+    Tag,
+    /// A field word a task holds: `due:2026-12-28`.
+    Field,
+    /// A task's checkbox: `[ ]`.
+    Marker,
+}
+
 /// A whole note written, made, renamed or deleted, by `Workspace::save_note`, `create_note`,
 /// `rename_note` or `delete_note`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -9,13 +9,14 @@
 use crate::blocks::Masked;
 use crate::fields;
 use crate::model::{
-    FieldProblem, Item, ItemId, ItemKind, Kept, Link, LinkForm, Note, Part, Parts, RelPath, Rev,
-    Slot, Status,
+    FieldProblem, Item, ItemId, ItemKind, Kept, Link, LinkForm, Mark, MarkKind, Note, Part, Parts,
+    RelPath, Rev, Slot, Status,
 };
 use crate::render::image_mime;
 use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag};
 use regex::Regex;
 use serde_json::Value;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::TryFromIntError;
 use std::ops::Range;
@@ -24,6 +25,46 @@ use std::sync::{Arc, LazyLock};
 /// Pure: the same path and text always give the same note. Links come back unresolved.
 pub fn note(path: &RelPath, text: &str) -> Note {
     read(path, text).0
+}
+
+/// Where the note's text holds what lode reads as other than words, for an editor to mark: sorted by
+/// `from`, one around another first. A field a task doesn't hold isn't marked, as in `render`.
+pub fn marks(text: &str) -> Vec<Mark> {
+    let lines = Lines::new(text);
+    let walk = Walk::over(text, &lines, Some(Vec::new()));
+    let mut spans = walk.spans.unwrap_or_default();
+    // Only where the words are is read of an item here, so its parts have no links to name.
+    let mut maker = PartsMaker::new(&[]);
+    for found in walk.found.iter().filter(|found| found.level.is_none()) {
+        let Some(first) = found.words.lines.first() else {
+            continue;
+        };
+        let item = Reading::of(text, &found.words, true, Vec::new(), &mut maker);
+        let checkbox = item.written[..item.after_checkbox].trim_end().len();
+        spans.push((in_note(first.start, &(0..checkbox)), MarkKind::Marker));
+        spans.extend(held(first.start, &item.words).map(|(_, at)| (at, MarkKind::Field)));
+    }
+    // A block's stretch goes on over the line breaks after it.
+    for (at, _) in &mut spans {
+        at.end = at.start + text[at.clone()].trim_end().len();
+    }
+    spans.retain(|(at, _)| !at.is_empty());
+    spans.sort_by_key(|(at, _)| (at.start, Reverse(at.end)));
+
+    // How many UTF-16 units are before each byte a character starts at.
+    let mut units = vec![0; text.len() + 1];
+    let mut before = 0;
+    for (at, c) in text.char_indices() {
+        units[at] = before;
+        before += c.len_utf16();
+    }
+    units[text.len()] = before;
+    let mark = |(at, kind): (Range<usize>, MarkKind)| Mark {
+        from: units[at.start],
+        to: units[at.end],
+        kind,
+    };
+    spans.into_iter().map(mark).collect()
 }
 
 /// Where an item is written in its note, for an edit that rewrites its words or moves its lines,
@@ -52,8 +93,27 @@ pub(crate) struct Layout {
 impl Layout {
     /// Where the note's text holds `at`, a stretch of the first line in `written`.
     pub fn in_note(&self, at: &Range<usize>) -> Range<usize> {
-        self.words.start + at.start..self.words.start + at.end
+        in_note(self.words.start, at)
     }
+
+    /// The fields the task holds, each by name with where the note's text holds it.
+    pub fn held(&self) -> impl Iterator<Item = (&'static str, Range<usize>)> {
+        held(self.words.start, &self.fields)
+    }
+}
+
+/// `Layout::in_note`, for an item whose words start at the note's byte `start`.
+fn in_note(start: usize, at: &Range<usize>) -> Range<usize> {
+    start + at.start..start + at.end
+}
+
+/// `Layout::held`, for a task whose words start at the note's byte `start`.
+fn held(
+    start: usize,
+    words: &[fields::Word],
+) -> impl Iterator<Item = (&'static str, Range<usize>)> {
+    let held = words.iter().filter(|word| word.held());
+    held.map(move |word| (word.name, in_note(start, &word.at)))
 }
 
 /// `note`, with the layout of each of its items, in the order of `Note::items`.
@@ -61,7 +121,7 @@ pub(crate) fn read(path: &RelPath, text: &str) -> (Note, Vec<Layout>) {
     let (yaml, _) = frontmatter(text);
     let properties = yaml.map(properties).unwrap_or_default();
     let lines = Lines::new(text);
-    let walk = Walk::over(text, &lines);
+    let walk = Walk::over(text, &lines, None);
     let mut tags = frontmatter_tags(&properties);
     for name in walk.tags {
         push_new(&mut tags, name);
@@ -224,6 +284,8 @@ struct Walk<'t> {
     /// Text not yet searched for tags and addresses, and the item whose words it is.
     /// pulldown-cmark cuts text at `_`, `[` and entities, so each stretch of it is searched whole.
     pending: Option<(Range<usize>, Option<usize>)>,
+    /// What an editor marks, in items or not, when it is asked for (`marks`).
+    spans: Option<Vec<(Range<usize>, MarkKind)>>,
 }
 
 /// An item as the walk found it, before its words are read.
@@ -238,7 +300,7 @@ struct Found<'t> {
     words: Words,
     tags: Vec<String>,
     /// Where the code, tags and links among its words are written, and what each is.
-    marks: Vec<(Range<usize>, Mark<'t>)>,
+    marks: Vec<(Range<usize>, PartMark<'t>)>,
     parent: Option<usize>,
     section: Option<usize>,
     /// Headings only: the heading it is under.
@@ -246,7 +308,7 @@ struct Found<'t> {
 }
 
 /// What a stretch of an item's words the walk reads as other than words is (`Part`).
-enum Mark<'t> {
+enum PartMark<'t> {
     Code(CowStr<'t>),
     Tag(&'t str),
     /// A link in the note's `links`.
@@ -288,7 +350,11 @@ enum Frame {
 }
 
 impl<'t> Walk<'t> {
-    fn over(src: &'t str, lines: &'t Lines<'t>) -> Self {
+    fn over(
+        src: &'t str,
+        lines: &'t Lines<'t>,
+        spans: Option<Vec<(Range<usize>, MarkKind)>>,
+    ) -> Self {
         let mut walk = Walk {
             src,
             lines,
@@ -299,6 +365,7 @@ impl<'t> Walk<'t> {
             headings: Vec::new(),
             section: None,
             pending: None,
+            spans,
         };
         for (event, at) in events(src) {
             if !matches!(event, Event::Text(_)) {
@@ -330,7 +397,10 @@ impl<'t> Walk<'t> {
             _ => at,
         };
         let frame = match tag {
-            Tag::Heading { level, .. } => self.open(Some(level as u8), at.start),
+            Tag::Heading { level, .. } => {
+                self.span(&at, MarkKind::Heading);
+                self.open(Some(level as u8), at.start)
+            }
             Tag::Item => self.open(None, at.start),
             Tag::Paragraph => match self.frames.last() {
                 Some(&Frame::Item(i)) if !self.found[i].words.done => Frame::FirstParagraph(i),
@@ -344,6 +414,7 @@ impl<'t> Walk<'t> {
                 self.block()
             }
             Tag::CodeBlock(_) => {
+                self.span(&at, MarkKind::Code);
                 self.block();
                 Frame::Code
             }
@@ -395,7 +466,7 @@ impl<'t> Walk<'t> {
             Some(Frame::Marked(m, embed)) => {
                 if embed
                     && let Some(i) = self.owner()
-                    && let Mark::Url(url, shown) = &mut self.found[i].marks[m].1
+                    && let PartMark::Url(url, shown) = &mut self.found[i].marks[m].1
                     && let (text, Some(_)) = sized(url, shown)
                 {
                     *shown = text.to_string().into();
@@ -404,6 +475,12 @@ impl<'t> Walk<'t> {
             }
             Some(Frame::Inline) => self.word(at.end..at.end),
             _ => {}
+        }
+    }
+
+    fn span(&mut self, at: &Range<usize>, kind: MarkKind) {
+        if let Some(spans) = &mut self.spans {
+            spans.push((at.clone(), kind));
         }
     }
 
@@ -488,7 +565,8 @@ impl<'t> Walk<'t> {
             // A link out of the workspace, or to nowhere, shows the words inside it.
             Some(Frame::Marked(m, _)) => {
                 if let Some(i) = self.owner()
-                    && let Mark::Url(_, shown) | Mark::Words(shown) = &mut self.found[i].marks[m].1
+                    && let PartMark::Url(_, shown) | PartMark::Words(shown) =
+                        &mut self.found[i].marks[m].1
                 {
                     if shown.is_empty() {
                         *shown = words;
@@ -529,8 +607,9 @@ impl<'t> Walk<'t> {
 
     /// Inline code: a word in which nothing is read, and a part of the item's words.
     fn code(&mut self, code: CowStr<'t>, at: Range<usize>) {
+        self.span(&at, MarkKind::Code);
         if let Some(i) = self.owner() {
-            self.found[i].marks.push((at.clone(), Mark::Code(code)));
+            self.found[i].marks.push((at.clone(), PartMark::Code(code)));
         }
         self.hidden(at);
     }
@@ -548,6 +627,7 @@ impl<'t> Walk<'t> {
 
     /// A link or an image starts: it is among the item's words, and no field is read in it.
     fn linked(&mut self, at: &Range<usize>) {
+        self.span(at, MarkKind::Link);
         if let Some(i) = self.owner() {
             self.found[i].words.hidden.push(at.clone());
         }
@@ -573,7 +653,7 @@ impl<'t> Walk<'t> {
             });
             let k = self.links.len() - 1;
             if let Some(i) = owner {
-                self.found[i].marks.push((at, Mark::Link(k)));
+                self.found[i].marks.push((at, PartMark::Link(k)));
             }
             return Frame::Link(display.then_some(k));
         }
@@ -581,8 +661,8 @@ impl<'t> Walk<'t> {
             return Frame::Link(None);
         };
         let mark = match out_of_workspace(link_type, dest) {
-            Some(url) => Mark::Url(url, CowStr::Borrowed("")),
-            None => Mark::Words(CowStr::Borrowed("")),
+            Some(url) => PartMark::Url(url, CowStr::Borrowed("")),
+            None => PartMark::Words(CowStr::Borrowed("")),
         };
         let marks = &mut self.found[i].marks;
         marks.push((at, mark));
@@ -595,18 +675,21 @@ impl<'t> Walk<'t> {
             return;
         };
         let src = self.src;
-        if let Some(owner) = owner {
+        if owner.is_some() || self.spans.is_some() {
             for url in addresses(src, at.clone()) {
-                let mark = Mark::Url(src[url.clone()].to_string(), CowStr::Borrowed(""));
+                self.span(&url, MarkKind::Link);
+                let Some(owner) = owner else { continue };
+                let mark = PartMark::Url(src[url.clone()].to_string(), CowStr::Borrowed(""));
                 self.found[owner].marks.push((url, mark));
             }
         }
         for tag in tags(src, at) {
+            self.span(&tag, MarkKind::Tag);
             let name = &src[tag.start + 1..tag.end];
             if let Some(owner) = owner {
                 let found = &mut self.found[owner];
                 push_new(&mut found.tags, name.to_string());
-                found.marks.push((tag, Mark::Tag(name)));
+                found.marks.push((tag, PartMark::Tag(name)));
             }
             self.tags.push(name.to_string());
         }
@@ -961,7 +1044,7 @@ impl Reading {
         src: &str,
         words: &Words,
         list_item: bool,
-        marks: Vec<(Range<usize>, Mark)>,
+        marks: Vec<(Range<usize>, PartMark)>,
         maker: &mut PartsMaker,
     ) -> Reading {
         let (written, mask) = words.written(src);
@@ -1075,7 +1158,7 @@ static BLOCK_ID: LazyLock<Regex> =
 fn text_and_parts(
     written: &str,
     cuts: &mut [Range<usize>],
-    mut marks: Vec<(Range<usize>, Mark)>,
+    mut marks: Vec<(Range<usize>, PartMark)>,
     parts: &mut PartsMaker,
 ) -> (String, Range<usize>) {
     cuts.sort_unstable_by_key(|cut| cut.start);
@@ -1091,7 +1174,7 @@ fn text_and_parts(
     // Each cut after the marks before it, then the marks after the last.
     for cut in cuts.iter().map(Some).chain([None]) {
         let before =
-            |(mark, _): &(Range<usize>, Mark)| cut.is_none_or(|cut| mark.start < cut.start);
+            |(mark, _): &(Range<usize>, PartMark)| cut.is_none_or(|cut| mark.start < cut.start);
         while let Some((mark, what)) = marks.next_if(before) {
             if mark.start < at {
                 continue;
@@ -1121,7 +1204,7 @@ fn text_and_parts(
 
 /// The parts of a note's items being made, one item's after another's (`Kept`).
 struct PartsMaker<'l> {
-    /// The note's links, which `Mark::Link` names.
+    /// The note's links, which `PartMark::Link` names.
     links: &'l [Link],
     words: String,
     /// Each part, its words as where they are in `words`.
@@ -1158,14 +1241,14 @@ impl<'l> PartsMaker<'l> {
     }
 
     /// Adds the part a mark is.
-    fn mark(&mut self, mark: &Mark) {
+    fn mark(&mut self, mark: &PartMark) {
         let part = match mark {
-            Mark::Code(code) => Part::Code {
+            PartMark::Code(code) => Part::Code {
                 code: self.add(code),
             },
-            Mark::Tag(tag) => Part::Tag { tag: self.add(tag) },
-            Mark::Link(k) => self.link(&self.links[*k]),
-            Mark::Url(url, shown) => {
+            PartMark::Tag(tag) => Part::Tag { tag: self.add(tag) },
+            PartMark::Link(k) => self.link(&self.links[*k]),
+            PartMark::Url(url, shown) => {
                 let url = self.add(url);
                 let shown = match shown.is_empty() {
                     true => url.clone(),
@@ -1173,7 +1256,7 @@ impl<'l> PartsMaker<'l> {
                 };
                 Part::Url { url, shown }
             }
-            Mark::Words(words) => return self.text(words),
+            PartMark::Words(words) => return self.text(words),
         };
         self.parts.push(part);
     }
@@ -1778,6 +1861,72 @@ mod tests {
                 None
             ]
         );
+    }
+
+    /// Each mark as the editor finds it, by UTF-16 units, with its kind.
+    #[test]
+    fn marks_say_where_an_editor_finds_what_lode_reads() {
+        use MarkKind::{Code, Field, Heading, Link, Marker, Tag};
+        let cases: &[(&str, &[(&str, MarkKind)])] = &[
+            (
+                "\u{feff}---\ntags: [a]\n---\n🌋 Hawaiʻi #ʻaʻā 🌋 [[Kīlauea|🌋]] end\n",
+                &[("#ʻaʻā", Tag), ("[[Kīlauea|🌋]]", Link)],
+            ),
+            (
+                "# Day #trip\r\n\r\nLater `x`\r\n=====\r\nEnd\r\n",
+                &[
+                    ("# Day #trip", Heading),
+                    ("#trip", Tag),
+                    ("Later `x`\r\n=====", Heading),
+                    ("`x`", Code),
+                ],
+            ),
+            (
+                "![[m.png|300]] [`a`](b.md) <https://x.org> https://y.org/#z.\n",
+                &[
+                    ("![[m.png|300]]", Link),
+                    ("[`a`](b.md)", Link),
+                    ("`a`", Code),
+                    ("<https://x.org>", Link),
+                    ("https://y.org/#z", Link),
+                ],
+            ),
+            (
+                "- [ ] 🌋 due:2026-12-28 priority:high due:friday #a\n\t- [x] b done:2026-12-28 ^id\n",
+                &[
+                    ("[ ]", Marker),
+                    ("due:2026-12-28", Field),
+                    ("priority:high", Field),
+                    ("#a", Tag),
+                    ("[x]", Marker),
+                    ("done:2026-12-28", Field),
+                ],
+            ),
+            (
+                "- [ ]\n- due:2026-12-28\n\ndue:2026-12-28\n",
+                &[("[ ]", Marker)],
+            ),
+            (
+                "- [ ] `#a [[b]] due:2026-12-28`\n\n```md\n# c #d [[e]]\n- [ ] f\n```\n\n    #g\n",
+                &[
+                    ("[ ]", Marker),
+                    ("`#a [[b]] due:2026-12-28`", Code),
+                    ("```md\n# c #d [[e]]\n- [ ] f\n```", Code),
+                    ("#g", Code),
+                ],
+            ),
+            ("$$\n#a [[b]]\n$$\n\n$#c$ <!-- #d --> \\#e #42\n", &[]),
+        ];
+        for (text, want) in cases {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            let found = marks(text);
+            let read: Vec<_> = (found.iter())
+                .map(|m| (String::from_utf16(&units[m.from..m.to]).unwrap(), m.kind))
+                .collect();
+            let want: Vec<_> = want.iter().map(|(s, k)| (s.to_string(), *k)).collect();
+            assert_eq!(read, want, "{text:?}");
+            assert!(found.is_sorted_by_key(|m| m.from), "{text:?}");
+        }
     }
 
     #[test]

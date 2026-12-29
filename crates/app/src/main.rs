@@ -13,7 +13,7 @@ use lode_engine::settings::{self, MineSettings, MineSettingsView, Preview};
 use lode_engine::when::{When, Writes};
 use lode_engine::{
     Activity, CreateRequest, Day, EditError, EditRequest, EditResult, FrontmatterSaved, Hit,
-    ImageSaved, Item, ItemId, Link, LinkedFrom, Note, NoteRow, NoteSaved, NoteText, Places,
+    ImageSaved, Item, ItemId, Link, LinkedFrom, Mark, Note, NoteRow, NoteSaved, NoteText, Places,
     PlacesRequest, PropChange, Query, RefusedDay, RelPath, Rendered, Rev, Slot, Summary, Undo,
     Workspace, backfill, history, mine, places,
 };
@@ -73,6 +73,7 @@ fn main() {
             opened,
             preview_repeat,
             read_day,
+            marks,
             open_in_obsidian,
             open_in_editor,
             open_url,
@@ -525,6 +526,14 @@ async fn preview_repeat(
 #[tauri::command]
 async fn read_day(text: String) -> Result<Day, String> {
     Day::parse(&text)
+}
+
+/// What an editor marks in a note's `text`, which needn't be saved, or in any mine.
+#[tauri::command]
+async fn marks(text: String) -> Result<Vec<Mark>, String> {
+    tauri::async_runtime::spawn_blocking(move || lode_engine::marks(&text))
+        .await
+        .map_err(|e| format!("Can't mark the note's text: {e}"))
 }
 
 #[tauri::command]

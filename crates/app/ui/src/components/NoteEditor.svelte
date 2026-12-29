@@ -6,6 +6,7 @@
 <script>
   import { EditorView } from "@codemirror/view";
   import { onMount } from "svelte";
+  import { marks } from "../lib/api.js";
   import { apply, extensions, reload } from "../lib/note-editor.js";
   import { addImages, app, holdText } from "../lib/store.svelte.js";
 
@@ -24,7 +25,7 @@
     };
     host.addEventListener("cut", noEmptyClip, true);
     host.addEventListener("copy", noEmptyClip, true);
-    view = new EditorView({ doc: held, extensions: extensions({ onChange, onPasteImages: addImages }), parent: host });
+    view = new EditorView({ doc: held, extensions: extensions({ onChange, onPasteImages: addImages, marksOf: marks }), parent: host });
     const letGo = holdText({
       focus(at) {
         if (at !== null) view.dispatch({ selection: { anchor: at }, scrollIntoView: true });

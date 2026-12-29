@@ -620,17 +620,46 @@ fn edit_frontmatter_changes_one_entry_is_undone_and_says_why_not() {
     assert_eq!(on_disk(), before);
 }
 
+/// `lode` with `stdin` on its stdin.
+fn fed(args: &[&str], stdin: &[u8]) -> Output {
+    let mut lode = command(args);
+    let lode = lode
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut lode = lode.spawn().unwrap();
+    lode.stdin.take().unwrap().write_all(stdin).unwrap();
+    lode.wait_with_output().unwrap()
+}
+
+#[test]
+fn marks_reads_a_text_on_stdin_and_no_mine() {
+    let marks = fed(&["marks"], "🌋 #a\n".as_bytes());
+    let tag = serde_json::json!([{ "from": 3, "to": 5, "kind": "tag" }]);
+    assert_eq!(json(&marks), tag);
+    let not_text = fed(&["marks"], b"\xff");
+    assert_eq!(not_text.status.code(), Some(1), "{not_text:?}");
+    assert!(!not_text.stderr.is_empty(), "it says why");
+}
+
 #[test]
 fn an_image_on_stdin_is_put_beside_its_note() {
     let dir = mine("cli-image", &[("Trips/n.md", "")]);
     let png = b"\x89PNG\r\n\x1a\n\0\xff";
     let add = |mime: &str| {
         let note = [dir.to_str().unwrap(), "Trips/n.md"];
-        let mut lode = command(&["add-image", note[0], note[1], "--mime", mime]);
-        let lode = lode.args(["--name", "Map.png"]).stdin(Stdio::piped());
-        let mut lode = lode.stdout(Stdio::piped()).spawn().unwrap();
-        lode.stdin.take().unwrap().write_all(png).unwrap();
-        lode.wait_with_output().unwrap()
+        fed(
+            &[
+                "add-image",
+                note[0],
+                note[1],
+                "--mime",
+                mime,
+                "--name",
+                "Map.png",
+            ],
+            png,
+        )
     };
     let made = add("image/png");
     assert_eq!(made.status.code(), Some(0), "{made:?}");

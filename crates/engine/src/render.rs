@@ -21,13 +21,7 @@ use std::sync::LazyLock;
 pub fn note(ws: &Workspace, path: &RelPath) -> Option<Rendered> {
     let text = ws.text(path)?;
     let (note, layout) = parse::read(path, &text);
-    let held = |layout: &parse::Layout| {
-        let fields = layout.fields.iter().filter(|f| f.held());
-        fields
-            .map(|f| (f.name, layout.in_note(&f.at)))
-            .collect::<Vec<_>>()
-    };
-    let mut fields: Vec<(&str, Range<usize>)> = layout.iter().flat_map(held).collect();
+    let mut fields: Vec<_> = layout.iter().flat_map(parse::Layout::held).collect();
     fields.sort_by_key(|(_, at)| at.start);
     let page = Page {
         ws,
