@@ -756,7 +756,7 @@ pub struct Summary {
     /// from a folder in the mine, it is still the mine's root. Text as the app shows it, so a
     /// folder name that isn't UTF-8 has U+FFFD where the app has it.
     pub root: String,
-    /// What lode reads of the mine and what it skips: a sentence for showing (`mine::reads`).
+    /// What lode reads of the mine and what it skips: a sentence for showing (`workspace::reads`).
     pub reads: String,
     pub notes: usize,
     pub tasks: usize,
