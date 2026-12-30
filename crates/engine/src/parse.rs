@@ -9,8 +9,8 @@
 use crate::blocks::Masked;
 use crate::fields;
 use crate::model::{
-    Day, FieldProblem, Follow, Item, ItemId, ItemKind, Kept, Link, LinkForm, Mark, MarkKind, Moved,
-    Note, Part, Parts, RelPath, Rev, Slot, Status,
+    Day, FieldProblem, Item, ItemId, ItemKind, Kept, Link, LinkForm, Mark, MarkKind, Note, Part,
+    Parts, RelPath, Rev, Slot, Status,
 };
 use crate::render::image_mime;
 use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag};
@@ -63,7 +63,7 @@ pub fn marks(text: &str) -> Vec<Mark> {
 }
 
 /// How many UTF-16 units are before each byte a character starts at, and before the text's end.
-fn utf16_units(text: &str) -> Vec<usize> {
+pub(crate) fn utf16_units(text: &str) -> Vec<usize> {
     let mut units = vec![0; text.len() + 1];
     let mut before = 0;
     for (at, c) in text.char_indices() {
@@ -72,39 +72,6 @@ fn utf16_units(text: &str) -> Vec<usize> {
     }
     units[text.len()] = before;
     units
-}
-
-/// Where a caret in the note's text `was` goes in `now`.
-pub(crate) fn follow(path: &RelPath, was: &str, now: &str) -> Follow {
-    let held = |text: &str| text.replace("\r\n", "\n").replace('\r', "\n");
-    let (was, now) = (held(was), held(now));
-    let (old, (new, layout)) = (note(path, &was), read(path, &now));
-    // With no words, an item has nothing to tell it from another such one.
-    let named = old
-        .items
-        .iter()
-        .filter(|i| !i.text.is_empty() || i.block_id.is_some());
-    let old: HashMap<&ItemId, &Item> = named.map(|item| (&item.id, item)).collect();
-    let both = new
-        .items
-        .iter()
-        .filter_map(|item| Some((*old.get(&item.id)?, item)));
-    let lines = |(old, new): (&Item, &Item)| {
-        let (was, now, last) = (old.line, new.line, new.end_line - 1);
-        let line = move |n| Moved {
-            was: was + n,
-            now: last.min(now + n),
-        };
-        (0..old.end_line - was).map(line)
-    };
-    let units = utf16_units(&now);
-    Follow {
-        moved: both.flat_map(lines).collect(),
-        ends: layout
-            .iter()
-            .filter_map(|l| Some(units[l.words_end(&now)?]))
-            .collect(),
-    }
 }
 
 /// The mark of what is at `at`, in bytes until `marks` counts it as an editor does.
@@ -123,7 +90,7 @@ pub(crate) struct Layout {
     /// The note's bytes from the item's first word (a task's checkbox) to the end of its last.
     pub words: Range<usize>,
     /// Where the note holds each line of `written`.
-    lines: Vec<Range<usize>>,
+    pub lines: Vec<Range<usize>>,
     /// The words as written, a space for each line break between them: the first line as the
     /// note holds it from `words.start`.
     pub written: String,
@@ -140,6 +107,9 @@ pub(crate) struct Layout {
     pub line_end: usize,
     /// The line after the item and everything nested in it, blank lines at its end left out.
     pub end: u32,
+    /// Another item of the note has the same key but for its number: when one of them goes, the
+    /// next one's id can become another's.
+    pub twin: bool,
 }
 
 impl Layout {
@@ -154,21 +124,27 @@ impl Layout {
         held(&self.lines, &self.fields)
     }
 
-    /// Where the item's words end in `text`, the note's, when its first line ends in fields it holds
-    /// or a block id after them.
-    fn words_end(&self, text: &str) -> Option<usize> {
-        let first = self.lines.first()?;
-        if !matches!(text.as_bytes().get(first.end), None | Some(b'\n')) {
-            return None;
-        }
-        let mut end = first.len();
-        let fields = self.fields.iter().rev().filter(|word| word.held());
-        for at in self.block_id.iter().chain(fields.map(|word| &word.at)) {
-            if at.end == end {
-                end = self.written[..at.start].trim_end().len();
+    /// Where the item's words end in `text`, the note's, on each of its lines that ends in fields it
+    /// holds or its block id: the first line can end in both, and the last in the block id.
+    pub fn words_ends(&self, text: &str) -> impl Iterator<Item = usize> {
+        let mut next = 0;
+        self.lines.iter().filter_map(move |line| {
+            // The line in `written`.
+            let (start, whole) = (next, next + line.len());
+            next = whole + 1;
+            if !matches!(text.as_bytes().get(line.end), None | Some(b'\n')) {
+                return None;
             }
-        }
-        (self.after_checkbox < end && end < first.len()).then(|| first.start + end)
+            let mut end = whole;
+            let fields = self.fields.iter().rev().filter(|word| word.held());
+            for at in self.block_id.iter().chain(fields.map(|word| &word.at)) {
+                if at.end == end {
+                    end = self.written[..at.start].trim_end().len();
+                }
+            }
+            let words = start.max(self.after_checkbox) < end;
+            (words && end < whole).then(|| line.start + end - start)
+        })
     }
 }
 
@@ -1008,7 +984,8 @@ fn items(
     let mut keys: Vec<String> = Vec::with_capacity(found.len());
     // A heading's path: the texts of the headings it is under, then its own.
     let mut paths: Vec<String> = Vec::with_capacity(found.len());
-    let mut repeats: HashMap<(ItemKind, String), u32> = HashMap::new();
+    // How many numbers a key has had, and the first item with it.
+    let mut repeats: HashMap<(ItemKind, String), (u32, usize)> = HashMap::new();
     let mut taken: HashSet<ItemId> = HashSet::new();
     // The note's items keep their parts together, each item where its own are.
     let mut maker = PartsMaker::new(links);
@@ -1038,7 +1015,11 @@ fn items(
         // Items with one key are numbered in file order: the first gets `key`, the next ones
         // `key.1`, `key.2` and so on. A number whose id an item above already has is skipped,
         // so no two items of a note share an id.
-        let n = repeats.entry((kind, base.clone())).or_insert(0);
+        let (n, first) = (repeats.entry((kind, base.clone()))).or_insert((0, items.len()));
+        let twin = *n > 0;
+        if twin {
+            layout[*first].twin = true;
+        }
         let (key, id) = loop {
             let key = if *n == 0 {
                 base.clone()
@@ -1077,6 +1058,7 @@ fn items(
             block_id: parts.block_at,
             line_end: parts.line_end,
             end: last,
+            twin,
         });
         let parent = f.parent.map(|p| items[p].id.clone());
         let section = f.section.map(|s| items[s].id.clone());
@@ -2100,68 +2082,17 @@ mod tests {
         }
     }
 
-    /// Each line that moved, and what is before each place an item's words end on its line.
-    #[test]
-    fn a_caret_follows_its_item_and_stays_out_of_the_fields_that_end_its_line() {
-        type Case<'a> = (&'a str, &'a str, &'a [(u32, u32)], &'a [&'a str]);
-        let cases: &[Case] = &[
-            // A task ticked, moved up and one written after it, whichever ending each text has.
-            (
-                "- [x] Read 3 done:2026-12-28\r\n- [ ] Read 4\r\n",
-                "- [x] Read 4 done:2026-12-28\n- [ ] Read 5\n",
-                &[(1, 0)],
-                &["- [x] Read 4"],
-            ),
-            // The second line goes with its task, and onto its last when there is no second any more.
-            (
-                "# Trip\n- [ ] Pack\n  the car\n",
-                "# Trip\n\n- [ ] Boots\n- [x] Pack\n  the car\n",
-                &[(0, 0), (1, 3), (2, 4)],
-                &[],
-            ),
-            (
-                "- [ ] Pack\n  the car",
-                "- [ ] Pack the car",
-                &[(0, 0), (1, 0)],
-                &[],
-            ),
-            // A task with no words yet is not the next one with none.
-            ("- [ ] \n", "- [ ] Milk\n- [ ] \n", &[], &[]),
-            // Every field that ends the line, and a block id, counted as an editor counts them.
-            (
-                "",
-                "🌋\r\n\r\n- [ ] 🌋 due:2026-12-30\tevery:week ^a\r\n- Plain ^b\r\n",
-                &[],
-                &["- [ ] 🌋", "- Plain"],
-            ),
-            // No words before the field, words or a space after it, and one the task doesn't hold.
-            (
-                "",
-                "- [ ] due:2026-12-30\n- [ ] due:2026-12-30 Go\n- [ ] Go due:2026-12-30 \n- [ ] Go due:soon\n",
-                &[],
-                &[],
-            ),
-        ];
-        for (was, now, moved, ends) in cases {
-            let found = follow(&RelPath::new("n.md").unwrap(), was, now);
-            let lines: Vec<_> = found.moved.iter().map(|m| (m.was, m.now)).collect();
-            assert_eq!(lines, *moved, "{now:?}");
-            let units: Vec<u16> = now.replace("\r\n", "\n").encode_utf16().collect();
-            let before = |&end: &usize| String::from_utf16(&units[..end]).unwrap();
-            let read: Vec<_> = found.ends.iter().map(before).collect();
-            let read: Vec<_> = read.iter().filter_map(|text| text.lines().last()).collect();
-            assert_eq!(read, *ends, "{now:?}");
-        }
-    }
-
     /// `blocks` blanks math byte for byte, so what pulldown-cmark reads has the note's length but
     /// not its characters' boundaries.
     #[test]
     fn a_note_of_math_and_wide_characters_reads_without_a_panic() {
-        let check = |text: &str| {
+        let mut was = String::new();
+        let mut check = |text: &str| {
             let path = RelPath::new("n.md").unwrap();
-            let reads = std::panic::catch_unwind(|| (marks(text), follow(&path, text, text)));
-            assert!(reads.is_ok(), "{text:?}");
+            let follows = |was: &str| crate::follow::follow(&path, was, text);
+            let reads = std::panic::catch_unwind(|| (marks(text), follows(text), follows(&was)));
+            assert!(reads.is_ok(), "{text:?} after {was:?}");
+            was = text.into();
         };
         // Text read from inside a blanked character, and a Unicode space after a block (#769).
         check("$$\nx$$\n\t$$\n\t🌋$$\n\tx");

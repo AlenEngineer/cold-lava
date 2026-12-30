@@ -779,7 +779,6 @@ const SCENARIOS = {
           " two",
           "- [x] Read chapter 4 two done:2026-12-28\n- [ ] Read chapter 5",
         ],
-        ["- [ ] Boots", ["Control+End"], "- [ ] Socks\n- [x] Boots", " two", "- [ ] Socks\n- [x] Boots two"],
         [
           "- [ ] Red boots",
           ["Control+End", ...Array(6).fill("ArrowLeft")],
@@ -789,6 +788,29 @@ const SCENARIOS = {
         ],
         // Unless its own line stays as it was, and another task with the same words comes first.
         ["# Trip\n- [ ] Pills", ["Control+End"], "- [ ] Pills\n# Trip\n- [ ] Pills", " two", "- [ ] Pills\n# Trip\n- [ ] Pills two"],
+        // Tasks with the same words, one reworded, or one gone as the next is ticked: the caret stays on its own.
+        [
+          "## Mon\n- [ ] Gym\n## Tue\n- [ ] Gym",
+          ["Control+Home", "ArrowDown", "End"],
+          "## Mon\n- [ ] Gym legs\n## Tue\n- [ ] Gym",
+          " 45 min",
+          "## Mon\n- [ ] Gym 45 min legs\n## Tue\n- [ ] Gym",
+        ],
+        [
+          "## Mon\n- [x] Gym\n## Tue\n- [ ] Gym\n## Wed\n- [ ] Gym",
+          ["Control+Home", "ArrowDown", "ArrowDown", "ArrowDown", "End"],
+          "## Tue\n- [x] Gym\n## Wed\n- [ ] Gym",
+          " 45 min",
+          "## Tue\n- [x] Gym 45 min\n## Wed\n- [ ] Gym",
+        ],
+        // A paragraph added under a task, above the caret's: it stays in its own.
+        [
+          "- [ ] Trip\n\n  Alpha\n  Beta",
+          ["Control+End"],
+          "- [ ] Trip\n\n  New\n  Alpha\n  Beta more",
+          " two",
+          "- [ ] Trip\n\n  New\n  Alpha\n  Beta two more",
+        ],
         // A task added between the two selected, or one of them gone: a caret too.
         [
           "- [ ] Boots\n- [ ] Tent\nEnd.",
@@ -856,6 +878,7 @@ const SCENARIOS = {
           " two",
           "- [x] Water plants two every:week done:2026-12-28",
         ],
+        ["- [ ] Pack\n  the car ", ["Control+End"], "- [ ] Pack\n  the car ^trip", "two", "- [ ] Pack\n  the cartwo ^trip"],
         // A caret on a line that stays as it was stays there, and one a selection becomes goes before the fields.
         ["- [ ] Tent due:2026-12-30", ["Control+End"], "- [ ] Socks\n- [ ] Tent due:2026-12-30", " two", "- [ ] Socks\n- [ ] Tent due:2026-12-30 two"],
         [
@@ -905,6 +928,43 @@ const SCENARIOS = {
         await keys(page, "Control+z", "Control+z");
         await holds(page, synced);
       }
+
+      // Enter where a sync put the caret before the fields or block id that end its line: they stay on it.
+      const dated = (day) => `- [ ] Call Ana due:2026-12-${day}`;
+      const ENTER_CASES = [
+        [[dated(28), dated(29)], "", "Enter", `${dated(29)}\n- [ ] Buy milk`],
+        [[dated(28), dated(29)], " soon", "Enter", "- [ ] Call Ana soon due:2026-12-29\n- [ ] Buy milk"],
+        [[dated(28), dated(29), dated(30)], "", "Enter", `${dated(30)}\n- [ ] Buy milk`],
+        [[dated(28), dated(29)], "", "Shift+Enter", `${dated(29)}\nBuy milk`],
+        [["# Trip ", "# Trip ^trip"], "", "Enter", "# Trip ^trip\nBuy milk"],
+      ];
+      for (const [[initial, ...syncs], typed, enter, after] of ENTER_CASES) {
+        await typeOver(page, initial);
+        await saveNote(page);
+        await keys(page, "Control+End");
+        for (const synced of syncs) await syncDisk(synced);
+        await page.keyboard.type(typed);
+        await keys(page, enter);
+        await page.keyboard.type("Buy milk");
+        await holds(page, after);
+      }
+      // The editor closes a bracket typed there, and the engine's marks come while the caret is in it.
+      await typeOver(page, dated(28));
+      await saveNote(page);
+      await keys(page, "Control+End");
+      await syncDisk(dated(29));
+      await Promise.all([answered(page, "marks", ({ text }) => text.includes("(soon)")), page.keyboard.type(" (soon")]);
+      await sleep(100);
+      await page.keyboard.type(")");
+      await keys(page, "Enter");
+      await holds(page, "- [ ] Call Ana (soon) due:2026-12-29\n- [ ] ");
+      // A caret the person put there splits the line, as anywhere else.
+      await typeOver(page, dated(28));
+      await saveNote(page);
+      await keys(page, "Control+End");
+      await syncDisk(dated(29));
+      await keys(page, "ArrowLeft", "ArrowRight", "Enter");
+      await holds(page, "- [ ] Call Ana\n- [ ]  due:2026-12-29");
 
       // A selection inside text replaced by a sync becomes a caret at its line's end, so the paste throws nothing and splits no word.
       await typeOver(page, "We drove to Hilo today.\n");

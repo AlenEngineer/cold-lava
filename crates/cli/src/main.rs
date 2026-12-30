@@ -62,10 +62,13 @@ mine's root, wherever ROOT is.
   lode read-note [ROOT] PATH      the note's whole text as it is on disk, as `text`, with its
                                   `path`, its `title` and `eol`, the ending its new lines get
       --was SHOWN                  and, when that isn't SHOWN, what an editor held, `follow`,
-                                   where its caret goes: `moved`, each line of an item both
-                                   texts have, `{was, now}` from 0, and `ends`, in UTF-16 units,
-                                   where an item's words end before the fields it holds or the
-                                   block id that end its line; each line ending counts as one
+                                   where its caret goes: `moved`, each line of the words of an
+                                   item both texts have, `{was, now}` from 0, and `ends`, in
+                                   UTF-16 units, where an item's words end before the fields it
+                                   holds or the block id that end a line of them; each line
+                                   ending counts as one. `moved` leaves out items with the same
+                                   words under one parent in either text, what is nested in
+                                   them, and lines below an item's words: a line diff places those
   lode save-note [ROOT] PATH --text TEXT --was SHOWN
                                   write TEXT as the note's whole text; refused as `changed` when
                                   the note no longer holds SHOWN, the text read before the change;

@@ -561,8 +561,6 @@ fn a_note_is_read_saved_made_renamed_and_deleted_and_each_refusal_says_its_kind(
     assert_eq!(read, text);
     let reread = |was: &str| json(&lode(&["read-note", root, "n.md", "--was", was]));
     assert_eq!(reread(before), text, "the text it holds still");
-    let follow = serde_json::json!({ "moved": [], "ends": [] });
-    assert_eq!(reread("- [ ] Pack\n")["follow"], follow);
 
     let after = "--- not front matter\n";
     let save = ["save-note", root, "n.md", "--text", after, "--was", before];
@@ -573,6 +571,12 @@ fn a_note_is_read_saved_made_renamed_and_deleted_and_each_refusal_says_its_kind(
     assert_eq!(undo.status.code(), Some(0), "{undo:?}");
     assert_eq!(on_disk("n.md"), before);
     assert_eq!(lode(&save).status.code(), Some(0));
+
+    put(&dir, &[("trip.md", "- [x] Pack due:2026-12-30\n")]);
+    let was = "# Trip\n- [ ] Pack\n";
+    let reread = json(&lode(&["read-note", root, "trip.md", "--was", was]));
+    let follow = serde_json::json!({ "moved": [{ "was": 1, "now": 0 }], "ends": [10] });
+    assert_eq!(reread["follow"], follow);
 
     let made = lode(&["create-note", root, "Trips/New", "--text", "# New\n"]);
     assert_eq!(json(&made)["path"], "Trips/New.md", "{made:?}");

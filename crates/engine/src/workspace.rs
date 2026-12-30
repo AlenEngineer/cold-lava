@@ -2,6 +2,7 @@
 
 use crate::edit;
 use crate::fold::{found_in, search_key};
+use crate::follow::follow;
 use crate::frontmatter;
 use crate::history::History;
 use crate::mine::{self, Unopened};
@@ -168,7 +169,7 @@ impl Workspace {
     /// `read_note` for an editor that holds `was`: with where its caret goes when the text is another now.
     pub fn reread_note(&self, path: &RelPath, was: &str) -> Result<NoteText, EditError> {
         let mut read = self.read_note(path)?;
-        read.follow = (read.text != was).then(|| parse::follow(path, was, &read.text));
+        read.follow = (read.text != was).then(|| follow(path, was, &read.text));
         Ok(read)
     }
 
