@@ -819,6 +819,22 @@ const SCENARIOS = {
           " two",
           "- [ ] Trip\n\n  New\n  Alpha\n  Beta two more",
         ],
+        // The caret's own line is as it was, but its item's lines moved around it, or the same task is
+        // now under another parent too: it stays on its line.
+        [
+          "- [ ] Trip\n  tent\n  boots\n  map ^trip",
+          ["Control+Home", "ArrowDown", "ArrowDown", "End"],
+          "- [ ] Trip\n  boots\n  stove\n  map ^trip",
+          " two",
+          "- [ ] Trip\n  boots two\n  stove\n  map ^trip",
+        ],
+        [
+          "- This week\n  - [ ] Gym\n  - [ ] Read\n  - [ ] Call Ana",
+          ["Control+Home", "ArrowDown", "End"],
+          "- Last week\n  - [ ] Gym\n  - [ ] Read\n  - [ ] Call Ana\n- This week\n  - [ ] Gym",
+          " two",
+          "- Last week\n  - [ ] Gym two\n  - [ ] Read\n  - [ ] Call Ana\n- This week\n  - [ ] Gym",
+        ],
         // A task added between the two selected, or one of them gone: a caret too.
         [
           "- [ ] Boots\n- [ ] Tent\nEnd.",
@@ -938,15 +954,17 @@ const SCENARIOS = {
       }
 
       // A line break put in where a sync put the caret before the fields or block id that end its
-      // line, by any key or a paste: they stay on it.
+      // line, by any key or a paste: they stay on it. The caret starts at the text's end, or at ▮, a line's end.
       const syncAtEnd = async (initial, ...syncs) => {
-        await typeOver(page, initial);
+        const [above, below = ""] = initial.split("▮");
+        await typeOver(page, above + below);
         await saveNote(page);
-        await keys(page, "Control+End");
+        await keys(page, "Control+End", ...below.split("\n").slice(1).flatMap(() => ["ArrowUp", "End"]));
         for (const synced of syncs) await syncDisk(synced);
       };
       const dated = (day) => `- [ ] Call Ana due:2026-12-${day}`;
       const ticked = "- [x] Call Ana done:2026-12-28";
+      const nested = [`- [ ] Trip\n${dated(28)}▮\n  - [ ] Ask about rent`, `- [ ] Trip\n${dated(29)}\n  - [ ] Ask about rent`];
       const ENTER_CASES = [
         [[dated(28), dated(29)], "", ["Enter"], `${dated(29)}\n- [ ] Buy milk`],
         [[dated(28), dated(29)], " soon", ["Enter"], "- [ ] Call Ana soon due:2026-12-29\n- [ ] Buy milk"],
@@ -974,6 +992,18 @@ const SCENARIOS = {
         [[dated(28), dated(29)], " (soon", ["Enter"], "- [ ] Call Ana (soon) due:2026-12-29\n- [ ] Buy milk"],
         [[dated(28), dated(29)], "", ["Enter", "Control+z", "Enter"], `${dated(29)}\n- [ ] Buy milk`],
         [[dated(28), dated(29)], " soon", ["Control+z", "Enter"], `${dated(29)}\n- [ ] Buy milk`],
+        // Moved in with its subtask, and back out.
+        [nested, "", ["Tab", "Enter"], `- [ ] Trip\n  ${dated(29)}\n  - [ ] Buy milk\n    - [ ] Ask about rent`],
+        [nested, "", ["Tab", "Shift+Tab", "Enter"], `- [ ] Trip\n${dated(29)}\n- [ ] Buy milk\n  - [ ] Ask about rent`],
+        // The same task under two parents, one ticked: the caret's line is as it was under the other.
+        [
+          ["- [ ] Mon\n  - [ ] Gym", "- [ ] Mon\n  - [x] Gym done:2026-12-28\n- [ ] Tue\n  - [ ] Gym"],
+          "",
+          ["Enter"],
+          "- [ ] Mon\n  - [x] Gym done:2026-12-28\n- [ ] Tue\n  - [ ] Gym\n  - [ ] Buy milk",
+        ],
+        // The space before the date deleted: the date is edited, so the line splits as anywhere else.
+        [[dated(28), dated(29)], "", ["Delete", "Enter"], "- [ ] Call Ana\n- [ ] Buy milkdue:2026-12-29"],
       ];
       for (const [texts, typed, pressed, after] of ENTER_CASES) {
         await syncAtEnd(...texts);
