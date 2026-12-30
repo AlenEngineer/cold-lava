@@ -9,8 +9,8 @@
 use crate::blocks::Masked;
 use crate::fields;
 use crate::model::{
-    Day, FieldProblem, Item, ItemId, ItemKind, Kept, Link, LinkForm, Mark, MarkKind, Note, Part,
-    Parts, RelPath, Rev, Slot, Status,
+    Day, FieldProblem, Follow, Item, ItemId, ItemKind, Kept, Link, LinkForm, Mark, MarkKind, Moved,
+    Note, Part, Parts, RelPath, Rev, Slot, Status,
 };
 use crate::render::image_mime;
 use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag};
@@ -53,7 +53,17 @@ pub fn marks(text: &str) -> Vec<Mark> {
     marks.retain(|mark| mark.from < mark.to);
     marks.sort_by_key(|mark| (mark.from, Reverse(mark.to)));
 
-    // How many UTF-16 units are before each byte a character starts at.
+    let units = utf16_units(text);
+    for mark in &mut marks {
+        mark.from = units[mark.from];
+        mark.to = units[mark.to];
+        mark.target_end = mark.target_end.map(|at| units[at]);
+    }
+    marks
+}
+
+/// How many UTF-16 units are before each byte a character starts at, and before the text's end.
+fn utf16_units(text: &str) -> Vec<usize> {
     let mut units = vec![0; text.len() + 1];
     let mut before = 0;
     for (at, c) in text.char_indices() {
@@ -61,12 +71,40 @@ pub fn marks(text: &str) -> Vec<Mark> {
         before += c.len_utf16();
     }
     units[text.len()] = before;
-    for mark in &mut marks {
-        mark.from = units[mark.from];
-        mark.to = units[mark.to];
-        mark.target_end = mark.target_end.map(|at| units[at]);
+    units
+}
+
+/// Where a caret in the note's text `was` goes in `now`.
+pub(crate) fn follow(path: &RelPath, was: &str, now: &str) -> Follow {
+    let held = |text: &str| text.replace("\r\n", "\n").replace('\r', "\n");
+    let (was, now) = (held(was), held(now));
+    let (old, (new, layout)) = (note(path, &was), read(path, &now));
+    // With no words, an item has nothing to tell it from another such one.
+    let named = old
+        .items
+        .iter()
+        .filter(|i| !i.text.is_empty() || i.block_id.is_some());
+    let old: HashMap<&ItemId, &Item> = named.map(|item| (&item.id, item)).collect();
+    let both = new
+        .items
+        .iter()
+        .filter_map(|item| Some((*old.get(&item.id)?, item)));
+    let lines = |(old, new): (&Item, &Item)| {
+        let (was, now, last) = (old.line, new.line, new.end_line - 1);
+        let line = move |n| Moved {
+            was: was + n,
+            now: last.min(now + n),
+        };
+        (0..old.end_line - was).map(line)
+    };
+    let units = utf16_units(&now);
+    Follow {
+        moved: both.flat_map(lines).collect(),
+        ends: layout
+            .iter()
+            .filter_map(|l| Some(units[l.words_end(&now)?]))
+            .collect(),
     }
-    marks
 }
 
 /// The mark of what is at `at`, in bytes until `marks` counts it as an editor does.
@@ -114,6 +152,23 @@ impl Layout {
     /// The fields the task holds, each by name with where the note's text holds it.
     pub fn held(&self) -> impl Iterator<Item = (&'static str, Range<usize>)> {
         held(&self.lines, &self.fields)
+    }
+
+    /// Where the item's words end in `text`, the note's, when its first line ends in fields it holds
+    /// or a block id after them.
+    fn words_end(&self, text: &str) -> Option<usize> {
+        let first = self.lines.first()?;
+        if !matches!(text.as_bytes().get(first.end), None | Some(b'\n')) {
+            return None;
+        }
+        let mut end = first.len();
+        let fields = self.fields.iter().rev().filter(|word| word.held());
+        for at in self.block_id.iter().chain(fields.map(|word| &word.at)) {
+            if at.end == end {
+                end = self.written[..at.start].trim_end().len();
+            }
+        }
+        (self.after_checkbox < end && end < first.len()).then(|| first.start + end)
     }
 }
 
@@ -2045,12 +2100,67 @@ mod tests {
         }
     }
 
+    /// Each line that moved, and what is before each place an item's words end on its line.
+    #[test]
+    fn a_caret_follows_its_item_and_stays_out_of_the_fields_that_end_its_line() {
+        type Case<'a> = (&'a str, &'a str, &'a [(u32, u32)], &'a [&'a str]);
+        let cases: &[Case] = &[
+            // A task ticked, moved up and one written after it, whichever ending each text has.
+            (
+                "- [x] Read 3 done:2026-12-28\r\n- [ ] Read 4\r\n",
+                "- [x] Read 4 done:2026-12-28\n- [ ] Read 5\n",
+                &[(1, 0)],
+                &["- [x] Read 4"],
+            ),
+            // The second line goes with its task, and onto its last when there is no second any more.
+            (
+                "# Trip\n- [ ] Pack\n  the car\n",
+                "# Trip\n\n- [ ] Boots\n- [x] Pack\n  the car\n",
+                &[(0, 0), (1, 3), (2, 4)],
+                &[],
+            ),
+            (
+                "- [ ] Pack\n  the car",
+                "- [ ] Pack the car",
+                &[(0, 0), (1, 0)],
+                &[],
+            ),
+            // A task with no words yet is not the next one with none.
+            ("- [ ] \n", "- [ ] Milk\n- [ ] \n", &[], &[]),
+            // Every field that ends the line, and a block id, counted as an editor counts them.
+            (
+                "",
+                "🌋\r\n\r\n- [ ] 🌋 due:2026-12-30\tevery:week ^a\r\n- Plain ^b\r\n",
+                &[],
+                &["- [ ] 🌋", "- Plain"],
+            ),
+            // No words before the field, words or a space after it, and one the task doesn't hold.
+            (
+                "",
+                "- [ ] due:2026-12-30\n- [ ] due:2026-12-30 Go\n- [ ] Go due:2026-12-30 \n- [ ] Go due:soon\n",
+                &[],
+                &[],
+            ),
+        ];
+        for (was, now, moved, ends) in cases {
+            let found = follow(&RelPath::new("n.md").unwrap(), was, now);
+            let lines: Vec<_> = found.moved.iter().map(|m| (m.was, m.now)).collect();
+            assert_eq!(lines, *moved, "{now:?}");
+            let units: Vec<u16> = now.replace("\r\n", "\n").encode_utf16().collect();
+            let before = |&end: &usize| String::from_utf16(&units[..end]).unwrap();
+            let read: Vec<_> = found.ends.iter().map(before).collect();
+            let read: Vec<_> = read.iter().filter_map(|text| text.lines().last()).collect();
+            assert_eq!(read, *ends, "{now:?}");
+        }
+    }
+
     /// `blocks` blanks math byte for byte, so what pulldown-cmark reads has the note's length but
     /// not its characters' boundaries.
     #[test]
     fn a_note_of_math_and_wide_characters_reads_without_a_panic() {
         let check = |text: &str| {
-            let reads = std::panic::catch_unwind(|| (read(text), marks(text)));
+            let path = RelPath::new("n.md").unwrap();
+            let reads = std::panic::catch_unwind(|| (marks(text), follow(&path, text, text)));
             assert!(reads.is_ok(), "{text:?}");
         };
         // Text read from inside a blanked character, and a Unicode space after a block (#769).

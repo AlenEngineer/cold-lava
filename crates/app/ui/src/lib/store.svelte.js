@@ -83,8 +83,9 @@ function start(prefs) {
     page: null,
     /**
      * The picked note while it is edited as text, null while it is read:
-     * `{ path, title, expected, draft, crlf, status, kept, pendingLeave }`. `expected` is what the
-     * file held when read or last saved, `draft` the text on screen (lines.js `shown`), `crlf`
+     * `{ path, title, expected, draft, follow, crlf, status, kept, pendingLeave }`. `expected` is
+     * what the file held when read or last saved, `draft` the text on screen (lines.js `shown`),
+     * `follow` where the caret goes once `draft` was read again (model.rs `Follow`), `crlf`
      * whether new lines end in `\r\n`; `status` is "idle", "saving" or "conflict" (the file no
      * longer holds `expected`), with `kept` where the engine set another program's text aside, if
      * it did; `pendingLeave` holds what the person asked for back while they say what happens to the
@@ -833,11 +834,12 @@ export const unsaved = (editor = app.editor) => Boolean(editor) && editor.draft 
 const hasUnsaved = () => unsaved() || app.held.length > 0;
 
 /** An editor on a note as `api.readNote` read it. */
-const editorOf = ({ path, title, text, eol }) => ({
+const editorOf = ({ path, title, text, eol, follow }) => ({
   path,
   title,
   expected: text,
   draft: shown(text),
+  follow,
   crlf: eol === "\r\n",
   status: "idle",
   kept: null,
@@ -1101,7 +1103,7 @@ async function followDisk() {
   if (!still()) return;
   let read = null;
   try {
-    read = await api.readNote(editor.path);
+    read = await api.readNote(editor.path, expected);
   } catch (error) {
     // The text on screen is still what was read, and a save that can't be made says why.
     if (error?.error !== "not-found") return;

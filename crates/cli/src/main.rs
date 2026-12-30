@@ -61,6 +61,11 @@ mine's root, wherever ROOT is.
                                   (`2.50`), left out when there is none
   lode read-note [ROOT] PATH      the note's whole text as it is on disk, as `text`, with its
                                   `path`, its `title` and `eol`, the ending its new lines get
+      --was SHOWN                  and, when that isn't SHOWN, what an editor held, `follow`,
+                                   where its caret goes: `moved`, each line of an item both
+                                   texts have, `{was, now}` from 0, and `ends`, in UTF-16 units,
+                                   where an item's words end before the fields it holds or the
+                                   block id that end its line; each line ending counts as one
   lode save-note [ROOT] PATH --text TEXT --was SHOWN
                                   write TEXT as the note's whole text; refused as `changed` when
                                   the note no longer holds SHOWN, the text read before the change;
@@ -268,12 +273,7 @@ fn run(args: &[String]) -> Result<ExitCode> {
             let (root, rest) = split(words, 1)?;
             note(&root, &RelPath::new(rest[0].as_str())?)
         }
-        "read-note" => {
-            let (root, rest) = split(words, 1)?;
-            let ws = open(&root)?;
-            let path = RelPath::new(rest[0].as_str()).map_err(EditError::from);
-            edited(path.and_then(|path| ws.read_note(&path)))
-        }
+        "read-note" => read_note(words),
         "save-note" => save_note(words),
         "create-note" => create_note(words),
         "rename-note" => {
@@ -754,6 +754,26 @@ fn add(args: &[String], today: Day) -> Result<ExitCode> {
         };
         edit::create(ws, &req, today)
     })?)
+}
+
+/// `[ROOT] PATH [--was SHOWN]`: the note's whole text, and where a caret in SHOWN goes in it.
+fn read_note(args: &[String]) -> Result<ExitCode> {
+    let mut words = Vec::new();
+    let mut was = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--was" => was = Some(args.next().context("--was needs a value")?),
+            _ => words.push(arg.clone()),
+        }
+    }
+    let (root, rest) = split(&words, 1)?;
+    let ws = open(&root)?;
+    let path = RelPath::new(rest[0].as_str()).map_err(EditError::from);
+    edited(path.and_then(|path| match was {
+        Some(was) => ws.reread_note(&path, was),
+        None => ws.read_note(&path),
+    }))
 }
 
 /// `[ROOT] PATH --text TEXT --was SHOWN`: TEXT as the note's whole text, when it still holds SHOWN.

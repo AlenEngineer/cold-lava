@@ -1089,6 +1089,28 @@ pub struct NoteText {
     pub text: String,
     /// The line ending a new line in it gets: its first one, `\n` when it has none.
     pub eol: String,
+    /// Where a caret goes, when it was read again over another text (`Workspace::reread_note`).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub follow: Option<Follow>,
+}
+
+/// Where an editor's caret goes when a note's text changes under it. Lines count from 0, and every
+/// line ending as one character, as an editor holds a text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Follow {
+    /// Each line of an item both texts have, by its id, in the new text's order.
+    pub moved: Vec<Moved>,
+    /// Where the words of an item end, in UTF-16 units from the text's start, for each whose line
+    /// ends in fields it holds or a block id: a word typed after those would become part of them.
+    /// None for an item with no words before them.
+    pub ends: Vec<usize>,
+}
+
+/// A line of an item, `was` in the old text and `now` in the new.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Moved {
+    pub was: u32,
+    pub now: u32,
 }
 
 /// A stretch of a note's text that lode reads as other than words, for an editor to mark (`marks`).

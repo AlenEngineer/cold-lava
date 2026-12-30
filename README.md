@@ -160,6 +160,12 @@ in and `.md` added when missing, and never over a file that is there (`"error": 
 `lode rename-note PATH TO` renames or moves a note under the same rules, and `lode delete-note PATH`
 removes one; neither changes the links to it. All four print an `undo` too.
 
+An editor that holds a note's text while another program changes it reads it again with
+`lode read-note PATH --was SHOWN`. When the note no longer holds SHOWN, it prints `follow` too, for
+where the caret goes: `moved` has each line of an item both texts have, as `{was, now}` counted from
+0, and `ends` where an item's words end, in UTF-16 units, when fields it holds or a block id end its
+line. Each line ending counts as one character.
+
 `lode edit-frontmatter PATH` makes one change to a note's frontmatter: `--add-tag TAG`,
 `--remove-tag TAG`, `--add KEY VALUE`, `--set KEY VALUE` or `--remove KEY`. It rewrites that entry's
 lines and keeps every other byte, comments and order included, and starts a frontmatter when there is

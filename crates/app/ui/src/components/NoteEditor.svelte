@@ -54,7 +54,7 @@
   $effect(() => {
     const next = editor.draft;
     if (next !== held) {
-      reload(view, next);
+      reload(view, next, editor.follow);
       held = next;
     }
   });

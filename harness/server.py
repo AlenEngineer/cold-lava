@@ -177,7 +177,7 @@ COMMANDS = {
     "search": lambda text: lode("search", root(), text),
     "places": lambda request: lode("places", root(), json.dumps(request)),
     "note": note,
-    "read_note": lambda path: lode("read-note", root(), path),
+    "read_note": lambda path, was=None: lode("read-note", root(), path, *([] if was is None else ["--was", was])),
     "save_note": lambda path, expected, text: lode("save-note", root(), path, "--text", text, "--was", expected),
     "create_note": lambda path: lode("create-note", root(), path),
     "rename_note": lambda **args: lode("rename-note", root(), args["from"], args["to"]),

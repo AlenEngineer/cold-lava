@@ -744,7 +744,7 @@ const SCENARIOS = {
           ["Control+Home", "End"],
           "- [ ] Call Ana due:2026-12-29\n- [ ] Pay rent due:2026-12-29\n",
           " two",
-          "- [ ] Call Ana due:2026-12-29 two\n- [ ] Pay rent due:2026-12-29\n",
+          "- [ ] Call Ana two due:2026-12-29\n- [ ] Pay rent due:2026-12-29\n",
         ],
         // More lines than before: the caret goes to a line's end, never into a checkbox, and a
         // selection becomes a caret, so typing over it never deletes the line that was added.
@@ -762,14 +762,33 @@ const SCENARIOS = {
           " two",
           "- [x] Tent two\n- [ ] Socks\nEnd.\n",
         ],
-        // As many lines as before, but moved up one: the selection becomes a caret, so typing never deletes Cleo.
+        // As many lines as before, but moved up one: the selection becomes a caret on Bob, so typing never deletes Cleo.
         [
           "- [ ] Ana\n- [ ] Bob\n- [ ] Cleo\n",
           ["Control+Home", "Shift+ArrowDown", "Shift+End"],
           "- [x] Bob\n- [x] Cleo\n- [ ] Dan\n",
           " two",
-          "- [x] Bob\n- [x] Cleo two\n- [ ] Dan\n",
+          "- [x] Bob two\n- [x] Cleo\n- [ ] Dan\n",
         ],
+        // The caret goes with its task (#764): moved up as another is added, moved down with more lines
+        // than before, and a word into it.
+        [
+          "- [x] Read chapter 3 done:2026-12-28\n- [ ] Read chapter 4",
+          ["Control+End"],
+          "- [x] Read chapter 4 done:2026-12-28\n- [ ] Read chapter 5",
+          " two",
+          "- [x] Read chapter 4 two done:2026-12-28\n- [ ] Read chapter 5",
+        ],
+        ["- [ ] Boots", ["Control+End"], "- [ ] Socks\n- [x] Boots", " two", "- [ ] Socks\n- [x] Boots two"],
+        [
+          "- [ ] Red boots",
+          ["Control+End", ...Array(6).fill("ArrowLeft")],
+          "- [ ] Socks\n- [x] Red boots",
+          " two",
+          "- [ ] Socks\n- [x] Red two boots",
+        ],
+        // Unless its own line stays as it was, and another task with the same words comes first.
+        ["# Trip\n- [ ] Pills", ["Control+End"], "- [ ] Pills\n# Trip\n- [ ] Pills", " two", "- [ ] Pills\n# Trip\n- [ ] Pills two"],
         // A task added between the two selected, or one of them gone: a caret too.
         [
           "- [ ] Boots\n- [ ] Tent\nEnd.",
@@ -807,7 +826,7 @@ const SCENARIOS = {
           ["Control+Home", ...Array(5).fill("ArrowRight")],
           "- [ ] Call Ana about the rent due:2026-12-30\n- [ ] Tent\n",
           " two",
-          "- [ ] Call Ana about the rent due:2026-12-30 two\n- [ ] Tent\n",
+          "- [ ] Call Ana about the rent two due:2026-12-30\n- [ ] Tent\n",
         ],
         [
           "- Buy milk\n- [ ] Tent\n",
@@ -827,9 +846,30 @@ const SCENARIOS = {
         ["- \n- [ ] Tent\n", ["Control+Home", "End"], "- [ ] Buy milk\n- [ ] Tent\n", " two", "- [ ] Buy milk two\n- [ ] Tent\n"],
         ["- [ ] Trip\n  \n", ["Control+Home", "ArrowDown", "End"], "- [ ] Trip\n    - [ ] Boots\n", " two", "- [ ] Trip\n    - [ ] Boots two\n"],
         ["> - [ ] Trip\n>   \n", ["Control+Home", "ArrowDown", "End"], "> - [ ] Trip\n>     - [ ] Boots\n", " two", "> - [ ] Trip\n>     - [ ] Boots two\n"],
-        // A value made longer right at the caret: it goes after the whole value, never inside it.
-        ["- [ ] Boots priority:high\n", ["Control+Home", "End"], "- [ ] Boots priority:highest\n", " two", "- [ ] Boots priority:highest two\n"],
-        ["- [ ] Pills time:09:00\n", ["Control+Home", "End"], "- [ ] Pills time:09:00,21:00\n", " two", "- [ ] Pills time:09:00,21:00 two\n"],
+        // A line that ends in fields: the caret goes where its words end, so what is typed joins no field (#766).
+        ["- [ ] Boots ", ["Control+End"], "- [ ] Boots for Ana due:2026-12-30", "two", "- [ ] Boots for Anatwo due:2026-12-30"],
+        ["- [ ] ", ["Control+End"], "- [ ] Buy milk due:2026-12-30", " two", "- [ ] Buy milk two due:2026-12-30"],
+        [
+          "- [ ] Water plants every:week ",
+          ["Control+End"],
+          "- [x] Water plants every:week done:2026-12-28",
+          " two",
+          "- [x] Water plants two every:week done:2026-12-28",
+        ],
+        // A caret on a line that stays as it was stays there, and one a selection becomes goes before the fields.
+        ["- [ ] Tent due:2026-12-30", ["Control+End"], "- [ ] Socks\n- [ ] Tent due:2026-12-30", " two", "- [ ] Socks\n- [ ] Tent due:2026-12-30 two"],
+        [
+          "- [ ] Boots\n- [ ] Tent due:2026-12-30",
+          ["Control+Home", "Shift+ArrowDown", "Shift+End"],
+          "- [ ] Boots\n- [ ] Socks\n- [ ] Tent due:2026-12-30",
+          " two",
+          "- [ ] Boots\n- [ ] Socks\n- [ ] Tent two due:2026-12-30",
+        ],
+        // With no words, it stays after the field, never in the checkbox.
+        ["- [ ] ", ["Control+End"], "- [ ] due:2026-12-30", " two", "- [ ] due:2026-12-30 two"],
+        // A value made longer right at the caret: never inside it.
+        ["- [ ] Boots priority:high\n", ["Control+Home", "End"], "- [ ] Boots priority:highest\n", " two", "- [ ] Boots two priority:highest\n"],
+        ["- [ ] Pills time:09:00\n", ["Control+Home", "End"], "- [ ] Pills time:09:00,21:00\n", " two", "- [ ] Pills two time:09:00,21:00\n"],
         // A changed selection's caret goes to the line it ended on: the ticked one, not the one after it,
         // and an unchanged one below a deleted task. A selection no change touches is still typed over.
         [
@@ -912,6 +952,18 @@ const SCENARIOS = {
       await saveNote(page);
       assert.equal(file(LOOSE).includes("Line 2. OK\n"), true, "600-line two-end sync keeps caret on Line 2");
       assert.equal(file(LOOSE).startsWith("---\nmodified: 2026-12-09\n---\n"), true);
+
+      // More edits than a diff follows, each line one task on: the caret goes with its task (#764).
+      const days = (from, box) => Array.from({ length: 1200 }, (_, i) => `- [${box}] Day ${from + i}`).join("\n");
+      await typeOver(page, days(1, " "));
+      await saveNote(page);
+      await keys(page, "Control+End");
+      writeFileSync(`${EX}/${LOOSE}`, days(2, "x"));
+      await page.evaluate((path) => window.__harnessEmit("workspace-changed", [{ kind: "note-changed", path }]), LOOSE);
+      await page.waitForSelector('#note-text .cm-line:has-text("Day 1201")');
+      await page.keyboard.type(" two");
+      await saveNote(page);
+      assert.equal(file(LOOSE), days(2, "x").replace("Day 1200", "Day 1200 two"), "1,200 tasks changed at once keep the caret on its own");
 
       // The engine's marks: after typing, under edits made before a late answer, and once an input method is done with a word.
       await typeOver(page, "# Hilo 🌋 #trip\n- [ ] Book [[Mauna Loa]] due:2026-12-30 priority:high\nRun `lode #no`, see https://x.org. <!-- [[no]] -->\n\n```\n# [[no]]\n```\n");

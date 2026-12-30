@@ -154,6 +154,7 @@ impl Workspace {
                 title: path.stem().into(),
                 eol: edit::eol_of(&text).into(),
                 text,
+                follow: None,
             }),
             Found::File => Err(EditError::refused(format!(
                 "lode can't read {path} as UTF-8 text"
@@ -162,6 +163,13 @@ impl Workspace {
                 what: path.to_string(),
             }),
         }
+    }
+
+    /// `read_note` for an editor that holds `was`: with where its caret goes when the text is another now.
+    pub fn reread_note(&self, path: &RelPath, was: &str) -> Result<NoteText, EditError> {
+        let mut read = self.read_note(path)?;
+        read.follow = (read.text != was).then(|| parse::follow(path, was, &read.text));
+        Ok(read)
     }
 
     /// Writes `new` as the whole text of the note at `path` when it still holds `expected`, what

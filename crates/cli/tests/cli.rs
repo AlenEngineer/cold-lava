@@ -559,6 +559,10 @@ fn a_note_is_read_saved_made_renamed_and_deleted_and_each_refusal_says_its_kind(
     let read = json(&lode(&["read-note", root, "n.md"]));
     let text = serde_json::json!({ "path": "n.md", "title": "n", "text": before, "eol": "\n" });
     assert_eq!(read, text);
+    let reread = |was: &str| json(&lode(&["read-note", root, "n.md", "--was", was]));
+    assert_eq!(reread(before), text, "the text it holds still");
+    let follow = serde_json::json!({ "moved": [], "ends": [] });
+    assert_eq!(reread("- [ ] Pack\n")["follow"], follow);
 
     let after = "--- not front matter\n";
     let save = ["save-note", root, "n.md", "--text", after, "--was", before];
