@@ -112,8 +112,12 @@ below with the `ship` skill.
      function or file a changed line is in, but a flaw in its unchanged lines is about the PR
      only when the change makes it worse or it breaks such a behaviour.
    - **Must-fix**: a finding about the PR where the PR breaks or doesn't deliver what it
-     claims, makes anything worse than on `main` (a regression it introduces, however small,
-     time included), leaves a doc wrong or incomplete about what the PR itself changes, goes
+     claims, makes anything worse than on `main` (any correctness regression it introduces,
+     however small; for performance, only when measured in a release build it breaks a stated
+     budget, worsens complexity such as O(n) to O(n²), or adds noticeable latency — e.g.
+     ≥10–15 ms on an interactive action or ≥10% on a hot batch path; set by the user on
+     2026-12-29: "this seems more sensible" / "yeah please change that wording"), leaves a doc
+     wrong or incomplete about what the PR itself changes, goes
      against a recorded decision (AGENTS.md, "Where to look") without saying so, or can lose a
      user's data or work. One exception: a `reach:unusual` regression first found after round
      3 that can't lose or miswrite data may be filed, as every other finding is, instead of
@@ -124,10 +128,14 @@ below with the `ship` skill.
        isn't patched again. It gets the one premise check the operation is allowed, which
        names the fact being guessed and who owns it, and the operation is reshaped to go
        through one function that holds the rule. If another must-fix follows on the same
-       operation, stop: it goes to the owner with the round count, a narrower promise and a
-       recommendation, and no more fixes or rounds until they answer. Set by the user on
-       2026-12-28: "yes to all" (cold-lava CM6 wave retro, T3 thread d155167c). (The reshape
-       itself was approved by the owner on 2026-12-20, "yes, do both", from #626.)
+       operation, stop and ask the owner **only** when the reshape isn't converging (genuinely
+       stuck or guessing) or fixing/skipping requires a real product or contract tradeoff
+       (narrowing a promise, changing user-facing behavior, or accepting a limitation); if the
+       fix is clear, small, and strictly better with no tradeoff, apply it and keep moving
+       without pausing for a rubber stamp. Set by the user on 2026-12-30 ("I'm not liking this
+       workflow, it is asking of my opinion when the better answer it already knows" / "yes,
+       update it"). (The reshape itself was approved by the owner on 2026-12-20, "yes, do
+       both", from #626.)
      - Shown wrong in a PR comment.
      - Settled by the owner's answer, when it needs their call.
    - **The owner's call.** A must-fix, or any choice the PR makes, needs it when it would
