@@ -29,8 +29,8 @@ export const search = (text) => invoke("search", { text });
 /** Where a task can go, as places.rs lists them for a `PlacesRequest` (model.rs): `{ places, more }`. */
 export const places = (request) => invoke("places", { request });
 export const note = (path) => invoke("note", { path });
-/** The note's whole text as it is on disk: `{ path, title, text, eol }`, `eol` the ending its new lines get. */
-export const readNote = (path) => invoke("read_note", { path });
+/** The note's whole text as it is on disk: `{ path, title, text, eol }`, `eol` the ending its new lines get; and, given the text an editor held as `was` when the note has another now, `follow`, where its caret goes (model.rs `Follow`). */
+export const readNote = (path, was = null) => invoke("read_note", { path, was });
 /** Writes `text` over the note while it still holds `expected`: `{ path, undo }`, or rejects with an `EditError` (model.rs). */
 export const saveNote = (path, expected, text) => invoke("save_note", { path, expected, text });
 /** Makes an empty note at `path` as typed, `.md` added when missing, and never over a file that is there: `{ path, undo }`, or rejects with an `EditError`. */

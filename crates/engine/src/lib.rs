@@ -10,6 +10,7 @@ mod blocks;
 pub mod edit;
 pub mod fields;
 mod fold;
+mod follow;
 mod frontmatter;
 pub mod history;
 pub mod import;

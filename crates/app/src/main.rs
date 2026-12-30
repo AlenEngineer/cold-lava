@@ -304,11 +304,18 @@ async fn note(live: State<'_, Live>, path: RelPath) -> Result<Option<NotePage>, 
     live.with(|ws| note_page(ws, &path))
 }
 
-/// The note's whole text as it is on disk, for the editor.
+/// The note's whole text as it is on disk, for the editor: `was` is the text it holds, if any.
 #[tauri::command]
-async fn read_note(live: State<'_, Live>, path: RelPath) -> Result<NoteText, EditError> {
-    live.with(|ws| ws.read_note(&path))
-        .unwrap_or_else(|why| Err(EditError::Io { why }))
+async fn read_note(
+    live: State<'_, Live>,
+    path: RelPath,
+    was: Option<String>,
+) -> Result<NoteText, EditError> {
+    live.with(|ws| match &was {
+        Some(was) => ws.reread_note(&path, was),
+        None => ws.read_note(&path),
+    })
+    .unwrap_or_else(|why| Err(EditError::Io { why }))
 }
 
 /// Writes `text` as the note's whole text when it still holds `expected`, what `read_note` gave

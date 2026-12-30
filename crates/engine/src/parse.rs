@@ -53,7 +53,17 @@ pub fn marks(text: &str) -> Vec<Mark> {
     marks.retain(|mark| mark.from < mark.to);
     marks.sort_by_key(|mark| (mark.from, Reverse(mark.to)));
 
-    // How many UTF-16 units are before each byte a character starts at.
+    let units = utf16_units(text);
+    for mark in &mut marks {
+        mark.from = units[mark.from];
+        mark.to = units[mark.to];
+        mark.target_end = mark.target_end.map(|at| units[at]);
+    }
+    marks
+}
+
+/// How many UTF-16 units are before each byte a character starts at, and before the text's end.
+pub(crate) fn utf16_units(text: &str) -> Vec<usize> {
     let mut units = vec![0; text.len() + 1];
     let mut before = 0;
     for (at, c) in text.char_indices() {
@@ -61,12 +71,7 @@ pub fn marks(text: &str) -> Vec<Mark> {
         before += c.len_utf16();
     }
     units[text.len()] = before;
-    for mark in &mut marks {
-        mark.from = units[mark.from];
-        mark.to = units[mark.to];
-        mark.target_end = mark.target_end.map(|at| units[at]);
-    }
-    marks
+    units
 }
 
 /// The mark of what is at `at`, in bytes until `marks` counts it as an editor does.
@@ -85,7 +90,7 @@ pub(crate) struct Layout {
     /// The note's bytes from the item's first word (a task's checkbox) to the end of its last.
     pub words: Range<usize>,
     /// Where the note holds each line of `written`.
-    lines: Vec<Range<usize>>,
+    pub lines: Vec<Range<usize>>,
     /// The words as written, a space for each line break between them: the first line as the
     /// note holds it from `words.start`.
     pub written: String,
@@ -102,6 +107,9 @@ pub(crate) struct Layout {
     pub line_end: usize,
     /// The line after the item and everything nested in it, blank lines at its end left out.
     pub end: u32,
+    /// Another item of the note has the same key but for its number: when one of them goes, the
+    /// next one's id can become another's.
+    pub twin: bool,
 }
 
 impl Layout {
@@ -114,6 +122,29 @@ impl Layout {
     /// The fields the task holds, each by name with where the note's text holds it.
     pub fn held(&self) -> impl Iterator<Item = (&'static str, Range<usize>)> {
         held(&self.lines, &self.fields)
+    }
+
+    /// Where the item's words end in `text`, the note's, on each of its lines that ends in fields it
+    /// holds or its block id: the first line can end in both, and the last in the block id.
+    pub fn words_ends(&self, text: &str) -> impl Iterator<Item = usize> {
+        let mut next = 0;
+        self.lines.iter().filter_map(move |line| {
+            // The line in `written`.
+            let (start, whole) = (next, next + line.len());
+            next = whole + 1;
+            if !matches!(text.as_bytes().get(line.end), None | Some(b'\n')) {
+                return None;
+            }
+            let mut end = whole;
+            let fields = self.fields.iter().rev().filter(|word| word.held());
+            for at in self.block_id.iter().chain(fields.map(|word| &word.at)) {
+                if at.end == end {
+                    end = self.written[..at.start].trim_end().len();
+                }
+            }
+            let words = start.max(self.after_checkbox) < end;
+            (words && end < whole).then(|| line.start + end - start)
+        })
     }
 }
 
@@ -953,7 +984,8 @@ fn items(
     let mut keys: Vec<String> = Vec::with_capacity(found.len());
     // A heading's path: the texts of the headings it is under, then its own.
     let mut paths: Vec<String> = Vec::with_capacity(found.len());
-    let mut repeats: HashMap<(ItemKind, String), u32> = HashMap::new();
+    // How many numbers a key has had, and the first item with it.
+    let mut repeats: HashMap<(ItemKind, String), (u32, usize)> = HashMap::new();
     let mut taken: HashSet<ItemId> = HashSet::new();
     // The note's items keep their parts together, each item where its own are.
     let mut maker = PartsMaker::new(links);
@@ -983,7 +1015,11 @@ fn items(
         // Items with one key are numbered in file order: the first gets `key`, the next ones
         // `key.1`, `key.2` and so on. A number whose id an item above already has is skipped,
         // so no two items of a note share an id.
-        let n = repeats.entry((kind, base.clone())).or_insert(0);
+        let (n, first) = (repeats.entry((kind, base.clone()))).or_insert((0, items.len()));
+        let twin = *n > 0;
+        if twin {
+            layout[*first].twin = true;
+        }
         let (key, id) = loop {
             let key = if *n == 0 {
                 base.clone()
@@ -1022,6 +1058,7 @@ fn items(
             block_id: parts.block_at,
             line_end: parts.line_end,
             end: last,
+            twin,
         });
         let parent = f.parent.map(|p| items[p].id.clone());
         let section = f.section.map(|s| items[s].id.clone());
@@ -2049,9 +2086,13 @@ mod tests {
     /// not its characters' boundaries.
     #[test]
     fn a_note_of_math_and_wide_characters_reads_without_a_panic() {
-        let check = |text: &str| {
-            let reads = std::panic::catch_unwind(|| (read(text), marks(text)));
-            assert!(reads.is_ok(), "{text:?}");
+        let mut was = String::new();
+        let mut check = |text: &str| {
+            let path = RelPath::new("n.md").unwrap();
+            let follows = |was: &str| crate::follow::follow(&path, was, text);
+            let reads = std::panic::catch_unwind(|| (marks(text), follows(text), follows(&was)));
+            assert!(reads.is_ok(), "{text:?} after {was:?}");
+            was = text.into();
         };
         // Text read from inside a blanked character, and a Unicode space after a block (#769).
         check("$$\nx$$\n\t$$\n\t🌋$$\n\tx");
