@@ -262,22 +262,27 @@ const setTail = StateEffect.define();
  * The fields or block id that end the line of a caret `reload` put before them, `{ from, to, text }`,
  * with the space ahead of them, while the caret stays there: words typed at `from` go ahead of them.
  * An edit keeps them while the caret's line still ends in `text` with the caret before it, however
- * much else it replaces (Tab on a task with subtasks puts in all their lines again). Null once the
- * caret goes elsewhere or they are edited.
+ * much else it replaces (Tab on a task with subtasks puts in all their lines again), and so does a
+ * key that leaves the caret where it was or moves it to `from`. Null once the caret goes elsewhere or
+ * they are edited.
  */
 const tailField = StateField.define({
   create: () => null,
   update(tail, tr) {
     // Undoing several edits at once has the effect of each, the first edit's last.
     const set = tr.effects.findLast((e) => e.is(setTail));
-    if (set || !tail) return set?.value ?? null;
-    // A move by itself leaves; the engine's marks coming in don't.
-    if (!tr.docChanged) return tr.selection ? null : tail;
+    const held = set ? set.value : tail;
+    if (!held) return null;
     const { empty, head } = tr.newSelection.main;
+    if (!tr.docChanged) {
+      const stays = set || tr.newSelection.eq(tr.startState.selection) || (empty && head === held.from);
+      return stays ? held : null;
+    }
+    // One set with an edit is checked too: redoing Tab can put the caret on a subtask's line.
     const { text, to } = tr.newDoc.lineAt(head);
-    const from = to - tail.text.length;
+    const from = to - held.text.length;
     // Typing may leave the caret short of `from`, inside a bracket closed for it.
-    return empty && text.endsWith(tail.text) && head <= from ? { from, to, text: tail.text } : null;
+    return empty && text.endsWith(held.text) && head <= from ? { from, to, text: held.text } : null;
   },
 });
 
@@ -348,10 +353,12 @@ function caretIn(doc, head, cut, { changes: raw, blocks }, next) {
  * lines around it changed; where on the line is as `caretIn` says, never inside a checkbox or a
  * date. A caret at the end of its line, before or after, goes before the fields or block id that
  * end the line, where the words end (`ends`), so the next words typed join neither: when the line
- * changed, when a changed selection became the caret, or when it was before them already. With no
- * words there, it stays last. While the caret stays there, `keepsTail` keeps them on their line
- * through typing, a line break, a paste, Tab and undo, but not through the redo of a line break or
- * paste, and a caret before them still counts as at the line's end when the note is read once more.
+ * changed, when a changed selection became the caret, or when it was before them already. One that
+ * `caretIn` leaves ahead of words the sync added (`- [ ] Boots▮`, now `- [ ] Boots for Ana
+ * due:2026-12-30`) stays there, and Enter splits the line there. With no words there, it stays last.
+ * While the caret stays there, `keepsTail` keeps them on their line through typing, a line break, a
+ * paste, Tab and undo, but not through the redo of a line break, a paste or Tab on a task with
+ * subtasks, and a caret before them still counts as at the line's end when the note is read once more.
  */
 export function reload(view, text, { moved, ends }) {
   const { doc, selection } = view.state;

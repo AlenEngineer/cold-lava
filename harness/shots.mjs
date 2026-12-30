@@ -988,12 +988,14 @@ const SCENARIOS = {
           ["Enter"],
           "- [ ] Call Ana soon due:2026-12-29\n- [ ] Buy milk",
         ],
-        // Inside a bracket the editor closed, and again after an undo.
+        // Inside a bracket the editor closed, moved out of it, and again after an undo.
         [[dated(28), dated(29)], " (soon", ["Enter"], "- [ ] Call Ana (soon) due:2026-12-29\n- [ ] Buy milk"],
+        [[dated(28), dated(29)], " (soon", ["ArrowRight", "Enter"], "- [ ] Call Ana (soon) due:2026-12-29\n- [ ] Buy milk"],
         [[dated(28), dated(29)], "", ["Enter", "Control+z", "Enter"], `${dated(29)}\n- [ ] Buy milk`],
         [[dated(28), dated(29)], " soon", ["Control+z", "Enter"], `${dated(29)}\n- [ ] Buy milk`],
-        // Moved in with its subtask, and back out.
-        [nested, "", ["Tab", "Enter"], `- [ ] Trip\n  ${dated(29)}\n  - [ ] Buy milk\n    - [ ] Ask about rent`],
+        // Moved in with its subtask, as far as it goes, and back out.
+        [[dated(28), dated(29)], "", ["Shift+Tab", "Enter"], `${dated(29)}\n- [ ] Buy milk`],
+        [nested, "", ["Tab", "Tab", "Enter"], `- [ ] Trip\n  ${dated(29)}\n  - [ ] Buy milk\n    - [ ] Ask about rent`],
         [nested, "", ["Tab", "Shift+Tab", "Enter"], `- [ ] Trip\n${dated(29)}\n- [ ] Buy milk\n  - [ ] Ask about rent`],
         // The same task under two parents, one ticked: the caret's line is as it was under the other.
         [
@@ -1016,6 +1018,11 @@ const SCENARIOS = {
       await pasteIn(page, { text: " soon\n- [ ] Buy milk" });
       await page.keyboard.type("!");
       await holds(page, "- [ ] Call Ana soon due:2026-12-29\n- [ ] Buy milk!");
+      // Redoing Tab puts the caret on the subtask's line, where a paste stays in one piece.
+      await syncAtEnd(...nested);
+      await keys(page, "Tab", "Control+z", "Control+y");
+      await pasteIn(page, { text: "Milk\nEggs" });
+      await holds(page, `- [ ] Trip\n  ${dated(29)}\n  Milk\nEggs  - [ ] Ask about rent`);
       // The note saved and synced once more with the caret still in the bracket.
       await syncAtEnd(dated(28), dated(29));
       await page.keyboard.type(" (soon");
