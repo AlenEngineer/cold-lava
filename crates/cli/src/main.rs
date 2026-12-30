@@ -171,10 +171,10 @@ mine's root, wherever ROOT is.
                                   delete-note or edit-frontmatter wrote or removed (its result's
                                   `undo`)
   lode repeat RULE                the next days a task repeating by RULE (`every week on Monday`)
-                                  is on, as ticking it would write them, as `next`, each again
-                                  in `parts` as {day, time}, `time` left out without --times,
-                                  and `ends` when none follows them; a rule lode can't
-                                  follow prints its refusal and exits with 2
+                                  is on, as ticking it would write them, as `next`, each
+                                  {day, time}, `time` left out without --times, and `ends`
+                                  when none follows them; a rule lode can't follow prints
+                                  its refusal and exits with 2
       --times \"09:00, 21:00\"       at these times of day
       --from YYYY-MM-DD            the day the task is on now, today when left out
       --until YYYY-MM-DD           the last day it comes back

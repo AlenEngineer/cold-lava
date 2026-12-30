@@ -240,8 +240,8 @@ lode follows these rules: `every:3-days`, `every:weekday`, `every:week-on-tuesda
 `every:2-weeks`, `every:month-on-the-last-friday`, `every:january-on-the-15th`, `every:year`,
 each with or without `-when-done`. `lode repeat "every month on the 1st" --times 09:00` prints
 the next days a rule lands on, or why lode can't follow it; with `--until 2027-03-01` it stops
-there and says whether the repeat ends. `next` holds each as text, `2027-01-01 09:00`, and `parts` the same
-in parts, `{"day": "2027-01-01", "time": "09:00"}`, with no `time` when the task has none.
+there and says whether the repeat ends. `next` holds each as
+`{"day": "2027-01-01", "time": "09:00"}`, with no `time` when the task has none.
 
 ## Links
 

@@ -21,6 +21,7 @@
 
   const history = $derived(app.history);
   const now = $derived(today());
+  const map = $derived(app.prefs.views.find((view) => view.id === "map"));
 
   /** The days the calendar shows: from the Monday 52 weeks before this week's to today. */
   const days = $derived.by(() => {
@@ -259,7 +260,7 @@
         <section class="card">
           <div class="chead">
             <h3>Gone quiet<span class="n">{gone.length}</span></h3>
-            <button class="btn ghost" type="button" title="See every note by how recently it was touched" onclick={() => go("map")}>Map<Kbd keys={["g", "m"]} /></button>
+            <button class="btn ghost" type="button" title="See every note by how recently it was touched" onclick={() => go(map.id)}>{map.name}<Kbd keys={["g", map.key]} /></button>
           </div>
           <p class="hint">Not changed or opened in lode for three months, the longest first.</p>
           {#if gone.length}

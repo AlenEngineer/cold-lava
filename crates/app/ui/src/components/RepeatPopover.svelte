@@ -97,9 +97,8 @@
   const failed = $derived(worded?.error ?? previewed.now?.error);
   const cannot = $derived(failed && api.problem(failed));
   const words = $derived(!rule ? null : worded === undefined ? "…" : worded.error ? api.problem(worded.error) : worded.value.repeats);
-  const next = $derived(previewed.now?.value ?? null);
-  const kept = $derived(next?.parts ?? []);
-  const ends = $derived(next?.ends ?? false);
+  const next = $derived(previewed.now?.value?.next ?? null);
+  const ends = $derived(previewed.now?.value?.ends ?? false);
 </script>
 
 <Pill bind:open icon="repeat" label="Repeat" shown={words} tone={worded?.error ? "danger" : "accent"} onclear={clear}>
@@ -173,8 +172,8 @@
           <span class="bad">{cannot}</span>
         {:else if next}
           <span class="muted lead">Next</span>
-          {#each kept as { day, time } (`${day} ${time}`)}<span class="mono">{shortDate(day)}{time ? ` ${time}` : ""}</span>{/each}
-          {#if until && !kept.length}<span class="muted">None: it ends first</span>{:else if until}<span class="muted">{ends ? "then no more" : `until ${shortDate(until)}`}</span>{/if}
+          {#each next as { day, time } (`${day} ${time}`)}<span class="mono">{shortDate(day)}{time ? ` ${time}` : ""}</span>{/each}
+          {#if until && !next.length}<span class="muted">None: it ends first</span>{:else if until}<span class="muted">{ends ? "then no more" : `until ${shortDate(until)}`}</span>{/if}
         {/if}
       </div>
     {/if}

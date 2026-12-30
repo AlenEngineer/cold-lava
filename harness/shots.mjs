@@ -1022,7 +1022,6 @@ const SCENARIOS = {
     const closed = () => page.waitForSelector("#switcher", { state: "detached" });
     try {
       await atNotes(page);
-      assert.deepEqual(await page.locator(".nav .label").allTextContents(), ["Notes", "Agenda", "Day", "Query", "History", "Map"]);
       await sleep(1150);
       assert.deepEqual((await calls()).filter(([cmd]) => cmd === "opened"), [], "auto-picking row 0 at launch doesn't log opened");
       const firstPath = await page.textContent("#note .path");
@@ -1869,11 +1868,15 @@ const SCENARIOS = {
   async keyboard(theme) {
     const page = await open(theme);
     await atNotes(page);
+    const nav = await page.$$eval(".nav button", (all) => all.map((b) => [b.title, b.querySelector(".label").textContent]));
+    assert.deepEqual(nav, VIEWS.map(({ name, key }) => [`${name} (g ${key})`, name]));
     await keys(page, "g");
     assert.deepEqual(await page.$$eval("#gpending span", (all) => all.map((s) => s.textContent)), VIEWS.map((v) => `${v.key} ${v.name}`));
     await shot(page, "g-keys", theme);
     await keys(page, "Escape", "?");
     await page.waitForSelector("#keys:not([hidden])");
+    const listed = await page.$$eval("#keys .keymap dt", (all) => all.map((dt) => [...[...dt.children].map((k) => k.textContent), dt.nextElementSibling.textContent]));
+    assert.deepEqual(listed.slice(0, VIEWS.length), VIEWS.map(({ name, key }) => ["g", key, name]), "the views come first");
     assert.equal(await page.evaluate(() => document.querySelectorAll("#task-keys dt").length), 11, "every action on a task, Add subtask among them");
     await shot(page, "keyboard", theme);
     await keys(page, "Escape");
