@@ -263,8 +263,8 @@ const setTail = StateEffect.define();
  * with the space ahead of them, while the caret stays there: words typed at `from` go ahead of them.
  * An edit keeps them while the caret's line still ends in `text` with the caret before it, however
  * much else it replaces (Tab on a task with subtasks puts in all their lines again), and so does a
- * key that leaves the caret where it was or moves it to `from`. Null once the caret goes elsewhere or
- * they are edited.
+ * key that leaves the caret where it was or moves it forward, up to `from`. Null once the caret moves
+ * back or past `from`, or they are edited.
  */
 const tailField = StateField.define({
   create: () => null,
@@ -275,7 +275,7 @@ const tailField = StateField.define({
     if (!held) return null;
     const { empty, head } = tr.newSelection.main;
     if (!tr.docChanged) {
-      const stays = set || tr.newSelection.eq(tr.startState.selection) || (empty && head === held.from);
+      const stays = set || (empty && tr.startState.selection.main.head <= head && head <= held.from);
       return stays ? held : null;
     }
     // One set with an edit is checked too: redoing Tab can put the caret on a subtask's line.

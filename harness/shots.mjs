@@ -990,7 +990,7 @@ const SCENARIOS = {
         ],
         // Inside a bracket the editor closed, moved out of it, and again after an undo.
         [[dated(28), dated(29)], " (soon", ["Enter"], "- [ ] Call Ana (soon) due:2026-12-29\n- [ ] Buy milk"],
-        [[dated(28), dated(29)], " (soon", ["ArrowRight", "Enter"], "- [ ] Call Ana (soon) due:2026-12-29\n- [ ] Buy milk"],
+        [[dated(28), dated(29)], " [[Mauna Loa", ["ArrowRight", "ArrowRight", "Enter"], "- [ ] Call Ana [[Mauna Loa]] due:2026-12-29\n- [ ] Buy milk"],
         [[dated(28), dated(29)], "", ["Enter", "Control+z", "Enter"], `${dated(29)}\n- [ ] Buy milk`],
         [[dated(28), dated(29)], " soon", ["Control+z", "Enter"], `${dated(29)}\n- [ ] Buy milk`],
         // Moved in with its subtask, as far as it goes, and back out.
