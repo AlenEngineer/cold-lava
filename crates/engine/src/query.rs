@@ -90,11 +90,11 @@ fn matches(q: &Query, ranges: &[Range], note: &Note, item: &Item) -> bool {
     let says = |t: &str| search_key(&item.text).contains(&search_key(t));
     let holds = |(name, value): (&String, &String)| item.fields.get(name) == Some(value);
     let dated = |range: &Range| {
-        let value = match range.field {
-            "day" => item.day.as_deref(),
-            field => item.fields.get(field).map(String::as_str),
+        let day = match range.field {
+            "day" => item.day,
+            field => item.fields.get(field).and_then(|v| Day::parse(v).ok()),
         };
-        match value.and_then(|v| Day::parse(v).ok()) {
+        match day {
             None => range.missing,
             Some(day) => {
                 range.after.is_none_or(|after| day >= after)
@@ -222,7 +222,7 @@ mod tests {
         let in_note = note(&path, &["field-trip"]);
         let flight = Item {
             state: Some(Status::Todo),
-            day: Some("2026-12-10".into()),
+            day: Day::parse("2026-12-10").ok(),
             ..item(
                 &path,
                 ItemKind::Task,
@@ -233,7 +233,7 @@ mod tests {
         };
         let hike = Item {
             state: Some(Status::Doing),
-            day: Some("2026-12-12".into()),
+            day: Day::parse("2026-12-12").ok(),
             ..item(
                 &path,
                 ItemKind::Task,

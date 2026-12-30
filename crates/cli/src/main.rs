@@ -98,10 +98,11 @@ mine's root, wherever ROOT is.
       --name NAME                  called NAME instead of `image`, with -2, -3 and so on after
                                    it when any file in the mine is called that
   lode render [ROOT] PATH         one note as HTML for reading
-  lode summary [ROOT]             the mine's root, counts, tags, folders, the folders left out
-                                  and why, today's inbox note, or what lode refuses while it
-                                  can't follow a setting, and in `inbox_label` what the inbox
-                                  is called where a task can go
+  lode summary [ROOT]             the mine's root, what lode `reads` of it as a sentence, counts,
+                                  tags, folders, the folders left out and why, today's inbox
+                                  note, or what lode refuses while it can't follow a setting,
+                                  and in `inbox_label` what the inbox is called where a task
+                                  can go
   lode settings [ROOT]            the mine's `inbox` and `date` as its .lode.toml sets them (null
                                   when left out), lode's `defaults` for them, `refusing` (each
                                   `{key, why}` lode can't follow), and the file
@@ -170,9 +171,10 @@ mine's root, wherever ROOT is.
                                   delete-note or edit-frontmatter wrote or removed (its result's
                                   `undo`)
   lode repeat RULE                the next days a task repeating by RULE (`every week on Monday`)
-                                  is on, as ticking it would write them, as `next`, and `ends`
-                                  when none follows them; a rule lode can't follow prints its
-                                  refusal and exits with 2
+                                  is on, as ticking it would write them, as `next`, each
+                                  {day, time}, `time` left out without --times, and `ends`
+                                  when none follows them; a rule lode can't follow prints
+                                  its refusal and exits with 2
       --times \"09:00, 21:00\"       at these times of day
       --from YYYY-MM-DD            the day the task is on now, today when left out
       --until YYYY-MM-DD           the last day it comes back

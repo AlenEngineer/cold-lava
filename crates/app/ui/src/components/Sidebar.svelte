@@ -10,9 +10,6 @@
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
 
-  /** Each view's key after `g`. */
-  const KEYS = { notes: "n", agenda: "a", day: "d", query: "q", history: "h", map: "m" };
-
   const tally = $derived(app.agenda?.tally ?? { overdue: 0, today: 0 });
   const due = $derived(tally.overdue + tally.today);
   const notes = $derived(app.summary?.notes ?? 0);
@@ -50,10 +47,10 @@
     </button>
   </div>
   <nav class="nav" aria-label="Views">
-    {#each app.prefs.views as { id: view, name } (view)}
+    {#each app.prefs.views as { id: view, name, key } (view)}
       <button
         type="button"
-        title="{name} (g {KEYS[view]})"
+        title="{name} (g {key})"
         aria-current={app.view === view ? "page" : "false"}
         onclick={() => go(view)}
       >
@@ -65,7 +62,7 @@
         {:else}
           <span class="count"></span>
         {/if}
-        <span class="keys"><kbd>g</kbd><kbd>{KEYS[view]}</kbd></span>
+        <span class="keys"><kbd>g</kbd><kbd>{key}</kbd></span>
       </button>
     {/each}
   </nav>

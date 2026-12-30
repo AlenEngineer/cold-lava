@@ -113,6 +113,17 @@ fn queries_and_refusals_come_back_as_json() {
         "FIELD:DAY is that day"
     );
     assert_eq!(json(&lode(&["day", "2026-02-28"])), "2026-02-28");
+    let next = |times: &[&str]| {
+        let args = [
+            &["repeat", "every day", "--from", "2026-12-31", "-n", "1"],
+            times,
+        ]
+        .concat();
+        json(&lode(&args))["next"].clone()
+    };
+    assert_eq!(next(&[]), serde_json::json!([{"day": "2027-01-01"}]));
+    let nine = serde_json::json!([{"day": "2027-01-01", "time": "09:00"}]);
+    assert_eq!(next(&["--times", "09:00"]), nine);
     for command in ["query", "agenda"] {
         let refused = lode(&[command, EXAMPLE, "--on", "2026-02-30"]);
         assert_eq!(refused.status.code(), Some(2), "{command}");
@@ -166,6 +177,11 @@ fn an_obsidian_vault_is_refused_and_nothing_is_written_into_it() {
     let summary = json(&lode_on(today, &["summary", root]));
     assert_eq!(summary["left_out"], serde_json::json!(["Vault"]));
     assert_eq!(summary["left_out_why"], why);
+    let reads = summary["reads"].as_str().unwrap();
+    let root_said = summary["root"].as_str().unwrap();
+    for said in [root_said, "hidden files", "node_modules", "symlinks"] {
+        assert!(reads.contains(said), "{said}: {reads}");
+    }
     let tasks = json(&lode(&["query", root, "--tasks"]));
     assert_eq!(tasks, serde_json::json!([]), "its tasks aren't the mine's");
     let render = lode(&["render", root, "Vault/Trip.md"]);

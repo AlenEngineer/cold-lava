@@ -11,7 +11,7 @@ use crate::model::{ItemKind, Link, LinkForm, RelPath, Resolution, Status};
 use crate::parse::{self, HIDDEN, Layout};
 use crate::resolve::{self, Resolver};
 use crate::settings;
-use crate::workspace::skipped;
+use crate::workspace::{NODE_MODULES, skipped};
 use crate::write::{self, Folder};
 use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 use regex::Regex;
@@ -634,7 +634,7 @@ fn walk(vault: &Path, obsidian: &Obsidian, reported: &mut Vec<Reported>) -> Resu
                 LODE_TOML => left_out(&path, dir, "a mine's settings are its root's .lode.toml"),
                 LODE => left_out(&path, dir, "lode's data from a workspace inside the vault"),
                 OBSIDIAN => left_out(&path, dir, "the settings of a vault inside the vault"),
-                "node_modules" if dir => left_out(&path, dir, "a mine skips node_modules folders"),
+                NODE_MODULES if dir => left_out(&path, dir, "a mine skips node_modules folders"),
                 _ if dir => left_out(&path, dir, "a mine skips names starting with ."),
                 _ if entry.path_is_symlink() => left_out(&path, false, SYMLINK),
                 _ => {}

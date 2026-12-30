@@ -244,10 +244,10 @@ pub struct Item {
     /// task whose next occurrence has no day in the calendar is found out only as it is ticked.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub tick: Option<Tick>,
-    /// Tasks only: the day the task is planned for, `scheduled` when it has one, else `due`
-    /// (YYYY-MM-DD). The agenda, the Day view and `Query::dates["day"]` all go by it.
+    /// Tasks only: the day the task is planned for, `scheduled` when it has one, else `due`.
+    /// The agenda, the Day view and `Query::dates["day"]` all go by it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub day: Option<String>,
+    pub day: Option<Day>,
     /// Times of day from `time:09:00`, `time:09:00-10:15` or `time:09:00,21:00`, in the order
     /// written. A repeating task with several times recurs at each of them.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
@@ -756,6 +756,8 @@ pub struct Summary {
     /// from a folder in the mine, it is still the mine's root. Text as the app shows it, so a
     /// folder name that isn't UTF-8 has U+FFFD where the app has it.
     pub root: String,
+    /// What lode reads of the mine and what it skips: a sentence for showing (`workspace::reads`).
+    pub reads: String,
     pub notes: usize,
     pub tasks: usize,
     /// Tasks that are todo or doing: what `done: false` finds.

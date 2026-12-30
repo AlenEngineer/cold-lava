@@ -164,10 +164,10 @@
     if (field) return inField(e);
     if (gPending) {
       setGPending(false);
-      const view = { n: "notes", a: "agenda", d: "day", q: "query", h: "history", m: "map" }[e.key];
+      const view = app.prefs?.views.find((view) => view.key === e.key);
       if (view) {
         e.preventDefault();
-        go(view);
+        go(view.id);
       }
       return;
     }
@@ -264,11 +264,8 @@
 
 {#if gPending}
   <div class="gpending" id="gpending">
-    <span><kbd>n</kbd> Notes</span>
-    <span><kbd>a</kbd> Agenda</span>
-    <span><kbd>d</kbd> Day</span>
-    <span><kbd>q</kbd> Query</span>
-    <span><kbd>h</kbd> History</span>
-    <span><kbd>m</kbd> Map</span>
+    {#each app.prefs?.views as { id, name, key } (id)}
+      <span><kbd>{key}</kbd> {name}</span>
+    {/each}
   </div>
 {/if}

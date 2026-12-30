@@ -27,8 +27,9 @@
   import { untrack } from "svelte";
   import { BANDS, ago, bandOf, lastTouch } from "../lib/activity.js";
   import { REST, simulation, tick } from "../lib/force.js";
-  import { app, chooseMine, dialogOpen, openNote } from "../lib/store.svelte.js";
+  import { app, dialogOpen, openNote } from "../lib/store.svelte.js";
   import { plural, titleOf } from "../lib/format.js";
+  import EmptyWorkspace from "../components/EmptyWorkspace.svelte";
   import Icon from "../lib/ui/Icon.svelte";
   import Kbd from "../lib/ui/Kbd.svelte";
 
@@ -61,7 +62,6 @@
     const notes = n < total ? `${n.toLocaleString()} of ${plural(total, "note")}, the latest touched` : plural(n, "note");
     return `${notes}, ${plural(edgeCount, "link")}`;
   });
-  const left = $derived(app.summary?.left_out_why);
 
   /** The status line's note: the one under the pointer, else the one picked. */
   const focused = $derived.by(() => {
@@ -508,18 +508,7 @@
 
 {#if !app.summary?.notes || !n}
   <div class="scroll">
-    <div class="empty">
-      <Icon name="inbox" size="glyph" />
-      <h2>No notes in this folder yet</h2>
-      <p>
-        lode reads every .md file in {app.ws?.root} and its subfolders, but not hidden folders or a folder with its own .lode.toml or .obsidian/.{left
-          ? ` Here, ${left}.`
-          : ""} Write a note in your editor and it shows up here at once.
-      </p>
-      <div>
-        <button class="btn" type="button" onclick={chooseMine}><Icon name="folder" size="sm" />Choose another folder</button>
-      </div>
-    </div>
+    <EmptyWorkspace />
   </div>
 {:else}
   <div class="map" bind:this={wrap}>

@@ -12,12 +12,12 @@
     { "id": "dark", "name": "Dark" }
   ],
   "views": [
-    { "id": "notes", "name": "Notes" },
-    { "id": "agenda", "name": "Agenda" },
-    { "id": "day", "name": "Day" },
-    { "id": "query", "name": "Query" },
-    { "id": "history", "name": "History" },
-    { "id": "map", "name": "Map" }
+    { "id": "notes", "name": "Notes", "key": "n" },
+    { "id": "agenda", "name": "Agenda", "key": "a" },
+    { "id": "day", "name": "Day", "key": "d" },
+    { "id": "query", "name": "Query", "key": "q" },
+    { "id": "history", "name": "History", "key": "h" },
+    { "id": "map", "name": "Map", "key": "m" }
   ],
   "xdg_mines_dir": "~/Documents",
   "config_path": "~/.config/org.lode.desktop/settings.json",

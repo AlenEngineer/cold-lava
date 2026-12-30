@@ -26,12 +26,12 @@ FAKED = {
     "answers with harness/app-settings.json, which prefs.rs's test keeps to a first start",
     "save_app_settings": "the app's own settings file, kept in the server's memory",
     "open_mine_config": "opens .lode.toml in the system's editor",
-    "image": "no lode command reads an image as a data: URL yet, so it restates main.rs's image: "
-    "the types, the 16 MB and the files lode lists",
+    "image": "the file's bytes, which no lode command prints; it refuses none, so main.rs's "
+    "refusals aren't seen here",
     "open_in_obsidian": "opens Obsidian",
     "open_in_editor": "opens the system's editor",
-    "open_url": "opens the browser or the mail app; it restates main.rs's web_or_mail to refuse "
-    "the rest",
+    "open_url": "opens the browser or the mail app; it refuses no link, and main.rs's test of "
+    "web_or_mail holds which it opens",
 }
 
 MAIN, SERVER, CHECK = "crates/app/src/main.rs", "harness/server.py", "scripts/check-harness.sh"

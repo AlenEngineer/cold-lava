@@ -451,6 +451,7 @@ impl Workspace {
         let left_out_why = (!left_out.is_empty()).then(|| mine::left_out_why(&left_out));
         Summary {
             root: self.root.to_string_lossy().into_owned(),
+            reads: reads(&self.root),
             notes: self.notes.len(),
             tasks: tasks.len(),
             open_tasks: tasks.iter().filter(|t| t.done == Some(false)).count(),
@@ -888,10 +889,25 @@ pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync)
         .collect()
 }
 
-/// Hidden files and folders (`.obsidian`, `.git`, `.trash`) and `node_modules` are not in the
+/// A name `skipped` leaves out, beside the hidden ones.
+pub(crate) const NODE_MODULES: &str = "node_modules";
+
+/// Hidden files and folders (`.obsidian`, `.git`, `.trash`) and `NODE_MODULES` are not in the
 /// workspace.
 pub(crate) fn skipped(name: &str) -> bool {
-    name.starts_with('.') || name == "node_modules"
+    name.starts_with('.') || name == NODE_MODULES
+}
+
+/// What lode reads of the mine at `root`, as a sentence for showing: what the scan skips
+/// (`skipped`, symlinks) and `mine::leaves_out`, in words.
+fn reads(root: &Path) -> String {
+    format!(
+        "lode reads every .md file in {} and its subfolders, but not hidden files and folders, \
+         {NODE_MODULES}, symlinks, or a folder with its own {} or {}/.",
+        root.display(),
+        mine::LODE_TOML,
+        mine::OBSIDIAN
+    )
 }
 
 /// Whether a folder `path` is in, below the root, holds its own `.lode.toml` or `.obsidian/`,
