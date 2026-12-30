@@ -786,7 +786,15 @@ const SCENARIOS = {
           " two",
           "- [ ] Socks\n- [x] Red two boots",
         ],
-        // Unless its own line stays as it was, and another task with the same words comes first.
+        // A task's words put on fewer lines: the caret stays with the words around it.
+        [
+          "- [ ] Pack\n  the car\n  and the tent",
+          ["Control+Home", "ArrowDown", "End"],
+          "- [ ] Pack the car\n  and the tent",
+          " two",
+          "- [ ] Pack the car two\n  and the tent",
+        ],
+        // Another task with the same words comes first: the caret stays on its own line, which is as it was.
         ["# Trip\n- [ ] Pills", ["Control+End"], "- [ ] Pills\n# Trip\n- [ ] Pills", " two", "- [ ] Pills\n# Trip\n- [ ] Pills two"],
         // Tasks with the same words, one reworded, or one gone as the next is ticked: the caret stays on its own.
         [
@@ -929,40 +937,71 @@ const SCENARIOS = {
         await holds(page, synced);
       }
 
-      // Enter where a sync put the caret before the fields or block id that end its line: they stay on it.
-      const dated = (day) => `- [ ] Call Ana due:2026-12-${day}`;
-      const ENTER_CASES = [
-        [[dated(28), dated(29)], "", "Enter", `${dated(29)}\n- [ ] Buy milk`],
-        [[dated(28), dated(29)], " soon", "Enter", "- [ ] Call Ana soon due:2026-12-29\n- [ ] Buy milk"],
-        [[dated(28), dated(29), dated(30)], "", "Enter", `${dated(30)}\n- [ ] Buy milk`],
-        [[dated(28), dated(29)], "", "Shift+Enter", `${dated(29)}\nBuy milk`],
-        [["# Trip ", "# Trip ^trip"], "", "Enter", "# Trip ^trip\nBuy milk"],
-      ];
-      for (const [[initial, ...syncs], typed, enter, after] of ENTER_CASES) {
+      // A line break put in where a sync put the caret before the fields or block id that end its
+      // line, by any key or a paste: they stay on it.
+      const syncAtEnd = async (initial, ...syncs) => {
         await typeOver(page, initial);
         await saveNote(page);
         await keys(page, "Control+End");
         for (const synced of syncs) await syncDisk(synced);
+      };
+      const dated = (day) => `- [ ] Call Ana due:2026-12-${day}`;
+      const ticked = "- [x] Call Ana done:2026-12-28";
+      const ENTER_CASES = [
+        [[dated(28), dated(29)], "", ["Enter"], `${dated(29)}\n- [ ] Buy milk`],
+        [[dated(28), dated(29)], " soon", ["Enter"], "- [ ] Call Ana soon due:2026-12-29\n- [ ] Buy milk"],
+        [[dated(28), dated(29), dated(30)], "", ["Enter"], `${dated(30)}\n- [ ] Buy milk`],
+        [[dated(28), dated(29)], "", ["Shift+Enter"], `${dated(29)}\nBuy milk`],
+        [["# Trip ", "# Trip ^trip"], "", ["Enter"], "# Trip ^trip\nBuy milk"],
+        // Fields put in right at the caret, with a task added below or by themselves.
+        [["- [ ] Call Ana", `${ticked}\n- [ ] Tent`], "", ["Enter"], `${ticked}\n- [ ] Buy milk\n- [ ] Tent`],
+        [["- [ ] Call Ana", `${ticked}\n- [ ] Tent`], "", ["Shift+Enter"], `${ticked}\nBuy milk\n- [ ] Tent`],
+        [
+          [dated(28), "- [x] Call Ana due:2026-12-28 done:2026-12-28\n- [ ] Tent"],
+          "",
+          ["Enter"],
+          "- [x] Call Ana due:2026-12-28 done:2026-12-28\n- [ ] Buy milk\n- [ ] Tent",
+        ],
+        [["- [ ] Boots", "- [ ] Boots due:2026-12-30"], "", ["Enter"], "- [ ] Boots due:2026-12-30\n- [ ] Buy milk"],
+        // Words synced in before the date the caret was put before.
+        [
+          [dated(28), dated(29), "- [ ] Call Ana soon due:2026-12-29"],
+          "",
+          ["Enter"],
+          "- [ ] Call Ana soon due:2026-12-29\n- [ ] Buy milk",
+        ],
+        // Inside a bracket the editor closed, and again after an undo.
+        [[dated(28), dated(29)], " (soon", ["Enter"], "- [ ] Call Ana (soon) due:2026-12-29\n- [ ] Buy milk"],
+        [[dated(28), dated(29)], "", ["Enter", "Control+z", "Enter"], `${dated(29)}\n- [ ] Buy milk`],
+        [[dated(28), dated(29)], " soon", ["Control+z", "Enter"], `${dated(29)}\n- [ ] Buy milk`],
+      ];
+      for (const [texts, typed, pressed, after] of ENTER_CASES) {
+        await syncAtEnd(...texts);
         await page.keyboard.type(typed);
-        await keys(page, enter);
+        await keys(page, ...pressed);
         await page.keyboard.type("Buy milk");
         await holds(page, after);
       }
-      // The editor closes a bracket typed there, and the engine's marks come while the caret is in it.
-      await typeOver(page, dated(28));
+      await syncAtEnd(dated(28), dated(29));
+      await pasteIn(page, { text: " soon\n- [ ] Buy milk" });
+      await page.keyboard.type("!");
+      await holds(page, "- [ ] Call Ana soon due:2026-12-29\n- [ ] Buy milk!");
+      // The note saved and synced once more with the caret still in the bracket.
+      await syncAtEnd(dated(28), dated(29));
+      await page.keyboard.type(" (soon");
       await saveNote(page);
-      await keys(page, "Control+End");
-      await syncDisk(dated(29));
+      await syncDisk("- [ ] Call Ana (soon) due:2026-12-29\n- [ ] Tent");
+      await keys(page, "Enter");
+      await holds(page, "- [ ] Call Ana (soon) due:2026-12-29\n- [ ] \n- [ ] Tent");
+      // The engine's marks come while the caret is in the bracket, which is then typed closed.
+      await syncAtEnd(dated(28), dated(29));
       await Promise.all([answered(page, "marks", ({ text }) => text.includes("(soon)")), page.keyboard.type(" (soon")]);
       await sleep(100);
       await page.keyboard.type(")");
       await keys(page, "Enter");
       await holds(page, "- [ ] Call Ana (soon) due:2026-12-29\n- [ ] ");
       // A caret the person put there splits the line, as anywhere else.
-      await typeOver(page, dated(28));
-      await saveNote(page);
-      await keys(page, "Control+End");
-      await syncDisk(dated(29));
+      await syncAtEnd(dated(28), dated(29));
       await keys(page, "ArrowLeft", "ArrowRight", "Enter");
       await holds(page, "- [ ] Call Ana\n- [ ]  due:2026-12-29");
 

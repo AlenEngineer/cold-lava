@@ -66,9 +66,13 @@ mine's root, wherever ROOT is.
                                    item both texts have, `{was, now}` from 0, and `ends`, in
                                    UTF-16 units, where an item's words end before the fields it
                                    holds or the block id that end a line of them; each line
-                                   ending counts as one. `moved` leaves out items with the same
-                                   words under one parent in either text, what is nested in
-                                   them, and lines below an item's words: a line diff places those
+                                   ending counts as one. `moved` goes by an item's words or
+                                   block id, so it takes a new task with the exact words a
+                                   reworded one had for that one. It leaves out items with the
+                                   same words under one parent in either text, what is nested in
+                                   them, items whose words are on more or fewer lines than
+                                   before, and lines below an item's words: a line diff places
+                                   those
   lode save-note [ROOT] PATH --text TEXT --was SHOWN
                                   write TEXT as the note's whole text; refused as `changed` when
                                   the note no longer holds SHOWN, the text read before the change;

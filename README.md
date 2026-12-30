@@ -164,9 +164,11 @@ An editor that holds a note's text while another program changes it reads it aga
 `lode read-note PATH --was SHOWN`. When the note no longer holds SHOWN, it prints `follow` too, for
 where the caret goes: `moved` has each line of the words of an item both texts have, as `{was, now}`
 counted from 0, and `ends` where an item's words end, in UTF-16 units, on each of their lines that
-fields it holds or its block id end. Each line ending counts as one character. `moved` leaves out
-what lode can't be sure of, for a line diff to place: an item whose words another one under the same
-parent has too, in either text, what is nested in it, and the lines below an item's words.
+fields it holds or its block id end. Each line ending counts as one character. `moved` matches items
+by their words, or their block ids, so it can be wrong: when a task is reworded and a new one gets
+the exact words it had, `moved` takes the new one for it. It leaves out, for a line diff to place, an
+item whose words another one under the same parent has too, in either text, what is nested in it, an
+item whose words are on more or fewer lines than before, and the lines below an item's words.
 
 `lode edit-frontmatter PATH` makes one change to a note's frontmatter: `--add-tag TAG`,
 `--remove-tag TAG`, `--add KEY VALUE`, `--set KEY VALUE` or `--remove KEY`. It rewrites that entry's

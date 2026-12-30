@@ -2,7 +2,7 @@
 // offers, and what a paste or a drop does. What Enter and Tab do to lists is lines.js's.
 
 import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, closeCompletion, completionStatus, moveCompletionSelection } from "@codemirror/autocomplete";
-import { history, historyKeymap, insertNewline, standardKeymap } from "@codemirror/commands";
+import { history, historyKeymap, insertNewline, invertedEffects, standardKeymap } from "@codemirror/commands";
 import { ChangeSet, Compartment, EditorSelection, EditorState, Prec, StateEffect, StateField, Text, Transaction } from "@codemirror/state";
 import { Decoration, EditorView, keymap, runScopeHandlers, showTooltip, ViewPlugin } from "@codemirror/view";
 import { bestFirst, folderOf, plural } from "./format.js";
@@ -259,23 +259,58 @@ const historySlot = new Compartment();
 
 const setTail = StateEffect.define();
 /**
- * The fields or block id that end the line of a caret `reload` put before them, `{ at, to }`, while
- * the caret stays there: words typed at `at` go ahead of them. Null once the caret goes elsewhere or
- * they are edited.
+ * The fields or block id that end the line of a caret `reload` put before them, `{ from, to }`,
+ * while the caret stays there: words typed at `from` go ahead of them. Null once the caret goes
+ * elsewhere or they are edited.
  */
 const tailField = StateField.define({
   create: () => null,
   update(tail, tr) {
-    const set = tr.effects.find((e) => e.is(setTail));
+    // Undoing several edits at once has the effect of each, the first edit's last.
+    const set = tr.effects.findLast((e) => e.is(setTail));
     if (set || !tail) return set?.value ?? null;
-    const [at, to] = [tr.changes.mapPos(tail.at, 1), tr.changes.mapPos(tail.to, 1)];
+    const [from, to] = [tr.changes.mapPos(tail.from, 1), tr.changes.mapPos(tail.to, -1)];
     const { empty, head } = tr.newSelection.main;
-    // Typing may leave the caret short of `at`, inside a bracket closed for it: only a move by itself leaves.
-    const left = !tr.docChanged && tr.selection && !(empty && head === at);
-    const edited = tr.newDoc.sliceString(at, to) !== tr.startState.sliceDoc(tail.at, tail.to);
-    return left || edited ? null : { at, to };
+    // Typing may leave the caret short of `from`, inside a bracket closed for it. A move by itself leaves.
+    const moved = !tr.docChanged && tr.selection;
+    const there = moved ? head === from : tr.newDoc.lineAt(from).from <= head && head <= from;
+    const edited = tr.newDoc.sliceString(from, to) !== tr.startState.sliceDoc(tail.from, tail.to);
+    return empty && there && !edited ? { from, to } : null;
   },
 });
+
+/**
+ * Keeps a line's tail (`tailField`) on it: of what is put in at the caret before the tail, by any
+ * key or paste, a line break and what follows it goes after the tail. Undo brings the tail back with
+ * the text.
+ */
+const keepsTail = [
+  tailField,
+  EditorState.transactionFilter.of((tr) => {
+    const tail = tr.startState.field(tailField);
+    if (!tail || !tr.isUserEvent("input")) return tr;
+    const edits = [];
+    tr.changes.iterChanges((from, to, _from, _to, insert) => edits.push({ from, to, insert: insert.toString() }));
+    const [{ from, to, insert } = {}, ...others] = edits;
+    const at = insert?.indexOf("\n") ?? -1;
+    // Text dropped elsewhere goes where it was dropped.
+    if (at < 0 || others.length || to !== tr.startState.selection.main.head) return tr;
+    return {
+      changes: [
+        { from, to, insert: insert.slice(0, at) },
+        { from: tail.to, insert: insert.slice(at) },
+      ],
+      selection: { anchor: tail.to - (to - from) + insert.length },
+      effects: setTail.of(null),
+      userEvent: tr.annotation(Transaction.userEvent),
+      scrollIntoView: tr.scrollIntoView,
+    };
+  }),
+  invertedEffects.of((tr) => {
+    const [was, now] = [tr.startState.field(tailField), tr.state.field(tailField)];
+    return tr.docChanged && was !== now ? [setTail.of(was)] : [];
+  }),
+];
 
 /**
  * Where a caret at `head` in `doc` goes in `next`, which `lineChanges` gives `raw` and `blocks` for.
@@ -309,10 +344,10 @@ function caretIn(doc, head, cut, { changes: raw, blocks }, next) {
  * lines, the last of them. A caret on a changed line of an item the engine finds in `text` too
  * (`moved`, model.rs `Follow`) goes with the item, wherever its line is now, and any other as the
  * lines around it changed; where on the line is as `caretIn` says, never inside a checkbox or a
- * date. At the end of a line that ends in a task's fields or a block id, it goes before them, where
- * the words end (`ends`), so the next words typed join neither, and stays there when the note is
- * read once more; what comes after it is kept for Enter (`tailField`). With no words there, it stays
- * last.
+ * date. From the end of a line that changed, or to the end of one, it goes before the fields or
+ * block id that end the line, where the words end (`ends`), so the next words typed join neither;
+ * they are kept on their line from then on (`keepsTail`), and a caret before them still counts as at
+ * the line's end when the note is read once more. With no words there, it stays last.
  */
 export function reload(view, text, { moved, ends }) {
   const { doc, selection } = view.state;
@@ -326,11 +361,11 @@ export function reload(view, text, { moved, ends }) {
     if (!range.empty && !cut) return range.map(changes);
     // A selection of whole lines ends at the start of the next one, which isn't in it.
     const wholeLines = cut && range.head === range.to && doc.lineAt(range.to).from === range.to;
-    const head = wholeLines ? range.to - 1 : range.head;
+    const head = wholeLines ? range.to - 1 : range.head === before?.from ? before.to : range.head;
     const line = doc.lineAt(head);
     const start = changes.mapPos(line.from, 1);
     const kept = next.lineAt(start).from === start && next.lineAt(start).text === line.text;
-    const goes = kept ? undefined : moved.find(({ was }) => was === line.number - 1);
+    const goes = moved.find(({ was }) => was === line.number - 1);
     let at;
     if (goes) {
       const to = next.line(goes.now + 1);
@@ -338,10 +373,11 @@ export function reload(view, text, { moved, ends }) {
     } else at = caretIn(doc, head, cut, diff, next);
     const on = next.lineAt(at);
     const wordsEnd = ends.find((end) => on.from <= end && end < on.to);
-    const goesBefore = at === on.to ? cut || !kept : at === wordsEnd && head === before?.at;
-    if (wordsEnd === undefined || !goesBefore) return EditorSelection.cursor(at);
-    if (range === selection.main) tail = { at: wordsEnd, to: on.to };
-    return EditorSelection.cursor(wordsEnd);
+    const atEnd = head === line.to || at === on.to;
+    const goesBefore = at >= wordsEnd && atEnd && (cut || !kept || before);
+    // Or it is still inside a bracket closed for it, before the tail.
+    if (goesBefore || (before && at < wordsEnd)) tail = { from: wordsEnd, to: on.to };
+    return EditorSelection.cursor(goesBefore ? wordsEnd : at);
   });
   view.dispatch({
     changes,
@@ -382,16 +418,6 @@ const edits = (editOf) => (view) => {
   return Boolean(edit);
 };
 
-/** Enter where `reload` put the caret before what ends its line: the new line `editOf` gives, or a plain one, starts after that. */
-const afterTail = (editOf) => (view) => {
-  const { doc, selection } = view.state;
-  const tail = view.state.field(tailField);
-  if (!tail || !selection.main.empty || selection.main.head !== tail.at || tail.to !== doc.lineAt(tail.at).to) return false;
-  const { to } = tail;
-  apply(view, editOf(doc.toString(), to) ?? { from: to, to, insert: "\n", start: to + 1, end: to + 1 });
-  return true;
-};
-
 /** Closes the offers on screen, those waiting for a newer answer too; with none, Esc is left to the app. */
 const closeOffers = (view) => offersShown(view.state) && closeCompletion(view);
 
@@ -406,7 +432,6 @@ const OFFER_KEYS = [
 
 /** Enter goes on with a list or ends it, and Tab and Shift+Tab move its lines in and out, or leave the text. */
 const KEYS = [
-  { key: "Enter", run: afterTail(entered), shift: afterTail(() => null) },
   { key: "Enter", run: edits((text, from, to) => (from === to ? entered(text, from) : null)) },
   { key: "Enter", run: insertNewline, shift: insertNewline },
   { key: "Tab", run: edits((text, from, to) => tabbed(text, from, to, false)), shift: edits((text, from, to) => tabbed(text, from, to, true)) },
@@ -430,7 +455,7 @@ function imagesIn({ files, items }) {
 export const extensions = ({ onChange, onPasteImages, marksOf, notesFor, tagsFor }) => [
   theme,
   marksField,
-  tailField,
+  keepsTail,
   marksAndOffers(sharing(marksOf), { notesFor, tagsFor }),
   EditorView.lineWrapping,
   EditorView.contentAttributes.of({ "aria-label": "The note's text" }),

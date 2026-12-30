@@ -1098,10 +1098,12 @@ pub struct NoteText {
 /// line ending as one character, as an editor holds a text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Follow {
-    /// Each line of the words of an item both texts have, by its id, in the new text's order. Left
-    /// out, for the lines around them to say where they went: an item with the words or block id of
-    /// another in the same place (under the same parent or, for a heading, the same headings) in
-    /// either text, what is nested in one, and the lines below an item's words.
+    /// Each line of the words of an item both texts have, by its id, in the new text's order. An id
+    /// goes by the item's words, or its block id: when an item is reworded and a new one gets the
+    /// words it had, its lines are said to be the new one's. Left out, for the lines around them to
+    /// say where they went: an item with the words or block id of another in the same place (under
+    /// the same parent or, for a heading, the same headings) in either text, what is nested in one,
+    /// an item whose words are on more or fewer lines than before, and the lines below an item's words.
     pub moved: Vec<Moved>,
     /// Where the words of an item end, in UTF-16 units from the text's start, on each of their lines
     /// that ends in fields it holds or its block id: a word typed after those would become part of

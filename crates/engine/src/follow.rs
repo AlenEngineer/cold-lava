@@ -1,5 +1,6 @@
 //! Where an editor's caret goes when the note it holds changes on disk (`Follow`): the lines of an
-//! item's words are found in the new text by the item's id, where that is sure to be the same item.
+//! item's words are found in the new text by the item's id, which goes by its words, where no other item
+//! in either text could have that id.
 
 use crate::model::{Follow, ItemId, Moved, Note, RelPath};
 use crate::parse::{Layout, Lines, read, utf16_units};
@@ -13,9 +14,9 @@ pub(crate) fn follow(path: &RelPath, was: &str, now: &str) -> Follow {
     let old: HashMap<_, _> = sure(&old, &old_layout, &was).into_iter().collect();
     let mut moved = Vec::new();
     for (id, to) in sure(&new, &layout, &now) {
-        for (n, &was) in old.get(id).into_iter().flatten().enumerate() {
-            // Words now on fewer lines: those past the last go to it.
-            moved.extend(to.get(n).or(to.last()).map(|&now| Moved { was, now }));
+        // Words on more or fewer lines than before: which line went where is not known by its place.
+        if let Some(was) = old.get(id).filter(|was| was.len() == to.len()) {
+            moved.extend(was.iter().zip(to).map(|(&was, now)| Moved { was, now }));
         }
     }
     let units = utf16_units(&now);
@@ -26,9 +27,9 @@ pub(crate) fn follow(path: &RelPath, was: &str, now: &str) -> Follow {
     }
 }
 
-/// The lines that hold each item's words in `text`, the note's, for the items whose id is sure to be
-/// theirs in another text too. A twin's isn't, nor is that of an item nested in one, whose key
-/// starts with its parent's; and an item with no words has nothing to tell it from another such one.
+/// The lines that hold each item's words in `text`, the note's, for the items whose id tells them
+/// from the others in it. A twin's doesn't, nor does that of an item nested in one, whose key starts
+/// with its parent's; and an item with no words has nothing to tell it from another such one.
 fn sure<'n>(note: &'n Note, layout: &[Layout], text: &str) -> Vec<(&'n ItemId, Vec<u32>)> {
     let lines = Lines::new(text);
     let mut unsure = HashSet::new();
@@ -61,19 +62,14 @@ mod tests {
                 &[(1, 0)],
                 &["- [x] Read 4"],
             ),
-            // The second line goes with its task, and onto its last when there is no second any more.
+            // The second line goes with its task, unless its words are on another number of lines now.
             (
                 "# Trip\n- [ ] Pack\n  the car\n",
                 "# Trip\n\n- [ ] Boots\n- [x] Pack\n  the car\n",
                 &[(0, 0), (1, 3), (2, 4)],
                 &[],
             ),
-            (
-                "- [ ] Pack\n  the car",
-                "- [ ] Pack the car",
-                &[(0, 0), (1, 0)],
-                &[],
-            ),
+            ("- [ ] Pack\n  the car", "- [ ] Pack the car", &[], &[]),
             // A task with no words yet is not the next one with none.
             ("- [ ] \n", "- [ ] Milk\n- [ ] \n", &[], &[]),
             // Every field that ends the line, and a block id, counted as an editor counts them.
